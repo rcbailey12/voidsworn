@@ -1310,7 +1310,7 @@ func set_band(y: float) -> void:
 	var dy := y - band_y
 	band_y = y
 	hull_base.y += dy
-	if hull != null:
+	if is_instance_valid(hull):
 		hull.position.y += dy
 		_sync_rest_followers()
 	if absf(band_y) >= DROP_MIN and drop == null:   # wings too: they sit highest (Fable, PR 1874 item 2)
@@ -1395,7 +1395,7 @@ func _draw_drop() -> void:
 	if drop == null:
 		return
 	var on := not dead and visible and not wreck and _cut_overlay_alpha > 0.001
-	var top := hull_pivot.transform * hull.position if hull_pivot != null and hull != null else Vector3(0, band_y, 0)
+	var top := hull_pivot.transform * hull.position if is_instance_valid(hull_pivot) and is_instance_valid(hull) else Vector3(0, band_y, 0)
 	top.x = _guard_local_offset.x
 	top.z = _guard_local_offset.z
 	var plane := -position.y + 0.05   # the battle plane in this node's frame (a move over a rock lifts the root)
@@ -4250,8 +4250,8 @@ func _attach_hull():
 
 
 func _jet_hull_pose() -> Transform3D:
-	var pose := hull.transform if hull != null else Transform3D.IDENTITY
-	return hull_pivot.transform * pose if hull_pivot != null else pose
+	var pose := hull.transform if is_instance_valid(hull) else Transform3D.IDENTITY
+	return hull_pivot.transform * pose if is_instance_valid(hull_pivot) else pose
 
 
 func _jet_motion() -> Transform3D:
@@ -4789,23 +4789,19 @@ func _trace_motion_cpu(start_us: int, flying: bool) -> void:
 	live_cpu_trace.call("ship.%s[%s/%s]" % ["flight" if flying else "idle", u.get("id", ""), code], start_us, end_us)
 
 
-# The root finishes on the ruled hex. Only the drawn hull and its followers
-# wind up, reach the plate and recoil. Hold contact until battle plays the hit.
+# Only the drawn hull reaches past the ruled hex. Hold contact until battle plays the hit.
 func _ram_pose() -> Vector3:
-	if calm:
+	var age := _bob_time - _ram_hit_at
+	if calm or age >= RAM_RETURN:
 		_ram_hit_at = INF
 		return Vector3.ZERO
 	if not _ram_run:
-		var age := _bob_time - _ram_hit_at
-		if age >= RAM_RETURN:
-			_ram_hit_at = INF
-			return Vector3.ZERO
 		return _ram_contact * (1.0 - smoothstep(0.0, RAM_RETURN, age))
 	var left := path_dur * (1.0 - gl_p)
 	if left < 0.18 and _ram_gap.is_valid():
 		var gap: Vector3 = _ram_gap.call()
-		# The measured gap is in root space, the hull offset in its reacting pivot.
-		return hull_pivot.basis.inverse() * gap * smoothstep(0.0, 0.18, 0.18 - left)
+		var pivot := hull_pivot.basis if is_instance_valid(hull_pivot) else Basis.IDENTITY  # Direct children use root space.
+		return pivot.inverse() * gap * smoothstep(0.0, 0.18, 0.18 - left)
 	var seconds := path_dur / maxf(gl_T + 2.0 * gl_clear_lead, 0.001)
 	var t := (_gl_base_time(gl_p) - gl_tm0) * seconds
 	var coil := minf(0.30, gl_ign_u * seconds)
@@ -4818,17 +4814,16 @@ func ram_hit() -> void:
 		return
 	_ram_run = false
 	_ram_gap = Callable()
-	_ram_contact = _ram_offset
+	_ram_contact = _ram_offset if is_instance_valid(hull) else Vector3.ZERO
 	if _ram_contact != Vector3.ZERO:
 		_ram_hit_at = float(fx_clock.now) if is_instance_valid(fx_clock) else _bob_time
 
 
-# Death freezes each part after the short kill hold. Carry the remaining
-# rebound into both saved frames before FX poses the parts or splits the hull.
+# Carry rebound into the frozen hull and part poses before FX splits the wreck.
 func ram_death_rebound(ship) -> void:
 	if _ram_hit_at == INF or _ram_offset == Vector3.ZERO or not is_instance_valid(fx_clock):
 		return
-	if not is_instance_valid(ship) or not ship.has_meta("death_poses"):
+	if not is_instance_valid(hull) or not is_instance_valid(ship) or not ship.has_meta("death_poses"):
 		return
 	var now := float(fx_clock.now)
 	var until := minf(_ram_hit_at + RAM_RETURN, float(ship.get_meta("death_split", INF)) - 0.02)
@@ -4836,7 +4831,7 @@ func ram_death_rebound(ship) -> void:
 	var delta := remaining - _ram_offset
 	_ram_offset = remaining
 	hull.position += delta
-	var shift := hull_pivot.basis * delta
+	var shift := hull_pivot.basis * delta if is_instance_valid(hull_pivot) else delta
 	var motion: Transform3D = ship.get_meta("death_hull_motion", Transform3D.IDENTITY)
 	ship.set_meta("death_hull_motion", motion.translated(shift))
 	for part: Dictionary in ship.get_meta("death_poses", []):
@@ -4943,7 +4938,7 @@ func _step_motion(dt: float) -> void:
 	if elev != trim_to:
 		elev = maxf(lerpf(elev, trim_to, 1.0 - exp(-dt * 2.2)), trim_floor)
 	bob.y += elev
-	if not dead:
+	if not dead and is_instance_valid(hull):
 		if not warship:
 			hull.position = hull_base + bob + _guard_local_offset
 		else:
@@ -4977,5 +4972,5 @@ func _step_motion(dt: float) -> void:
 		_drop_step(dt)
 	if _silhouette != null:
 		_sync_silhouette_state()
-	if ring.visible:
+	if is_instance_valid(ring) and ring.visible:
 		ring.rotation.y = 0.0 if foot_shift.x > 0.0 else -rotation.y

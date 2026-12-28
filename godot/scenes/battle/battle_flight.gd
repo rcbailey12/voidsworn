@@ -316,8 +316,11 @@ static func _near_flight_box(p: Vector3, lo: Vector3, hi: Vector3, margin: float
 
 # Bow and strike point in the final root's frame. Sample the fitted triangles
 # during the approach so the target's yaw, breathing, band and idle drift count.
-static func _ram_gap(sv: ShipView, target: ShipView, finish: Transform3D) -> Vector3:
-	if not is_instance_valid(target) or target.dead or sv.attach == null or target.attach == null:
+static func _ram_gap(sv: ShipView, target_ref: WeakRef, finish: Transform3D) -> Vector3:
+	var target := target_ref.get_ref() as ShipView
+	if target == null or target.dead or not is_instance_valid(target.hull) or target.attach == null:
+		return Vector3.ZERO
+	if not is_instance_valid(sv) or not is_instance_valid(sv.hull) or sv.attach == null:
 		return Vector3.ZERO
 	var bow := sv._jet_motion() * (sv.attach.bow as Vector3)
 	var plate := finish.affine_inverse() * target.transform * target._jet_motion()
@@ -376,8 +379,8 @@ static func _glide_plan_data(b, sv: ShipView, u: Dictionary, path: Array, charge
 		"mass": sk, "cap": b.MOVE_CAP / 1000.0, "thrusters": jets_only, "nose_first": bool(last.get("nose_first", false)),
 		"corner_pace": corner, "bank_degrees": bank_degrees, "end_band": end_band, "clear_half": half,
 		"obstacles": obstacles, "charge": charge, "wing": wing}
-	if charge and not end.is_equal_approx(sv.position) and b.views.has(ram_target):
-		opts["ram_gap"] = _ram_gap.bind(sv, b.views[ram_target], Transform3D(Basis(Vector3.UP, end_yaw), end))
+	if charge and not end.is_equal_approx(sv.position) and is_instance_valid(b.views.get(ram_target)):
+		opts["ram_gap"] = _ram_gap.bind(sv, weakref(b.views[ram_target]), Transform3D(Basis(Vector3.UP, end_yaw), end))
 	return {"steps": steps, "unit_s": unit_s, "pace": pace, "opts": opts}
 
 

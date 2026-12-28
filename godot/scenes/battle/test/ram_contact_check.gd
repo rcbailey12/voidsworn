@@ -242,6 +242,24 @@ func _run() -> void:
 		_check(frigate.position == Vector3.ZERO and not frigate._ram_run and frigate._ram_offset == Vector3.ZERO, "empty or stationary ram")
 	_fly(frigate, cruiser, true, 1, true)
 	_fly(frigate, cruiser, true, 1, false, true)
+	# playtest_combined_check mounts the hull directly under the view.
+	var direct := _ship(frigate.u)
+	for view: SV in [direct, cruiser]:
+		view.hull.reparent(view)
+		view.hull_pivot.free()
+		view.hull_pivot = null
+	var victim := _ship(cruiser.u)
+	victim.snap_to(battle.board.hex_world(2, 0), 0.0)
+	battle.views = {"a": direct, "b": victim}
+	var plan: Dictionary = battle._glide_plan_data(direct, direct.u, [{"q": 1, "r": 0, "f": 0}], true, "b")
+	var sample_gap: Callable = plan.opts.ram_gap
+	_check((sample_gap.call() as Vector3).x > 0.0, "direct hull reaches the target")
+	victim.hull.free()
+	_check(sample_gap.call() == Vector3.ZERO, "retired target hull ignored")
+	victim.free()
+	_check(sample_gap.call() == Vector3.ZERO, "retired target ignored")
+	_fly(direct, cruiser, true, 1, false, true)
+	direct.free()
 	_check(rng == battle.api.R.rng.rng_s, "rules RNG changed")
 	frigate.free()
 	cruiser.free()
