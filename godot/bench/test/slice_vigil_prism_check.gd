@@ -11,6 +11,8 @@ extends SceneTree
 #   godot --headless --path godot -s res://bench/test/slice_vigil_prism_check.gd
 const API := preload("res://rules/battle_api.gd")
 const HT := preload("res://render/hull_table.gd")
+const WORLD := preload("res://world/world.gd")
+const MAP_GEN := preload("res://rules/map_gen.gd")
 
 var fails := 0
 
@@ -193,14 +195,22 @@ func _init() -> void:
 			check(Vector2(float(ta[0]), float(ta[1])).length() > S.DISC_R.y * S.DISC_RSH * 1.05 and float(aa[0]) > float(ta[0]),
 				"row %s: target %s outside the disc and haze, attacker %s on its lit side" % [str(r["id"]), str(ta), str(aa)])
 	# the disc model is world.gd's own: these numbers move together or the check fails
+	var profile := WORLD.playable_well_profile(3)
+	check(is_equal_approx(profile.drop, S.DISC_DROP) and is_equal_approx(profile.core_r, S.DISC_RSH)
+		and Vector2(profile.tilt_deg, profile.roll_deg).is_equal_approx(S.DISC_TILT_DEG),
+		"the slice matches the playable Sector 3 core, drop and tilt")
 	var wsrc := FileAccess.get_file_as_string("res://world/world.gd")
-	for needle in ["var disc_tilt := %.1f" % S.DISC_TILT_DEG.x, 'opts.get("roll_deg", %.1f)' % S.DISC_TILT_DEG.y, "var base_radius := 15.0 * s",
-			'opts.get("disc_outer_k", 3.8)', "reach_k := disc_out_k * (%.1f / 3.8)" % S.DISC_R.y, "Rsh * reach_k", "Rsh * %.2f" % S.DISC_R.x, "+ Vector3(0, -%d, 0), 1.0)" % int(S.DISC_DROP)]:
+	for needle in ['opts.get("tilt_deg", disc_tilt)', 'opts.get("roll_deg", %.1f)' % S.DISC_TILT_DEG.y, "var base_radius := 15.0 * s",
+			'opts.get("disc_outer_k", 3.8)', "reach_k := disc_out_k * (%.1f / 3.8)" % S.DISC_R.y, "Rsh * reach_k", "Rsh * %.2f" % S.DISC_R.x,
+			"center.y -= profile.drop", "dead_star(center, profile.scale, profile)"]:
 		check(wsrc.contains(needle), "world.gd dead_star still has '%s'" % needle)
-	check(FileAccess.get_file_as_string("res://world/sky/hollow_sun_shader.gd").contains("const DEFAULT_SIZE_SCALE := %.1f" % (S.DISC_RSH / 15.0)),
-		"the Hollow Sun's size scale is still %.1f" % (S.DISC_RSH / 15.0))
+	check(FileAccess.get_file_as_string("res://world/sky/hollow_sun_shader.gd").contains("const DEFAULT_SIZE_SCALE := %.1f" % (S.DISC_RSH / (15.0 * profile.scale))),
+		"the shared radius and the playable scale give the expected shadow")
 	check(FileAccess.get_file_as_string("res://render/board.gd").contains("const HS := %.1f" % S.HEX_S), "board hexes are still %.0f across" % S.HEX_S)
-	check(not S.disc_clear(0.0, 3.0), "a hull three rows in front of the dead star is in the disc (the disc rises toward the camera)")
+	check(not S.disc_clear(0.0, 3.0, 10.0, 30.0, Vector2(-25, 6)), "the former shallow well catches a hull three rows in front")
+	for offset in MAP_GEN._disk(3):
+		if MAP_GEN._cloud_distance(offset) == 3:
+			check(S.disc_clear(offset.x, offset.y), "the live disc clears ring three at %s" % offset)
 	check(S.disc_clear(-5.0, 0.0), "a hull five hexes to the dead star's low side has the disc under it")
 	var ds: Dictionary = solo["deadstar"]
 	var used: Array = [solo["att_start"], solo["tgt_at"]]

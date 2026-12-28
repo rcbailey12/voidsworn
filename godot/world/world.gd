@@ -145,6 +145,15 @@ static func sky_stage(value: Variant) -> int:
 	return 1
 
 
+# At 12 degrees pitch and 6 roll, the upper haze reaches 1.05 core radii
+# above the well. Keep that lip below ring three at either scale.
+static func playable_well_profile(stage: int) -> Dictionary:
+	var size := 1.4 if stage >= 3 else 0.9
+	var radius := 15.0 * HS_SKY.DEFAULT_SIZE_SCALE * size
+	return {"scale": size, "core_r": radius, "drop": 12.0 + 1.05 * radius,
+		"tilt_deg": -12.0, "roll_deg": 6.0, "remnant": stage < 3, "hull_floor": -10.0}
+
+
 # Issue 1272: the stop's mood and framing on the sector setting. Dead-star boards and the dawn finale are exempt and keep
 # the sector's own look, base planet included (RULEBOOK 10.10, issue 1271).
 static func stop_setting(s: Dictionary, opts: Dictionary, deadstar: bool, map_kind: String) -> Dictionary:
@@ -384,13 +393,10 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	_fx = opts.get("fx", null)
 	if deadstar:
 		var ds: Dictionary = map["deadstar"]
-		var size := 1.4 if stage >= 3 else 0.9
-		# At 12 degrees pitch and 6 roll, the upper haze reaches 1.05 core radii
-		# above the well. Keep that lip below ring three at either scale.
+		var profile := playable_well_profile(stage)
 		var center: Vector3 = hw.call(int(ds["q"]), int(ds["r"]))
-		center.y -= 12.0 + 1.05 * 15.0 * HS_SKY.DEFAULT_SIZE_SCALE * size
-		_dead_star_body = dead_star(center, size, {"remnant": stage < 3, "hull_floor": -10.0,
-			"tilt_deg": -12.0})
+		center.y -= profile.drop
+		_dead_star_body = dead_star(center, profile.scale, profile)
 		if bool(opts.get("reduce_motion", false)) or bool(opts.get("reduce_flashing", false)):
 			set_hollow_sun_accessibility(_dead_star_body, bool(opts.get("reduce_motion", false)), bool(opts.get("reduce_flashing", false)), 0.0)
 		if _fx != null:
@@ -1007,8 +1013,11 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 
 func has_player_sky() -> bool:
 	var wants_gal := SKY.is_galaxy_companion(String(_sky_player_cfg.get("companion", "")))
+	var stage := int(_sky_player_cfg.get("stage", 0))
+	var local_sun := stage >= 3 and not _dead_star_body.is_empty()
 	return not _sky_player_cfg.is_empty() and _sky_preview_cfg.is_empty() and _sky_mat != null \
-		and _sky_mat.shader.code == SKY.SKY_PREVIEW and float(_sky_mat.get_shader_parameter("hs_enabled")) > 0.5 \
+		and _sky_mat.shader.code == SKY.SKY_PREVIEW and int(_sky_mat.get_shader_parameter("hs_stage")) == stage \
+		and float(_sky_mat.get_shader_parameter("hs_enabled")) == (0.0 if local_sun else 1.0) \
 		and (not wants_gal or float(_sky_mat.get_shader_parameter("gal_enabled")) > 0.5)
 
 
@@ -1072,15 +1081,17 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 	var reduce_flashing := bool(cfg.get("reduce_flashing", false))
 	var deadstar := bool(setting.get("deadstar", false))
 	var show_sun := stage >= 1 and (not deadstar or bool(cfg.get("force_on_deadstar", false)))
+	# A playable Sun hides the sky disc but keeps the stage, key and reflection bearing.
+	var bind_sun := show_sun or (stage >= 3 and deadstar and is_same(cfg, _sky_player_cfg))
 	var seed_val := int(cfg.get("seed", _sky_seed))
 	var lm: Dictionary = SKY.place_landmarks(seed_val, setting, _yaw, _planet_dir, _planet_ang, cfg)
-	var sun_world: Vector3 = lm["hs_world"] if show_sun else Vector3.ZERO
+	var sun_world: Vector3 = lm["hs_world"] if bind_sun else Vector3.ZERO
 	if is_instance_valid(_sky_key):
 		LOOK.aim_key(_sky_key, sun_world)
 	if LOOK.fleet_lighting_enabled():
 		_sky_mat.set_shader_parameter("reflection_sun_dir", LOOK.sun_direction(sun_world))
 
-	if show_sun:
+	if bind_sun:
 		var sp := HS_SKY.stage_spec(stage)
 		var size_scale: float = lm["hs_size_scale"]
 		var hs_ang := HS_SKY.sky_half_width(stage, size_scale)
@@ -1098,7 +1109,7 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 				var old_off := 0.0 if raw_old_off == null else float(raw_old_off)
 				var scene_time := _live_scene_time(cfg)
 				spin_offset = old_off + scene_time * (old_s - spin_s)
-		_sky_mat.set_shader_parameter("hs_enabled", 1.0)
+		_sky_mat.set_shader_parameter("hs_enabled", 1.0 if show_sun else 0.0)
 		_sky_mat.set_shader_parameter("hs_stage", stage)
 		_sky_mat.set_shader_parameter("hs_dir", lm["hs_dir"])
 		_sky_mat.set_shader_parameter("hs_right", lm["hs_right"])
@@ -1200,7 +1211,7 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 	if not _sky_refl_logged:
 		_sky_refl_logged = true
 		print("[world] sky reflection capture: stage=%d companion=%s plate=%s star=%s galaxy_res=%d quality=%s reduce_motion=%s" % [
-			stage if show_sun else 0, companion if companion != "" else "none",
+			stage if bind_sun else 0, companion if companion != "" else "none",
 			gal_plate if gal_plate != "" else "none", "ST-B" if stb else "legacy", gal_res, q, str(reduce_motion)])
 	return lm
 

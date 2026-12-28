@@ -353,7 +353,7 @@ func place_slice(api, with_crowd: bool) -> Dictionary:
 	for u in parked:
 		u["dead"] = false
 	for u in parked:
-		if _foot_clear(R, u, zone, playable, u):
+		if _foot_clear(R, u, zone, playable):
 			continue
 		var home := {"q": u["q"], "r": u["r"]}
 		var spot := _nearest_clear(R, u, zone, playable)
@@ -418,23 +418,21 @@ static func _bend_ok(st: Dictionary, f0: int) -> bool:
 	return not bool(last.get("rot", false)) and not bool((path[0] as Dictionary).get("rot", false))
 
 
-# The Hollow Sun's accretion disc, as world.gd dead_star() builds it on a dead-star board (read, the check holds the two
-# in step): centre 10 below the dead star's hex, Rsh = 15 * HS_SKY.DEFAULT_SIZE_SCALE, the disc and its haze from 1.15 to
-# 4.2 Rsh, tilted disc_tilt about x and 6 degrees about z. Board hexes: board.gd hex_world (HS 10, HW = HS * sqrt 3).
-const DISC_DROP := 10.0
-const DISC_RSH := 30.0
+# The check compares this model with world.gd's playable Sector 3 profile.
+const DISC_DROP := 56.1
+const DISC_RSH := 42.0
 const DISC_R := Vector2(1.15, 4.2)
-const DISC_TILT_DEG := Vector2(-25.0, 6.0)
+const DISC_TILT_DEG := Vector2(-12.0, 6.0)
 const HEX_S := 10.0
 const DISC_BELOW := -4.0      # the disc must pass at least this far under the board plane (hulls fly at y 0 and up)
 const DISC_SAMPLE_R := 12.0   # a cruiser's drawn half length and some: the hull, not only its hex centre, stays clear
 
 
 # true when the disc passes under (or misses) every point of a hull parked on the hex dq, dr away from the dead star
-static func disc_clear(dq: float, dr: float) -> bool:
+static func disc_clear(dq: float, dr: float, drop := DISC_DROP, radius := DISC_RSH, tilt := DISC_TILT_DEG) -> bool:
 	var hw := HEX_S * sqrt(3.0)
 	var c := Vector3(hw * (dq + dr / 2.0), 0.0, 1.5 * HEX_S * dr)
-	var bas := Basis.from_euler(Vector3(deg_to_rad(DISC_TILT_DEG.x), 0.0, deg_to_rad(DISC_TILT_DEG.y)))
+	var bas := Basis.from_euler(Vector3(deg_to_rad(tilt.x), 0.0, deg_to_rad(tilt.y)))
 	var n := bas.y
 	var inv := bas.inverse()
 	for k in 7:
@@ -442,12 +440,12 @@ static func disc_clear(dq: float, dr: float) -> bool:
 		if k > 0:
 			var a := TAU * float(k - 1) / 6.0
 			p += Vector3(cos(a), 0.0, sin(a)) * DISC_SAMPLE_R
-		var rel := p - Vector3(0.0, -DISC_DROP, 0.0)
+		var rel := p - Vector3(0.0, -drop, 0.0)
 		var lp := inv * rel
 		var rad := Vector2(lp.x, lp.z).length()
-		if rad < DISC_R.x * DISC_RSH * 0.9 or rad > DISC_R.y * DISC_RSH * 1.05:
+		if rad < DISC_R.x * radius * 0.9 or rad > DISC_R.y * radius * 1.05:
 			continue
-		var y_disc := -DISC_DROP - (n.x * p.x + n.z * p.z) / n.y
+		var y_disc := -drop - (n.x * p.x + n.z * p.z) / n.y
 		if y_disc > DISC_BELOW:
 			return false
 	return true
@@ -582,13 +580,15 @@ static func _side_hex(R, c: Dictionary, keep: Dictionary, playable: Dictionary, 
 	return best
 
 
-func _foot_clear(R, u, zone: Dictionary, playable: Dictionary, me) -> bool:
-	var occ: Dictionary = R.occMap()
+func _foot_clear(R, u, zone: Dictionary, playable: Dictionary) -> bool:
 	for f in R.footOf(u):
 		var k := _key(f["q"], f["r"])
 		if zone.has(k) or not playable.has(k) or R.blocks(R.terr(f["q"], f["r"])):
 			return false
-		if occ.has(k) and occ[k] != me:
+	# The probe ship is already at its trial hex. It can mask a neighbour in
+	# occMap(), which stores one ship per hex. Compare both full footprints.
+	for other in R.alive():
+		if not is_same(u, other) and R.hdist(u, other) == 0:
 			return false
 	return true
 
@@ -607,7 +607,7 @@ func _nearest_clear(R, u, zone: Dictionary, playable: Dictionary) -> Dictionary:
 		for h in ring_hexes:
 			u["q"] = float(h[0])
 			u["r"] = float(h[1])
-			if _foot_clear(R, u, zone, playable, u):
+			if _foot_clear(R, u, zone, playable):
 				return {"q": h[0], "r": h[1]}
 	u["q"] = q0
 	u["r"] = r0

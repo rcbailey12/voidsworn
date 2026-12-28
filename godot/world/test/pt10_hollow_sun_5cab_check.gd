@@ -105,8 +105,7 @@ func _battle(sector: int, star: bool) -> float:
 	var enabled := float(sky.get_shader_parameter("hs_enabled"))
 	print("Sector ", sector, " well ", star, " hs_enabled ", enabled, " core ", w.well_radius())
 	_check(enabled == (0.0 if star and sector == 3 else 1.0), "sky twin / horizon progression")
-	if not star or sector == 2:
-		_check(int(sky.get_shader_parameter("hs_stage")) == sector, "horizon stage")
+	_check(w.has_player_sky() and int(sky.get_shader_parameter("hs_stage")) == sector, "live player sky retains the sector")
 	var radius: float = w.well_radius()
 	if star:
 		var disc: OmniLight3D = w._disc_light
@@ -129,6 +128,8 @@ func _battle(sector: int, star: bool) -> float:
 				_check(ring is Vector3 and ring.z > ring.x, "blue photon ring")
 		var expected := 27.0 if local else 42.0
 		_check(is_equal_approx(radius, expected) and is_equal_approx(body.core.mesh.radius, expected), "sector size versus legacy")
+		_check(is_equal_approx(well.y, -40.35 if local else -56.1), "playable well depth")
+		_check(body.tilt.rotation_degrees.is_equal_approx(Vector3(-12, 0, 6)), "playable disc tilt")
 		_check(is_equal_approx(mats.disc.get_shader_parameter("r_out"), expected * 3.8), "disc scales with the core")
 		_check(w.well_position().y + radius <= -10.0, "core stays below ring-three keels")
 		for mesh in body.tilt.get_children():

@@ -765,15 +765,16 @@ static func finish(R) -> bool:
 	R.B.spawnCleared = 0
 	if m.has("station"): _station(R, m)
 	if m.id == "12":
-		# Two steps across the deployment axis, mirrored by the layout stream.
-		# The hole stays within four steps of CENTER. Fleet feet start at seven.
-		var lateral: Vector2i = STEPS[(m.bearing + 1) % 6] + STEPS[(m.bearing + 2) % 6]
-		m.deadstar = _hex(CENTER + lateral * m.my)
+		# Keep the well independent of layout retries and fleet size. Channel zero
+		# belongs to the battle seed, before the three streams per layout.
+		var direction := floori(_stream(R.B.seed, 0).rnd() * 6)
+		var lateral: Vector2i = STEPS[direction] + STEPS[(direction + 1) % 6]
+		m.deadstar = _hex(CENTER + lateral)
 		# A narrow strip can fold a deployment wing toward the well. Try the
 		# opposite side before rejecting the layout in validate().
 		for u in R.alive():
 			if _in_pull(R, u, m.deadstar):
-				m.deadstar = _hex(CENTER - lateral * m.my)
+				m.deadstar = _hex(CENTER - lateral)
 				break
 		R.B.well = m.deadstar
 		var well := _cell(m.deadstar)

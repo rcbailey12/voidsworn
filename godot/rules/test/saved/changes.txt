@@ -1,54 +1,59 @@
 Saved manifest before: 31dd820199b535000581aafdb4a209586cf41bbc8f0613be086d6a6a65a2fd6d
-Saved manifest after: 68034f47744a95d37eb45cf4ca28359ede1fef41a6a60a51d9718690843f4174
+Saved manifest after: 7ecc85163528bfdef7ba92cb1d1192ccc3ae60538f4bef7d8f83c2ba9ad30a3c
 
-Refs #4895. Playable gravity wells against 4983678e29
+Refs #4895. Playable gravity wells against main at 40f5dfca81
 
-All seven saved archetype 12 battles move the 19 blocked hexes away from (10,11).
-Combat RNG starts unchanged in each. Five keep their deployment and terrain.
-For s19 and s41, the layout validator takes a second attempt, changing the
-deployment and terrain too. That also changes the s19 threat map.
+The same battle seed now chooses the initial well even if a layout has to be
+retried. The 19 blocked hexes move two steps away from (10,11) in all seven
+saved archetype 12 battles. Starting combat RNG is identical in all seven.
+
+Six battles keep their original deployment and terrain. In s41 two ships
+start with different gravity assist and movement. Only s19 needs another
+layout attempt to keep the capital routes clear. Its changed deployment
+and terrain also affect the s19 threat map.
 
 Battle   Well      Previous result    New result
-s19      (9,10)    win 4              win 5
-s34      (8,12)    win 5              win 4
-s36      (8,12)    win 8              loss 13
-s39      (8,12)    loss 11            win 12
-s40      (8,12)    loss 6             loss 8
-s41      (12,10)   loss 7             win 9
-s1480    (9,13)    loss 4             loss 3
+s19      (11,9)    win 4              win 8
+s34      (9,10)    win 5              win 5
+s36      (9,10)    win 8              no winner after 12 rounds
+s39      (9,10)    loss 11            no winner after 12 rounds
+s40      (9,10)    loss 6             loss 6
+s41      (8,12)    loss 7             loss 8
+s1480    (12,10)   loss 4             loss 4
 
-All 373 other battle records and seven other rules files are byte-identical.
+The s36 and s39 recordings stop at the original scenario limit. All 373
+other battle records and seven other rules files are byte-identical.
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
 FAIL battle s19
   turn 0, round 1, after tick player; unit x05 (player cathedral)
   state.units[0].facing: 4 -> 0
-  later changed records: 155; total records: 130 -> 156
+  later changed records: 219; total records: 130 -> 220
 FAIL battle s34
   turn 0, round 1, after tick player; unit none (battle state)
-  state.b.map.deadstar.q: 10 -> 8
-  later changed records: 193; total records: 194 -> 169
+  state.b.map.deadstar.q: 10 -> 9
+  later changed records: 193; total records: 194 -> 180
 FAIL battle s36
   turn 0, round 1, after tick player; unit none (battle state)
-  state.b.map.deadstar.q: 10 -> 8
-  later changed records: 492; total records: 362 -> 493
+  state.b.map.deadstar.q: 10 -> 9
+  later changed records: 491; total records: 362 -> 492
 FAIL battle s39
   turn 0, round 1, after tick player; unit none (battle state)
-  state.b.map.deadstar.q: 10 -> 8
+  state.b.map.deadstar.q: 10 -> 9
   later changed records: 408; total records: 393 -> 409
 FAIL battle s40
   turn 0, round 1, after tick player; unit none (battle state)
-  state.b.map.deadstar.q: 10 -> 8
-  later changed records: 302; total records: 271 -> 303
+  state.b.map.deadstar.q: 10 -> 9
+  later changed records: 288; total records: 271 -> 289
 FAIL battle s41
   turn 0, round 1, after tick player; unit x05 (player cathedral)
-  state.units[0].facing: 0 -> 2
-  later changed records: 264; total records: 244 -> 265
+  state.units[0].gravAssist: false -> true
+  later changed records: 249; total records: 244 -> 250
 FAIL battle s1480
   turn 0, round 1, after tick player; unit none (battle state)
-  state.b.map.deadstar.q: 10 -> 9
-  later changed records: 256; total records: 257 -> 217
+  state.b.map.deadstar.q: 10 -> 12
+  later changed records: 279; total records: 257 -> 280
 FAIL file threat_s19.json
   map.1.-1,11: <missing> -> "4034e147ae147ae1"
-FAIL: saved Godot results; 380 battles checked, 7 changed, 1 other files changed, 8 failures; 26.483 s
+FAIL: saved Godot results; 380 battles checked, 7 changed, 1 other files changed, 8 failures; 24.860 s
