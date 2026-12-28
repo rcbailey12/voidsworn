@@ -4,6 +4,8 @@ extends SceneTree
 @warning_ignore_start("untyped_declaration", "inference_on_variant", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "return_value_discarded")
 const Campaign := preload("res://campaign/campaign.gd")
 const UI := preload("res://ui/campaign/campaign_ui.gd")
+const Hud := preload("res://ui/battle/hud_model.gd")
+const Yard := preload("res://ui/theme/shipyard_theme.gd")
 const TROPHY := {"sunward": "b_daybreak", "meridian": "b_mandate", "hullbreakers": "b_claim", "chorus": "b_maw", "glasswrights": "b_unfinished", "eclipse": "b_unsetting"}
 class VaultUI extends UI:
 	func _map() -> Control: return Control.new()
@@ -123,6 +125,23 @@ func _pierce() -> void:
 	var got := [["ours", {"k": "gun"}], ["ours", {"k": "gun", "armorPierce": 0.5}], ["ours", {"k": "gun", "armorPierce": 1.0}], ["ours", {}], ["theirs", {"k": "gun"}]].map(func(row): return _gain("b_unfinished", armor.bindv(row)))
 	check(got == [-0.14, -0.14, 0.0, 0.0, 0.0], "Unfinished: guns pass 35% more of 40% armor, up to 85%, and rams and enemies pass no more %s" % [got])
 
+func _readouts() -> void:   # the battle hover, the yard's card and a real hit give one figure
+	_launch(4942)
+	var ship: Dictionary = C.derive(C.RUN["fleet"][0])
+	for relics: Array in [[], ["b_unfinished"]]:
+		_board(relics)
+		C.RUN["relics"] = relics
+		var more := 35 * relics.size()
+		var shown := []
+		for change: Dictionary in [{}, {"armorPierce": 0.5}, {"k": "flak"}]:
+			var gun: Dictionary = u["weapons"][0].merged(change, true)
+			var row := Yard.weapon_summary(C, ship, gun)
+			var plate: int = Hud.gun_spec(R, u, gun)["plate"]
+			shown.append(plate)
+			check(row["plate"] == plate and row["armor_pierce_pct"] == plate and row["summary_line"].contains("%d%% armor pierce" % plate) == (plate > 0)
+				and is_equal_approx(R.hitArmor(u, gun, e), 0.4 * (1.0 - plate / 100.0)), "%s %s: battle, yard and hit all say %d%% (%s)" % [relics, change, plate, row["summary_line"]])
+		check(shown == [more, 50 + more, 0] and Hud.gun_spec(R, e, e["weapons"][0])["plate"] == 0, "%s: guns show %s, and an enemy gun none" % [relics, shown])
+
 func _kills() -> void:
 	for paid in 2:
 		_board(["b_claim"].slice(0, paid))
@@ -173,6 +192,7 @@ func _run() -> void:
 	_vault()
 	_opening()
 	_pierce()
+	_readouts()
 	_kills()
 	await _cards()
 	preload("res://render/static_caches.gd").clear_all()

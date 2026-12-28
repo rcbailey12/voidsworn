@@ -3482,9 +3482,13 @@ func effectiveDefenses(t: Dictionary) -> Dictionary:
 # the armour a hit meets: spines strip it (shredded), gauss ignores half of it, Voice T3a acid finds the seams below half hull
 func hitArmor(att, w, t) -> float:
 	var seams: bool = treeSkill("acidSeams") != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == "player" and att != null and att["side"] == "player" and t["side"] == "enemy" and t["hp"] < t["maxHp"] / 2.0   # Voice T3a
-	var pierce := float(z0(w.get("armorPierce")))
-	if att != null and att.get("side") == "player" and not w.is_empty() and rfx("prismPierce") > 0: pierce = maxf(pierce, minf(0.85, pierce + rfx("prismPierce")))   # issue 4942 Unfinished Prism Core: guns, never a ram
-	return 0.0 if seams else max(0, t["armor"] - z0(t.get("shredded")) - m3Strip(t) - riderArmor(t)) * (1.0 - pierce)
+	return 0.0 if seams else max(0, t["armor"] - z0(t.get("shredded")) - m3Strip(t) - riderArmor(t)) * (1.0 - gunPierce(att, w))
+# The share of armor a gun ignores. Issue 4942: the player's Unfinished Prism Core adds "prism", up to 85%. A ram has no gun and flak only
+# meets unarmored wings, so neither gains any. The battle HUD and the Shipyard read this too, so a card shows what a hit does.
+func gunPierce(att, w) -> float: return armorPierceOf(w, rfx("prismPierce") if att != null and att.get("side") == "player" else 0.0)
+func armorPierceOf(w, prism: float) -> float:
+	var own := float(z0(w.get("armorPierce")))
+	return own if w.is_empty() or w.get("k") == "flak" else maxf(own, minf(0.85, own + prism))
 # issue 1651: Voice rider strips armour for the round (once per target); Nekhet rider adds armour to repaired ships
 func riderArmor(t) -> float:
 	if B == null: return 0.0
