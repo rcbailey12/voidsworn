@@ -619,6 +619,8 @@ static func _move_node_clean(node: Node3D, target: Node) -> void:
 	var keep_owner := node.owner
 	if old_parent != null:
 		old_parent.remove_child(node)
+	if keep_owner != null:
+		node.owner = null
 	target.add_child(node)
 	if keep_owner != null and (keep_owner == target or keep_owner.is_ancestor_of(target)):
 		node.owner = keep_owner
