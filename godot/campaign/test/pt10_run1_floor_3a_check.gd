@@ -39,6 +39,30 @@ func pays(label: String, ren: int, xp: int, run := {}, victory := false, abandon
 	check(base + paid.get("participation", 0) == paid.ren, "%s: the receipt adds up (%s + %s)" % [label, base, paid.get("participation", 0)])
 
 
+# The same random run settled on a fresh profile and on one with history. Only a settled first run is lifted, to the floor.
+func same_run(n: int) -> String:
+	var dice := RandomNumberGenerator.new()
+	dice.seed = 4905 + n
+	var battles := dice.randi_range(0, 9)
+	var run := {"battles": battles, "elites": dice.randi_range(0, battles / 3), "bosses": dice.randi_range(0, battles / 4), "kills": dice.randi_range(0, 40)}
+	var end: String = ["won", "loss", "partial", "none", "abandoned"][dice.randi() % 5]
+	var heat: Array = [[], ["h_flag"], ["h_flag", "h_hunted"]][dice.randi() % 3]
+	var sector := dice.randi_range(1, 3)
+	var paid := []
+	for past in [{}, [{"wins": 1}, {"losses": 1}, {"finishedRuns": 2}][n % 3]]:
+		fresh(past)
+		c.newRun("vex", "sunward", {"heat": heat}, false)
+		c.RUN.stats.merge(run, true)
+		c.RUN.sector = sector
+		if end != "none": c.RUN.last_battle_report = {"result": "win" if end == "won" else "loss" if end == "abandoned" else end}
+		c.endRun(end == "won", end == "abandoned")
+		var got: Dictionary = c.page.data.run.carry
+		paid.append([float(got.ren), float(got.mxGain) - (0.0 if end == "abandoned" else 2.0 * got.hl)])   # Threat XP comes on top
+	var want: Array = [maxf(paid[1][0], 15.0), maxf(paid[1][1], 6.0)] if end in ["won", "loss"] else paid[1]
+	check(paid[0] == want, "random run %d (%s, %s, sector %d, %s): fresh %s, with history %s" % [n, end, run, sector, heat, paid[0], paid[1]])
+	return end + (" lifted" if paid[0] != paid[1] else " same")
+
+
 func _run() -> void:
 	c.persist_on = false
 	c.fixed_clock = true
@@ -62,6 +86,9 @@ func _run() -> void:
 	for old in [{"wins": 1}, {"losses": 1}, {"finishedRuns": 1}, {"wins": 2, "losses": 3}]:
 		fresh(old)
 		pays("old profile %s" % old, 8, 2)
+	var seen := {}
+	for n in 400: seen[same_run(n)] = true
+	for kind in ["won same", "loss lifted", "loss same", "partial same", "none same", "abandoned same"]: check(seen.has(kind), "random runs cover " + kind)
 	check(c.RUN_FACTIONS.size() == 6, "six factions")
 	for fac in c.RUN_FACTIONS:
 		fresh()
