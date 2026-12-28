@@ -59,8 +59,9 @@ static func parse(args: PackedStringArray) -> Dictionary:
 	# The queue's job file passes no other options, so these two can come from its caller's environment.
 	if not opts.has("probe-setup") and OS.get_environment("VS_PERF_PROBE_SETUP") == "0":
 		opts["probe-setup"] = false
-	if not opts.has("pointer") and OS.has_environment("VS_PERF_POINTER"):
-		opts.pointer = OS.get_environment("VS_PERF_POINTER")
+	var pointer := OS.get_environment("VS_PERF_POINTER").strip_edges()
+	if not opts.has("pointer") and pointer != "":
+		opts.pointer = pointer
 	if opts.get("pointer", "parked") not in POINTERS:
 		return {}
 	var sha: String = opts.get("commit", "")

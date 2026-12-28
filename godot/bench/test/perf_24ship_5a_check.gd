@@ -125,6 +125,10 @@ func _run() -> void:
 	var asked := RECEIPT.parse(args)
 	check(asked.get("pointer") == "parked" and asked.get("probe-setup") == false
 		and RECEIPT.parse(args + PackedStringArray(["--pointer", "ship"])).get("pointer") == "ship", "the job file's caller may ask by environment, an option wins")
+	OS.set_environment("VS_PERF_POINTER", " ship ")
+	check(RECEIPT.parse(args).get("pointer") == "ship", "spaces round the pointer's name do not count")
+	OS.set_environment("VS_PERF_POINTER", " ")
+	check(not RECEIPT.parse(args).is_empty() and not RECEIPT.parse(args).has("pointer"), "an empty one asks for nothing")
 	OS.set_environment("VS_PERF_POINTER", "away")
 	check(RECEIPT.parse(args).is_empty(), "a misspelt pointer in the environment is refused")
 	OS.unset_environment("VS_PERF_POINTER")
@@ -139,6 +143,7 @@ func _run() -> void:
 	var before := root.get_children()
 	await _telemetry()
 	await _freed()
+	await _one_draw()
 	for node in root.get_children():
 		if node not in before:
 			node.free()
@@ -382,6 +387,24 @@ func _freed() -> void:
 	node_removed.disconnect(watch)
 
 
+# Issue 4958: the bench measures from the end of a draw, so its first row holds one draw. Headless never draws: the last mark says so.
+func _one_draw() -> void:
+	var draws := [0]
+	var count := func() -> void: draws[0] += 1
+	RenderingServer.frame_post_draw.connect(count)
+	BENCH.mark_last(root, func(_at: int) -> void: RenderingServer.frame_post_draw.emit())
+	await process_frame
+	await BENCH.settle(self)
+	var before: int = draws[0]
+	check(before >= 30, "it waits thirty frames, %d" % before)
+	for row in 3:
+		await process_frame
+		check(draws[0] == before + row, "no draw is left over when row %d starts" % row)
+		await RenderingServer.frame_post_draw
+		check(draws[0] == before + row + 1, "row %d holds one draw" % row)
+	RenderingServer.frame_post_draw.disconnect(count)
+
+
 # Issue 4944: the marks time a node and all under it. The real effects step keeps its timers apart, and only a light given
 # a new place or range counts as moved.
 func _telemetry() -> void:
@@ -430,6 +453,28 @@ func _telemetry() -> void:
 		for part: String in parts:
 			sum += spent.get(part, 0)
 		check(parts.all(func(part): return spent.has(part) == timed) and sum <= spent["later"], "the bench's laps in later, apart from the callbacks %s" % spent)
+	# Past the soft budget a callback waits for a later step's drain. It has its own name there too, so the lap leaves it out.
+	var heavy := func l_heavy() -> void: OS.delay_usec(1500)
+	fx.manual = false
+	fx.pace = 1
+	for i in 5:
+		fx.later_soft(fx.now + 0.001, heavy)
+	fx.step(0.01)
+	check(not fx._soft_due.is_empty(), "the soft budget leaves a backlog")
+	for i in 5:
+		if fx._soft_due.is_empty():
+			break
+		fx.prof_take()
+		fx.step(0.01)
+		var spent := fx.prof_take()
+		var sum := 0
+		for key: String in spent:
+			if key in parts or key.begins_with("L:"):
+				sum += spent[key]
+		check(spent["L:l_heavy"] >= 1500 and sum <= spent["later"], "a drained callback counts once %s" % spent)
+	check(fx._soft_due.is_empty(), "the backlog empties")
+	fx.pace = -1
+	fx.manual = true
 	fx.time_impacts = false
 	var event := fx.light(Vector3(9, 0, 0), fx.now, 5.0, 4.0, Color.ORANGE, 1, 20.0)
 	var moves := []
@@ -453,6 +498,30 @@ func _telemetry() -> void:
 		check(fx._lpool[0].sent == int(probed), "the light's new place reached the renderer %d times in the step, probe %s" % [fx._lpool[0].sent, probed])
 		check(spent.has("setup_other") == probed and spent.has("setup_lights") == probed and spent["lights"] >= 0 and spent["lights"] <= spent["frame_cpu"],
 			"both flushes are timed only when asked %s" % spent)
+	# The director thins effects on slow frames. On the live clock with no frame limit, as on the bench, it reads the time
+	# from step to step, else the scripts' time. No probe may add to either, nor start a clock that stands still.
+	fx.manual = false
+	var director = fx.director
+	var unpaced := {"vsync": false, "max_fps": 0}
+	for running: bool in [false, true]:
+		director._last_frame_usec = 0
+		director._marks[0] = -1
+		if running:
+			director.step(fx, 0.01, 1_000_000, unpaced)
+			director._marks[0] = 1_000_000
+		fx.prof_take()
+		for i in 20:
+			for part: String in ["setup_other", "setup_lights", "setup_freed"]:
+				fx.flush_setup(part, part == "setup_lights")
+		var us: int = fx.prof_take().values().reduce(func(sum, part): return sum + part)
+		check(us > 0 and director._last_frame_usec == (1_000_000 + us if running else 0) and director._marks[0] == (1_000_000 + us if running else -1),
+			"both of the director's clocks leave %d us of flushes out, running %s" % [us, running])
+		if running:
+			director.frame_ms = 0.0
+			director.step(fx, 0.01, 1_200_000, unpaced)
+			check(is_equal_approx(director.frame_ms, 200.0 - us / 1000.0), "so a frame looks no slower for them, %f ms" % director.frame_ms)
+	director._marks[0] = -1
+	fx.manual = true
 	fx.light_moves_take()
 	event[0] = Vector3.ONE
 	fx.step(0.02)

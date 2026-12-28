@@ -1778,8 +1778,12 @@ func flush_setup(part: String, lights := false) -> void:
 	RenderingServer.instances_cull_aabb(AABB(Vector3.ONE * 1e7, Vector3.ONE), get_world_3d().scenario)
 	var us := pend(part, t0) - t0
 	_probe_us += us
+	# The director thins effects on slow frames. It reads the scripts' time, or with no frame limit, as on the bench, the
+	# time from step to step. Both leave the flush out.
 	if int(director._marks[0]) >= 0:
-		director._marks[0] += us   # the director thins effects by the frame's own work, and this is none of it
+		director._marks[0] += us
+	if director._last_frame_usec > 0:
+		director._last_frame_usec += us
 
 
 func prof_take() -> Dictionary:
@@ -1954,8 +1958,8 @@ func _run_later() -> void:
 		else:
 			_call_later(e[1])
 	if time_impacts: lap = Time.get_ticks_usec()
-	_drain_soft()
-	if time_impacts: lap = pend("later_soft", lap)
+	var called := _drain_soft()   # these callbacks have their own names, so the lap leaves them out
+	if time_impacts: lap = pend("later_soft", lap + called)
 	_in_later = false
 	if _attached_pics_dirty:
 		_attached_pics_dirty = false
@@ -2026,14 +2030,18 @@ func _soft(f: Callable) -> void:
 
 
 # The callbacks that did not fit, oldest first. While any wait, newer ones queue behind them, so every step reaches this
-# with its whole budget and runs at least one: the queue always empties.
-func _drain_soft() -> void:
+# with its whole budget and runs at least one: the queue always empties. Returns the microseconds the callbacks took.
+func _drain_soft() -> int:
 	var i := 0
+	var called := 0
 	while i < _soft_due.size() and (_soft_spent < SOFT_BUDGET_US or not paced()):
-		_soft_spent += _call_later(_soft_due[i])
+		var us := _call_later(_soft_due[i])
+		_soft_spent += us
+		called += us
 		i += 1
 	if i > 0:
 		_soft_due = _soft_due.slice(i)
+	return called
 
 
 # Microseconds of shared main-thread work left in this step. `reserve` keeps a slice back for the next in line.

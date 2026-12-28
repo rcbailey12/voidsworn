@@ -29,6 +29,7 @@ var marks_usec := -1
 var spans := {}   # issue 4308: this frame's main-thread spans, name -> microseconds (a span inside another counts in both)
 # Issue 4958: this frame's moments (RECEIPT.MOMENTS), each at the first time it came, in microseconds
 var stamps := {}
+var hooks := []  # [signal, handler] pairs the measured frames listen to, let go in _teardown
 var left := {}   # drawn nodes out of the tree, not yet known to be freed: instance id -> visual_label
 var report := {"errors": [], "units": 0, "rebuilt": [], "breach_settled": false, "waves": {},
 	"deaths": [], "capital_deaths": 0, "splits": [], "late": {"count": 0, "names": []}}
@@ -140,9 +141,7 @@ func _measure() -> void:
 	b.cam.r = 170.0
 	b.cam.b = 0.98
 	b.cam.snap()
-	for i in 30:
-		await process_frame
-	await RenderingServer.frame_post_draw
+	await settle(self)
 	report.viewport = "%dx%d" % [root.size.x, root.size.y]
 	report.window = str(DisplayServer.window_get_size())
 	report.scale_3d = root.scaling_3d_scale
@@ -190,10 +189,10 @@ func _measure() -> void:
 	b.gfx.probe_setup = bool(report.options.get("probe-setup", true))
 	report.probe_setup = b.gfx.probe_setup
 	mark_last(b, func(_at: int) -> void: _stamp("last_script"))
-	physics_frame.connect(_stamp.bind("physics"))
-	process_frame.connect(_stamp.bind("process_frame"))
-	RenderingServer.frame_pre_draw.connect(_stamp.bind("pre_draw"))
-	node_removed.connect(_on_left)
+	hooks = [[physics_frame, _stamp.bind("physics")], [process_frame, _stamp.bind("process_frame")],
+		[RenderingServer.frame_pre_draw, _stamp.bind("pre_draw")], [node_removed, _on_left]]
+	for hook: Array in hooks:
+		hook[0].connect(hook[1])
 	b.gfx.prof_take()
 	b.gfx.light_moves_take()
 	for phase in RECEIPT.FRAMES:
@@ -298,6 +297,13 @@ static func pointer_spot(battle, want: String, ids: Array, view: Vector2) -> Vec
 	return Vector2.INF
 
 
+# Thirty frames, then the end of a draw. A row runs from draw to draw, so measuring from anywhere else puts two in the first.
+static func settle(tree: SceneTree) -> void:
+	for i in 30:
+		await tree.process_frame
+	await RenderingServer.frame_post_draw
+
+
 func _rest_pointer(want: String) -> void:
 	var at := pointer_spot(b, want, plan.survivors[1] + plan.survivors[0], root.get_visible_rect().size)
 	if at.is_finite():
@@ -305,8 +311,7 @@ func _rest_pointer(want: String) -> void:
 		var motion := InputEventMouseMotion.new()
 		motion.position = at
 		root.push_input(motion, true)
-	for i in 30:
-		await process_frame
+	await settle(self)
 	if not at.is_finite() or (pointer_state(b).hover != "") != (want == "ship"):
 		report.errors.append("the pointer found no rest: " + want)
 
@@ -464,8 +469,8 @@ func _teardown() -> void:
 		workers.shield_jobs = b.gfx._shield_jobs.size()
 		workers.scrap_jobs = b.gfx._scrap_tasks.size()
 	var start := Time.get_ticks_msec()
-	if node_removed.is_connected(_on_left):
-		node_removed.disconnect(_on_left)
+	for hook: Array in hooks:
+		hook[0].disconnect(hook[1])
 	root.remove_child(b)
 	workers.after_exit_fx = FX.retired_count()
 	workers.after_exit_build = SV.retired_build_count()
