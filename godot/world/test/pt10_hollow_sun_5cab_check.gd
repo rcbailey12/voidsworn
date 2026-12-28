@@ -4,6 +4,8 @@ const API := preload("res://rules/battle_api.gd")
 const MapGen := preload("res://rules/map_gen.gd")
 const Battle := preload("res://scenes/battle/battle.tscn")
 const Rig := preload("res://render/camera_rig.gd")
+const World := preload("res://world/world.gd")
+const Look := preload("res://render/look.gd")
 const Guard := preload("res://tools/ci/check_guard.gd")
 const SEEDS := 102
 var failures := 0
@@ -145,8 +147,58 @@ func _battle(sector: int, star: bool) -> float:
 	return radius
 
 
+# The look bench and standalone probes build the world without a campaign sector.
+func _direct_build(star: bool, stage: int, overrides: Dictionary) -> void:
+	var rig := Node3D.new()
+	root.add_child(rig)
+	var key := DirectionalLight3D.new()
+	var fill := DirectionalLight3D.new()
+	rig.add_child(key)
+	rig.add_child(fill)
+	var env := Environment.new()
+	Look.apply(env, key, fill)
+	# Supply the fog light even on headless renderers without volumetric fog.
+	var fog := DirectionalLight3D.new()
+	fog.name = "LookFogKey"
+	rig.add_child(fog)
+	var w := World.new()
+	rig.add_child(w)
+	var hw := func(q: int, r: int) -> Vector3: return Vector3(q * 17.32 + r * 8.66, 0, r * 15)
+	var opts := {"hex_world": hw, "environment": env, "key_light": key, "seed": 7}
+	opts.merge(overrides)
+	var map := {"deadstar": {"q": 1, "r": 0}} if star else {}
+	await w.build({"map": map}, opts)
+	var sky: ShaderMaterial = w._sky_mat
+	var enabled := float(sky.get_shader_parameter("hs_enabled"))
+	var label := "direct build %s well %s" % [overrides, star]
+	print(label, " sky stage ", sky.get_shader_parameter("hs_stage"), " hs_enabled ", enabled, " core ", w.well_radius())
+	_check(w.has_player_sky() and sky.get_shader_parameter("hs_stage") == stage, label + " sky stage")
+	_check(enabled == (0.0 if star and stage == 3 else 1.0), label + " horizon")
+	if star:
+		var cool := stage == 2
+		_check(is_equal_approx(w.well_radius(), 27.0 if cool else 42.0), label + " core radius")
+		_check(w._dead_star_body.materials.disc.get_shader_parameter("remnant") == cool, label + " disc palette")
+		for light in [w._disc_light, rig.get_node("LookDiscKey"), rig.get_node("LookRim"),
+				rig.get_node("LookRimSoft"), rig.get_node("LookFront"), fog]:
+			var col: Color = light.light_color
+			_check(col.b > col.r if cool else col.r > col.b, label + " light " + str(light.name))
+		var reflection: Vector3 = sky.get_shader_parameter("refl_well_col")
+		_check(reflection.z > reflection.x if cool else reflection.x > reflection.z, label + " reflection")
+		if cool:
+			w._disc_light = null
+			w._landmark_light(map, hw, true, opts.seed, true)
+			_check(fog.light_color.is_equal_approx(World.REMNANT_LIGHT), label + " fog without disc light")
+	else:
+		_check(w.well_radius() == 0.0, label + " no well")
+	rig.queue_free()
+	await process_frame
+
+
 func _run() -> void:
 	root.size = Vector2i(1920, 1080)
+	await _direct_build(true, 3, {})
+	await _direct_build(true, 2, {"sky_stage": 2})
+	await _direct_build(false, 1, {})
 	var sun := await _battle(3, true)
 	var remnant := await _battle(2, true)
 	_check(sun > remnant, "the Hollow Sun dwarfs the local remnant")

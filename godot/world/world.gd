@@ -368,7 +368,8 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	setting = stop_setting(setting, opts, deadstar, mk)   # issue 1272
 	_yaw = float(setting["yaw"])
 	var use_legacy := bool(opts.get("title_backdrop", false)) or bool(opts.get("legacy_sky_control", false))
-	var stage := sky_stage(opts.get("sky_stage", 1))
+	# Standalone well scenes show the Hollow Sun unless a sector is supplied.
+	var stage := sky_stage(opts.get("sky_stage", 3 if deadstar else 1))
 	_sky_player_cfg = {} if use_legacy else {
 		"stage": stage, "companion": "P1",
 		"galaxy_plate": String(opts.get("galaxy_plate", SKY.galaxy_plate_for_seed(bseed))),
@@ -418,7 +419,7 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 			_configure_sky(preview_cfg)
 		elif not _sky_player_cfg.is_empty():
 			_configure_sky(_sky_player_cfg)
-	_landmark_light(map, hw, deadstar, bseed, opts.has("sky_stage") and stage < 3)
+	_landmark_light(map, hw, deadstar, bseed, stage < 3)
 	_sync_sun()
 	load_step = "system done"   # issue 1434: for the frame log before a close (main.gd)
 	if world_slice_due():
@@ -1260,7 +1261,8 @@ func _landmark_light(map: Dictionary, hw: Callable, deadstar: bool, bseed: int, 
 	_landmark = LOOK.landmark_rig(_sky_key, ctx)
 	# Keep the calibrated energies and directions. Only a staged local remnant changes the rig's colour.
 	if deadstar and remnant:
-		_disc_light.light_color = REMNANT_LIGHT
+		if _disc_light != null:
+			_disc_light.light_color = REMNANT_LIGHT
 		_landmark["sun_col"] = REMNANT_LIGHT
 		if _sky_key != null and _sky_key.get_parent() != null:
 			var rig := _sky_key.get_parent()
