@@ -38,6 +38,9 @@ class TestMain extends MainScript:
 	func _ready() -> void:
 		pass
 
+	func save_settings() -> void:
+		_settings_to_ui_sound()
+
 
 var fails := 0
 var heard: Array = []
@@ -75,6 +78,7 @@ func _run() -> void:
 	await _pause()
 	await _pause_settings()
 	await _pause_ui_sound()
+	await _pause_real_controls_walk()
 	await _dips()
 	_hierarchy()
 	_focus()
@@ -197,10 +201,10 @@ func _pause_settings() -> void:
 
 
 # Issue 4988: Main/UiSound plays and reaps UI clicks while paused with zero resume burst, while combat SFX stays frozen.
-func _first_ui_player(voices: Array) -> AudioStreamPlayer:
+func _last_ui_player(voices: Array) -> AudioStreamPlayer:
 	if voices.is_empty():
 		return null
-	var players: Array = (voices[0] as Dictionary)["players"] as Array
+	var players: Array = (voices[-1] as Dictionary)["players"] as Array
 	return players[0] as AudioStreamPlayer if not players.is_empty() else null
 
 
@@ -252,11 +256,11 @@ func _pause_ui_sound() -> void:
 	_check(ui.can_process() and not m.can_process() and not s.can_process() and not combat_player.can_process(),
 		"while paused, Main/UiSound processes while Main and combat SFX freeze")
 	Kit.play(Kit.OPEN_CUE)
-	var p_open: AudioStreamPlayer = _first_ui_player(ui.active)
+	var p_open: AudioStreamPlayer = _last_ui_player(ui.active)
 	_check(ui_heard == [Kit.OPEN_CUE] and p_open != null and p_open.playing and not p_open.stream_paused and p_open.can_process() and p_open.bus == &"ui",
 		"Pause Menu open cue plays immediately while paused")
 	Kit.play("ui_click")
-	var stolen_p: AudioStreamPlayer = _first_ui_player(ui.by_cue.get("ui_click", []) as Array)
+	var stolen_p: AudioStreamPlayer = _last_ui_player(ui.by_cue.get("ui_click", []) as Array)
 	_check(ui_heard == [Kit.OPEN_CUE, "ui_click"] and stolen_p != null and stolen_p.playing and not stolen_p.stream_paused and stolen_p.can_process(),
 		"UI click plays immediately once per click while paused")
 	ui.play("ui_confirm", {"delay": 0.05})
@@ -322,6 +326,224 @@ func _pause_ui_sound() -> void:
 	ui.stop_all(true)
 	s.stop_all()
 	Kit.sound = prev_kit_sound
+	m.free()
+	await process_frame
+
+
+func _find_setting_button(panel: Control, key: String) -> Button:
+	for n: Node in panel.find_children("*", "Button", true, false):
+		if str(n.get_meta("setting_key", "")) == key:
+			return n as Button
+	return null
+
+
+func _find_button_text(panel: Control, label: String) -> Button:
+	for n: Node in panel.find_children("*", "Button", true, false):
+		if (n as Button).text == label:
+			return n as Button
+	return null
+
+
+func _find_button_prefix(panel: Control, prefix: String) -> Button:
+	for n: Node in panel.find_children("*", "Button", true, false):
+		if str(n.name).begins_with(prefix):
+			return n as Button
+	return null
+
+
+func _walk_f9_controls(notes: CanvasLayer, ui: Sfx, ui_heard: Array[String], combat_heard: Array[String],
+		combat_at: float, duck_before: float, seed_val: int, steps: int, key_action: StringName, tag: String) -> void:
+	var tags: Array[String] = ["Bug", "Visual", "Audio", "Feel", "UI"]
+	var buttons: Array[Button] = []
+	for t: String in tags:
+		var b: Button = notes.call("get_tag_button", t) as Button
+		if b != null:
+			buttons.append(b)
+	var cancel_btn: Button = notes.find_child("CancelButton", true, false) as Button
+	var save_btn: Button = notes.find_child("SaveButton", true, false) as Button
+	var focus_targets: Array[Button] = []
+	focus_targets.append_array(buttons)
+	if cancel_btn != null:
+		focus_targets.append(cancel_btn)
+	if save_btn != null:
+		focus_targets.append(save_btn)
+	var all_wired: bool = buttons.size() == 5 and cancel_btn != null and save_btn != null
+	if all_wired:
+		for b: Button in focus_targets:
+			all_wired = all_wired and b.has_meta("kit_sound")
+	_check(all_wired, "%s: F9 Notes tags, Cancel and Save buttons are wired by watch_sound" % tag)
+	if not all_wired:
+		return
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = seed_val
+	var steps_ok: bool = true
+	var frozen_ok: bool = true
+	for step_idx: int in steps:
+		await _settle(0.05)
+		var before_n: int = ui_heard.size()
+		var kind: int = rng.randi() % 3
+		var want_cue: String = "ui_click"
+		if kind == 0:
+			var pick_btn: Button = buttons[rng.randi() % buttons.size()]
+			pick_btn.pressed.emit()
+		elif kind == 1:
+			var target: Button = null
+			var start_idx: int = rng.randi() % focus_targets.size()
+			for off: int in focus_targets.size():
+				var cand: Button = focus_targets[(start_idx + off) % focus_targets.size()]
+				if not cand.has_focus():
+					target = cand
+					break
+			want_cue = Kit.HOVER_CUE
+			if target != null:
+				Input.action_press(key_action)
+				target.grab_focus()
+				Input.action_release(key_action)
+		else:
+			var hover_btn: Button = focus_targets[rng.randi() % focus_targets.size()]
+			want_cue = Kit.HOVER_CUE
+			hover_btn.mouse_entered.emit()
+		var p_now: AudioStreamPlayer = _last_ui_player(ui.by_cue.get(want_cue, []) as Array)
+		var cue_match: bool = ui_heard.size() == before_n + 1 and ui_heard[-1] == want_cue
+		var play_ok: bool = p_now != null and p_now.playing and not p_now.stream_paused and p_now.can_process()
+		if not cue_match or not play_ok:
+			steps_ok = false
+		if not combat_heard.is_empty() or not is_equal_approx(Sfx._now(), combat_at) or not is_equal_approx(_db("music_duck"), duck_before):
+			frozen_ok = false
+	_check(steps_ok, "%s: %d seeded real F9 tag presses and focus/hover moves play exactly one cue each while paused" % [tag, steps])
+	_check(frozen_ok, "%s: combat clock, delayed combat shot and combat ducking stay frozen across every step" % tag)
+
+
+# Issue 4988 R2: exercise real Pause Menu, Settings, Help and F9 Notes controls while paused (F9 over Pause and F9 alone).
+func _pause_real_controls_walk() -> void:
+	s.stop_all()
+	var prev_kit_sound: Node = Kit.sound
+	var prev_size: Vector2i = root.size
+	root.size = Vector2i(1920, 1080)
+	var m: TestMain = TestMain.new()
+	m.settings["reduce_motion"] = true
+	root.add_child(m)
+	m._mount_ui_sound()
+	m._mount_playtest_notes()
+	_apply_pair_mix(m, true, 0.8, 1.0, 1.0)
+	var ui: Sfx = m.ui_sound as Sfx
+	var notes: CanvasLayer = m.playtest_notes
+	_check(notes != null and notes.has_meta("kit_watch"), "Main._mount_playtest_notes attaches OrdersKit.watch_sound")
+	var ui_heard: Array[String] = []
+	var combat_heard: Array[String] = []
+	var on_ui: Callable = func(cue_name: String, _opts: Dictionary) -> void: ui_heard.append(cue_name)
+	var on_combat: Callable = func(cue_name: String, _opts: Dictionary) -> void: combat_heard.append(cue_name)
+	ui.cue_started.connect(on_ui)
+	s.cue_started.connect(on_combat)
+	# Mode 1: Pause Menu + Settings + Help + F9 Notes opened over Pause Menu.
+	s.play("death_bed", {"pos": Vector3.ZERO, "duration": 0.6, "death": true})
+	s.mix_duck(-9.0, 0.4)
+	s.quiet(-26.0, 0.4)
+	await _settle()
+	s.play("gun_shell", {"delay": 0.08})
+	combat_heard.clear()
+	ui_heard.clear()
+	var pm: CanvasLayer = m._pause_over({"pause": true})
+	var combat_at: float = Sfx._now()
+	var duck_before: float = _db("music_duck")
+	_check(pm != null and pm.has_meta("kit_watch") and paused and ui_heard == [Kit.OPEN_CUE],
+		"real Pause Menu pauses tree, attaches watch_sound and plays open cue once")
+	await _settle(0.07)
+	var n_before: int = ui_heard.size()
+	(pm.call("button", "Settings") as Button).pressed.emit()
+	_check(ui_heard.slice(n_before) == ["ui_click", Kit.OPEN_CUE] and pm.get("settings_panel") != null,
+		"real Pause Menu Settings button clicks and opens Settings drawer while paused")
+	await _settle(0.07)
+	var settings_panel: Control = pm.get("settings_panel") as Control
+	var flash_btn: Button = _find_setting_button(settings_panel, "reduce_flashing")
+	var done_btn: Button = _find_button_text(settings_panel, "Done")
+	var was_flash: bool = bool(m.settings.get("reduce_flashing", false))
+	n_before = ui_heard.size()
+	if flash_btn != null:
+		flash_btn.pressed.emit()
+	_check(flash_btn != null and ui_heard.slice(n_before) == ["ui_click"] and bool(m.settings.get("reduce_flashing", false)) != was_flash,
+		"real Settings toggle emits one ui_click and updates setting while paused")
+	await _settle(0.07)
+	n_before = ui_heard.size()
+	if done_btn != null:
+		done_btn.pressed.emit()
+	_check(done_btn != null and ui_heard.slice(n_before) == ["ui_confirm"] and pm.get("settings_panel") == null,
+		"real Settings Done button emits one ui_confirm and closes Settings while paused")
+	await _settle(0.07)
+	n_before = ui_heard.size()
+	(pm.call("button", "HowToPlay") as Button).pressed.emit()
+	await _settle(0.07)
+	var help_panel: Control = pm.get("help_panel") as Control
+	var topic_btn: Button = _find_button_prefix(help_panel, "Topic_") if help_panel != null else null
+	var topic_before: int = ui_heard.size()
+	if topic_btn != null:
+		topic_btn.pressed.emit()
+	_check(topic_btn != null and ui_heard.slice(topic_before) == ["ui_click"],
+		"real Pause Menu Help topic tab plays ui_click via watch_sound while paused")
+	pm.call("close_help")
+	await _settle(0.07)
+	# Open F9 Notes over Pause Menu and walk real tag presses, keyboard focus moves and pointer hovers.
+	notes.call("open_note")
+	await _settle(0.07)
+	await _walk_f9_controls(notes, ui, ui_heard, combat_heard, combat_at, duck_before, 4988, 9, &"ui_right", "F9 over Pause")
+	await _settle(0.05)
+	var cancel_btn: Button = notes.find_child("CancelButton", true, false) as Button
+	n_before = ui_heard.size()
+	cancel_btn.pressed.emit()
+	_check(not bool(notes.call("is_modal_open")) and paused and ui_heard.slice(n_before) == ["ui_click"],
+		"F9 Cancel button over Pause plays one ui_click and keeps tree paused for Pause Menu")
+	var drain_deadline: int = Time.get_ticks_msec() + 2500
+	while not ui.active.is_empty() and Time.get_ticks_msec() < drain_deadline:
+		await process_frame
+	await process_frame
+	n_before = ui_heard.size()
+	(pm.call("button", "Resume") as Button).pressed.emit()
+	var resume_deadline: int = Time.get_ticks_msec() + 1000
+	while not combat_heard.has("gun_shell") and Time.get_ticks_msec() < resume_deadline:
+		await process_frame
+	await _settle()
+	_check(not paused and ui_heard.slice(n_before) == ["ui_confirm"],
+		"real Pause Menu Resume emits only its own ui_confirm with zero replay burst on unpause")
+	_check(combat_heard.has("gun_shell") and Sfx._now() > combat_at + 0.05,
+		"combat shot and clock resume cleanly after Pause Menu + F9 sequence")
+	# Mode 2: F9 Notes opened alone (unpaused -> paused -> unpaused).
+	s.stop_all()
+	s.play("death_bed", {"pos": Vector3.ZERO, "duration": 0.6, "death": true})
+	s.mix_duck(-9.0, 0.4)
+	s.quiet(-26.0, 0.4)
+	await _settle()
+	s.play("gun_shell", {"delay": 0.08})
+	combat_heard.clear()
+	ui_heard.clear()
+	notes.call("open_note")
+	var combat_at2: float = Sfx._now()
+	var duck_before2: float = _db("music_duck")
+	_check(paused and not s.can_process() and ui.can_process(),
+		"F9 Notes alone pauses tree and combat SFX while Main/UiSound stays active")
+	await _settle(0.07)
+	await _walk_f9_controls(notes, ui, ui_heard, combat_heard, combat_at2, duck_before2, 4989, 8, &"ui_down", "F9 alone")
+	drain_deadline = Time.get_ticks_msec() + 2500
+	while not ui.active.is_empty() and Time.get_ticks_msec() < drain_deadline:
+		await process_frame
+	await process_frame
+	_check(ui.active.is_empty() and ui.get_child_count() == 0 and combat_heard.is_empty(),
+		"F9 alone: all paused UI voices reap before Cancel and combat stays frozen")
+	n_before = ui_heard.size()
+	cancel_btn.pressed.emit()
+	resume_deadline = Time.get_ticks_msec() + 1000
+	while not combat_heard.has("gun_shell") and Time.get_ticks_msec() < resume_deadline:
+		await process_frame
+	await _settle()
+	_check(not paused and ui_heard.slice(n_before) == ["ui_click"],
+		"F9 alone Cancel resumes game with only its own ui_click and zero replay burst")
+	_check(combat_heard.has("gun_shell") and Sfx._now() > combat_at2 + 0.05,
+		"F9 alone: combat delayed shot and voice clock resume cleanly on unpause")
+	s.cue_started.disconnect(on_combat)
+	ui.cue_started.disconnect(on_ui)
+	ui.stop_all(true)
+	s.stop_all()
+	Kit.sound = prev_kit_sound
+	root.size = prev_size
 	m.free()
 	await process_frame
 

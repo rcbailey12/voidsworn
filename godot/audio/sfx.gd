@@ -780,8 +780,9 @@ func _vnow() -> float:
 
 static func _sync_tree_pause(paused: bool) -> void:
 	if paused:
-		_tree_pause_held = true
-		_hold_clock(true)
+		if not _tree_pause_held:
+			_tree_pause_held = true
+			_hold_clock(true)
 	elif _tree_pause_held:
 		_tree_pause_held = false
 		_hold_clock(false)

@@ -703,6 +703,7 @@ func _mount_playtest_notes() -> void:
 	host.add_child(playtest_notes)
 	if host.get_child_count() > 1:
 		host.move_child(playtest_notes, host.get_child_count() - 1)
+	OrdersKit.watch_sound(playtest_notes)
 
 
 func _prefetch_launch() -> void:
@@ -1308,6 +1309,7 @@ func _pause_over(context: Dictionary) -> CanvasLayer:
 		if _note_up():
 			return null
 		pause_menu = PauseMenu.open(self, context)
+		OrdersKit.watch_sound(pause_menu)
 	return pause_menu
 
 
