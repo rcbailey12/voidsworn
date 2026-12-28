@@ -626,224 +626,224 @@
       ]
     },
     "matriarch": {
-      "pick": "Nine nursery sacs stir. Fresh spore-craft stir when a warm reactor jumps near.",
+      "pick": "Eight throats feed the young. The ninth calls them home, and they always come hungry.",
       "sector": [
-        "Fresh heat on the dark. Open the nursery valves. Let the young stir.",
-        "Thicker hulls cross here. Hotter cores. Bigger clutches.",
-        "Ardent's dead halo warms our carrier sacs. The surviving cores are close."
+        "The dark is mild out here. We'll leave a few eggs where the starlight can reach.",
+        "Something bigger fed here before us. Keep the young close to our ribs.",
+        "This dead star is older than all our throats. The young lean toward it in their sleep."
       ],
       "start": [
-        "Loose the bio-ships. Crack their plating. Bring the warm cores home.",
-        "The young press against our membranes. Open the pores. Let them feed.",
-        "Spread the young around those slow hulls. Feed when their shields fail.",
-        "Follow the young slowly. Let them peel the hot shells first."
+        "Wake the young slowly. They should open their mouths on something warm.",
+        "Breathe the spores out together. The cold is easier with a sister close.",
+        "Crack the nearest shell for the young. The newest still have soft teeth.",
+        "Let the oldest spores go first. They'll show the others where to bite."
       ],
       "boss": [
-        "That huge shell hums with heat. Our young will peel it layer by layer.",
-        "Heat behind thick bulkheads. Rush the seams. Split the armor."
+        "That one could feed the brood until the next star. Let the young find the soft places.",
+        "Its shell is thicker than all our ribs. Small mouths fit through small gaps."
       ],
       "hunter": [
-        "We taste your drive-burn, {rival}. You scorched our growth cradles. Feed the next clutch.",
-        "We taste your heat, {rival}. We hatched thicker shells for those guns."
+        "Come closer, {rival}. The smallest of the young can't reach you yet.",
+        "Nine throats ask for {rival}. We tell them all to wait their turn."
       ],
       "kill_flag": [
-        "The great shell cracks. Rush the warm hull. Waste nothing.",
-        "Their lead core cools in our sacs. Catch the little hulls before they jump.",
-        "A feast of loose alloy. Bring every surviving spore to the wreck."
+        "There, it's open. Let the smallest in before the heat is gone.",
+        "Eat slowly, small ones. A shell that big stays warm for a long time.",
+        "The young are inside it now. We can feel it shake."
       ],
       "lost": [
-        "A bio-ship went cold. Take its spores back. Grow thicker shells.",
-        "A sister bio-ship burst into the cold. Close the bio-fleet around the gap.",
-        "Our flank tissue cools. Feed faster. Grow back what tore."
+        "One of us has gone quiet. Gather its young before they grow cold.",
+        "We carried that one from a spore. Take its orphans into our sacs.",
+        "The sixth throat is calling for a bio-ship that won't answer. Let it call."
       ],
       "flag_hurt": [
-        "{flagship}'s chitin tears. Seal the sacs. Rush the burning guns!",
-        "{flagship}'s nurseries burn. Surge in. Silence those guns!",
-        "{flagship} spills warm ichor. Rush their flagship before they fire again!"
+        "The sacs on {flagship} are open. Cover the young.",
+        "We're cold inside {flagship}. Huddle closer, small ones.",
+        "{flagship} is bleeding warmth. Let the young drink."
       ],
       "command": [
-        "Open all chambers at once. Fill the void with young!",
-        "Every carrier launches now. Let the spore-craft eat through their defenses together!",
-        "Empty the warm nursery sacs. Rush every warm hull!"
+        "Open all nine throats. Even the half-grown can bite.",
+        "Everything we carry goes out now. The young who've fed can feed again.",
+        "Squeeze the last sac until it tears. Then let them all bite at once."
       ],
       "win": [
-        "Our sacs are heavy with hot alloy. The next bio-fleet grows larger.",
-        "Nothing warm outside our hulls. Swallow the slag. Drift on.",
-        "Rich pickings in the wreckage. Seal the warm chambers for the jump.",
-        "The young come home full and heavy. Follow the heat toward the cores."
+        "The small ones have grown since the fighting started. Make room in the sacs.",
+        "The young are too full to fold their wings. Carry them.",
+        "Chew the metal soft and pass it down. The unborn are hungry too.",
+        "The ninth throat is calling the young home. Keep the sacs open until it stops."
       ],
       "loss": [
-        "Too many chambers went cold. Seal the spores. Drift dark for warmer prey.",
-        "The nurseries burst under fire. Scatter our spores into the cold dust."
+        "The sacs are splitting early. Go, small ones. Find something warm without us.",
+        "The ninth throat keeps calling them home. We can't make it stop."
       ]
     },
     "razormaw": {
-      "pick": "We taste their engine burn. Turn into the wake. Bite the sterns.",
+      "pick": "Our blood burns behind us, and that's why the wake is red. We have never once slowed down.",
       "sector": [
-        "Hot drive trails ahead. Close before they form up.",
-        "Prey moves faster here. Good. Slow meat has thin shells.",
-        "Dead-star heat fills our thruster sacs. Tear through anything ahead."
+        "Fresh exhaust, still hot enough to drink. Something ran through here just ahead of us.",
+        "The drives out here burn hotter and run longer. We've missed being tired.",
+        "That dead star pulls on everything, and we like the help. Burn with it."
       ],
       "start": [
-        "Burn for the slowest hull. Strip its armor to bare ribs.",
-        "Taste the turn. Cut inside it. Bite through the aft plates.",
-        "Run the sacs too hot. Hit their flank before they form up.",
-        "Don't circle. Close inside one hex. Rip out the hot engines."
+        "The one on the edge is already turning. Get behind it before it finishes.",
+        "Let them shoot at where we were. Bite where their engines are.",
+        "Go wide, go hot, and come back up their exhaust.",
+        "Pick the one that runs. The ones that stand will still be there after."
       ],
       "boss": [
-        "Too big to turn in time. Slip behind it. Bite through the tail.",
-        "Thick shell. Bright heat. Tear the stern before its guns swing around."
+        "It takes that thing a long time to turn. We'll already be eating its engines.",
+        "All its guns point where it's going. We'll come from where it's been."
       ],
       "hunter": [
-        "We taste your heat, {rival}. Your way out is already closing.",
-        "We know how fast your drives burn, {rival}. Not fast enough now."
+        "Run, {rival}. It's better for both of us when you run.",
+        "We're already behind you, {rival}. That heat on your engines is us."
       ],
       "kill_flag": [
-        "The big shell broke. Strip the hot wreck. Chase the runners.",
-        "Their lead hull split in two. Catch the escorts before they jump!",
-        "Their big core went cold. Our sacs are hot. Keep burning."
+        "It was still turning to face us. Go through the wreck and keep burning.",
+        "The big one quit running. We almost wish it hadn't.",
+        "Swallow what you can without slowing down. The rest will keep."
       ],
       "lost": [
-        "A hunter went cold. Close before they reload.",
-        "A flank hull shattered. Turn into the heat. Split their line.",
-        "Torn off at full burn. Bite deeper."
+        "We felt one of us stop. Nothing that stops stays warm for long.",
+        "That one was faster than the rest of us. Catch whatever caught it.",
+        "There's a cold gap in the run beside us. Burn wider and close it."
       ],
       "flag_hurt": [
-        "{flagship} bleeds into the cold. The burn quickens our pulse!",
-        "{flagship}'s spine is gashed. Burn straight into their guns!",
-        "{flagship}'s chitin cracks. Close on the heat. Seal the gap with caustic filaments!"
+        "{flagship} bleeds hot. Good, we'll run lighter.",
+        "Don't let {flagship} coast. Coasting is how we die.",
+        "Half of {flagship} is burning. Use the heat."
       ],
       "command": [
-        "Every thruster sac at full burn. Close and tear!",
-        "Run every hunter red hot. Close around their flanks. Shred them!",
-        "All bio-ships, full burn. Run too fast for their guns to lock!"
+        "Burn the blood we were saving. Their guns can't follow a thing this hot.",
+        "Turn until our ribs bend, then burn straight through their aim.",
+        "Open every vent and run. We can be cold when we're fed."
       ],
       "win": [
-        "Nothing moves. Swallow the hot slag. Move on.",
-        "Fast hunt. Clean cuts. Hot metal. Ready to jump.",
-        "We caught every runner. Consume the hot cores. Drift dark.",
-        "They broke before round four. Rich fuel for the next chase."
+        "We're still shaking with the heat of it. Find us something else that runs.",
+        "Don't let the blood settle. Drink on the move and keep the vents open.",
+        "Somewhere past the jump, something is already running from us. We can almost taste it.",
+        "Lick the engines clean while they glow. Cold fuel tastes of nothing."
       ],
       "loss": [
-        "Our outer hunters tore. Scatter into the cold wreckage. Regrow.",
-        "Too much fire on the lead cluster. Break dark before the rest cool."
+        "So this is what stillness tastes like. We never wanted to know.",
+        "The red is going out of our wake. Any of us left, keep running."
       ]
     },
     "mending": {
-      "pick": "Armor splits. Warm tissue takes hold. The scar grows thicker.",
+      "pick": "Show us a weapon and we'll show you the scar it left. We kept them all.",
       "sector": [
-        "Brittle hulls crack in their own heat. Knit their metal into us.",
-        "Heavier guns in sector two. Each hot cut leaves a harder hide.",
-        "Ardent's rim pulls our cells taut. Its wrecks can feed our wounds."
+        "These first hulls carry small guns. They'll give us small scars, and we'll be grateful.",
+        "The guns are heavier here. Our hide has been too smooth for too long.",
+        "The dead star pulls at every old scar we have. They all hold."
       ],
       "start": [
-        "Move slowly through their fire. Each hot cut thickens the scar.",
-        "Let them empty their batteries on our chitin. Our warm wounds close.",
-        "Hold inside their range. Metal bleeds for good. We knit warm again.",
-        "Press close. Our warm flesh will outlast their ammunition."
+        "Let them fire first. We'd like to know what we'll be healing from.",
+        "Stand in the fire and grow. They can't cut as fast as we close.",
+        "Find the one that's already cracked. It has nothing inside to close with.",
+        "They were built once and never again. We've been remade since the last jump."
       ],
       "boss": [
-        "Cold bolted metal never heals. Soften each seam on their flagship.",
-        "A dead shell held by welds. Wear it down. Keep knitting warm."
+        "So much armor, and none of it can feel. Open one seam and wait.",
+        "Nothing on that flagship grows back. Every small bite will still be there."
       ],
       "hunter": [
-        "You cut through our kin, {rival}. Our scars grew around your guns.",
-        "The same sharp metal, {rival}? Our scars know its heat. They'll seal."
+        "Cut where you like, {rival}. We've never grown back the same way twice.",
+        "Thank you for coming, {rival}. We still have soft places without a scar."
       ],
       "kill_flag": [
-        "Their flagship splits at the seams. Send in caustic filaments. Graft the warm pieces that hold.",
-        "Their command shell can't heal. Feed its alloy to our ribs.",
-        "Their big hull broke for good. Now strip the wounded escorts while they're warm."
+        "It broke all the way through. Keep the warm pieces that fit us.",
+        "That hull died of one wound. We've carried worse since we were spores.",
+        "Press our open side against the wreck. Its metal will harden into us."
       ],
       "lost": [
-        "One hull tore too fast to knit. Draw its warm cells back.",
-        "Their fire burned through one cluster. Thicken the hide on the rest.",
-        "That cut reached the core. Swallow its minerals. Keep closing."
+        "That one tore faster than we could knit. Bring back whatever is still warm.",
+        "There's a gap in us the shape of that bio-ship. Grow toward it.",
+        "We reached for it and it didn't reach back. Close without it."
       ],
       "flag_hurt": [
-        "{flagship} splits down the spine. Pack the gaps with warm cells!",
-        "{flagship}'s hide burns. Keep the mending sacs pumping!",
-        "{flagship} tears under fire. Pull fresh warm tissue over the breach!"
+        "They've opened {flagship}. Hold the edges together.",
+        "{flagship} is healing crooked. Let it.",
+        "{flagship}'s oldest scar split. It has closed before."
       ],
       "command": [
-        "Open every mending gland. Seal every warm wound at once!",
-        "Regrowth spreads through the bio-fleet. Seal the carapace. Rebuild each torn sac!",
-        "Seed the bio-fleet with warm tissue. Nothing stays broken this round!"
+        "Close every wound at once. Even the dead flesh can be woken.",
+        "Pass your warmth to whichever of us is torn. Grow back what was shot away.",
+        "What they burned off is growing back. Let them see it."
       ],
       "win": [
-        "Our hulls knit whole on hot alloy. Move on.",
-        "Their hulls ran out. Our scars were still warm and knitting.",
-        "A warm meal. Every hull grows back stronger.",
-        "The wreckage cools. Our membranes shine whole. Ready to jump."
+        "Don't pick at the new hide. It'll be harder than the old by the next jump.",
+        "Press the hot metal into the cuts and hold still. It itches when it takes.",
+        "Lie against the wrecks while they're warm. Healing goes faster with company.",
+        "Two of us healed into each other during the fight. Leave them joined."
       ],
       "loss": [
-        "Too much burned away at once. Even fresh tissue can't knit this gap.",
-        "Fire outran regrowth. Sleep in the cold dust. Wait."
+        "We keep trying to close. There isn't enough of us left to meet.",
+        "Stop knitting. Let the cold have this skin, and keep one warm cell."
       ]
     },
     "voice": {
       "hunger": {
         "sector": [
-          "Hunger tastes heat beyond the dead beacons.",
-          "Hunger follows the warm trail.",
-          "Ardent is cold. Hunger opens every sac at once."
+          "It's quieter in here with one throat. Hunger follows the warmth past dead beacons.",
+          "There was another throat once. Hunger knows only that it was warm.",
+          "Hunger doesn't know this star. It knows there are hot cores beside it."
         ],
-        "start": ["Hunger tastes their firing arcs. Strip the hulls bare.", "Coat their bows in acid. Drink the heat."],
-        "boss": ["A bright core behind thick bulkheads. Coat the seams until it vents heat."],
-        "hunter": ["Hunger tastes your heat, {rival}. You crossed our hunting ground."],
-        "lost": ["A cluster went cold. Hunger surges harder."],
-        "win": ["The hulls melted. We took the heat.", "A full melt. Gather the warm metals."],
-        "loss": ["Too much burned away. Hunger sleeps in the cold."]
+        "start": ["Nothing left in us says wait. Go and bite.", "Hunger has stopped counting. Open everything and swallow what comes."],
+        "boss": ["Hunger has found the warmest thing out here. It won't share."],
+        "hunter": ["Hunger can't say {rival}. It can taste you, and that's enough."],
+        "lost": ["One of us is cold. Hunger ate the place where we'd grieve."],
+        "win": ["Hunger is full. It was full before, and it didn't last.", "Everything warm here is inside us now. We're still cold."],
+        "loss": ["Hunger bites at the cold. There's nothing in it."]
       },
-      "pick": "Under our bile sacs, we still hear old star coordinates. They come from the vats that grew us.",
+      "pick": "We ate our makers, and one of them is still talking. Hunger wishes it would stop.",
       "sector": [
-        "Memory knows these dead Fleshwright beacons. Hunger tastes only passing warmth.",
-        "Old Starwright relays tick beneath the dust. Memory listens. Our bile sacs fill.",
-        "Ardent's cold halo fills Memory with old names. Hunger opens every sac at once."
+        "Memory greets each dead beacon by the maker who lit it. Hunger wants to move on.",
+        "Memory says there were gardens on these relays. Hunger asks what they tasted like.",
+        "Memory won't speak this close to Ardent. Even Hunger waits for it."
       ],
       "start": [
-        "Open the bile sacs. Wash their shields off the plating.",
-        "Our makers taught us what alloy can take. Our acid eats it all.",
-        "Coat the bow plates in acid. When the seams blister, drive spines inside.",
-        "Memory maps their firing arcs. Our acid strips the hulls bare."
+        "Memory counts their gun ports. Hunger counts the warm things behind them.",
+        "Our makers gave us acid before they gave us speech. Use it first.",
+        "Spit where the seams meet. Memory knows how hulls are put together.",
+        "They keep calling to ask what we are. Hunger would like to answer."
       ],
       "boss": [
-        "A bright core behind thick bulkheads. Coat the seams until it vents heat.",
-        "Memory knows that flagship's shape. Hunger wants to melt its bridge."
+        "Memory has seen bigger ships burn around a better star. Hunger hasn't eaten yet.",
+        "So many warm rooms in that flagship. Memory pities them, and Hunger picks one."
       ],
       "hunter": [
-        "Memory tastes your heat, {rival}. You crossed our hunting ground. Hunger will melt you.",
-        "Your drives ring loud on our trace, {rival}. Open the acid sacs."
+        "We've learned to say {rival}. Hunger likes how it feels in the mouth.",
+        "Answer us, {rival}. Memory is lonely, and Hunger is close."
       ],
       "kill_flag": [
-        "Their flagship softens and folds. Drink the warm slurry before it freezes.",
-        "The command bulkheads melted away. Wash the remaining escorts off the plot.",
-        "Acid found the core. Drink the hot slurry. Quiet the static."
+        "It's running down our teeth now. Swallow before it sets.",
+        "Their flagship was still giving orders when the acid reached the bridge. We swallowed the last word.",
+        "No more signals from the big one. The dark is ours to speak in."
       ],
       "lost": [
-        "An acid hull burst silent. Open the rest wider.",
-        "A cluster went cold. Memory marks the loss. Hunger surges harder.",
-        "Heavy fire took a hull. Swallow whoever fired."
+        "One of our mouths has closed. Hunger wants to know who closed it.",
+        "Memory is already speaking in the lost one's voice. Hunger doesn't listen.",
+        "We were mid-word in that one. The rest of us will finish it."
       ],
       "flag_hurt": [
-        "{flagship} splits and vents bile. Turn the breach on them. Fire!",
-        "Heavy hits tear {flagship}'s sacs. Answer with twice the bile!",
-        "{flagship}'s skin blisters. Coat their bows before they fire again!"
+        "{flagship} is spilling acid. Aim the spill.",
+        "We can't feel half of {flagship}. Spit anyway.",
+        "The dark is getting into {flagship}. Bite back."
       ],
       "command": [
-        "Open every acid sac. Coat their line.",
-        "All clusters, spit together. Melt shields and plating in one wash!",
-        "Every hull spits now. Let bile find every seam!"
+        "Every mouth says the same thing now, and says it in acid.",
+        "Empty the sacs on whatever you can reach. We'll grow more acid.",
+        "Spit. Then breathe, and spit again while the first is still eating."
       ],
       "win": [
-        "The hulls melted. We took the heat. Memory quiets for another hour.",
-        "Only cooling slurry in the jump lane. Not a sound.",
-        "We stripped every alloy bare. Memory dims. The bio-fleet feeds full.",
-        "A full melt. Gather the warm metals. Move toward Ardent."
+        "Memory can tell which star this metal came from. Hunger has already swallowed it.",
+        "We're full, for now. Memory uses the quiet to talk about home.",
+        "Something in the wreck is still calling for help. We answered in a voice it knew.",
+        "Hunger has fallen asleep. Memory tells the story of Ardent to no one."
       ],
       "loss": [
-        "The sacs shut. Voices go dark in the cold. We bloom elsewhere.",
-        "Too much burned away. Drift quiet until Memory wakes a new cluster."
+        "Memory is saying goodbye to a star. Hunger doesn't understand the word.",
+        "Hunger went silent first. We didn't know it could."
       ]
     },
     "aelith": {
@@ -1311,17 +1311,17 @@
       "boss_ship": "The First Claim"
     },
     "chorus": {
-      "boss_hail": "The Ninefold Maw tastes your reactors in the cold. Memory knows your shapes. Hunger wants what's hot inside.",
-      "boss_down": "The main core burst. Pull the spores back into the cold.",
+      "boss_hail": "Memory greets you with one mouth of the Ninefold Maw. Hunger has the other eight.",
+      "boss_down": "Eight mouths have gone cold. The ninth is still tasting you.",
       "boss_hail_pool": [
-        "The Ninefold Maw tastes your reactors in the cold. Memory knows your shapes. Hunger wants what's hot inside.",
-        "The Ninefold Maw tastes warm metal. Open every carrier sac!",
-        "Nine mouths, one hunger. The Ninefold Maw wakes hungry. You will do.",
-        "We are the Ninefold Maw. Your hulls ring hollow and warm. We will keep the warm parts."
+        "Memory greets you with one mouth of the Ninefold Maw. Hunger has the other eight.",
+        "The Ninefold Maw slept until your engines warmed it. Now all nine mouths are awake.",
+        "The Ninefold Maw tasted you at the jump. Our nine mouths are still arguing over who eats first.",
+        "Every hull you brought tastes different to the Ninefold Maw. One of them tastes afraid."
       ],
       "boss_down_pool": [
-        "The main core burst. Pull the spores back into the cold.",
-        "The central cluster cools. Other bio-fleets will finish the hunt."
+        "Eight mouths have gone cold. The ninth is still tasting you.",
+        "All nine mouths were only one of us. The dark has more."
       ],
       "boss_ship": "Ninefold Maw"
     },
