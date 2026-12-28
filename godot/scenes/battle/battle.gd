@@ -12954,6 +12954,7 @@ var _plate_cam_proj := Projection()
 var _plate_cam_vs := Vector2(-1.0, -1.0)
 var _plate_cam_shift := 0.0
 var _plate_cam_fov := -1.0
+var _plate_cam_jolted := false
 var _plate_cam_gen := 0
 var _plate_pass := 0
 var _plate_projections := 0
@@ -13153,13 +13154,19 @@ func _edge_guide(memo: GuideMemo, at: Vector3) -> Dictionary:
 
 
 # The camera's unshaken pose, lens and window as one number, so transient combat shake or micro-punch does not
-# invalidate PlateProjection and edge-guide caches every frame (issue 4928 G4-1).
+# invalidate PlateProjection and edge-guide caches every frame; once shake/punch settles back to rest, bump once
+# so any plate or edge guide refreshed mid-jolt snaps back to its exact unshaken projection (issue 4928 G4-1).
 func _mark_camera(vs: Vector2) -> void:
 	var cam_xf: Transform3D
 	var cam_shift := 0.0
+	var shaken := false
 	if cam is CamRig:
-		cam_xf = cam.global_transform.orthonormalized()
-		cam_shift = (cam as CamRig).screen_shift
+		var rig := cam as CamRig
+		cam_xf = rig.global_transform.orthonormalized()
+		cam_shift = rig.screen_shift
+		var vh: float = rig.get_viewport().get_visible_rect().size.y if rig.is_inside_tree() else 1080.0
+		var base_h: float = -cam_shift / maxf(vh * 0.5, 1.0) * rig._cr * tan(deg_to_rad(rig.fov) * 0.5)
+		shaken = rig.shake_offset != Vector2.ZERO or absf(rig.h_offset - base_h) > 1e-4 or absf(rig.v_offset) > 1e-4
 	else:
 		cam_xf = cam.get_camera_transform()
 	var base_fov: float = cam.fov
@@ -13178,7 +13185,10 @@ func _mark_camera(vs: Vector2) -> void:
 			_plate_cam_proj = cam_proj
 	else:
 		proj_changed = not is_equal_approx(base_fov, _plate_cam_fov)
-	if cam_xf != _plate_cam_xf or cam_shift != _plate_cam_shift or proj_changed or vs != _plate_cam_vs:
+	var jolted := shaken or punched
+	var settled := _plate_cam_jolted and not jolted
+	_plate_cam_jolted = jolted
+	if cam_xf != _plate_cam_xf or cam_shift != _plate_cam_shift or proj_changed or vs != _plate_cam_vs or settled:
 		_plate_cam_xf = cam_xf
 		_plate_cam_shift = cam_shift
 		_plate_cam_fov = base_fov

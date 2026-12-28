@@ -1683,6 +1683,7 @@ func _pace_workers(on: bool) -> void:
 		return
 	_pacing_workers = on
 	DEATH.live_fight = UPLOAD_GATE.live()   # still on when another battle's fight holds the gate
+	DEATH.live_breaches = breach_rebuilds() if DEATH.live_fight else 0
 
 
 func _gate_physics() -> void:
@@ -2091,12 +2092,31 @@ func breach_rebuilds() -> int:
 	return n
 
 
+# Issue 4928 (G4-1): active non-breach combat workers (low-lane cuts + active helper lanes + active scrap tasks).
+func live_non_breach_workers() -> int:
+	var low_cuts := 0
+	for tid: int in _death_cut_tasks:
+		if bool(_death_cut_tasks[tid]) and not WorkerThreadPool.is_task_completed(tid):
+			low_cuts += 1
+	var scrap := 0
+	for tid: int in _scrap_tasks:
+		if not WorkerThreadPool.is_task_completed(tid):
+			scrap += 1
+	return mini(low_cuts, DEATH.low_lanes()) + DEATH.lanes_in_use() + scrap
+
+
+func live_workers_busy() -> int:
+	return live_non_breach_workers() + breach_rebuilds()
+
+
 # True when `s` may start a hull rebuild now.
 func breach_room(s: SHIP = null) -> bool:
 	if not paced() or (s != null and (s.dead or s.damage_pending())):
 		return true
-	var cap := LIVE_BREACH_REBUILD_CAP if DEATH.live_fight else BREACH_REBUILD_CAP
-	return breach_rebuilds() < cap
+	if not DEATH.live_fight:
+		return breach_rebuilds() < BREACH_REBUILD_CAP
+	var room := maxi(DEATH.live_worker_budget() - live_non_breach_workers(), 0)
+	return breach_rebuilds() < mini(LIVE_BREACH_REBUILD_CAP, room)
 
 
 # Called by fx_ship._dmg_request right before worker submission. Returns true if the ship was queued to wait.
@@ -5087,8 +5107,9 @@ func hurry_death_cut(tid: int) -> int:
 	if not turn.claim():
 		DEATH.free_cut_lane()
 		return tid
+	_death_cut_tasks[tid] = false
 	var fast := WorkerThreadPool.add_task(DEATH.run_on_cut_lane.bind(turn._work), true, "dying cut")
-	_death_cut_tasks[fast] = true
+	_death_cut_tasks[fast] = false
 	rushed_cuts += 1
 	collect_death_cut(tid)   # the empty turn it leaves in the line
 	return fast

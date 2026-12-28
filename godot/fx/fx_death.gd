@@ -2370,6 +2370,7 @@ static func clear_static() -> void:
 	_session_cut_count = 0
 	_power_codes = [{}, {}]
 	live_fight = false
+	live_breaches = 0
 	_cut_helper_lock.lock()
 	_cut_helper_work.clear()
 	_cut_helper_lock.unlock()
@@ -3228,7 +3229,7 @@ static func _wreck_lods(arrays: Array, keep_rim := false, abort: CutAbort = null
 		return {}
 	var importer := ImporterMesh.new()
 	importer.add_surface(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	importer.generate_lods(60.0, 75.0, [])
+	importer.generate_lods(60.0, 25.0, [])
 	if not is_same(abort, null) and abort.cancelled():
 		return {}
 	# generate_lods can split hard edges. Only borrow its indices when they
@@ -4149,6 +4150,7 @@ static var _cut_helper_work := {}   # not GPU: integer work-item counts by batch
 # 0 under the load cover, in captures and headless, where nothing is on screen to stutter.
 const LIVE_SPARE := 5
 static var live_fight := false
+static var live_breaches := 0   # issue 4928 (G4-1): active live breach workers accounted for in small-host sub-helper cap
 
 
 static func _cut_lane_budget() -> int:
@@ -4169,23 +4171,39 @@ static func low_lanes() -> int:
 	return clampi(int(threads * ratio), 1, maxi(threads - 1, 1))
 
 
+# Issue 4928 (G4-1): total concurrent worker budget during a live fight (<= 50% of logical cores, floor 1).
+static func live_worker_budget() -> int:
+	var threads := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
+	if threads < 0:
+		threads = OS.get_processor_count()
+	return maxi(threads / 2, 1)
+
+
+static func lanes_in_use() -> int:
+	_lane_budget_lock.lock()
+	var n := _lanes_in_use
+	_lane_budget_lock.unlock()
+	return n
+
+
 # Issue 4326: the bench's x014 (V18_51) died while living ships' speculative cuts held the low-priority lanes. Its cut
 # waited over a second of the five it has, ended a moment too late and the wreck stayed whole ("route none"). A dying
 # ship's cut that has to queue takes one of the helper lanes instead, out of the same shared budget, for as long as it runs
 # (fx.gd hurry_death_cut). With no lane to spare (a pool of two threads) it queues as before.
 # Issue 4928 (G4-1): in a live fight, cap active cut helper lanes so low-priority + helper workers stay <= 50% of
 # logical cores (keeping floor >= 1 when budget > 0 so 4-core hosts still hurry a fatal cut). Sub-helpers inside
-# _reserve_cut_lanes take at most half of that live cap so inner batches never starve the main thread or Jolt.
+# _reserve_cut_lanes take at most half of that live cap (and yield to active live breaches on <= 6-core hosts).
 static func _live_lane_cap(budget: int, sub := false) -> int:
 	if not live_fight or budget <= 0:
 		return budget
-	var threads := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
-	if threads < 0:
-		threads = OS.get_processor_count()
-	var half := maxi(threads / 2, 1)
-	var cap := maxi(half - low_lanes(), 1)
+	var half := live_worker_budget()
+	var low := low_lanes()
+	var cap := maxi(half - low, 1)
 	if sub:
-		cap = maxi(cap / 2, 1)
+		if low < 2 and live_breaches > 0:
+			cap = maxi(half - low - live_breaches, 0)
+		else:
+			cap = maxi(cap / 2, 1)
 	return mini(budget, cap)
 
 
@@ -6450,6 +6468,9 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 			var next: float = minf(fx.now + step, deadline) if fx.now < deadline else fx.now + step
 			fx.later(minf(next, paint_cap) if needs_paint else next, _break_up_when_ready.bind(fx, s, cause, tint, deadline))
 			return
+	if not fx.take_split_turn(s, deadline, s.death_big):
+		fx.later(fx.now + 0.000001, _break_up_when_ready.bind(fx, s, cause, tint, deadline))
+		return
 	s.set_meta("death_cut_fallback_stage", cut_wait_stage(s))
 	fx.discard_ship_cut(s)
 	fx.pend("split:collect_cut", t0)

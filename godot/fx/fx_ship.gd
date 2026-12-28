@@ -3590,6 +3590,8 @@ func _dmg_request(fx, bypass_queue := false) -> void:
 	damage_revision += 1
 	_dmg_job = job
 	_dmg_task = _submit_breach(work, job)
+	if DEATH.live_fight:
+		DEATH.live_breaches = fx.breach_rebuilds()
 	fx.later(fx.now + 0.02, func l_dmg_poll() -> void: _dmg_poll(fx))
 
 
@@ -4123,6 +4125,8 @@ func wait_damage(fx, deadline: int) -> bool:
 	WorkerThreadPool.wait_for_task_completion(_dmg_task)
 	_dmg_task = -1
 	_dmg_job.erase("work")
+	if DEATH.live_fight:
+		DEATH.live_breaches = fx.breach_rebuilds()
 	return true
 
 

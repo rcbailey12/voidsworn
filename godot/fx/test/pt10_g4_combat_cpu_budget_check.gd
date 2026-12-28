@@ -1,15 +1,17 @@
 extends SceneTree
 ## Issue 4928 (PT10 G4-1): Global combat CPU wall-time and worker-budget invariants.
-## Seeded/differential verification across all 6 G4-1 optimizations:
-##   1. Live combat worker-pool budget cap (<= 50% of logical cores, floor >= 1 on 4-core hosts), breach/scrap
-##      priority & concurrency throttling during live fights while preserving off-fight / 4-core compatibility.
+## Seeded/differential verification across all G4-1 optimizations:
+##   1. Combined live combat worker-pool budget (<= 50% of logical cores across cuts, helpers, breaches & scrap on
+##      both 4-thread and 16-thread hosts), breach/scrap throttling during live fights, and hurried-cut accounting.
 ##   2. UPLOAD_GATE 1 MB live frame budget, non-blocking try_take_main (preserving test _apart sentinel), and
-##      pilot.gd surface upload routing + frame-yield finalization parity.
+##      pilot.gd surface upload routing + bounded multi-ship per-step frame-yield finalization parity.
 ##   3. Debris shadow pruning (sc == 0 OFF, sc >= 1 ON, park OFF), DEBRIS_REST_S, pilot scrap shadow OFF,
-##      WreckHull hero-only shadow casting, and _wreck_lods 75-degree bevel simplification with rim preservation.
-##   4. Simultaneous capital split 1-frame stagger past deadline while preserving 2-arg non-capital deadline contract.
+##      and WreckHull hero-only shadow casting.
+##   4. Simultaneous capital split 1-frame stagger past deadline (including 4 simultaneous saved-cut fallbacks
+##      preserving cut_stale_fallback while deferred) while preserving 2-arg non-capital deadline contract.
 ##   5. fx_ship._rcs_vents() static lever + sorted-row cache: 120-case seeded differential parity and invalidation.
-##   6. battle._mark_camera() immunity to combat trauma shake and micro-punch FOV wobble with instant real pose tracking.
+##   6. battle._mark_camera() immunity to combat trauma shake and micro-punch FOV wobble with one-shot settle
+##      invalidation so mid-shake / mid-punch plate anchors, hull boxes, and edge guides snap back accurately.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
@@ -20,6 +22,7 @@ const PILOT := preload("res://fx/layers/pilot.gd")
 const GATE := preload("res://fx/fx_upload_gate.gd")
 const BATTLE := preload("res://scenes/battle/battle.gd")
 const CAM_RIG := preload("res://render/camera_rig.gd")
+const SHIP_VIEW := preload("res://render/ship_view.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
 
 const DT := 1.0 / 60.0
@@ -64,7 +67,7 @@ func _run() -> void:
 	root.add_child(world)
 	_check_worker_budgets(world)
 	_check_upload_gate_and_pilot(world)
-	await _check_shadows_and_wreck_lods(world)
+	await _check_shadows(world)
 	await _check_split_stagger(world)
 	_check_rcs_vent_cache(world)
 	_check_mark_camera_shake_immunity(world)
@@ -161,7 +164,7 @@ func _check_worker_budgets(world: Node3D) -> void:
 	ProjectSettings.set_setting("threading/worker_pool/max_threads", saved_threads)
 	DEATH.live_fight = saved_live
 
-	# Live breach_room cap drops from BREACH_REBUILD_CAP (3) to LIVE_BREACH_REBUILD_CAP (2) during live_fight.
+	# Combined live occupancy on 4-thread (budget 2) and 16-thread (budget 8) hosts across cuts + helpers + breaches + scrap.
 	var fx := FX.new()
 	world.add_child(fx)
 	fx.manual = true
@@ -183,22 +186,106 @@ func _check_worker_budgets(world: Node3D) -> void:
 	ships[2].dead = false
 	for i in 2:
 		ships[i]._dmg_task = -1
-	DEATH.live_fight = saved_live
 	_check(off_room and not live_room and dead_room and FX.LIVE_BREACH_REBUILD_CAP == 2,
 		"breach_room enforces LIVE_BREACH_REBUILD_CAP=2 during live_fight while keeping off-fight=3 and dead ships exempt")
 
-	# Scrap worker concurrency cap during live fight (LIVE_SCRAP_WORKERS = 1).
+	# Use genuine Semaphore-held tasks so WorkerThreadPool.is_task_completed(tid) is false without invalid task IDs.
 	var scrap_ship = ships[0]
 	var dummy_key := PILOT.SUNWARD
 	var specs := PILOT._scrap_specs(dummy_key)
 	for sp in specs:
 		PILOT._baked_scrap(String(sp["path"]))
+	var sem := Semaphore.new()
+	var held_tids: Array[int] = []
+	for _k in 4:
+		held_tids.append(WorkerThreadPool.add_task(func() -> void: sem.wait(), false, "g4_occ_probe"))
 	GATE.refill(4928)
-	fx._scrap_tasks[999901] = PILOT.ScrapWork.new()
+	DEATH.live_fight = true
+
+	# 4-thread host (low_lanes=1, live_worker_budget=2):
+	# - 1 low-lane cut + 1 helper lane (occupancy 2/2) blocks both breaches and scrap.
+	# - 1 low-lane cut + 0 helpers (occupancy 1/2) allows 1 breach, refuses 2nd; active live_breaches=1 zeroes sub-helpers
+	#   while fatal take_cut_lane() still succeeds.
+	# - 1 hurried cut (false entry in _death_cut_tasks + 1 helper lane) counts as 1 (no double-count), allowing 1 breach.
+	ProjectSettings.set_setting("threading/worker_pool/max_threads", 4)
+	fx._death_cut_tasks[held_tids[0]] = true
+	DEATH._lane_budget_lock.lock()
+	DEATH._lanes_in_use = 1
+	DEATH._lane_budget_lock.unlock()
+	var occ4_full := fx.live_non_breach_workers() == 2 and not fx.breach_room(ships[2])
+	var scrap4_blocked := not PILOT.prepare_scrap_async(fx, scrap_ship, dummy_key, Time.get_ticks_usec() + 5_000_000, false)
+	var scrap4_no_tid := not (scrap_ship.get_meta("pilot_scrap_paint", {}) as Dictionary).has("worker_tid")
+	DEATH._lane_budget_lock.lock()
+	DEATH._lanes_in_use = 0
+	DEATH._lane_budget_lock.unlock()
+	var occ4_one_allow := fx.live_non_breach_workers() == 1 and fx.breach_room(ships[2])
+	ships[0]._dmg_task = done_tid
+	DEATH.live_breaches = fx.breach_rebuilds()
+	var occ4_one_refuse2 := not fx.breach_room(ships[2]) and fx.live_workers_busy() == 2
+	var sub4_yield := DEATH._reserve_cut_lanes(4, false) == 0
+	var fatal4_ok := DEATH.take_cut_lane()
+	if fatal4_ok:
+		DEATH.free_cut_lane()
+	ships[0]._dmg_task = -1
+	DEATH.live_breaches = 0
+	fx._death_cut_tasks[held_tids[0]] = false
+	DEATH._lane_budget_lock.lock()
+	DEATH._lanes_in_use = 1
+	DEATH._lane_budget_lock.unlock()
+	var hurried_no_double := fx.live_non_breach_workers() == 1 and fx.breach_room(ships[2])
+	DEATH._lane_budget_lock.lock()
+	DEATH._lanes_in_use = 0
+	DEATH._lane_budget_lock.unlock()
+	fx._death_cut_tasks.clear()
+	_check(occ4_full and scrap4_blocked and scrap4_no_tid and occ4_one_allow and occ4_one_refuse2 and sub4_yield and fatal4_ok and hurried_no_double,
+		"4-thread live occupancy caps cuts+helpers+breaches+scrap <= 2, yields sub-helpers to live breaches, and avoids hurried double-count")
+
+	# 16-thread host (low_lanes=4, live_worker_budget=8):
+	# - 4 low-lane cuts + 4 helpers (8/8) blocks breaches & scrap.
+	# - 4 low-lane cuts + 3 helpers (7/8) allows 1 breach and refuses 2nd.
+	# - 4 low-lane cuts + 2 helpers (6/8) allows 2 breaches (LIVE_BREACH_REBUILD_CAP) and refuses 3rd.
+	ProjectSettings.set_setting("threading/worker_pool/max_threads", 16)
+	for tid in held_tids:
+		fx._death_cut_tasks[tid] = true
+	DEATH._lane_budget_lock.lock()
+	DEATH._lanes_in_use = 4
+	DEATH._lane_budget_lock.unlock()
+	var occ16_full := fx.live_non_breach_workers() == 8 and not fx.breach_room(ships[2])
+	var scrap16_blocked := not PILOT.prepare_scrap_async(fx, scrap_ship, dummy_key, Time.get_ticks_usec() + 5_000_000, false)
+	DEATH._lane_budget_lock.lock()
+	DEATH._lanes_in_use = 3
+	DEATH._lane_budget_lock.unlock()
+	var occ16_7_allow1 := fx.live_non_breach_workers() == 7 and fx.breach_room(ships[2])
+	ships[0]._dmg_task = done_tid
+	var occ16_7_refuse2 := not fx.breach_room(ships[2])
+	DEATH._lane_budget_lock.lock()
+	DEATH._lanes_in_use = 2
+	DEATH._lane_budget_lock.unlock()
+	var occ16_6_allow2 := fx.live_non_breach_workers() == 6 and fx.breach_room(ships[2])
+	ships[1]._dmg_task = done_tid
+	var occ16_6_refuse3 := not fx.breach_room(ships[2])
+	ships[0]._dmg_task = -1
+	ships[1]._dmg_task = -1
+	DEATH._lane_budget_lock.lock()
+	DEATH._lanes_in_use = 0
+	DEATH._lane_budget_lock.unlock()
+	fx._death_cut_tasks.clear()
+	_check(occ16_full and scrap16_blocked and occ16_7_allow1 and occ16_7_refuse2 and occ16_6_allow2 and occ16_6_refuse3,
+		"16-thread live occupancy budgets combined cuts+helpers+breaches+scrap <= 8 with LIVE_BREACH_REBUILD_CAP=2")
+
+	# Scrap worker concurrency cap during live fight (LIVE_SCRAP_WORKERS = 1).
+	fx._scrap_tasks[held_tids[0]] = PILOT.ScrapWork.new()
 	var staggered := not PILOT.prepare_scrap_async(fx, scrap_ship, dummy_key, Time.get_ticks_usec() + 5_000_000, false)
 	var prep_state: Dictionary = scrap_ship.get_meta("pilot_scrap_paint", {})
-	fx._scrap_tasks.erase(999901)
+	fx._scrap_tasks.erase(held_tids[0])
+	for _k in held_tids.size():
+		sem.post()
+	for tid in held_tids:
+		WorkerThreadPool.wait_for_task_completion(tid)
 	GATE.open(4928)
+	ProjectSettings.set_setting("threading/worker_pool/max_threads", saved_threads)
+	DEATH.live_fight = saved_live
+	DEATH.live_breaches = 0
 	_check(staggered and not prep_state.has("worker_tid") and PILOT.LIVE_SCRAP_WORKERS == 1,
 		"prepare_scrap_async staggers extra scrap workers during live fight when LIVE_SCRAP_WORKERS is full")
 	fx.release(false)
@@ -262,6 +349,7 @@ func _check_upload_gate_and_pilot(world: Node3D) -> void:
 		if done:
 			break
 		yielded = true
+		fx.step(DT)
 		GATE.refill(49282)
 	var scrap_counts := GATE.take_counts()
 	GATE.open(49282)
@@ -270,6 +358,51 @@ func _check_upload_gate_and_pilot(world: Node3D) -> void:
 	_check(yielded and rows.size() == specs.size() and steps >= 2 and scrap_counts["surfaces"] >= specs.size() * 2 and scrap_counts["bytes"] > 0,
 		"pilot._finalize_scrap_results routes uploads through UPLOAD_GATE and yields across %d frames (%d/%d pieces, %d surfaces)" % [
 			steps, rows.size(), specs.size(), scrap_counts["surfaces"]])
+
+	# Multi-ship depleted live frame: 4 ready scrap preps share 1 bounded overdraft per fx.step_count, then all 4 finish cleanly.
+	var ms_ships: Array = []
+	var ms_preps: Array = []
+	for i in 4:
+		var ms = _box_ship(world, fx, "ms_scrap_%d" % i, "sunward", "Battleship", Vector3((i + 1) * 35.0, 0, 0))
+		var p_d := {"rows": {}, "first": {}, "interior_source": PILOT._interior_source(ms), "load_idx": specs.size()}
+		var w_d := PILOT._build_scrap_work(fx, ms, PILOT.SUNWARD, specs, p_d)
+		PILOT._run_scrap_worker(w_d)
+		p_d["worker"] = w_d
+		p_d["worker_idx"] = 0
+		ms_ships.append(ms)
+		ms_preps.append(p_d)
+	GATE.frame_bytes = 1
+	GATE.refill(49282)
+	GATE.try_take_main(1024, true)   # exhaust live frame share before any ship finalizes
+	GATE.take_counts()
+	fx.step(DT)
+	for i in 4:
+		PILOT._finalize_scrap_results(fx, ms_ships[i], ms_preps[i], Time.get_ticks_usec() + 5_000_000)
+	var first_step_pieces := 0
+	for p_d: Dictionary in ms_preps:
+		first_step_pieces += (p_d["rows"] as Dictionary).size()
+	var drain_steps := 0
+	var all_done := false
+	while drain_steps < specs.size() * 4 + 8:
+		drain_steps += 1
+		fx.step(DT)
+		GATE.refill(49282)
+		GATE.try_take_main(1024, true)
+		var remaining := 0
+		for i in 4:
+			if (ms_preps[i]["rows"] as Dictionary).size() < specs.size():
+				if not PILOT._finalize_scrap_results(fx, ms_ships[i], ms_preps[i], Time.get_ticks_usec() + 5_000_000):
+					remaining += 1
+		if remaining == 0:
+			all_done = true
+			break
+	GATE.open(49282)
+	GATE.frame_bytes = GATE.FRAME_BYTES
+	GATE.take_counts()
+	var ms_full := all_done and ms_preps.all(func(p_d: Dictionary) -> bool: return (p_d["rows"] as Dictionary).size() == specs.size())
+	_check(first_step_pieces == 1 and ms_full,
+		"4 ready scrap preps on one depleted live frame upload at most 1 piece total (%d on step 1) and drain cleanly across %d steps" % [
+			first_step_pieces, drain_steps])
 
 	# Verify _mount_scrap disables 4-cascade shadow casting and _warm_scrap_draws warms shadowless.
 	var mounted := PILOT._mount_scrap(prep["first"])
@@ -291,9 +424,9 @@ func _check_upload_gate_and_pilot(world: Node3D) -> void:
 	fx.free()
 
 
-# ---- 3. Debris shadows, WreckHull hero-only shadows, and _wreck_lods 75 deg bevels
+# ---- 3. Debris shadows and WreckHull hero-only shadows
 
-func _check_shadows_and_wreck_lods(world: Node3D) -> void:
+func _check_shadows(world: Node3D) -> void:
 	_check(is_equal_approx(DEATH.DEBRIS_REST_S, 3.5) and DEATH.DEBRIS_REST_S > DEATH.DEBRIS_FREE_S and DEATH.DEBRIS_REST_S > DEATH.DEBRIS_WOKEN_S,
 		"DEBRIS_REST_S tightened to 3.5 s (> DEBRIS_FREE_S and DEBRIS_WOKEN_S)")
 	var fx := FX.new()
@@ -341,44 +474,6 @@ func _check_shadows_and_wreck_lods(world: Node3D) -> void:
 		"capital breakup keeps shadows on hero main WreckHull only (hero_on=%d, secondary_off=%d, total=%d)" % [hero_on, sec_off, total_hulls])
 	fx.release(false)
 	fx.free()
-
-	# _wreck_lods: 45-degree beveled folded strip simplifies under 75-degree split angle while keeping rim edges intact.
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var cols := 24
-	var rows_n := 14
-	for z in rows_n + 1:
-		for x in cols + 1:
-			var fx_p := float(x) - float(cols) * 0.5
-			var fz_p := float(z) - float(rows_n) * 0.5
-			var fy_p := -absf(fz_p) * 0.45 if absf(fz_p) > 2.0 else 0.0   # ~45 deg fold along bevel
-			var pos := Vector3(fx_p, fy_p, fz_p)
-			st.set_uv(Vector2(float(x) / cols, float(z) / rows_n))
-			st.add_vertex(pos)
-	for z in rows_n:
-		for x in cols:
-			var a := z * (cols + 1) + x
-			var b := a + 1
-			var c := a + cols + 1
-			var d := c + 1
-			st.add_index(a); st.add_index(b); st.add_index(d)
-			st.add_index(a); st.add_index(d); st.add_index(c)
-	st.generate_normals()
-	var bevel_mesh := st.commit()
-	var arr := bevel_mesh.surface_get_arrays(0)
-	var orig_idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-	var lods := DEATH._wreck_lods(arr, false)
-	var capped_lods := DEATH._wreck_lods(arr, true)
-	var rim := DEATH._open_edges(orig_idx)
-	var rim_ok := true
-	for lvl: PackedInt32Array in capped_lods.values():
-		if DEATH._open_edges(lvl) != rim:
-			rim_ok = false
-	var min_tris := orig_idx.size()
-	for lvl: PackedInt32Array in lods.values():
-		min_tris = mini(min_tris, lvl.size())
-	_check(not lods.is_empty() and min_tris < orig_idx.size() and rim_ok,
-		"_wreck_lods simplifies beveled armor hull (%d -> %d indices) and preserves torn rim edges" % [orig_idx.size(), min_tris])
 
 
 # ---- 4. Simultaneous capital split staggering
@@ -429,6 +524,84 @@ func _check_split_stagger(world: Node3D) -> void:
 			break
 	_check(broke_step.size() == 2 and broke_step[s_a.id] != broke_step[s_b.id] and fx.wreck_pieces(s_a.id) >= 2 and fx.wreck_pieces(s_b.id) >= 2,
 		"two simultaneous paced capitals break up on distinct steps with full wreck pieces (%s)" % [broke_step])
+
+	# 4 simultaneous breached capitals hitting the saved-cut fallback path (cut_stale_fallback + stalled recut):
+	# take_split_turn must gate BEFORE discarding either cut so all 4 install real pieces on 4 distinct steps.
+	var fb_fx := FX.new()
+	world.add_child(fb_fx)
+	fb_fx.manual = true
+	fb_fx.pace = 0
+	fb_fx.setup({"quality": "low", "camera": null, "shake": 0.0, "seed": 492841})
+	var fb_ships: Array = []
+	for i in 4:
+		var fs = _box_ship(world, fb_fx, "fb%d" % i, "hullbreakers", "Battleship", Vector3(i * 45.0, 0, 50.0))
+		DEATH.precompute(fb_fx, fs, "blast", true)
+		while not DEATH.finish_precompute(fb_fx, fs):
+			await process_frame
+		var saved_cut: Dictionary = fs.get_meta("cut_job", {})
+		fb_fx.finish_death_pieces_now(fs, saved_cut, true)
+		fb_ships.append(fs)
+	fb_fx.pace = 1
+	var stuck_sem := Semaphore.new()
+	var stuck_tids: Array[int] = []
+	var prev_wall: float = DEATH.cold_cut_wall
+	DEATH.cold_cut_wall = 0.1
+	var setup_fallbacks := 0
+	for fs in fb_ships:
+		fs.damage_revision += 1
+		fb_fx.death(fs.id, "blast")
+		if fs.has_meta("cut_stale_fallback"):
+			setup_fallbacks += 1
+		var old_tid: int = int(fs.get_meta("cut_task")) if fs.has_meta("cut_task") else -1
+		if old_tid >= 0:
+			fb_fx.collect_death_cut(old_tid)
+		var stid: int = fb_fx.submit_death_cut(func() -> void: stuck_sem.wait())
+		stuck_tids.append(stid)
+		fs.set_meta("cut_task", stid)
+		fs.remove_meta("cut_work")
+	var max_dl: float = float(fb_fx.now)
+	for fs in fb_ships:
+		var tl = fs.get_meta("death_timeline", null)
+		var dl: float = float(fs.get_meta("death_start", 0.0)) + (float(tl.end) if tl != null else 0.0)
+		max_dl = maxf(max_dl, dl)
+		fs.set_meta("death_wall_usec", Time.get_ticks_usec() - int((DEATH.cold_cut_wall + DEATH.PUBLICATION_GRACE + 0.5) * 1e6))
+	# Advance past all 4 capitals' split deadlines and wall timeout on one step: fx.death's scheduled callbacks fire together.
+	fb_fx.now = max_dl + 0.1
+	fb_fx._clear_paced()
+	fb_fx.step(DT)
+	# Immediately after step 0: exactly 1 ship installed via fallback, and the 3 deferred ships keep cut_stale_fallback + cut_task intact.
+	var fb_step_map := {}
+	var deferred_kept := 0
+	for fs in fb_ships:
+		if fs.has_meta("death_hidden"):
+			fb_step_map[fs.id] = fb_fx.step_count
+		elif fs.has_meta("cut_stale_fallback") and fs.has_meta("cut_task"):
+			deferred_kept += 1
+	for _k in 8:
+		fb_fx.step(DT)
+		await process_frame
+		for fs in fb_ships:
+			if fs.has_meta("death_hidden") and not fb_step_map.has(fs.id):
+				fb_step_map[fs.id] = fb_fx.step_count
+		if fb_step_map.size() == 4:
+			break
+	for _k in stuck_tids.size():
+		stuck_sem.post()
+	for tid in stuck_tids:
+		fb_fx.join_death_cut(tid)
+	DEATH.cold_cut_wall = prev_wall
+	var distinct_steps := {}
+	var all_real_pieces := fb_step_map.size() == 4
+	for fs in fb_ships:
+		if fb_step_map.has(fs.id):
+			distinct_steps[fb_step_map[fs.id]] = true
+		if fb_fx.wreck_pieces(fs.id) < 2 or str(fs.get_meta("death_split_route", "none")) == "none":
+			all_real_pieces = false
+	_check(setup_fallbacks == 4 and deferred_kept == 3 and distinct_steps.size() == 4 and all_real_pieces,
+		"4 simultaneous saved-cut fallbacks preserve cuts while deferred (%d/4 armed, %d kept) and install real pieces on 4 distinct steps (%s)" % [
+			setup_fallbacks, deferred_kept, fb_step_map])
+	fb_fx.release(false)
+	fb_fx.free()
 	fx.release(false)
 	fx.free()
 
@@ -502,11 +675,42 @@ func _check_rcs_vent_cache(world: Node3D) -> void:
 	fx.free()
 
 
-# ---- 6. battle._mark_camera() shake & micro-punch immunity
+# ---- 6. battle._mark_camera() shake & micro-punch immunity + one-shot settle refresh
+
+func _refresh_plate_if_needed(b: LightBattle, sv: SHIP_VIEW, pc: BATTLE.PlateProjection, vs: Vector2, force_flag := false) -> bool:
+	if not force_flag and pc.current(sv, b._plate_cam_gen):
+		return false
+	var position_3d: Vector3 = sv.visual_position()
+	pc.generation = b._plate_cam_gen
+	pc.center = position_3d
+	pc.facing = sv.global_basis
+	pc.pivot = sv.hull_pivot.basis if is_instance_valid(sv.hull_pivot) else Basis.IDENTITY
+	pc.yaw = sv._rest_y
+	pc.scale = sv._rest_k
+	pc.size = Vector3(sv.L, sv.half_w, sv.half_h)
+	pc.hold(sv)
+	pc.anchor = b.cam.unproject_position(position_3d)
+	pc.box = b._ship_hull_box(sv, vs)
+	return true
+
+
+func _rect_approx(a: Rect2, b: Rect2, eps := 1e-2) -> bool:
+	return a.position.distance_to(b.position) <= eps and a.size.distance_to(b.size) <= eps
+
+
+func _guide_approx(a: Dictionary, b: Dictionary, eps := 1e-2) -> bool:
+	if a.is_empty() or b.is_empty():
+		return a.is_empty() and b.is_empty()
+	return (a["at"] as Vector2).distance_to(b["at"] as Vector2) <= eps and (a["dir"] as Vector2).distance_to(b["dir"] as Vector2) <= eps
+
 
 func _check_mark_camera_shake_immunity(world: Node3D) -> void:
+	var vp := SubViewport.new()
+	vp.size = Vector2i(1920, 1080)
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	world.add_child(vp)
 	var b := LightBattle.new()
-	world.add_child(b)
+	vp.add_child(b)
 	var cam := CAM_RIG.new()
 	b.add_child(cam)
 	cam.r = 170.0
@@ -521,11 +725,37 @@ func _check_mark_camera_shake_immunity(world: Node3D) -> void:
 	fx.setup({"camera": cam, "quality": "high", "shake": 1.0, "seed": 49286})
 	b.cam = cam
 	b.gfx = fx
-	var vs := Vector2(1920, 1080)
+	var vs := Vector2(vp.size)
+	b._frame_area = Rect2(Vector2.ZERO, vs)
+	b._frame_regions = [b._frame_area]
+	b._visible_regions = [b._frame_area]
+	b._guide_regions = [b._frame_area]
+	b._guide_visible = [b._frame_area]
+
+	# Stationary on-screen ShipView (off-center so FOV punch displaces anchor clearly) + off-screen edge-guide target.
+	var sv := SHIP_VIEW.new()
+	sv.set_process(false)
+	b.add_child(sv)
+	sv.position = Vector3(45.0, 0.0, -24.0)
+	sv.L = 16.0
+	sv.half_w = 3.0
+	sv.half_h = 2.0
+	var offscreen_pos := Vector3(260.0, 0.0, -40.0)
+	var pc := BATTLE.PlateProjection.new()
+	var memo := BATTLE.GuideMemo.new()
+
 	b._mark_camera(vs)
 	var base_gen := b._plate_cam_gen
+	_refresh_plate_if_needed(b, sv, pc, vs, true)
+	var ref_anchor := pc.anchor
+	var ref_box := pc.box
+	var ref_guide := b._edge_guide(memo, offscreen_pos).duplicate()
+	_check(ref_box.has_area() and not ref_guide.is_empty(),
+		"stationary ship fixture yields non-empty settled hull box and off-screen edge guide")
 
-	# 30 seeded trauma shake offsets must keep _plate_cam_gen constant while still shaking cam.h_offset/v_offset.
+	# 30 seeded trauma shake offsets keep _plate_cam_gen constant while shaking h_offset/v_offset.
+	# Mid-shake hover/refresh caches the displaced anchor, box, and edge guide; settling to rest MUST bump
+	# _plate_cam_gen ONCE and snap anchor, hull box, and edge guide back to the exact settled projections.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 49286
 	var max_offset := 0.0
@@ -535,27 +765,63 @@ func _check_mark_camera_shake_immunity(world: Node3D) -> void:
 		max_offset = maxf(max_offset, Vector2(cam.h_offset, cam.v_offset).length())
 		b._mark_camera(vs)
 	var shake_gen := b._plate_cam_gen
+	cam.shake_offset = Vector2(0.85, -0.65)
+	cam._apply()
+	b._mark_camera(vs)
+	var shake_gen_peak := b._plate_cam_gen
+	_refresh_plate_if_needed(b, sv, pc, vs, true)   # simulate hover/flag refresh mid-shake
+	memo.gen = -1
+	var shaken_guide := b._edge_guide(memo, offscreen_pos).duplicate()
+	var shaken_disp := pc.anchor.distance_to(ref_anchor)
 	cam.shake_offset = Vector2.ZERO
 	cam._apply()
 	b._mark_camera(vs)
-	_check(shake_gen == base_gen and b._plate_cam_gen == base_gen and max_offset > 0.2,
-		"_mark_camera ignores 30 combat shake perturbations while h_offset/v_offset still shake (gen=%d->%d, max_off=%.2f)" % [base_gen, shake_gen, max_offset])
+	var settled_shake_gen := b._plate_cam_gen
+	var refreshed_on_settle := _refresh_plate_if_needed(b, sv, pc, vs, false)
+	var settled_guide := b._edge_guide(memo, offscreen_pos).duplicate()
+	b._mark_camera(vs)
+	var steady_after_shake := b._plate_cam_gen == settled_shake_gen
+	_check(shake_gen == base_gen and shake_gen_peak == base_gen and max_offset > 0.2 and shaken_disp > 1.0
+			and settled_shake_gen == base_gen + 1 and refreshed_on_settle and steady_after_shake
+			and pc.anchor.distance_to(ref_anchor) < 1e-2 and _rect_approx(pc.box, ref_box)
+			and _guide_approx(settled_guide, ref_guide) and not _guide_approx(shaken_guide, ref_guide, 0.1),
+		"_mark_camera stays calm across 30 shake frames, bumps once on settle, and snaps mid-shake anchor/box/guide back (disp=%.2f px)" % shaken_disp)
 
-	# Transient combat FOV micro-punch (<= 1.5 deg) keeps _plate_cam_gen constant through rise and decay.
+	# Transient combat FOV micro-punch (38.0 -> 37.2 -> 38.0 deg): stays calm while punched, bumps ONCE on settle,
+	# and restores mid-punch refreshed anchor, hull box, and a border-clipped edge guide to exact settled 38.0 deg values.
+	var border_px := Vector2(vs.x - 10.0, vs.y * 0.5)
+	var border_pos: Vector3 = cam.project_ray_origin(border_px) + cam.project_ray_normal(border_px) * 170.0
+	var border_memo := BATTLE.GuideMemo.new()
+	var ref_border_guide := b._edge_guide(border_memo, border_pos).duplicate()
+	var pre_punch_gen := b._plate_cam_gen
 	fx._fov_base = 38.0
 	fx._fov_set = 37.2
 	cam.fov = 37.2
 	cam._apply()
 	b._mark_camera(vs)
 	var punch_gen := b._plate_cam_gen
+	_refresh_plate_if_needed(b, sv, pc, vs, true)   # simulate hover/flag refresh mid-punch
+	border_memo.gen = -1
+	var punched_border_guide := b._edge_guide(border_memo, border_pos).duplicate()
+	var punched_disp := pc.anchor.distance_to(ref_anchor)
+	var punched_box_diff := not _rect_approx(pc.box, ref_box, 0.25)
 	fx._fov_set = -1.0
 	cam.fov = 38.0
 	cam._apply()
 	b._mark_camera(vs)
-	_check(punch_gen == base_gen and b._plate_cam_gen == base_gen,
-		"_mark_camera ignores transient combat micro-punch FOV wobble (gen=%d)" % b._plate_cam_gen)
+	var settled_punch_gen := b._plate_cam_gen
+	var refreshed_after_punch := _refresh_plate_if_needed(b, sv, pc, vs, false)
+	var after_punch_border_guide := b._edge_guide(border_memo, border_pos).duplicate()
+	b._mark_camera(vs)
+	var steady_after_punch := b._plate_cam_gen == settled_punch_gen
+	_check(ref_border_guide.is_empty() and not punched_border_guide.is_empty() and after_punch_border_guide.is_empty()
+			and punch_gen == pre_punch_gen and punched_disp > 1.0 and punched_box_diff
+			and settled_punch_gen == pre_punch_gen + 1 and refreshed_after_punch and steady_after_punch
+			and pc.anchor.distance_to(ref_anchor) < 1e-2 and _rect_approx(pc.box, ref_box),
+		"_mark_camera stays calm during 38->37.2 deg punch, bumps once on return to 38, and snaps anchor/box/border-guide back (disp=%.2f px)" % punched_disp)
 
-	# Real camera movements MUST still increment _plate_cam_gen immediately on every single change.
+	# Real camera movements MUST still increment _plate_cam_gen immediately on every single change,
+	# and a steady non-zero screen_shift without shake must NOT trigger spurious settle bumps.
 	var before := b._plate_cam_gen
 	cam.a += 0.05; cam.snap(); b._mark_camera(vs)
 	var d_orbit := b._plate_cam_gen - before; before = b._plate_cam_gen
@@ -565,12 +831,14 @@ func _check_mark_camera_shake_immunity(world: Node3D) -> void:
 	var d_zoom := b._plate_cam_gen - before; before = b._plate_cam_gen
 	cam.screen_shift = 180.0; cam._apply(); b._mark_camera(vs)
 	var d_shift := b._plate_cam_gen - before; before = b._plate_cam_gen
+	b._mark_camera(vs)
+	var d_shift_steady := b._plate_cam_gen - before; before = b._plate_cam_gen
 	cam.fov = 45.0; cam._apply(); b._mark_camera(vs)
 	var d_fov := b._plate_cam_gen - before; before = b._plate_cam_gen
 	b._mark_camera(Vector2(2560, 1440))
 	var d_vp := b._plate_cam_gen - before
-	_check([d_orbit, d_pan, d_zoom, d_shift, d_fov, d_vp] == [1, 1, 1, 1, 1, 1],
-		"_mark_camera increments immediately on orbit, pan, zoom, screen_shift, real FOV, and resize (%s)" % [
-			[d_orbit, d_pan, d_zoom, d_shift, d_fov, d_vp]])
+	_check([d_orbit, d_pan, d_zoom, d_shift, d_shift_steady, d_fov, d_vp] == [1, 1, 1, 1, 0, 1, 1],
+		"_mark_camera increments immediately on orbit, pan, zoom, screen_shift (calm steady), real FOV, and resize (%s)" % [
+			[d_orbit, d_pan, d_zoom, d_shift, d_shift_steady, d_fov, d_vp]])
 	fx.release(false)
-	b.free()
+	vp.free()

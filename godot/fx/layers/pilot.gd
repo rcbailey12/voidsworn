@@ -11,6 +11,8 @@ const LOOK := preload("res://fx/faction_look.gd")
 const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 const UPLOAD_GATE := preload("res://fx/fx_upload_gate.gd")   # issue 4928 (G4-1): share frame upload cap with workers
 const LIVE_SCRAP_WORKERS := 1
+static var _scrap_upload_fx := 0
+static var _scrap_upload_step := -1
 const DIR := "res://fx/atlases/layer_pilots/"
 const SUNWARD := "sunward_death"
 const GLASS := "glasswright_death"
@@ -135,6 +137,8 @@ static var _scrap_meshes: Dictionary = {}   # path -> {mesh, aabb, surface_count
 static func clear_static() -> void:
 	_fire_ramps = {}
 	_scrap_meshes.clear()
+	_scrap_upload_fx = 0
+	_scrap_upload_step = -1
 
 
 # Linear light. The core keeps headroom for the separate white flash; even at
@@ -1337,10 +1341,14 @@ static func _finalize_scrap_results(fx, source, prep: Dictionary, deadline: int)
 	var is_glass: bool = str(source.faction) == "glasswrights"
 	var l: float = source.hull.L
 	var start_idx := int(prep.get("worker_idx", 0))
+	var fx_id: int = fx.get_instance_id() if fx != null else 0
+	var fx_step: int = int(fx.step_count) if fx != null else -1
 	for i in range(start_idx, results.size()):
-		if deadline >= 0 and i > start_idx and (Time.get_ticks_usec() >= deadline or (UPLOAD_GATE.live() and not UPLOAD_GATE.has_room())):
-			prep["worker_idx"] = i
-			return false
+		if deadline >= 0:
+			var used_step := fx != null and _scrap_upload_fx == fx_id and _scrap_upload_step == fx_step
+			if (i > start_idx and Time.get_ticks_usec() >= deadline) or (UPLOAD_GATE.live() and not UPLOAD_GATE.has_room() and (i > start_idx or used_step)):
+				prep["worker_idx"] = i
+				return false
 		var res: Dictionary = results[i]
 		var path := String(res["path"])
 		var data := {}
@@ -1354,6 +1362,9 @@ static func _finalize_scrap_results(fx, source, prep: Dictionary, deadline: int)
 						"uv": PackedVector2Array(), "interior": inside, "depth": res["depth"]}
 			else:
 				var mesh := _painted_mesh(entry.get("mesh"), {}, 0.0, {}, -1, entry, res)
+				if mesh != null and fx != null:
+					_scrap_upload_fx = fx_id
+					_scrap_upload_step = fx_step
 				var mat_idx := int(res.get("mat_idx", -1))
 				if mesh != null and mat_idx >= 0 and mat_idx < mats.size():
 					var src_mat: Material = mats[mat_idx]
@@ -1419,7 +1430,7 @@ static func prepare_scrap_async(fx, source, key: String, deadline: int, join_wor
 		# Issue 4928 (G4-1): during a live fight, stagger scrap workers and drop high_priority so 4 simultaneous
 		# capital deaths do not pile unbudgeted high-priority threads onto the main thread and Jolt.
 		var live_fight := UPLOAD_GATE.live()
-		if live_fight and not join_worker and fx._scrap_tasks.size() >= LIVE_SCRAP_WORKERS:
+		if live_fight and not join_worker and (fx._scrap_tasks.size() >= LIVE_SCRAP_WORKERS or fx.live_workers_busy() >= fx.DEATH.live_worker_budget()):
 			return false
 		var work := _build_scrap_work(fx, source, key, specs, prep)
 		var tid := WorkerThreadPool.add_task(_run_scrap_worker.bind(work), join_worker or not live_fight)
