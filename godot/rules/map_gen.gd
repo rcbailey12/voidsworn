@@ -529,7 +529,19 @@ static func _clouds(R, m: Dictionary, reserved: Dictionary) -> bool:
 		if not reserved.has(p) and R.terr(h.q, h.r) == null: available[p] = _key(R, p)
 	for kind in wanted:
 		if available.is_empty(): return false
-		var seed := _offset(int(R.ri(6, 23)), 3 if R.rnd() < 0.5 else 18)
+		var col := int(R.ri(6, 23))
+		var u: float = R.rnd()
+		var row := 3 if u < 0.5 else 18
+		if kind == "storm" and m.arena == "square" and m.attempt < FALLBACK:
+			# Reuse the roll within each half so the flank choice costs no extra draw.
+			var z := fposmod(2.0 * u, 1.0)
+			if z < 0.65:
+				var j := floori(4.0 * z / 0.65)
+				row = 5 + j if u < 0.5 else 16 - j
+				if m.enc == "hold":
+					var relay_col := int(m.relay.q) + floori(m.relay.r / 2.0)
+					col = clampi(relay_col + (-3 if col < 15 else 3), 0, R.BW - 1)
+		var seed := _offset(col, row)
 		if m.id == "11": seed = _offset(m.slide, 3 if m.my > 0 else 18)
 		var closest := INF
 		var start
