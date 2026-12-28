@@ -311,6 +311,7 @@ func _play(calm: bool, soft: bool) -> void:
 	battle.user_speed = 1.0
 	battle.movement = "cinematic"
 	battle.cine = "key"
+	battle.kill_cam = true
 	battle.brisk_camera = false
 	battle.tips_off = true
 	battle.sfx.silent = true

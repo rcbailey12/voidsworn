@@ -44,8 +44,9 @@ func _run() -> void:
 
 
 func _camera_checks(cam: Camera3D) -> void:
-	var source := Vector3(-34, 2, 0)
-	var target := Vector3(34, 3, 12)
+	# A long shot leaves room for the wider death frame to come closer than the chase.
+	var source := Vector3(-50, 2, 0)
+	var target := Vector3(50, 3, 12)
 	var board_pose: Dictionary = cam.cut_pose()
 	var shot_dir := (Vector3(target.x, 0, target.z) - Vector3(source.x, 0, source.z)).normalized()
 	var chase: Dictionary = cam.shot_cut("lance", source, target, 14.5, 14.5, false)
@@ -230,6 +231,7 @@ func _mark_alpha_blend(m: ShaderMaterial) -> bool:
 func _cut_in_checks() -> void:
 	var battle = BATTLE.instantiate()
 	battle.external = true
+	battle.kill_cam = true
 	root.add_child(battle)
 	battle.set_process(false)
 	battle.cam.set_process(false)

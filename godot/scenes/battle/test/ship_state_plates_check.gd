@@ -347,6 +347,7 @@ func _check_playback(b, vs: Vector2) -> void:
 	unit["hp"] = 0
 	unit["riseAt"] = int(b.V["round"]) + 1
 	b.cine = "all"
+	b.kill_cam = true
 	b._play_death({"unit": target, "by": attacker, "cause": "blast"}, b.api.view())
 	var sv: ShipView = b.views[target]
 	sv.hide()   # The effect may hide the destroyed model before the hold releases.

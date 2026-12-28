@@ -36,7 +36,7 @@ const SESSION_OPEN_PATH := "user://session_open.json"   # issue 4287: there whil
 signal battle_done(result: Dictionary)
 
 var args := {}
-var settings := {"volume": 0.8, "sound": true, "reduce_flashing": false, "shake": 1.0, "speed": 1.0, "tips": true, "fullscreen": true, "quality": "max", "cinema": false, "ai": "standard", "follow": true, "music": true, "music_volume": 0.7, "effects_volume": 1.0, "tactical_volume": 1.0, "cine": "key", "brisk_camera": false, "movement": "cinematic", "taa": false, "ui_scale": 1.0, "reduce_motion": false, "nebula_wake_on": PlayerSettings.NEBULA_WAKE_DEFAULT, "battle_deck_collapsed": PlayerSettings.BATTLE_DECK_COLLAPSED_DEFAULT, "render_scale": 1.0, "fps_cap": 0.0, "vsync": true, "battle_aa": "default", "world_bc7": false, "colorblind": false}
+var settings := {"volume": 0.8, "sound": true, "reduce_flashing": false, "shake": 1.0, "speed": 1.0, "tips": true, "fullscreen": true, "quality": "max", "cinema": false, "ai": "standard", "follow": true, "music": true, "music_volume": 0.7, "effects_volume": 1.0, "tactical_volume": 1.0, "cine": "key", "brisk_camera": false, "kill_cam": false, "movement": "cinematic", "taa": false, "ui_scale": 1.0, "reduce_motion": false, "nebula_wake_on": PlayerSettings.NEBULA_WAKE_DEFAULT, "battle_deck_collapsed": PlayerSettings.BATTLE_DECK_COLLAPSED_DEFAULT, "render_scale": 1.0, "fps_cap": 0.0, "vsync": true, "battle_aa": "default", "world_bc7": false, "colorblind": false}
 var title: CanvasLayer
 var battle: Node
 var campaign: Node
@@ -1260,6 +1260,7 @@ func _settings_to_battle(b: Node) -> void:
 	b.follow = bool(settings.get("follow", true))
 	b.cine = str(settings.get("cine", "key"))
 	b.brisk_camera = bool(settings.get("brisk_camera", false))
+	b.kill_cam = bool(settings.get("kill_cam", false))
 	b._sync_teaching_switch()
 	_apply_comfort(b)
 	if b.hud != null:

@@ -47,6 +47,7 @@ headless|render/test/ship_pipeline_v4_check.gd|-|-|issue 4108: offline LOOK.hull
 headless|fx/test/hull_geometry_worker_check.gd|-|-|issue 2466: cancel a sliced hull snapshot and compare worker samples with the direct build
 headless|render/test/battle_post_fx_check.gd|-|-|issue 1779: regional Texture3D imports, selective SSR, compositor idle state, terrain surface placement, headless guards and tactical DoF reset
 headless|render/test/big_moments_check.gd|-|-|issue 2032: cut-in framing, eased return, overlay fade, and counted screen-size death effects
+headless|scenes/battle/test/pt10_kill_cam_7ab_check.gd|-|-|issue 4873: Death camera defaults off, persists live changes and frames each hull about 1.5 times wider when enabled
 headless|render/test/shadow_prune_check.gd|-|-|issue 4107 (Wave 5C): board _wreck_bits MultiMeshInstance3D batching and shadow pruning, world_living/world_rocks sub-2m decorative shadow pruning while preserving ship/hulk/blocker shadows, and time-sliced title backdrop staging with safe early cancellation
 headless|render/test/phase5e_shadow_load_check.gd|-|-|issue 4192: no nested ship or terrain loads, zoomed key and disc shadows, plate sway tolerance and the 24-ship wall-time breach gate
 headless|render/test/phase5eb_perf_check.gd|-|-|issue 4195: prop loader flags, live breach priority, battle shadow splits and 24-ship plate, mark and framing reuse

@@ -46,6 +46,7 @@ class Stage extends "res://scenes/battle/battle.gd":
 	func _ready() -> void:
 		set_process(false)
 		cine = "key"
+		kill_cam = true
 		V = {"round": 1, "units": []}
 		cam = Rig.new()
 		add_child(cam)
@@ -105,7 +106,8 @@ func _run() -> void:
 	await _big_beat()
 	await _small_causes()
 	await _handoffs()
-	await _last_kill()
+	await _last_kill(true)
+	await _last_kill(false)
 	print("kill_cam_hold_pt9_check: %d failed" % failures)
 	quit(1 if failures != 0 else 0)
 
@@ -431,7 +433,7 @@ func _leave_shot(kind: String, _text: String, b: Stage, way: String) -> void:
 
 # ---------------------------------------------------------------- 4. the last kill of a real battle
 
-func _last_kill() -> void:
+func _last_kill(enabled: bool) -> void:
 	var b = SCENE.instantiate()
 	b.external = true
 	b.args.merge({"scenario": "s1", "seed": 1875, "quality": "low", "noworld": true, "no-tips": true})
@@ -444,6 +446,7 @@ func _last_kill() -> void:
 	b.batches.clear()
 	b._end_opening()
 	b.cine = "key"
+	b.kill_cam = enabled
 	var r = b.api.R
 	var gunner: Dictionary = r.alive("player")[1]
 	var last: Dictionary = {}
@@ -478,8 +481,7 @@ func _last_kill() -> void:
 	var with_banner := ""
 	var limit := Time.get_ticks_msec() + 60000
 	while not is_instance_valid(b.hud.endcard) and Time.get_ticks_msec() < limit:
-		var playing: bool = not b.ended or b._final_visual_hold or b._kill_cut_holding() or b._final_death_visual_pending()
-		if playing and b.hud.banner_lbl.text != "VICTORY":
+		if with_banner == "" and b.hud.banner_lbl.text != "VICTORY":
 			b._refresh_ui()   # a click, a key or a hover can ask for this at any moment
 			held += int(b._kill_cut_holding())
 			early += int(b.hud._last["set_top"][1] == "Battle over")
@@ -489,8 +491,8 @@ func _last_kill() -> void:
 		if with_banner == "" and b.hud.banner_lbl.text == "VICTORY":
 			with_banner = word
 		await process_frame
-	_check(b.api.phase == "over" and held > 0 and early == 0,
-		"the rules are over at the shot, and the top bar does not say so through %d frames of kill camera (%d early)" % [held, early])
+	_check(b.api.phase == "over" and (held > 0 if enabled else held == 0) and early == 0,
+		"the rules are over at the shot, and the top bar waits for the breakup (Death camera %s, %d frames held, %d early)" % [enabled, held, early])
 	_check(words == [before, "Battle over"] and with_banner == "Battle over" and b.ended,
 		"the bar keeps \"%s\" to the end and changes with the Victory banner %s" % [before, str(words)])
 	b._gen += 1

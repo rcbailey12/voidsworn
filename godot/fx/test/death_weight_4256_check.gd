@@ -251,6 +251,7 @@ func _kill_cap() -> void:
 	var keep_wall := DEATH.cold_cut_wall
 	DEATH.cold_cut_wall = 60.0
 	var battle := BattleFixture.new()
+	battle.kill_cam = true
 	root.add_child(battle)
 	battle.cam = battle.CamRig.new()
 	battle.add_child(battle.cam)
@@ -612,6 +613,7 @@ func _group_hold() -> void:
 	var keep_wall := DEATH.cold_cut_wall
 	DEATH.cold_cut_wall = 60.0
 	var battle := _battle_fixture()
+	battle.kill_cam = true
 	var fx = battle.gfx
 	var flag = _battle_ship(battle, "flag", "sunward", "Cruiser", true)
 	var peer = _battle_ship(battle, "stuck", "glasswrights", "Cruiser", false)
@@ -974,6 +976,7 @@ func _prestart_volley() -> void:
 # 13. No kill camera on a hull with nothing cut yet.
 func _cold_kill_camera() -> void:
 	var battle := _battle_fixture()
+	battle.kill_cam = true
 	var fx = battle.gfx
 	var s = _battle_ship(battle, "cold", "sunward", "Cruiser", false)
 	_check(not s.has_meta("cut_job") and not s.has_meta("cut_task") and not fx.kill_cut_ready("cold"), "a cruiser with no cut started is not ready for a kill camera")

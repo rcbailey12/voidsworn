@@ -171,6 +171,7 @@ func _late_cut(stall_through_deadline: bool, release_past_deadline := false, fla
 	DEATH.cold_cut_wall = 1.0 if stall_through_deadline else (60.0 if release_past_deadline else 5.0)
 	var battle := BattleFixture.new()
 	root.add_child(battle)
+	battle.kill_cam = true
 	battle.reduce_motion = calm
 	battle.cam = battle.CamRig.new()
 	battle.add_child(battle.cam)

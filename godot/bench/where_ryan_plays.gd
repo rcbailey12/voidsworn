@@ -728,6 +728,7 @@ func _kill() -> void:
 	var victim := str(staged["target"]["id"])
 	var b = BATTLE.instantiate()
 	b.external = true
+	b.kill_cam = true
 	b.args["no-tips"] = true
 	root.add_child(b)
 	b.battle_cfg = group["scenario"]
