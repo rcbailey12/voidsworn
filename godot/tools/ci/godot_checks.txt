@@ -100,6 +100,7 @@ headless|campaign/test/map_readonly_test.gd|step:Hunter scenarios (JS game and G
 headless|campaign/test/map_travel_test.gd|-|-|map reachability, lanes, flight at 30, 60 and 144 fps; no models or bakes needed
 headless|campaign/test/hunter_read_test.gd|step:Hunter scenarios (JS game and Godot, record by record)|-|run by godot/campaign/test/run_nem_scenarios.sh in its own step (issue 364: Hunter readers ask the campaign)
 headless|campaign/test/pt10_persistent_hunter_6a_check.gd|-|-|issue 4893: Hunter pursuit, succession, raid recovery and one Eclipse revival
+headless|campaign/test/pt10_run1_floor_3a_check.gd|-|-|issue 4905: a fresh profile's first finished run pays at least 15 Renown and 6 mastery XP once, abandoned runs get no floor, and all 6 factions are open
 headless|campaign/test/hunter_scenarios.gd|step:Hunter scenarios (JS game and Godot, record by record)|-|run by godot/campaign/test/run_nem_scenarios.sh in its own step
 headless|campaign/test/hunter_unknown_key_test.gd|-|-|issue 1182: an older save naming a Hunter trait or weakness the tables lack opens the Dossier, battle log, after-battle text and summary without an error; browser twin contrib/opus/tools/nem_unknown_key_tests.js
 headless|campaign/test/hunter_dodge_test.gd|-|-|issue 1175: 3,000 seeded sectors, an unmet Hunter is never dodged, every column 4 stop is tagged and every boss stop carries its objective and board

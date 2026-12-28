@@ -3165,6 +3165,9 @@ func endActions(run, nf) -> Array:
 	else: A(acts, "newRunScreen")
 	A(acts, "title")
 	return acts
+# Issue 4905: the least a settled battle pays, as [Renown, mastery XP]. A fresh profile's first finished run reaches mastery level 1.
+const LOSS_FLOOR := [8, 2]
+const FIRST_RUN_FLOOR := [15, 6]
 func endRun(victory: bool, abandoned: bool = false, prize: String = "") -> void:
 	flush_async_saves()
 	if RUN == null or jt(RUN.get("over")): return
@@ -3177,6 +3180,8 @@ func endRun(victory: bool, abandoned: bool = false, prize: String = "") -> void:
 		old = [SAVED_RUN, saved_battle, saved_in_yard, META.duplicate(true), tel_log.duplicate()]
 		SAVED_RUN = null; saved_battle = null; saved_in_yard = false
 	var s = RUN["stats"]
+	# Read before this run is counted. An old profile can lack finishedRuns, so its wins and losses count too.
+	var first_run: bool = not abandoned and ["finishedRuns", "wins", "losses"].all(func(k): return int(z0(META["stats"].get(k))) == 0)
 	if not abandoned and META["stats"].has("finishedRuns"): META["stats"]["finishedRuns"] += 1
 	var prevBest = float(z0(META["stats"].get("best"))); META["stats"]["best"] = max(prevBest, float(RUN["sector"]))
 	if victory:
@@ -3192,10 +3197,12 @@ func endRun(victory: bool, abandoned: bool = false, prize: String = "") -> void:
 	# The battle counter only counts wins. A settled combat loss leaves a report even on Battle 1.
 	var report = RUN.get("last_battle_report")
 	var participation := 0
-	if not victory and not abandoned and report is Dictionary and report.get("result") == "loss":
-		participation = maxi(0, 8 - int(ren))
-		ren = maxi(8, int(ren))
-		mxEarned = maxi(2, int(mxEarned))
+	var lost_battle: bool = not victory and not abandoned and report is Dictionary and report.get("result") == "loss"
+	if lost_battle or (victory and first_run):
+		var least: Array = FIRST_RUN_FLOOR if first_run else LOSS_FLOOR
+		participation = maxi(0, least[0] - int(ren))
+		ren = maxi(least[0], int(ren))
+		mxEarned = maxi(least[1], int(mxEarned))
 	var bonus: Dictionary = VICTORY_REWARDS.get(prize, {})
 	if not bonus.is_empty():
 		META["lastVictoryReward"] = _run_identity(RUN)
