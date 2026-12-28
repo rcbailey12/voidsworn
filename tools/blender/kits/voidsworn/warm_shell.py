@@ -1,6 +1,6 @@
 """R548 (issue 2910): fit the Sunward warm identity crest, flank windows, and signature ship trim to the finished hull."""
 
-from math import cos, sin, tau
+from math import copysign, cos, sin, tau
 import os
 import re
 import sys
@@ -262,17 +262,25 @@ def _crest(kit, solids, skin, height):
                 def plane(u, v):
                     return centre.z - ((u - x) * normal.x + v * normal.y) / normal.z
 
-                # The rays end at r, so the outer ring is the medallion's true edge: it must lie on level deck.
+                def level(u, v):
+                    p, n = solids.ray_cast(Vector((u, v, height)), down)[:2]
+                    return p is not None and n.z >= .80 and n.dot(normal) >= .97 and abs(p.z - plane(u, v)) <= .18 * r
+
+                # The rays end at r, so the outer ring is the medallion's true edge. Every sample lies on the crest's own deck
+                # facet (within 14 degrees), or on the chamfer of a raised centre panel with level deck again just outboard.
+                # A side slope never levels out again, however shallow it is.
                 footprint = [(x + r * f * cos(t), r * f * sin(t))
                              for f in (.52, 1.) for t in (i * tau / 32 for i in range(32))]
-                seats = [solids.ray_cast(Vector((u, v, height)), down)[:2] for u, v in footprint]
-                if any(p is None or n.z < .80 or abs(p.z - plane(p.x, p.y)) > .18 * r for p, n in seats):
+                seats = [hit(solids, u, v) for u, v in footprint]
+                if any(p is None or abs(p.z - plane(p.x, p.y)) > .18 * r for p in seats):
+                    continue
+                if not all(level(u, v) or level(u, v + copysign(.15 * r, v)) for u, v in footprint):
                     continue
                 actual = [hit(skin, u, v) for u, v in [(x, 0.), *footprint]]
                 if any(p is None for p in actual):
                     continue
                 top = max(p.z - plane(p.x, p.y) for p in actual)
-                if top - min(p.z - plane(p.x, p.y) for p, _ in seats) < max(.42 * r, .012 * length):
+                if top - min(p.z - plane(p.x, p.y) for p in seats) < max(.42 * r, .012 * length):
                     return centre, normal.normalized(), r, top, plane
         raise ValueError(f'{kit.code}: no clear centreline seat for the Sunward crest')
 

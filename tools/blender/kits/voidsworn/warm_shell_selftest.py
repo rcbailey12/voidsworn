@@ -1,7 +1,7 @@
 """Run with Blender in background mode and --python-exit-code 1."""
 
 import sys
-from math import cos, radians, sin
+from math import copysign, cos, radians, sin
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -41,6 +41,10 @@ VIEWPORT_PARTS = (
     ('mullions_bolts', 'sworn'),
     ('amber_panes', 'sun_window'),
 )
+
+
+# Seats whose rim runs past the deck's edge onto both side slopes: (x, radius) on the real hull. The rim check must refuse them.
+BAD_SEATS = {'voidsworn_SF3': (.192, .0688), 'voidsworn_S9O': (1.755, .2795)}
 
 
 def uses(obj, zone):
@@ -294,6 +298,28 @@ def _check_zero_strake_overlaps(kit):
     return len(strakes), len(details), portbezels, fin_lights, recessed_count, socket_vp_count, socket_islands
 
 
+def _rim_faults(deck, height, cx, r):
+    """The degrees at which a crest rim at cx leaves its own level deck facet. A raised centre panel's chamfer (V17, SF3) is
+    fine: level deck starts again just outboard of it. A side slope is not."""
+    def at(x, y):
+        return deck.ray_cast(Vector((x, y, height)), Vector((0, 0, -1)))[:2]
+    mid, up = at(cx, 0.)
+
+    def level(x, y, facet=.97):
+        p, n = at(x, y)
+        return p is not None and n.dot(up) >= facet and (
+            abs(p.z - mid.z + ((x - mid.x) * up.x + (y - mid.y) * up.y) / up.z) <= .185 * r)
+    rim = [(deg, cx + r * cos(radians(deg)), r * sin(radians(deg))) for deg in range(360)]
+    return [deg for deg, x, y in rim
+            if not (level(x, y) or level(x, y, 0.) and level(x, y + copysign(.15 * r, y)))]
+
+
+def _past_sf3_deck(points):
+    """Points beyond the edge of SF3's flat deck, by the sheet's own section (half_ring's fifth point is the chine)."""
+    size = voidsworn_SF3.LENGTH
+    return [p for p in points if abs(p.y) > voidsworn_SF3.half_ring(p.x / size)[4][0] * size]
+
+
 def _check_crest_seat(kit):
     """PT10 note_029, read off the finished ship: the medallion is centred, its whole rim lies on level upward-facing deck,
     and it touches no gun, engine, spire or other fitting."""
@@ -307,22 +333,17 @@ def _check_crest_seat(kit):
                                 and '_plates_' not in o.name and '_rivets' not in o.name
                                 and not warm_shell.is_strake_object(o)])
 
-    def drop(radius, deg):
-        return deck.ray_cast(Vector((cx + radius * cos(radians(deg)), cy + radius * sin(radians(deg)), kit.length)),
-                             Vector((0, 0, -1)))
-    mid, up = drop(0., 0)[:2]
+    up = deck.ray_cast(Vector((cx, 0., kit.length)), Vector((0, 0, -1)))[1]
     assert up.z >= .88, f'{kit.code}: crest centre sits on a slope (normal z {up.z:.2f})'
-    steep = set()
-    for deg in range(360):
-        p, n = drop(r, deg)[:2]
-        assert p is not None, f'{kit.code}: crest rim hangs off the deck at {deg} degrees'
-        if n.z < .80:
-            steep.add(deg)
-        level = mid.z - ((p.x - mid.x) * up.x + (p.y - mid.y) * up.y) / up.z
-        assert abs(p.z - level) <= .19 * r, f'{kit.code}: deck falls {level - p.z:.3f} under the crest rim at {deg} degrees'
-    # The rim may cross the thin chamfer of a raised centre panel (V17, SF3: 2 degrees of it); a flank is a longer run.
-    assert not any(all((deg + k) % 360 in steep for k in range(6)) for deg in steep), (
-        f'{kit.code}: crest rim lies on a sloped flank at {sorted(steep)[:12]} degrees')
+    faults = _rim_faults(deck, kit.length, cx, r)
+    assert not faults, f'{kit.code}: crest rim runs past the deck edge at {len(faults)} of 360 degrees, from {faults[0]}'
+    if kit.code in BAD_SEATS:
+        assert len(_rim_faults(deck, kit.length, *BAD_SEATS[kit.code])) > 90, f'{kit.code}: the rim check misses an overhang'
+    if kit.code == 'voidsworn_SF3':
+        past = _past_sf3_deck(pts)
+        assert not past, f'{kit.code}: {len(past)} ray points lie past the deck edge'
+        shift = Vector((BAD_SEATS[kit.code][0] - cx, 0, 0))
+        assert _past_sf3_deck([p + shift for p in pts]), f'{kit.code}: the deck width check misses an overhang'
     fittings = [(o.name, _bvh(o)) for o in objs if o.get('role') not in ('hull', 'interior')]
     for part, _ in CREST_PARTS:
         lo, hi, tree = _bvh(kit.coll.objects['sun_crest_' + part])
@@ -356,12 +377,15 @@ def check_crest_rules():
     # Mounts down the port side leave a full-size seat to starboard and a smaller one on the centreline: the centreline wins.
     mounts = [((i / 4, 1.1, 1.), .4) for i in range(-40, 41)]
     assert _fixture_crest(flat, mounts) == (0., .68), 'a smaller centred crest must beat a larger one off to the side'
-    # A 45 degree flank bevel that drops too little for the height test, then a cliff whose lower deck faces up.
-    bevel = [(-4, .9), (-.9, .9), (-.8, 1.), (.8, 1.), (.9, .9), (4, .9)]
+    # A shallow side slope (22.5 degrees, as SF3's), a chamfered centre panel with level deck outboard, then a cliff.
+    slope = [(-4, -.325), (-.8, 1.), (.8, 1.), (4, -.325)]
+    panel = [(-4, .95), (-.35, .95), (-.3, 1.), (.3, 1.), (.35, .95), (4, .95)]
     cliff = [(-4, .8), (-.8001, .8), (-.8, 1.), (.8, 1.), (.8001, .8), (4, .8)]
-    assert _fixture_crest(bevel) == (0., .84), 'the crest rim must not rest on a flank bevel'
+    assert _fixture_crest(slope) == (0., .84), 'the crest rim must not rest on a side slope'
+    assert _fixture_crest(panel) == (0., 1.), 'a raised centre panel must not push the crest away'
     assert _fixture_crest(cliff) == (0., .84), 'the crest rim must not hang over a drop'
     assert _fixture_crest([(-4, -2.31), (4, 2.31)]) is None, 'a 30 degree slope is no dorsal deck'
+    assert _fixture_crest([(-4, -2.04), (.25, .127), (4, 3.057)]) is None, 'no part of the rim may face 38 degrees off level'
     # A stern engine's round keep-out covers the whole deck: only the engine's own reach may refuse the seat.
     stern = [((0., 0., -1.), 50.)]
     assert _fixture_crest(flat, stern, engine_reach=.5) == (0., 1.), 'an engine well under the deck must not block it'
