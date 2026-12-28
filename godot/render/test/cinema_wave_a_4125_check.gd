@@ -235,10 +235,10 @@ func _check_post_fx_ssil_and_cinema() -> void:
 	_check(is_equal_approx(w_off, 0.0) and not env.ssil_enabled and is_equal_approx(env.ssao_intensity, 1.0),
 		"step_battle_ssil turns SSIL off cleanly and restores SSAO to 1.0")
 
-	# Selective SSR + Cinema hegemony 60/68 hysteresis
+	# Meridian SSR on Max at any zoom (issue 4977) + the Cinema 60/68 close-focus hysteresis
 	var heg_unit := [{"fac": "meridian"}]
-	_check(not LOOK.ssr_candidate("max", heg_unit, false, true), "standard Max excludes Meridian from SSR")
-	_check(not LOOK.ssr_candidate("max", heg_unit, true, false), "Cinema Max excludes Meridian SSR at far zoom")
+	_check(LOOK.ssr_candidate("max", heg_unit, false, true), "standard Max gives Meridian SSR (issue 4977)")
+	_check(LOOK.ssr_candidate("max", heg_unit, true, false), "Cinema Max gives Meridian SSR at far zoom (issue 4977)")
 	_check(LOOK.ssr_candidate("max", heg_unit, true, true), "Cinema Max enables Meridian SSR when close")
 	_check(not LOOK.cinema_ssr_close(60.0, false) and LOOK.cinema_ssr_close(59.5, false),
 		"Cinema SSR enters below cam 60")
@@ -279,7 +279,7 @@ func _check_post_fx_ssil_and_cinema() -> void:
 		"battle stage_fits checks cinema boolean cleanly while keeping quality == 'max'")
 	b.free()
 
-	# look_bench Cinema SSR + zoom hysteresis (Meridian SSR on at cam 26, holds at 65, off at 68 and 170)
+	# look_bench Cinema SSR + zoom DOF: Meridian SSR comes on at cam 170 and no zoom step turns it off (issue 4977)
 	var bench := LOOK_BENCH.new()
 	bench.args = {"cinema": true, "env-quality": "max"}
 	bench.env = Environment.new()
@@ -292,20 +292,20 @@ func _check_post_fx_ssil_and_cinema() -> void:
 	bench_cam.r = 170.0
 	bench_cam.snap()
 	bench._sync_cinema_post_fx(0.0, windowed, forward_plus)
-	_check(not bench.env.ssr_enabled and bench_cam.cinema_zoom_dof,
-		"look_bench Cinema disables Meridian SSR at cam 170 and enables zoom DOF")
+	_check(bench.env.ssr_enabled and bench_cam.cinema_zoom_dof,
+		"look_bench Cinema enables Meridian SSR and zoom DOF at cam 170 (issue 4977)")
 	bench_cam.r = 26.0
 	bench_cam.snap()
 	bench._sync_cinema_post_fx(0.0, windowed, forward_plus)
-	_check(bench.env.ssr_enabled, "look_bench Cinema enables Meridian SSR at cam 26")
+	_check(bench.env.ssr_enabled, "look_bench Cinema keeps Meridian SSR at cam 26")
 	bench_cam.r = 65.0
 	bench_cam.snap()
 	bench._sync_cinema_post_fx(0.0, windowed, forward_plus)
-	_check(bench.env.ssr_enabled, "look_bench Cinema holds Meridian SSR through cam 65 (hysteresis)")
+	_check(bench.env.ssr_enabled, "look_bench Cinema keeps Meridian SSR at cam 65")
 	bench_cam.r = 68.0
 	bench_cam.snap()
 	bench._sync_cinema_post_fx(0.0, windowed, forward_plus)
-	_check(not bench.env.ssr_enabled, "look_bench Cinema disables Meridian SSR at cam 68")
+	_check(bench.env.ssr_enabled, "look_bench Cinema keeps Meridian SSR at cam 68, past the close-focus exit (issue 4977)")
 	bench_cam.free()
 	bench.free()
 
