@@ -1,5 +1,6 @@
 extends SceneTree
-## Refs #4810. Exercise both real hosts, the last paid run and the debrief's entire purchase list.
+## Refs #4810. Exercise the Progression host, the last paid run and the debrief's entire purchase list. A win during the run
+## has no track since issue 4864: its header pill keeps the Renown.
 
 const Guard := preload("res://tools/ci/check_guard.gd")
 const Campaign := preload("res://campaign/campaign.gd")
@@ -287,13 +288,23 @@ func _layout(mode: int, admiral := "vex") -> void:
 	await _frames()
 	var tag := "%s %s %s at %s" % [MODES[mode], admiral, root.size, Scale.player]
 	var track := _track(mode == 0)
+	if mode == 0:
+		# Issue 4864 (M1A): a win during the run shows no track. The header pill keeps the same figure and the payment time.
+		var pill: Control = ui.modal_box.find_child("VictoryRenown", true, false)
+		check(track == null, tag + " no track on a win during the run")
+		check(ui.modal_box.find_child("WreckLedger", true, false) != null and pill != null and pill.is_visible_in_tree(), tag + " the Renown pill stays on the card")
+		check(pill != null and pill.tooltip_text == "This run has earned %d Renown so far. It is paid when the run ends." % Track.facts(C).pending
+			and Track.facts(C).pending == 13, tag + " the pill's hover gives the run's Renown")
+		await process_frame
+		check(_state() == before, tag + " opening preserves RUN, META and RNG")
+		return
 	check(track != null and track.is_visible_in_tree(), tag + " track visible")
 	if track == null: return
-	var scroll: ScrollContainer = ui._modal_scroll if mode == 0 else ui._page_scroll
+	var scroll: ScrollContainer = ui._page_scroll
 	scroll.ensure_control_visible(track)
 	await _frames()
 	var previous: Control = track.get_parent().get_child(track.get_index() - 1)
-	check(previous.name == ("WreckLedger" if mode == 0 else "ProgressionTabs"), tag + " follows wrecks or tabs, got " + previous.name)
+	check(previous.name == "ProgressionTabs", tag + " follows the tabs, got " + previous.name)
 	var bounds := scroll.get_global_rect().intersection(root.get_visible_rect()).grow(1)
 	check(bounds.encloses(track.get_global_rect()), "%s inside %s: %s" % [tag, bounds, track.get_global_rect()])
 	check(track.find_children("*", "BaseButton", true, false).is_empty(), tag + " readout only")
@@ -313,8 +324,8 @@ func _layout(mode: int, admiral := "vex") -> void:
 		var renown_tip := "18 Renown to spend."
 		var xp_tip := "Admiral Roderic Vex has 27.25 mastery XP. Level 4 grants Flag captain."
 		if mode < 2:
-			renown_tip = "%d Renown is banked. This run has earned %d so far. It is paid when the run ends." % [[24, 35][mode], [13, 5][mode]]
-			xp_tip = "%s has 16.5 mastery XP. This run adds %d XP when it ends. Level 3 grants Second Command." % [C.ADMIRALS[admiral].n, [5, 2][mode]]
+			renown_tip = "35 Renown is banked. This run has earned 5 so far. It is paid when the run ends."
+			xp_tip = "%s has 16.5 mastery XP. This run adds 2 XP when it ends. Level 3 grants Second Command." % C.ADMIRALS[admiral].n
 		_check_bar_hover(rail, renown_tip, tag + " Renown")
 		_check_bar_hover(xp, xp_tip, tag + " Lineage")
 		if admiral == "matriarch":
@@ -404,12 +415,12 @@ func _proof(folder: String) -> void:
 	layer.add_child(sheet)
 	sheet.position = Vector2(16, 12)
 	sheet.add_theme_constant_override("separation", 5)
-	for mode in MODES.size():
+	for mode in range(1, MODES.size()):
 		layer.visible = false
 		_show(mode)
 		await _frames()
-		var track := _track(mode == 0)
-		var scroll: ScrollContainer = ui._modal_scroll if mode == 0 else ui._page_scroll
+		var track := _track(false)
+		var scroll: ScrollContainer = ui._page_scroll
 		scroll.ensure_control_visible(track)
 		await create_timer(0.5).timeout
 		await RenderingServer.frame_post_draw

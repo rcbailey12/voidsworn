@@ -383,7 +383,7 @@ func wreck_checks() -> void:
 		if l == null: continue
 		var k: float = ui.k
 		var y: Dictionary = C.W["wrecks"][0]["yield"]
-		var heights := {}
+		var heights := {}   # pick -> the ledger's height with the cards open (issue 4864: the cards stand side by side)
 		# Refit: the hold delta and the ships that can mount it now.
 		check(l.choose("mod"), tag + ": the refit can be picked")
 		await frames()
@@ -410,9 +410,12 @@ func wreck_checks() -> void:
 			var effect: RichTextLabel = l.consequence.find_child("RefitEffect", true, false)
 			var fit_btn: Control = null
 			fit_btn = l.detail.find_child("WreckDestinations", true, false)
-			check(effect != null and effect.get_content_height() <= effect.size.y + 1.0 and not low.visible and fit_btn != null
-				and fit_btn.get_global_rect().position.y - effect.get_global_rect().end.y < float(UiScale.px(30, k)),
-				tag + ": refit: the whole effect sits right over the ships (issue 4269)")
+			var gap := 0.0   # issue 4864: the figure pills stand between them
+			var stack: Array = l.consequence.get_children().filter(func(c): return c.is_visible_in_tree())
+			for i in range(1, stack.size()): gap = maxf(gap, stack[i].global_position.y - stack[i - 1].get_global_rect().end.y)
+			check(effect != null and effect.get_content_height() <= effect.size.y + 1.0 and not low.visible and stack[-1] == fit_btn
+				and stack.find(effect) == stack.size() - 3 and gap < float(UiScale.px(30, k)),
+				tag + ": refit: the whole effect, its figures and the ships follow with no empty band (issue 4269, %.0f)" % gap)
 		else:
 			check((top.find_child("Was", true, false) as Label).text == str(hold) and (top.find_child("Now", true, false) as Label).text == str(hold + 1), tag + ": refit: hold %d > %d" % [hold, hold + 1])
 			check(top.find_child("Glyph", true, false).get_meta("glyph") == &"up_better", tag + ": refit: the hold gain wears the delta shape")
@@ -421,7 +424,7 @@ func wreck_checks() -> void:
 		var shown: RichTextLabel = l.consequence.find_child("RefitEffect", true, false)
 		check(shown != null and shown.is_visible_in_tree() and shown.get_parsed_text() == mod_d and not pick_mod.tooltip_text.contains(mod_d),
 			tag + ": the refit's whole effect is on the dialog, once (issue 4269)")
-		heights["mod"] = l.consequence.size.y
+		heights["mod"] = l.size.y
 		heights["fits"] = expect
 		if expect == 0:   # issue 4054 B6: with Fit onto buttons the hold and fit row folds away
 			row_audit(top, tag + " refit top", k)
@@ -434,11 +437,10 @@ func wreck_checks() -> void:
 		check(top.get_meta("purse") == "credits" and funds == float(C.RUN["credits"]) and top.get_meta("funds") == funds and top.get_meta("after") == funds + float(y["cred"])
 			and (top.find_child("Was", true, false) as Label).text == C.numstr(funds) and (top.find_child("Now", true, false) as Label).text == C.numstr(funds + float(y["cred"])),
 			tag + ": credits: %s > %s" % [C.numstr(funds), C.numstr(funds + float(y["cred"]))])
-		heights["cred"] = l.consequence.size.y
+		heights["cred"] = l.size.y
 		row_audit(top, tag + " credits", k)
-		# Issue 4054 B6: a refit with Fit onto buttons drops the reserved band (its buttons follow the summary line); every
-		# other pick keeps one height.
-		check((heights.get("fits", 0) > 0 or absf(heights["mod"] - heights["cred"]) < 0.5) and heights["cred"] >= float(UiScale.px(l.CONSEQ_H, k)) - 1.0, tag + ": the consequence block keeps one height across picks (%s)" % str(heights))
+		# Every prize shows at once, so a pick moves nothing.
+		check(absf(heights["mod"] - heights["cred"]) < 0.5, tag + ": the open cards keep one height across picks (%s)" % str(heights))
 		# No ship can mount it: the warning shape, and the reasons on hover (not a line per ship).
 		var mods: Array = C.MODULES.keys().filter(func(m): return m != y["mod"])
 		for s in C.RUN["fleet"]: s["mods"] = [mods[0], mods[1]]
@@ -450,7 +452,12 @@ func wreck_checks() -> void:
 		low = l.consequence.find_child("ConsequenceLow", true, false)
 		check(low.get_meta("fits") == 0 and low.find_child("FitMark", true, false).get_meta("glyph") == &"warn" and (low.find_child("FitWords", true, false) as Label).text == "No free refit slot in the fleet now", tag + ": full slots: the warning shape and the reason")
 		check(low.tooltip_text.contains("Slots taken by") and not visible_words(l).contains("Slots taken by"), tag + ": R177: each ship's block is the hover, not a visible line")
-		check(absf(l.consequence.size.y - heights["cred"]) < 0.5, tag + ": the warning keeps the block's height")
+		var warned: float = l.size.y
+		l.choose("cred")
+		await frames()
+		check(absf(l.size.y - warned) < 0.5, tag + ": the warning keeps the cards' height across picks")
+		l.choose("mod")
+		await frames()
 		var blocked: RichTextLabel = l.consequence.find_child("RefitEffect", true, false)
 		check(blocked != null and blocked.is_visible_in_tree() and blocked.get_parsed_text() == mod_d, tag + ": the effect shows even when no ship can mount it (issue 4269)")
 		# RULEBOOK 9.9: pick and hover everything.
@@ -463,7 +470,7 @@ func wreck_checks() -> void:
 				await frames(2)
 				for n in [l.consequence, l.consequence.find_child("ConsequenceTop", true, false), l.consequence.find_child("ConsequenceLow", true, false), l.find_child("Pick_" + kind, true, false)]:
 					var h: float = l.consequence.size.y
-					await hover_quiet(n, ear, tag, str(n.name).begins_with("Pick_"))
+					await hover_quiet(n, ear, tag, true)   # issue 4864: every one stands on its card, which may cue once
 					n.get_tooltip(n.get_local_mouse_position())
 					check(is_equal_approx(l.consequence.size.y, h), tag + ": hovering %s on wreck %d moves no height" % [n.name, i + 1])
 		Kit.sound = old_sound
@@ -490,7 +497,7 @@ func tow_checks() -> void:
 	var used: float = C.fleetCP(); var cap: float = C.commandCap()
 	check(top.get_meta("used") == used and top.get_meta("after") == used + cp and top.get_meta("cap") == cap, "tow: command points %s > %s / %s" % [C.numstr(used), C.numstr(used + cp), C.numstr(cap)])
 	check((top.find_child("Now", true, false) as Label).text == C.numstr(used + cp) + " / " + C.numstr(cap) and top.find_child("Glyph", true, false).get_meta("glyph") == &"up_better", "tow: the projection reads in the kit's delta and chevron")
-	var gauge: Control = top.find_child("CpGauge", true, false)
+	var gauge: Control = l.consequence.find_child("CpGauge", true, false)
 	check(gauge != null and gauge.get_meta("t3_style") == &"gauge" and is_equal_approx(gauge.get_meta("t3_fill"), (used + cp) / cap), "tow: the kit's level gauge shows the fleet after the tow")
 	var stats: Label = l.consequence.find_child("TowStats", true, false)
 	var th: Vector2 = l.tow_hull(hull)
@@ -503,6 +510,8 @@ func tow_checks() -> void:
 	C.victoryCard()
 	await frames()
 	l = ledger()
+	l.change.pressed.emit()   # issue 4864: the reason stands with the prize cards
+	await frames()
 	var blocked: Control = l.find_child("TowBlocked", true, false)
 	check(not "tow" in l.options(0) and blocked != null and blocked.find_child("Glyph", true, false).get_meta("glyph") == &"warn", "tow over the cap: the warning shape, and tow is not offered")
 	var need: Label = blocked.find_child("TowNeed", true, false) if blocked != null else null
@@ -520,13 +529,14 @@ func chorus_checks() -> void:
 	check(l != null, "Chorus: a wreck with a refit keeps the salvage ledger")
 	if l == null: return
 	check(l.choose("cred"), "Chorus: digest can be picked")
+	l.change.pressed.emit()
 	await frames()
 	var top: Control = l.consequence.find_child("ConsequenceTop", true, false)
 	var gain := float(C.W["wrecks"][0]["yield"]["cred"])
 	var bio := float(C.RUN["bio"])
 	check(bio >= 77.0 and top.get_meta("purse") == "bio" and top.get_meta("funds") == bio and top.get_meta("after") == bio + gain
 		and visible_words(top).contains("Biomass") and not visible_words(top).contains("Credits"), "Chorus: biomass %s > %s, not credits" % [C.numstr(bio), C.numstr(bio + gain)])
-	# Issue 4030 R3: Vault spoils folds into VictoryTally alongside Spoils in both credits and biomass purses, while
+	# Issue 4030 R3: Vault spoils folds into the VictoryPay pill alongside Spoils in both credits and biomass purses, while
 	# non-purse extras (Vault refit) remain visible on the card.
 	for fac in ["sunward", "chorus"]:
 		salvage_run(fac)
@@ -537,19 +547,19 @@ func chorus_checks() -> void:
 		C.rewardFlow({"cfg": {"kind": "battle", "node": node["id"], "winCred": 80, "winMod": true},
 			"kills": 1, "rounds": 3, "lost": [], "xp": [], "wrecks": []})
 		await frames()
-		var tally: RichTextLabel = ui.modal_box.find_child("VictoryTally", true, false)
+		var tally: Control = ui.modal_box.find_child("VictoryPay", true, false)
 		var card_words := visible_words(ui.modal_box)
 		var vdata: Dictionary = C.RUN["reward"]["victory"]
 		var pay := float(vdata["econ"]["bio"] if fac == "chorus" else vdata["credits"])
-		var want_total: String = "+" + str(C.numstr(pay + 45.0 + 80.0)) + " " + unit
-		check(tally != null and tally.get_parsed_text().contains(want_total)
+		var want_total: String = "+" + str(C.numstr(pay + 45.0 + 80.0)) + "\n" + ("biomass" if fac == "chorus" else "cr")
+		check(tally != null and visible_words(tally) == want_total and tally.tooltip_text.ends_with(" " + unit + ".")
 			and not card_words.contains("Spoils: +") and not card_words.contains("Vault spoils: +")
 			and card_words.contains("Vault refit:")
 			and tally.tooltip_text.contains("Battle pay +" + C.numstr(pay))
 			and tally.tooltip_text.contains("Spoils +45")
 			and tally.tooltip_text.contains("Vault spoils +80"),
 			"victory %s: Spoils and Vault spoils fold into one %s total with breakdown on hover (%s)" % [
-				fac, want_total, tally.tooltip_text if tally != null else "none"])
+				fac, want_total.replace("\n", " "), tally.tooltip_text if tally != null else "none"])
 
 # ---------------------------------------------------------------- the battle report (after_action_report.gd)
 func report_checks() -> void:

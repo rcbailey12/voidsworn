@@ -9,6 +9,7 @@ const Sections := preload("res://ui/battle/ship_section_state.gd")
 const HullTable := preload("res://render/hull_table.gd")
 const Keel := preload("res://ui/battle/icons/keel_icons.gd")
 const Report := preload("res://ui/campaign/after_action_report.gd")
+const RewardCard := preload("res://ui/campaign/reward_card.gd")
 
 
 static func renown_gain(C, kind: String, kills: int) -> float:
@@ -22,20 +23,18 @@ static func renown_gain(C, kind: String, kills: int) -> float:
 
 static func renown(ui, kind: String, kills: int) -> Control:
 	var tip := "This run has earned %s Renown so far. It is paid when the run ends." % ui.C.numstr(ui.C.runRenown())
-	var pill := T3.stat_pill("+%s" % ui.C.numstr(renown_gain(ui.C, kind, kills)), "this run", &"money", "renown", ui.k, tip)
+	var pill := T3.stat_pill("+%s" % ui.C.numstr(renown_gain(ui.C, kind, kills)), "Renown", &"money", "renown", ui.k, tip)
 	pill.name = "VictoryRenown"
-	pill.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	return pill
 
 
 static func build(ui, rows: Array, d: Dictionary) -> Control:
 	var well := T3.recess(PanelContainer.new(), ui.k)
 	well.name = "VictoryFleet"
-	well.custom_minimum_size.y = Kit.px(178, ui.k)
 	var flow: HFlowContainer = ui.flow(14)
 	flow.alignment = FlowContainer.ALIGNMENT_CENTER
-	# Five compact tiles fit the 1040 dialog, even with the scrollbar and the well's inset.
-	flow.add_theme_constant_override("h_separation", Kit.px(40, ui.k))
+	# Five compact tiles fit the 1040 dialog, or six with less air, so 12 ships take two rows.
+	flow.add_theme_constant_override("h_separation", Kit.px(24 if rows.size() == 6 or rows.size() > 10 else 40, ui.k))
 	well.add_child(flow)
 	var entries := []
 	var classes := []
@@ -53,13 +52,16 @@ static func build(ui, rows: Array, d: Dictionary) -> Control:
 	classes.reverse()
 	var width := 140 if rows.size() >= 4 else 188
 	var patched := float(d.get("fieldPatch", 0.0)) > 0.0
+	# Two rows of ships and a short window each take a lower berth, so the whole card fits one screen (issue 4864).
+	var tall: int = [61, 40, 28][int(rows.size() > 6) + int(ui.get_viewport().get_visible_rect().size.y < Kit.px(1000, ui.k))]
+	var best := Report.mvp(Report.with_fleet_facts(rows, ui.C))
 	for entry in entries:
 		var factor: float = [1.0, 0.86, 0.72][mini(2, classes.find(entry.cp))]
-		flow.add_child(_tile(ui, entry.row, entry.ship, entry.code, factor, width, patched))
+		flow.add_child(_tile(ui, entry.row, entry.ship, entry.code, factor, width, tall, patched, best))
 	return well
 
 
-static func _tile(ui, row: Dictionary, ship, code: String, factor: float, width: int, patched: bool) -> Control:
+static func _tile(ui, row: Dictionary, ship, code: String, factor: float, width: int, tall: int, patched: bool, best: Dictionary) -> Control:
 	var k: float = ui.k
 	var tile: VBoxContainer = ui.vbox(3)
 	tile.custom_minimum_size.x = Kit.px(width, k)
@@ -67,16 +69,23 @@ static func _tile(ui, row: Dictionary, ship, code: String, factor: float, width:
 	var lost: bool = row["lost"]
 	var title := Kit.label(str(row["ship_name"]).to_upper(), 19, k, T3.colour(&"text_dim" if lost else &"text"), GS.sheet_name(), true, width - 2)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	title.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	tile.add_child(title)
+	var head: HFlowContainer = ui.flow(6)
+	head.alignment = FlowContainer.ALIGNMENT_CENTER
+	head.size_flags_vertical = Control.SIZE_EXPAND | Control.SIZE_SHRINK_END
+	if row["ship_uid"] == best["ship_uid"]:
+		var crown := RewardCard.mark("crown", k, T3.colour(&"money"), true)
+		crown.custom_minimum_size = Vector2.ONE * Kit.px(18, k)
+		head.add_child(crown)
+		head.add_child(Kit.label("MVP", 17, k, T3.colour(&"money"), GS.sheet_medium(), false))
+	head.add_child(title)
+	tile.add_child(head)
 	var berth := CenterContainer.new()
-	berth.custom_minimum_size.y = Kit.px(61, k)
+	berth.custom_minimum_size.y = Kit.px(tall, k)
 	berth.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tile.add_child(berth)
 	var outline := Outline.new()
 	berth.add_child(outline)
-	var box := Vector2(mini(170, width), 61) * factor
+	var box := Vector2(mini(170, width), tall) * factor
 	tile.tooltip_text = "%s took %s damage, shields included." % [row["ship_name"], Report.figure(row["damage_taken"])]
 	if lost or ship == null:
 		outline.setup(k, {"code": code, "left": 1.0, "tone": &"text_dim"}, box)
@@ -115,12 +124,12 @@ static func _tile(ui, row: Dictionary, ship, code: String, factor: float, width:
 		figures.add_child(Kit.label("-%d" % missing, 18, k, T3.colour(&"warn"), GS.num(), false))
 	tile.add_child(figures)
 	var xp := Experience.new()
-	xp.setup(k, ship["cap"], row["captain_xp"], ui.C.RANK_XP)
+	xp.setup(k, ship["cap"], row["captain_xp"], ui.C.RANK_XP, int(row["kills"]))
 	tile.add_child(xp)
 	var material := "carapace" if ui.C.RUN["fac"] == "chorus" else "hull"
 	if missing > 0:
 		tile.tooltip_text += "\n%s needs %d %s to be full." % [row["ship_name"], missing, material]
-	tile.tooltip_text += "\n%s gained %d XP." % [ship["cap"]["full_name"], row["captain_xp"]]
+	tile.tooltip_text += "\n%s %s" % [ship["cap"]["full_name"], "holds the top rank." if ship["cap"]["xp"] >= ui.C.RANK_XP.back() else "gained %d XP." % row["captain_xp"]]
 	return tile
 
 
@@ -181,11 +190,20 @@ class Experience extends HBoxContainer:
 	var stack := Control.new()
 	var track := HBoxContainer.new()
 
-	func setup(k: float, cap: Dictionary, gain: int, levels: Array) -> void:
+	func setup(k: float, cap: Dictionary, gain: int, levels: Array, kills: int) -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_theme_constant_override("separation", Kit.px(4, k))
 		var xp := int(cap["xp"])
 		var rank := int(cap["rank"])
+		if xp >= levels.back():   # a full bar has no room for XP, so the top rank shows what the ship did (issue 4864)
+			custom_minimum_size.y = Kit.px(24, k)
+			add_child(Kit.label("RANK " + ["0", "I", "II", "III", "IV", "V", "VI"][rank], 17, k, GS.VERD if xp - gain < levels.back() else GS.TEXT, GS.sheet_medium(), false))
+			add_spacer(false)
+			add_child(Kit.label("MAX" if kills < 1 else "%d KILL%s" % [kills, "" if kills == 1 else "S"], 17, k, GS.TEXT2, GS.sheet_medium(), false))
+			for unused in [stack, track]:   # in the tree, so they are freed with the tile
+				unused.visible = false
+				add_child(unused)
+			return
 		stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		stack.custom_minimum_size = Vector2(Kit.px(18, k), Kit.px(24, k))
 		stack.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -199,12 +217,9 @@ class Experience extends HBoxContainer:
 			mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			mark.self_modulate = GS.VERD if xp - gain < levels[i] else GS.TEXT
 			stack.add_child(mark)
-		var before := 10
-		var after := 10
-		if xp < levels.back():
-			var span := float(levels[rank + 1] - levels[rank])
-			before = floori(10 * (xp - gain - levels[rank]) / span)
-			after = floori(10 * (xp - levels[rank]) / span)
+		var span := float(levels[rank + 1] - levels[rank])
+		var before := floori(10 * (xp - gain - levels[rank]) / span)
+		var after := floori(10 * (xp - levels[rank]) / span)
 		track.add_theme_constant_override("separation", Kit.px(1, k))
 		track.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		track.size_flags_vertical = Control.SIZE_SHRINK_CENTER
