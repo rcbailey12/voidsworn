@@ -328,6 +328,10 @@ Assert-Lines (Invoke-SharedExportImportSeed $deepPc $deepReader.Project $engine)
 [IO.Directory]::Move($deepDir, (Join-Path $deepPool $legacy))
 Assert-Lines (Publish-SharedExportDonor $deepPc $deepJob.Project $engine) 'published' 'with 3 assets\z' 'refresh a deep legacy donor'
 Assert-That ([IO.Directory]::Exists($deepDir) -and [IO.Directory]::Exists((Join-Path $deepPool $legacy))) 'legacy cleanup belongs to the janitor'
+foreach ($empty in '', 'null') {
+  [IO.File]::WriteAllText((Join-Path $deepPool "$legacy/ready.json"), $empty)
+  Assert-That ((Get-SharedDonorProblem (Join-Path $deepPool $legacy)) -ceq 'unusable manifest: invalid donor identity') 'empty legacy identity'
+}
 
 $night = New-Checkout $pc 'opus1663night' 'out_20261223_020000_1' $config
 Assert-SharedImportScratch $night.Project (Join-Path $Fixture 'temp') $pc

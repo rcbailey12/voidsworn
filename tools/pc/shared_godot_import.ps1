@@ -728,6 +728,7 @@ function Read-SharedDonorIndex($snapshotPath) {
   $name = [IO.Path]::GetFileName($snapshotPath)
   $readyPath = Resolve-SharedSafePath $snapshotPath 'ready.json'
   $manifest = ConvertFrom-Json ([IO.File]::ReadAllText($readyPath))
+  if ($null -eq $manifest) { throw 'invalid donor identity' }
   if ($name -cnotmatch $script:sharedDonorPattern) { throw 'invalid donor name' }
   $pin = $Matches[1]; $key = $Matches[2]
   # Old manifests have neither field. Only a legacy directory carries both complete values itself.

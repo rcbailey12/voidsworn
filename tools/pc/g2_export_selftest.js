@@ -807,6 +807,7 @@ const configA = 'config_version=5\n\n[application]\n\nconfig/name="Embers"\nconf
 // What the canonical hash keeps of it, written out by hand.
 const keptA = 'config_version=5\n\n[application]\n\n\n[rendering]\n\nx/quality=2\n';
 const donorKey = sha256Text(sha256File(fakeGodot) + sha256Text(keptA).toUpperCase() + '--headless --import');
+const donorName = pin => 'import-' + pin + '-' + donorKey.slice(0, 16);
 
 // The overnight job's checkout: a cold import, a promotion the night gates hold back, and still a saved donor.
 const nightJob = makeImportable('opus1663night', 'out_20261223_020000_1', configA);
@@ -819,9 +820,10 @@ assertCandidateFolder(d.out.find(l => l.startsWith('G2_CANDIDATE=')).slice('G2_C
 assertNothingPromoted('held candidate');
 assert.match(d.text, /shared Godot seed: fallback to cold --import \(shared pool missing\)/, d.said);
 assert.match(d.text, /fixture reimported=2/, d.said);
-const nightDonor = 'import-' + nightJob.pin + '-' + donorKey;
+const nightDonor = donorName(nightJob.pin);
 assert.ok(d.text.includes('shared Godot donor: published ' + nightDonor + ' with 2 assets'), d.said);
 assert.deepEqual(donors(), [nightDonor], 'one finished donor under the key recorded before the import rewrote project.godot');
+assert.equal(JSON.parse(read(path.join(donorPool, nightDonor, 'ready.json'))).compat, donorKey);
 
 // The next export has a new icon and version and starts warm. Ryan is playing, so it also ends as a candidate.
 const nextJob = makeImportable('playtest_export', 'out_20261223_120000_2', configA.replace('old.png', 'new.png').replace('config/icon', 'config/version="2"\nconfig/icon'));
@@ -833,9 +835,10 @@ assert.ok(d.out.includes('G2_HELD=Voidsworn is running'), d.said);
 assertNothingPromoted('Ryan is playing');
 assert.match(d.text, /shared Godot seed: warm reuse [0-9a-f]{40}: 2 assets, [1-9][0-9]* linked bytes \(read-only seed\)/, d.said);
 assert.match(d.text, /fixture reimported=0/, 'nothing is imported twice: ' + d.said);
-const nextDonor = 'import-' + nextJob.pin + '-' + donorKey;
+const nextDonor = donorName(nextJob.pin);
 assert.ok(d.text.includes('shared Godot donor: published ' + nextDonor + ' with 2 assets'), d.said);
 assert.deepEqual(donors(), [nightDonor, nextDonor].sort(), 'both pins, one key, no unfinished stage');
+assert.equal(JSON.parse(read(path.join(donorPool, nextDonor, 'ready.json'))).compat, donorKey);
 assert.deepEqual(snapshotTree(path.join(donorPool, nightDonor, 'imported')), nightFiles, 'saving borrowed outputs again leaves the first donor as it was');
 for (const file of ['hit.png', 'more.png']) {
   for (const ext of ['.ctex', '.md5']) assert.ok(fs.existsSync(path.join(nextJob.proj, '.godot/imported', stemOf(file) + ext)), 'the checkout keeps ' + file + ext);
