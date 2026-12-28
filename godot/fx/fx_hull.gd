@@ -224,11 +224,26 @@ vec2 hull_slope(vec2 c) {
 	return m / sqrt(max(1.0 - dot(m, m), 0.04));
 }
 vec3 hull_unit(vec3 v) { return v / max(length(v), 1e-6); }   // a mesh without tangents stays at zero, never NaN
+// Issue 4908: a collapsed face can leave a tangent parallel to its normal, and the auto LODs reuse that vertex on faces you can
+// see. This shader has Godot's anisotropic light in it even at hull_aniso 0, which then writes NaN, and glow spreads it into a
+// white flash. Asked as "is it good", because the binormal is NaN by now and no "<" is ever true of NaN. The cross product is
+// written out so that the checks can run this text on the CPU.
+vec3 hull_cross(vec3 a, vec3 b) { return vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
+bool hull_frame_lost(vec3 n, vec3 t, vec3 b) {
+	vec3 side = hull_cross(n, t);   // where a sound binormal points, either way: one more than 60 degrees off is lost too
+	float sine = dot(side, side); float along = dot(side, b); float size = dot(n, n) + dot(t, t) + dot(b, b);
+	return !(sine >= 1e-8 && dot(t, t) >= 1e-6 && dot(b, b) >= 1e-6 && size <= 1e4 && along * along >= 0.25 * sine * dot(b, b));
+}
 void vertex() {
 	UV = UV * hull_uv_scale.xy + hull_uv_offset.xy; hull_color_v = COLOR;
+	if (hull_frame_lost(NORMAL, TANGENT, BINORMAL)) {   // the one place this shader writes them: a sound frame is never touched
+		vec3 frame_n = dot(NORMAL, NORMAL) >= 1e-8 && dot(NORMAL, NORMAL) <= 1e4 ? normalize(NORMAL) : vec3(0.0, 1.0, 0.0);
+		TANGENT = normalize(hull_cross(abs(frame_n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), frame_n));
+		BINORMAL = hull_cross(frame_n, TANGENT);
+	}
 	vec3 detail_normal = NORMAL;
 	vec3 detail_pos = VERTEX;
-	hull_tp_t = TANGENT;   // read, never written (render/look_hull_surface.gd)
+	hull_tp_t = TANGENT;   // the mesh's own frame, never a triplanar one (render/look_hull_surface.gd)
 	hull_tp_b = BINORMAL;
 	if (wreck_part_space) {
 		detail_normal = normalize(wreck_normal_to_part * NORMAL);

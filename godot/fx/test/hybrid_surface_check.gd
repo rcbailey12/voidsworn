@@ -12,7 +12,7 @@ extends SceneTree
 #    8 plate tone     bake_plates tones a surface whose alphas differ and leaves every alpha byte alone
 #    9 six factions   every faction's wreck keeps its paint, its micro-materials and its part space; only three may be waited for
 #   10 bank           the reviewed shader labels are unchanged and a hybrid hull brings no shader of its own
-#   11 frame          no hull shader writes TANGENT or BINORMAL
+#   11 frame          no hull shader writes TANGENT or BINORMAL, but for the one repair of a frame that is lost (issue 4908)
 #   12 no bad number  a blend so sharp that no plane counts, a collapsed normal and a mesh without tangents still give a colour
 #   13 pilot off      VS_VISUAL_PILOT_B=0: a hybrid hull is drawn by the hull shader from ShipView.setup() on, with the pilot out
 #   14 damage template  fx.gd hull_damage_template(): plain, hybrid and coated-again paint never share one, and the same paint does
@@ -47,6 +47,11 @@ const FIT := 14.5         # a cruiser's fitted scale: game units per model unit
 const LEGACY := 7.0
 const CUT := 128          # the side of the tiles the baker is run on here
 const LIBRARY := "res://assets/ships/micro"
+const FRAME_GUARD := "if (hull_frame_lost(NORMAL, TANGENT, BINORMAL)) {"   # the head of the one block that may write them (issue 4908)
+const FRAME_REPAIR := FRAME_GUARD + " vec3 frame_n = dot(NORMAL, NORMAL) >= 1e-8 && dot(NORMAL, NORMAL) <= 1e4" \
+	+ " ? normalize(NORMAL) : vec3(0.0, 1.0, 0.0); TANGENT = normalize(hull_cross(abs(frame_n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), frame_n));" \
+	+ " BINORMAL = hull_cross(frame_n, TANGENT); }"   # and all of it, spaces folded
+const UNSAFE := {"hull_unit(wreck_normal_to_part * TANGENT)": "normalize(wreck_normal_to_part * TANGENT)"}   # a zero tangent gives NaN
 
 
 class ErrorCapture:
@@ -506,7 +511,8 @@ func _check_numbers(hybrid: ShaderMaterial) -> void:
 		{"no plane counts and the sum is zero": {"if (!(most > 0.02))": "if (most > 2.0)"},
 		"a zero normal is normalized": {"if (dot(hull_tp_n, hull_tp_n) > 1e-8)": "if (dot(hull_tp_n, hull_tp_n) > -1.0)"},
 		"a piece normalizes a zero normal": {"if (dot(NORMAL, NORMAL) < 1e-8)": "if (dot(NORMAL, NORMAL) < -1.0)"},
-		"a piece normalizes a zero tangent": {"hull_unit(wreck_normal_to_part * TANGENT)": "normalize(wreck_normal_to_part * TANGENT)"}})
+		"a piece normalizes a zero tangent and the lost-frame guard is off": UNSAFE.merged({FRAME_GUARD: "if (false) {"})})
+	_check(_all_numbers(_planted(hybrid, UNSAFE)), "12 no bad number: the guard alone covers a piece that normalizes a zero tangent")
 	_row("12 no bad number: a corner at sharpness 32 still blends its three planes", _corner_shares, hybrid,
 		{"the fallback is one fixed plane": {"if (most > 0.0) { w = hull_tp_w / most; }": ""}})
 
@@ -1015,8 +1021,13 @@ func _check_plate_tone() -> void:
 
 # ---------------------------------------------------------------- 10 and 11, the shader texts
 
+# FRAME_REPAIR may write them once, word for word. A second block, another condition or one more line in it is a write like any
+# other. That a sound frame passes the guard untouched is measured by pt10_hull_tangent_nan_guard_check.gd.
 func _keeps_frame(mat: ShaderMaterial) -> bool:
 	var code := RegEx.create_from_string("//[^\\n]*").sub(mat.shader.code, "", true)
+	code = RegEx.create_from_string("\\s+").sub(code, " ", true)
+	var from := code.find(FRAME_REPAIR)
+	if from >= 0: code = code.erase(from, FRAME_REPAIR.length())
 	return RegEx.create_from_string("\\b(?:TANGENT|BINORMAL)\\b\\s*(?:\\.\\w+\\s*|\\[[^\\]]*\\]\\s*)?[-+*/]?=(?!=)").search(code) == null
 
 
@@ -1040,8 +1051,13 @@ func _check_shaders() -> void:
 	for name: String in mats:
 		var mat: ShaderMaterial = mats[name]
 		_check(bank.has(mat.shader.code) or bank.has(mat.shader), "10 bank: the %s shader of a hybrid hull is one the bank holds" % name)
-		_row("11 frame: the %s shader never writes TANGENT or BINORMAL" % name, _keeps_frame, mat,
-			{"one write is added": {"void vertex() {": "void vertex() {\n\tTANGENT = vec3(1.0, 0.0, 0.0);"}})
+		_row("11 frame: the %s shader never writes TANGENT or BINORMAL, but to repair a lost frame" % name, _keeps_frame, mat,
+			{"one write is added": {"void vertex() {": "void vertex() {\n\tTANGENT = vec3(1.0, 0.0, 0.0);"},
+			"one write is added after the guard": {"hull_tp_t = TANGENT;": "TANGENT = vec3(1.0, 0.0, 0.0); hull_tp_t = TANGENT;"},
+			"the repair is open to every vertex": {FRAME_GUARD: "if (true) {"},
+			"the repair starts with one more write": {FRAME_GUARD: FRAME_GUARD + " TANGENT.x = 1.0;"},
+			"the repair ends with another frame": {"BINORMAL = hull_cross(frame_n, TANGENT);": "BINORMAL = frame_n;"},
+			"a second repair is added": {"void vertex() {": "void vertex() {\n\t%s TANGENT = NORMAL; }" % FRAME_GUARD}})
 	_check(not _keeps_frame(_planted(skin, {"void vertex() {": "void vertex() {\n\tBINORMAL.x *= 2.0;"})), "11 frame: a write to one part of it counts too")
 
 

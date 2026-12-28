@@ -23,8 +23,9 @@
 #     room_wall        interior_trim.wall_warning at 0.2 and fit_strength area_fit False  a warning line; the strength as written
 #     room_light       fit_strength fitting a trim down (issue 3095)                     prints its before and after strength
 #     full_crops       build_sheets/full_crops.py beside a 1280 x 720 sheet (issue 3095)  one trimmed full-size crop, tiny views skipped
+#   tangent_nan        test_check_export_tangent_nan.py (issue 4908): a face with no area, a lost tangent frame    all its cases pass
 # usage: python look_warnings_selftest.py      (exit 0 when every case behaves)
-import contextlib, copy, gzip, importlib.util, io, json, os, shutil, struct, sys, tempfile, types
+import contextlib, copy, gzip, importlib.util, io, json, os, shutil, struct, sys, tempfile, types, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__)); REPO = os.path.normpath(os.path.join(HERE, '..', '..'))
 KITS = os.path.join(REPO, 'tools', 'blender', 'kits'); SHARED = os.path.join(KITS, 'shared')
@@ -233,6 +234,13 @@ with contextlib.redirect_stdout(io.StringIO()):
 ok(_out == ['/x/A16_sheet_full_side_view.jpg'] and _pics.saved.get('/x/A16_sheet.jpg') == (1280, 720)
    and _pics.saved.get(_out[0]) == (1232, 632),
    f'full_crops: the sheet saved, one full-size crop beside it trimmed to the ship, a tiny view skipped: {_pics.saved}')
+
+# issue 4908: the export check's no-area and lost-frame cases, run here so that CI runs them
+_log = io.StringIO()
+_cases = unittest.defaultTestLoader.loadTestsFromName('test_check_export_tangent_nan')
+_ran = unittest.TextTestRunner(stream=_log, warnings='ignore').run(_cases)
+ok(_ran.wasSuccessful() and _ran.testsRun > 0, f'tangent_nan: {_ran.testsRun} cases on faces with no area and lost frames')
+if not _ran.wasSuccessful(): print(_log.getvalue())
 
 print(('FAIL' if bad else 'PASS') + f' look warnings selftest (issue 3069): {bad} wrong')
 sys.exit(1 if bad else 0)
