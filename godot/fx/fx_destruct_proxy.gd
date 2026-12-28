@@ -36,6 +36,9 @@ static var _surface_lod_order: Array = []
 static var _order: Array = []       # _cache keys, least recently used first
 static var _cut_cache := {}
 static var _cut_order: Array = []
+# Issue 4952: what the cuts and the load warm built, keyed as _cache is, and what a wound's own entry is copied from.
+static var _stock := {}             # not GPU: patch bounds and triangle ids
+static var _stock_order: Array = []
 static var _mutex := Mutex.new()     # guards the maps below, never held through a build
 static var _building := {}          # key -> Mutex its builder holds until the stand-in is in _cache
 static var _gen := 0                # a clear retires both builders and waiters of the previous session
@@ -77,6 +80,8 @@ static func clear_static() -> void:
 	_order.clear()
 	_cut_cache.clear()
 	_cut_order.clear()
+	_stock.clear()
+	_stock_order.clear()
 	_building.clear()
 	_soup_verts = 0
 	_mutex.unlock()
@@ -336,6 +341,14 @@ class Stand extends RefCounted:
 	var span := 0.0                          # the surface's size (bounding box diagonal)
 	var live := true                         # still in a cache: false once evicted, so late copies are not kept (lifted())
 
+	# The same patches for another cache (the arrays are shared), with overlay copies and a life of its own.
+	func twin() -> Stand:
+		var st := Stand.new()
+		for part: StringName in [&"tris", &"order", &"nleaf", &"leaf_cen", &"leaf_rad", &"leaf_e2", &"leaf_axis", &"leaf_cos",
+				&"ngroup", &"group_cen", &"group_rad", &"build_ms", &"xf", &"rmax", &"span"]:
+			st.set(part, get(part))
+		return st
+
 
 # The stand-in for one prepared surface (positions P in the ship's frame, indices idx, the surface's own normals). Keyed
 # by the source mesh and surface, so every ship of a hull shares one (Duet, PR 3093: the pose differs between ships by
@@ -343,24 +356,40 @@ class Stand extends RefCounted:
 # bound by it, so the answer stays exact. A pose further off than a rounding error gets a stand-in of its own.
 # Null when the build failed: the caller takes the plain path. lanes: a missing stand-in is built on the cut's free lanes.
 static func stand_for(sd: Dictionary, P: PackedVector3Array, idx: PackedInt32Array, lanes := true) -> Stand:
+	var st := _kept(false, sd, P, idx, false, lanes)
+	sd["stand_slack"] = slack_for(st, sd.get("xf", Transform3D()) as Transform3D) if not is_same(st, null) else 0.0
+	return st
+
+
+# Issue 4952: the stock's stand-in for a surface (its mesh, si, arrays and the pose xf its first wound reads it in). exact:
+# at that very pose. Else any pose stand_for would share will do: a cut's pieces never follow the order of the patches.
+static func stocked(sd: Dictionary, idx: PackedInt32Array, exact: bool, lanes := true) -> Stand:
+	var xf: Transform3D = sd["xf"]
+	var arr: Array = sd["arrays"]
+	return _kept(true, sd, xf * (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array), idx, exact, lanes)
+
+
+# A wound's overlay follows the order of its stand-in's patches, so a wound builds or shares just as it did before the stock
+# (a shared one only ever comes from an earlier wound), and what it would build it takes from the stock at that very pose.
+static func _kept(stock: bool, sd: Dictionary, P: PackedVector3Array, idx: PackedInt32Array, exact: bool, lanes: bool) -> Stand:
 	var mesh: Variant = sd.get("mesh")
 	var xf: Transform3D = sd.get("xf", Transform3D())
 	var mesh_id: int = (mesh as Object).get_instance_id() if mesh is Object else 0
-	var key: Array = [mesh_id, int(sd.get("si", 0)), P.size(), idx.size()]
+	var key: Array = ["stock" if stock else "wound", mesh_id, int(sd.get("si", 0)), P.size(), idx.size()]   # _building holds both
+	var cache: Dictionary = _stock if stock else _cache
+	var order: Array = _stock_order if stock else _order
+	var make: Callable = Callable() if stock else _kept.bind(true, sd, P, idx, true, lanes)
 	var arr: Array = sd["arrays"]
 	var N := PackedVector3Array()
 	var n_raw: Variant = arr[Mesh.ARRAY_NORMAL]
 	if n_raw is PackedVector3Array:
 		N = n_raw
 	var nb := xf.basis.inverse().transposed()
-	var st := _get_or_build(_cache, _order, CACHE_MAX, key, P, idx, N, nb, mesh, xf, Callable(), lanes)
-	var slack := slack_for(st, xf) if not is_same(st, null) else 0.0
-	if not is_same(st, null) and slack > st.span * 1e-3:
+	var st := _get_or_build(cache, order, CACHE_MAX, key, P, idx, N, nb, mesh, xf, Callable(), lanes, make)
+	if not is_same(st, null) and (xf != st.xf if exact else slack_for(st, xf) > st.span * 1e-3):
 		key = key.duplicate()   # the cache's order list may hold the first key itself: never change it in place
 		key.append(xf)   # a real second pose of the same mesh (a moving part): its own stand-in, exact
-		st = _get_or_build(_cache, _order, CACHE_MAX, key, P, idx, N, nb, mesh, xf, Callable(), lanes)
-		slack = 0.0
-	sd["stand_slack"] = slack
+		st = _get_or_build(cache, order, CACHE_MAX, key, P, idx, N, nb, mesh, xf, Callable(), lanes, make)
 	return st
 
 
@@ -377,10 +406,12 @@ static func slack_for(st: Stand, xf: Transform3D) -> float:
 # Only builds of the same key wait for each other (two ships of one hull wounded together share the first build); a
 # different hull's build never waits on this one (Artoo, PR 3093). holder: the object whose life the entry follows (the
 # source mesh), or null to keep it for the session. Null when the build failed (no waiter hangs on it).
-# Issue 4952: waiting on another builder cannot deadlock. A builder holds its own key's mutex only, asks for no other key
-# and joins no pool task: its helpers lock nothing here, and with every pool thread waiting on it, it runs all the work.
+# Issue 4952: waiting on another builder cannot deadlock. A builder holds its own key's mutex and joins no pool task: its
+# helpers lock nothing here, and with every pool thread waiting on it, it runs all the work. Only a wound's builder asks for
+# another key, the stock's (make: that stand-in, to copy instead of building one), and the stock's builder asks for none.
 static func _get_or_build(cache: Dictionary, order: Array, cap: int, key: Array, P: PackedVector3Array, idx: PackedInt32Array,
-		N: PackedVector3Array, nb: Basis, holder: Variant, xf := Transform3D(), on_reserved := Callable(), lanes := false) -> Stand:
+		N: PackedVector3Array, nb: Basis, holder: Variant, xf := Transform3D(), on_reserved := Callable(), lanes := false,
+		make := Callable()) -> Stand:
 	_mutex.lock()
 	var generation := _gen
 	while true:
@@ -403,7 +434,9 @@ static func _get_or_build(cache: Dictionary, order: Array, cap: int, key: Array,
 			_mutex.unlock()
 			if on_reserved.is_valid():
 				on_reserved.call()
-			var st := build(P, idx, N, nb, xf, lanes)
+			var st: Stand = make.call() if make.is_valid() else build(P, idx, N, nb, xf, lanes)
+			if make.is_valid() and not is_same(st, null):
+				st = st.twin()
 			_mutex.lock()
 			if generation != _gen or not is_same(_building.get(key), mine):
 				_mutex.unlock()
@@ -417,7 +450,7 @@ static func _get_or_build(cache: Dictionary, order: Array, cap: int, key: Array,
 				cache[key] = [st, weakref(holder) if holder is Object else weakref(st)]
 				order.erase(key)
 				order.append(key)
-				builds += 1
+				builds += int(not make.is_valid())
 				while order.size() > cap:
 					var old_key: Variant = order.pop_front()
 					var old: Variant = cache.get(old_key)
@@ -922,18 +955,18 @@ static func stand_for_arrays(vl: PackedVector3Array, idx: PackedInt32Array, lane
 # those triangles still ask piece_at themselves. piece_at is fx_death._piece_at. Optional margin inflates leaf radii
 # when a caller welds vertices before testing (fx_death._whole_quads). pts: the plan laid out flat (issue 4326, the plan
 # math's Points; not named as a type, so this script needs no link to that leaf), or null. shared (issue 4952): a pristine
-# surface as stand_for takes it, so the cut and the first wound use one stand-in, or empty for a stand-in of the cut's own.
+# surface as stocked() takes it, plus the cut's own pose (at), so the cut and the first wound use one stand-in; or empty.
 static func plan_pieces(vl: PackedVector3Array, idx: PackedInt32Array, plan: Dictionary, piece_at: Callable, margin: float = 0.0,
 		pts: RefCounted = null, shared := {}, lanes := false) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	if plan.is_empty() or not wants(idx.size() / 3):
 		return out
-	var st := stand_for_arrays(vl, idx, lanes) if shared.is_empty() else stand_for(shared, vl, idx, lanes)
+	var st := stand_for_arrays(vl, idx, lanes) if shared.is_empty() else stocked(shared, idx, false, lanes)
 	if is_same(st, null):
 		return out
 	out.resize(st.tris)
 	out.fill(-1)
-	var pad := maxf(margin, 0.0) + float(shared.get("stand_slack", 0.0))
+	var pad := maxf(margin, 0.0) + slack_for(st, shared.get("at", st.xf) as Transform3D)
 	var fast := not is_same(pts, null)
 	for l in st.nleaf:
 		var c := st.leaf_cen[l]

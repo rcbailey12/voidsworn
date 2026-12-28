@@ -2971,14 +2971,12 @@ static func _corners(arr: Array) -> PackedInt32Array:
 
 
 # Issue 4952: make what the first wound on this surface asks for (its tight box and its stand-in) before the first hit.
-# Runs on a worker, on a copy: the ship's own rows are never written.
+# Runs on a worker, and never writes the ship's own row.
 static func warm_surface(sd: Dictionary) -> void:
 	PROXY.surface_box(sd)
-	var arr: Array = sd["arrays"]
-	var idx := _corners(arr)
+	var idx := _corners(sd["arrays"] as Array)
 	if PROXY.wants(idx.size() / 3):
-		var xf: Transform3D = sd["xf"]
-		PROXY.stand_for(sd.duplicate(), xf * (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array), idx)
+		PROXY.stocked(sd, idx, true)
 
 
 # Cache the ship-frame positions and triangle grid once per touched surface.
@@ -5076,8 +5074,7 @@ static func is_moving_damage_mesh(s, mi: Node) -> bool:
 	return is_turret_mesh(s, mi) or s.hull._door_above(mi, s.root) >= 0
 
 
-# lods: false leaves the LOD maps out (issue 4952: the stand-in warm needs none, and a cold one reads the mesh back).
-static func gather(s, lods := true) -> Array:
+static func gather(s) -> Array:
 	var out: Array = []
 	# (F3: a ship whose node was freed before its first rebuild came round has nothing to gather)
 	if not is_instance_valid(s.root) or not s.root.is_inside_tree():
@@ -5107,7 +5104,7 @@ static func gather(s, lods := true) -> Array:
 				continue
 			out.append({"mi": mi, "mid": mi.get_instance_id(), "si": si, "arrays": s.arrays_of(am, si), "xf": xf, "aabb": aabb,
 				"fmt": am.surface_get_format(si), "mat": am.surface_get_material(si), "mesh": am,
-				"lods": PROXY.surface_lods(am, si) if lods else {}, "popped": ledger,
+				"lods": PROXY.surface_lods(am, si), "popped": ledger,
 				"plating": not HULL.interior_material(am.surface_get_material(si)),
 				"ov": mi.get_surface_override_material(si), "global_ov": mi.material_override, "n": am.get_surface_count(),
 				"authored": s.hull.authored, "interior": s.hull.authored and HULL.interior_material(am.surface_get_material(si)) and not am.surface_get_material(si).resource_name.ends_with("_inside_skin")})

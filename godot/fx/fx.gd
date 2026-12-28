@@ -4907,8 +4907,6 @@ func _prepare_battle_hulls(off_cover: bool) -> bool:
 		if gather_now:
 			ship._orig = BREACH.gather(ship)
 			ship._orig_prepared = true
-			if not off_cover:   # else cover_warm_done: no cut worker starts under that cover
-				_warm_stands(ship)
 		# Issue 4217: pre-cache turret and door footprints under the load cover so breach f0 never walks the scene tree.
 		ship.turret_feet()
 		ship.door_boxes()
@@ -4958,8 +4956,11 @@ func _prepare_battle_hulls(off_cover: bool) -> bool:
 			await get_tree().process_frame
 			if _parked():
 				return false
-	elif not await _prepare_blocking_cuts(pending):
-		return false
+	else:
+		for ship in pending:   # off cover, cover_warm_done does this: no cut worker starts under that cover
+			_warm_stands(ship)
+		if not await _prepare_blocking_cuts(pending):
+			return false
 	defer_initial_cuts = false
 	prep_step = ""
 	_prep_to("")
@@ -5326,29 +5327,38 @@ func _prepare_destruction(ship: SHIP, covered: bool) -> void:
 
 
 # Issue 4952: a cut read from the disk or the session's store never builds the hull's stand-ins, so the first hit did. One
-# worker task a hull makes them here, for every surface a wound can touch. It paces itself as a speculative cut does.
+# worker task a hull makes them here, for every surface a wound can touch and at every pose its ships read it in (a wound
+# takes only its own, to the bit). It paces itself as a speculative cut does.
 func _warm_stands(ship: SHIP) -> void:
 	if ships.get(ship.id) != ship or passive or closed or ship.gone or ship.dead or ship.squadron \
 			or ship.hull.tri_count < BREACH.PROXY.MIN_TRIS or not BREACH.PROXY.enabled():
 		return
+	if ship._orig.is_empty() and SHIP.lossless_perf_enabled():
+		ship._orig = BREACH.gather(ship)   # an arrival keeps its surfaces from here, as the load prep does, and so their pose
+		ship._orig_prepared = true
+	var hull := {}
+	for sd: Dictionary in ship._orig:
+		hull[sd["mesh"]] = true
+	var seen: Dictionary = dstate.get_or_add("stand_warm", {})
+	var fresh := {}
+	for mate: SHIP in ships.values():
+		for sd: Dictionary in (mate._orig if not mate.dead and mate.damage_revision == 0 else []):
+			var key := [(sd["mesh"] as ArrayMesh).get_instance_id(), sd["si"], sd["xf"]]
+			if hull.has(sd["mesh"]) and not bool(sd["interior"]) and not seen.has(key):
+				fresh[key] = sd
+	if fresh.is_empty(): return
 	if hold_speculative_cut():
 		later(now + SPEC_CUT_RETRY, _warm_stands.bind(ship))
 		return
-	var seen: Dictionary = dstate.get_or_add("stand_warm", {})
-	var fresh: Array[Dictionary] = []
-	for sd: Dictionary in (BREACH.gather(ship, false) if ship._orig.is_empty() else ship._orig):
-		var key := [(sd["mesh"] as ArrayMesh).get_instance_id(), sd["si"]]
-		if not bool(sd["interior"]) and not seen.has(key):
-			seen[key] = true
-			fresh.append(sd)
-	if not fresh.is_empty():
-		var tid := submit_death_cut(_build_stands.bind(fresh, cut_abort))
-		note_speculative_cut(tid)
-		collect_death_cut(tid)
+	for key: Array in fresh:
+		seen[key] = true
+	var tid := submit_death_cut(_build_stands.bind(fresh.values(), cut_abort))
+	note_speculative_cut(tid)
+	collect_death_cut(tid)
 
 
-static func _build_stands(surfs: Array[Dictionary], abort: DEATH.CutAbort) -> void:
-	for sd in surfs:
+static func _build_stands(surfs: Array, abort: DEATH.CutAbort) -> void:
+	for sd: Dictionary in surfs:
 		if abort.cancelled(): return
 		BREACH.warm_surface(sd)
 
@@ -5365,6 +5375,7 @@ func _warm_damage_surface(ship: SHIP, part, si: int) -> void:
 	var mi := part as MeshInstance3D
 	if not mi.mesh is ArrayMesh or si >= mi.mesh.get_surface_count(): return
 	ship.arrays_of(mi.mesh, si, true)
+	BREACH.PROXY.surface_lods(mi.mesh, si)   # issue 4952: a surface a slice, for _warm_stands gathers them all
 	var source := mi.get_active_material(si)
 	var original := mi.mesh.surface_get_material(si)
 	var inside := HULL.interior_material(original)

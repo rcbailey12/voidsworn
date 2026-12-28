@@ -2435,8 +2435,7 @@ const KEY_SNAP := 0.0001
 static func _key_surf(sd: Dictionary) -> Dictionary:
 	var d := sd.duplicate()
 	d.erase("mat")
-	d.erase("stand_mesh")   # issue 4952: where the surface's stand-in is kept, which never changes the cut
-	d.erase("si")
+	d.erase("stand")   # issue 4952: where the surface's stand-in is kept, which never changes the cut
 	if d.get("xf") is Transform3D:
 		var t: Transform3D = d["xf"]
 		d["xf"] = [t.basis.x.snapped(Vector3.ONE * KEY_SNAP), t.basis.y.snapped(Vector3.ONE * KEY_SNAP),
@@ -2696,7 +2695,7 @@ static func park_clean_cut(fx, s) -> void:
 	if stock.size() >= fx.STAGE_CUT_STOCK_LIMIT:
 		stock.erase(stock.keys()[0])
 	for sd: Dictionary in job.get("surfs", []):
-		sd.erase("stand_mesh")   # issue 4952: a kept cut holds no hull mesh between battles
+		sd.erase("stand")   # issue 4952: a kept cut holds no hull mesh between battles
 	stock[key] = job
 	s.remove_meta("cut_job")
 
@@ -2748,6 +2747,9 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		if is_instance_valid(pose["mi"]):
 			death_poses[pose["mi"]] = pose["pose"]
 	var covered: bool = under_cover and fx.stage_hull_stock and s.hull.authored and not s.dead and death_poses.is_empty()
+	var worn := {}   # issue 4952: the pose the first wound reads each mesh in
+	for row: Dictionary in (s._orig if s.damage_revision == 0 else []):
+		worn[row["mid"]] = row["xf"]
 	for mesh_i in s.meshes.size():
 		var m = s.meshes[mesh_i]
 		if not is_instance_valid(m): continue   # a ship part freed under a live ship (1204 bot runs)
@@ -2760,6 +2762,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 			continue
 		# A deferred cut must not bake in the jolt or roll that the death animation already applies.
 		var xf: Transform3D = hull_inv * death_poses[mi] if death_poses.has(mi) else inv * mi.global_transform
+		var wound_xf: Transform3D = worn.get(mi.get_instance_id(), xf)
 		if covered:
 			xf = s.cover_frame(mi, xf)
 		for si in mi.mesh.get_surface_count():
@@ -2778,8 +2781,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 				sd["source_slot"] = Vector2i(mesh_i, si)
 			# Issue 4952: a pristine outer surface shares the wounds' stand-in (_cut_surface); a wounded hull's cut keeps its own.
 			if s.damage_revision == 0 and not sd["interior"] and mi.mesh is ArrayMesh and not BREACH.is_moving_damage_mesh(s, mi):
-				sd["stand_mesh"] = mi.mesh
-				sd["si"] = si
+				sd["stand"] = {"mesh": mi.mesh, "si": si, "xf": wound_xf}
 			# issue 600: the hull plating surface (<code>_hull, RECIPE.md stage 7) tears with the insides under it; only the
 			# parts surfaces carry machines
 			if s.hull.authored and src_mat != null and String(src_mat.resource_name).ends_with("_hull"): sd["skin"] = true
@@ -4995,8 +4997,8 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 		open_wounds = job["open_wounds"]
 	var labelled := not tri_piece.is_empty() or whole_piece >= 0
 	var route_plan := plan
-	# Issue 4952: this cut's own copy, for stand_for writes its slack there. Empty: the stand-in is the cut's own.
-	var shared: Dictionary = {"mesh": sd["stand_mesh"], "si": sd["si"], "xf": xf, "arrays": arr} if sd.has("stand_mesh") else {}
+	# Issue 4952: the surface as PROXY.stocked takes it. Empty: the stand-in is the cut's own.
+	var shared: Dictionary = (sd["stand"] as Dictionary).merged({"arrays": arr, "at": xf}) if sd.has("stand") else {}
 	var nv: int = v.size()
 	if not plan.is_empty():
 		if sd.has("anchor"):

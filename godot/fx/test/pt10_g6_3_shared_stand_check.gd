@@ -4,13 +4,15 @@ extends SceneTree
 # `Main` at the end of this file is PROXY.build as it was on main at 359b6f0770, copied by script and frozen.
 #   1. The builder: a dense hull and a tied triangle soup, at rest and posed, with and without normals, against `Main`:
 #      in one piece, in slices on one thread, and in slices on the worker lanes.
-#   2. Each faction: the pristine cut leaves one stand-in in the wounds' cache, and hit 1 builds none. The pieces match a cut
-#      on its own stand-in, on one thread and on the lanes, and also on a stand-in kept from a slightly different pose. The
-#      first wound matches one on its own stand-in. The kept cut's keys (session and disk) never see where a stand-in is
-#      kept. A wounded hull's cut shares nothing.
-#   3. A cut the session store hands back builds no stand-in, so the load warm makes it: once a hull, during the prep, or
-#      after the cover when the opening cuts wait for it. Hit 1 then builds none.
-#   4. Every pool thread wanting one stand-in at once, and two in opposite orders, all finish: one build each, no lane kept.
+#   2. Each faction: the pristine cut leaves one stand-in in the stock, and hit 1 builds none. The pieces match a cut on its
+#      own stand-in, on one thread and on the lanes, and also on a stand-in kept from a slightly different pose. The first
+#      wound matches one on its own stand-in, also after a cut at a pose 2^-24 rad away. The kept cut's keys (session and
+#      disk) never see where a stand-in is kept. A wounded hull's cut shares nothing.
+#   3. A cut the session store hands back builds no stand-in, so the load warm makes them: one worker a hull, one stand-in for
+#      each pose its three ships hold (one of them is slid a unit), during the prep, or after the cover when the opening cuts
+#      wait for it. No ship's hit 1 then builds one, nor does an arrival's after it has moved.
+#   4. Every pool thread wanting one stand-in at once, two in opposite orders, and wounds against cuts, all finish: one build
+#      each, no lane kept.
 # Run:   godot --headless --path godot --script res://fx/test/pt10_g6_3_shared_stand_check.gd
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -156,8 +158,9 @@ func _faction(faction: String, mesh: ArrayMesh) -> void:
 	var along_plan: bool = not (job["plan"] as Dictionary).is_empty()
 	planned += int(along_plan)
 	var want := 1 if along_plan else 0
-	_check(PROXY.builds == built + want and PROXY._cache.size() == want and PROXY._cut_cache.is_empty() and not (job["out"] as Array).is_empty(),
-		"%s: the pristine cut left %d stand-in in the wounds' cache and none of its own (%d built)" % [faction, PROXY._cache.size(), PROXY.builds - built])
+	_check(PROXY.builds == built + want and PROXY._stock.size() == want and PROXY._cache.is_empty() and PROXY._cut_cache.is_empty()
+		and not (job["out"] as Array).is_empty(),
+		"%s: the pristine cut left %d stand-in in the stock and none of its own (%d built)" % [faction, PROXY._stock.size(), PROXY.builds - built])
 
 	# the first hit finds it there, and the wound is the one a stand-in of its own gives
 	if not along_plan:
@@ -171,6 +174,8 @@ func _faction(faction: String, mesh: ArrayMesh) -> void:
 
 	_keys(faction, inputs, mesh)
 	_pieces(faction, job, along_plan)
+	if along_plan:
+		_tilted(faction, s, job["plan"])
 	if faction == "hullbreakers":
 		var plain := job.duplicate()
 		plain["authored"] = false   # the other road through _cut_surface: no split along the tears first
@@ -182,7 +187,7 @@ func _faction(faction: String, mesh: ArrayMesh) -> void:
 	_check(s.damage_revision > 0 and PROXY._cache.size() == 1 and PROXY._cut_cache.is_empty(), "%s: the wound has its stand-in" % faction)
 	var pieces: Array = await CANON.death_pieces(self, fx, s)
 	var hurt: Dictionary = s.get_meta("cut_job", {})
-	_check(not pieces.is_empty() and not hurt["surfs"].any(func(sd: Dictionary) -> bool: return sd.has("stand_mesh") or sd.has("si")),
+	_check(not pieces.is_empty() and not hurt["surfs"].any(func(sd: Dictionary) -> bool: return sd.has("stand")),
 		"%s: the wounded hull's cut names no shared stand-in" % faction)
 	_check(PROXY._cache.size() == 1 and PROXY._cut_cache.size() == (1 if not (hurt["plan"] as Dictionary).is_empty() else 0),
 		"%s: and keeps its own apart (%d with the wounds', %d with the cuts')" % [faction, PROXY._cache.size(), PROXY._cut_cache.size()])
@@ -201,19 +206,18 @@ static func _stripped(inputs: Dictionary) -> Dictionary:
 	var out := inputs.duplicate()
 	out["surfs"] = (inputs["surfs"] as Array).map(func(sd: Dictionary) -> Dictionary:
 		var d := sd.duplicate()
-		d.erase("stand_mesh")
-		d.erase("si")
+		d.erase("stand")
 		return d)
 	return out
 
 
 func _keys(faction: String, inputs: Dictionary, mesh: ArrayMesh) -> void:
-	var row: Dictionary = inputs["surfs"][0]
-	_check(is_same(row.get("stand_mesh"), mesh) and row.get("si") == 0, "%s: the pristine surface names its mesh and surface" % faction)
+	var stand: Dictionary = inputs["surfs"][0].get("stand", {})
+	_check(is_same(stand.get("mesh"), mesh) and stand.get("si") == 0, "%s: the pristine surface names its mesh and surface" % faction)
 	var key := DEATH._cut_key(inputs)
 	var main_key := DEATH._cut_key(_stripped(inputs))
 	var disk := CACHE.key_for(DEATH.disk_inputs(key))
-	_check(not key["surfs"][0].has("stand_mesh") and not key["surfs"][0].has("si") and var_to_bytes(key) == var_to_bytes(main_key),
+	_check(not key["surfs"][0].has("stand") and var_to_bytes(key) == var_to_bytes(main_key),
 		"%s: the session key is main's" % faction)
 	_check(not disk.is_empty() and disk == CACHE.key_for(DEATH.disk_inputs(main_key)), "%s: and so is the disk key (%s)" % [faction, disk.left(12)])
 
@@ -223,10 +227,10 @@ func _pieces(label: String, job: Dictionary, along_plan: bool) -> void:
 	DEATH.cut_serial = true
 	PROXY.clear_session()
 	var own: Array = DEATH._cut(_stripped(job), null, false, DEATH.CutWork.new())
-	var own_kept := Vector2i(PROXY._cache.size(), PROXY._cut_cache.size())
+	var own_kept := Vector2i(PROXY._stock.size(), PROXY._cut_cache.size())
 	PROXY.clear_session()
 	var shared: Array = DEATH._cut(job, null, false, DEATH.CutWork.new())
-	var shared_kept := Vector2i(PROXY._cache.size(), PROXY._cut_cache.size())
+	var shared_kept := Vector2i(PROXY._stock.size(), PROXY._cut_cache.size())
 	var why := _differ(own, shared)
 	_check(own_kept == Vector2i(0, want) and shared_kept == Vector2i(want, 0) and not own.is_empty() and why.is_empty(),
 		"%s: %d pieces, the same to the byte on the shared stand-in as on the cut's own %s" % [label, own.size(), why])
@@ -242,12 +246,62 @@ func _pieces(label: String, job: Dictionary, along_plan: bool) -> void:
 	var xf: Transform3D = row["xf"]
 	var arr: Array = row["arrays"]
 	var off := Transform3D(xf.basis, xf.origin + Vector3(0.02, 0, 0))
-	var st := PROXY.stand_for({"mesh": row["stand_mesh"], "si": 0, "xf": off, "arrays": arr}, off * (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array), BREACH._corners(arr))
+	var st := PROXY.stocked({"mesh": row["stand"]["mesh"], "si": 0, "xf": off, "arrays": arr}, BREACH._corners(arr), true)
 	var built := PROXY.builds
 	DEATH.cut_serial = true
 	why = _differ(own, DEATH._cut(job, null, false, DEATH.CutWork.new()))
 	DEATH.cut_serial = false
 	_check(PROXY.slack_for(st, xf) > 0.02 and PROXY.builds == built and why.is_empty(), "%s: and on one kept from a pose 0.02 away %s" % [label, why])
+
+
+# A wound's overlay follows the order of its stand-in's patches, so a cut at a nearby pose must never decide it (Astra, PR
+# 4955). A flat plate shows it best: the smallest tilt puts its triangles in another order.
+func _tilted(faction: String, s, plan: Dictionary) -> void:
+	var arr := _plate()
+	var plate := ArrayMesh.new()
+	plate.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var tilt := Transform3D(Basis(Vector3(0, 0, 1), -pow(2.0, -24.0)), Vector3.ZERO)
+	var mark: Array = [BREACH.surface(Vector3.ZERO, Vector3.UP, 1.0, 0.3)]
+	var hull: Array = s._orig
+	var wound := func(xf: Transform3D) -> PackedByteArray:
+		var row: Dictionary = hull[0].duplicate()
+		row.merge({"mesh": plate, "arrays": arr, "xf": xf, "aabb": xf * plate.get_aabb(), "lods": {}}, true)
+		s._orig = [row]
+		return var_to_bytes(CANON.worker_rebuild(s, mark).get("skin_a"))
+	PROXY.clear_session()
+	var own: PackedByteArray = wound.call(tilt)
+	PROXY.clear_session()
+	wound.call(Transform3D.IDENTITY)
+	var near: PackedByteArray = wound.call(tilt)
+	_check(own.size() > 4096 and near.size() == own.size() and near != own,
+		"%s: on a plate tilted 2^-24 rad, a stand-in from the level pose draws the overlay in another order" % faction)
+	PROXY.clear_session()
+	var idx := BREACH._corners(arr)
+	PROXY.plan_pieces(arr[Mesh.ARRAY_VERTEX], idx, plan, DEATH._piece_at, 0.0, null,
+		{"mesh": plate, "si": 0, "arrays": arr, "xf": Transform3D.IDENTITY, "at": Transform3D.IDENTITY})
+	_check(PROXY._stock.size() == 1 and PROXY._cache.is_empty(), "%s: the level cut leaves that stand-in in the stock" % faction)
+	_check(wound.call(tilt) == own, "%s: and the tilted wound after it is the same to the byte as with no cut before it" % faction)
+	s._orig = hull
+
+
+# 64 by 64 squares, level, each two triangles.
+static func _plate() -> Array:
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var idx := PackedInt32Array()
+	for z in 65:
+		for x in 65:
+			verts.append(Vector3(x * 0.25 - 8.0, 0.0, z * 0.25 - 8.0))
+			normals.append(Vector3.UP)
+			if x < 64 and z < 64:
+				var a := z * 65 + x
+				idx.append_array(PackedInt32Array([a, a + 1, a + 66, a, a + 66, a + 65]))
+	var arr: Array = []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = normals
+	arr[Mesh.ARRAY_INDEX] = idx
+	return arr
 
 
 # Where two sets of pieces first differ, byte by byte, or "" (as pt10_g6_cut_speedup_check.gd).
@@ -271,18 +325,27 @@ static func _differ(a: Array, b: Array) -> String:
 
 # ---------------------------------------------------------------- 3. a kept cut, and the load warm
 
-# One ship under the load cover, as battle.gd prepares it, with no stand-in kept from before: [its place, fx, ship].
+# Three ships of one hull under the load cover, as battle.gd prepares them, with no stand-in kept from before: one whose mesh
+# is slid a unit (render/rest_pose.gd slides a hull to clear another), one at rest, and one far off and turned, whose pose is
+# a rounding error from the second's. [their place, fx, the ships, how many poses they hold]
 func _battle(mesh: ArrayMesh, off_cover: bool) -> Array:
 	var place := Node3D.new()
 	world.add_child(place)
 	var made: Array = CANON.synthetic_ship(place, 0, false, true, "hullbreakers", null, "P", Vector3.ZERO, mesh)
 	var fx = made[0]
+	var slid: Array = CANON.synthetic_ship(place, 0, false, true, "hullbreakers", fx, "Q", Vector3(60, 0, 0), mesh, 0.0, Transform3D(Basis(), Vector3(1, 0, 0)))
+	var far: Array = CANON.synthetic_ship(place, 0, false, true, "hullbreakers", fx, "R", Vector3(731.7, -12.3, 419.9), mesh, 2.2)
+	var fleet: Array = [slid[1], made[1], far[1]]
 	PROXY.clear_session()
 	fx.manual = false   # the prep waits on steps the frames take
 	var ready: bool = await fx.prepare_battle_hulls(off_cover)
 	fx.manual = true
 	_check(ready, "the prep finishes (off cover: %s)" % off_cover)
-	return [place, fx, made[1]]
+	var poses := {}
+	for s in fleet:
+		poses[s._orig[0]["xf"]] = true
+	_check(poses.size() >= 2, "the three ships hold %d poses" % poses.size())
+	return [place, fx, fleet, poses.size()]
 
 
 func _finish_warm(fx) -> void:
@@ -292,10 +355,19 @@ func _finish_warm(fx) -> void:
 	_reap()
 
 
-func _first_hit(label: String, fx, s) -> void:
+# The slid ship is hit first: no other pose is near enough to share the stand-in it takes, so each must have its own ready.
+func _first_hits(label: String, fx, fleet: Array) -> void:
+	var marks: Array = fleet.map(func(s) -> Array: return CANON.ents(fx, s))
 	var built := PROXY.builds
-	CANON.worker_rebuild(s, CANON.ents(fx, s))
-	_check(PROXY.builds == built, "%s: hit 1 builds no stand-in (%d)" % [label, PROXY.builds - built])
+	var got: Array = []
+	for i in fleet.size():
+		got.append(_wound(CANON.worker_rebuild(fleet[i], marks[i])))
+	_check(PROXY.builds == built, "%s: hit 1 on each of %d ships builds no stand-in (%d)" % [label, fleet.size(), PROXY.builds - built])
+	var same := true
+	for i in fleet.size():
+		PROXY.clear_session()
+		same = same and got[i].size() > 4096 and _wound(CANON.worker_rebuild(fleet[i], marks[i])) == got[i]
+	_check(same and PROXY.builds == built + fleet.size(), "%s: and each wound is the same to the byte on its own stand-in" % label)
 
 
 func _kept_cut(mesh: ArrayMesh) -> void:
@@ -306,18 +378,20 @@ func _kept_cut(mesh: ArrayMesh) -> void:
 	var built := PROXY.builds
 	var first := await _battle(mesh, false)
 	_finish_warm(first[1])
-	_check(DEATH.session_cut_hits == hits and PROXY.builds == built + 1, "a cold battle: its cut and its warm share one build (%d)" % (PROXY.builds - built))
-	_first_hit("a cold battle", first[1], first[2])
+	_check(DEATH.session_cut_hits == hits and PROXY.builds == built + first[3], "a cold battle: its cuts and its warm share one build a pose (%d)" % (PROXY.builds - built))
+	_first_hits("a cold battle", first[1], first[2])
 	await _end(first)
 
 	built = PROXY.builds
 	var second := await _battle(mesh, false)
 	_finish_warm(second[1])
-	_check(DEATH.session_cut_hits == hits + 1 and second[2].get_meta("cut_job", {}).get("session_cut", false), "the next battle takes the kept cut")
-	_check(PROXY.builds == built + 1 and PROXY._cache.size() == 1, "and the warm builds the stand-in that cut never asked for (%d)" % (PROXY.builds - built))
-	second[1]._warm_stands(second[2])
-	_check(second[1]._death_cut_tasks.is_empty(), "a second ship of the hull queues no worker")
-	_first_hit("a kept cut", second[1], second[2])
+	_check(DEATH.session_cut_hits == hits + 3 and second[2].all(func(s) -> bool: return s.get_meta("cut_job", {}).get("session_cut", false)),
+		"the next battle takes the kept cuts (%d)" % (DEATH.session_cut_hits - hits))
+	_check(PROXY.builds == built + second[3] and PROXY._stock.size() == second[3], "and the warm builds the stand-ins those never asked for (%d)" % (PROXY.builds - built))
+	for s in second[2]:
+		second[1]._warm_stands(s)
+	_check(second[1]._death_cut_tasks.is_empty(), "no ship's pose is made twice")
+	_first_hits("kept cuts", second[1], second[2])
 	await _end(second)
 
 	# Opening cuts wait for the cover to go, and so does the warm.
@@ -326,18 +400,35 @@ func _kept_cut(mesh: ArrayMesh) -> void:
 	var fx = third[1]
 	_check(PROXY.builds == built and fx._death_cut_tasks.is_empty() and fx._surface_warm.is_empty(), "no stand-in is built or queued under that cover")
 	fx.cover_warm_done()
-	_check(fx._surface_warm.size() == 1, "the cover's end queues the hull's warm (%d)" % fx._surface_warm.size())
+	_check(fx._surface_warm.size() == 3, "the cover's end queues each ship's warm (%d)" % fx._surface_warm.size())
 	fx._step_mesh_work(Time.get_ticks_usec() + 1000000)
-	_check(fx._death_cut_tasks.size() == 1, "an idle slice hands it to a worker")
+	_check(fx._death_cut_tasks.size() == 1, "an idle slice hands all three to one worker (%d)" % fx._death_cut_tasks.size())
 	_finish_warm(fx)
-	_check(PROXY.builds == built + 1, "which builds it (%d)" % (PROXY.builds - built))
+	_check(PROXY.builds == built + third[3], "which builds one stand-in a pose (%d)" % (PROXY.builds - built))
 	fx.cover_warm_done()
 	fx._step_mesh_work(Time.get_ticks_usec() + 1000000)
 	_check(fx._death_cut_tasks.is_empty(), "a repeated cover's end builds nothing twice")
-	_first_hit("after the cover", fx, third[2])
+	_first_hits("after the cover", fx, third[2])
 	await _end(third)
 	DEATH.clear_static()
 	CACHE.off = disk_was
+
+	# An arrival has no prep. Its warm keeps the surfaces its first wound will read, so moving on does not cost it the stand-in.
+	var place := Node3D.new()
+	world.add_child(place)
+	var made: Array = CANON.synthetic_ship(place, 0, false, true, "hullbreakers", null, "P", Vector3.ZERO, mesh)
+	var late = made[1]
+	PROXY.clear_session()
+	built = PROXY.builds
+	_check(late._orig.is_empty(), "an arrival has read none of its surfaces")
+	made[0]._warm_stands(late)
+	_finish_warm(made[0])
+	late.root.position = Vector3(31.7, -2.3, 19.9)
+	late.root.rotation.y = 1.1
+	late._dmg_request(made[0])
+	_check(PROXY.builds == built + 1 and not late.damage_pending() and late.damage_revision == 0, "its warm builds one stand-in and starts no wound")
+	_first_hits("an arrival that has moved", made[0], [late])
+	await _end([place, made[0]])
 
 
 func _end(battle: Array) -> void:
@@ -402,6 +493,31 @@ func _crowd(P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3Array)
 	for i in pair.size():
 		same = same and pair[i] is PROXY.Stand and is_same(pair[i], pair[i % 2])
 	_check(same, "wanted in opposite orders, two stand-ins are built once each (%d)" % (PROXY.builds - built))
+	_reap()
+
+	# Wounds and cuts want one surface at once: a wound holds its own key while it waits for the stock's.
+	var arr: Array = []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = P
+	arr[Mesh.ARRAY_NORMAL] = N
+	arr[Mesh.ARRAY_INDEX] = idx
+	PROXY.clear_session()
+	built = PROXY.builds
+	tasks.clear()
+	for i in threads:
+		tasks.append(WorkerThreadPool.add_task(func() -> void:
+			var sd := {"si": 0, "xf": Transform3D.IDENTITY, "arrays": arr}
+			got[i] = PROXY.stand_for(sd, P, idx) if i % 2 == 0 else PROXY.stocked(sd, idx, i % 4 == 1)
+		, true, "4952 wounds and cuts"))
+	if not _joined(tasks):
+		_check(false, "%d threads, wounds and cuts on one surface, all finish" % threads)
+		return
+	same = PROXY.builds == built + 1
+	for i in threads:
+		same = same and got[i] is PROXY.Stand and is_same(got[i], got[i % 2])
+	var want := _bytes(Main.build(P, idx, N, Transform3D.IDENTITY.basis.inverse().transposed()))
+	_check(same and threads >= 2 and not is_same(got[0], got[1]) and _bytes(got[0]) == want and _bytes(got[1]) == want,
+		"wounds and cuts on one surface at once: one build (%d), the wounds on their own copy of it" % (PROXY.builds - built))
 	_reap()
 	_check(PROXY._building.is_empty() and DEATH._lanes_in_use == 0, "no key stays reserved and every lane is handed back")
 
