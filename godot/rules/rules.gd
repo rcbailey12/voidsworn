@@ -2307,7 +2307,7 @@ func chorusFeed(t, by) -> void:
 				if x["id"] == by.get("parent"): killer = x; break
 		else: killer = by
 	for u in B["units"]:
-		if jt(u.get("dead")) or jt(u.get("treeOff")) or u["side"] != side or jt(u.get("isSq")) or u["fac"] != "chorus" or jt(u.get("pyre")) or u["hp"] >= u["maxHp"]: continue
+		if jt(u.get("dead")) or u["hp"] <= 0 or jt(u.get("treeOff")) or u["side"] != side or jt(u.get("isSq")) or u["fac"] != "chorus" or jt(u.get("pyre")) or u["hp"] >= u["maxHp"]: continue
 		var share = TB.FEED_KILL if (killer != null and is_same(u, killer)) else (TB.FEED_NEAR if hdist(u, t) <= TB.FEED_R else 0.0)
 		if not jt(share): continue
 		chorusRegrow(u, JSM.jsround(u["maxHp"] * share), "Feeds")
@@ -2875,12 +2875,12 @@ func torpImpact(S, wi, wGun, live, keep, b0) -> bool:
 	if not jt(res.get("hits")) and reached > 0 and jt(g(gh.get("fx"), "spread")) and not jt(t.get("dead")):
 		var near = []
 		for x in alive(t["side"]):
-			if not jt(x.get("isSq")) and hdist(x, t) <= 1: near.append(x)
+			if not jt(x.get("isSq")) and x["hp"] > 0 and hdist(x, t) <= 1: near.append(x)
 		if near.size() > 0:
 			logm(tv(w.get("n")) + " from " + String(gh["name"]) + " burst against " + String(t["name"]) + ", catching " + ns(near.size()) + " ship" + ("s" if near.size() > 1 else "") + ".", "p" if S["side"] == "player" else "e")
 			var spread_targets := []
 			for x in near:
-				if jt(x.get("dead")): continue
+				if jt(x.get("dead")) or x["hp"] <= 0: continue
 				var qS = shieldQuad(x, gh); var shSp = float(z0(x.get("shp"))); var mS := events.size()
 				var r = applyHit(gh, w, x, S["base"] * gh["fx"]["spread"], qS, _combat_source(shooter, w)); shieldDrained(x, shSp, qS, mS); boonFx(x, "e_spread", "−" + ns(r.hull), -20)
 				spread_targets.append({"unit": x["id"], "hull": r.hull, "shield": r.shield, "absorbed": r.hull <= 0 and r.shield > 0})
@@ -2991,7 +2991,7 @@ func inReach(u, w, t) -> bool:
 	if not inArc(u, t, w["arc"]) and not chaserArc(u, w, t): return false   # issue 1653 Swivel Arc Mounts
 	return los(u, t)
 func canFire(u, w, t, allowBraced := false) -> bool:
-	if jt(u.get("dead")) or jt(t.get("dead")) or u["side"] == t["side"] or (not allowBraced and braceBlocksFire(u)) or unitDisarmed(u) or w["k"] == "flak": return false
+	if jt(u.get("dead")) or jt(t.get("dead")) or (u.has("hp") and u["hp"] <= 0) or (t.has("hp") and t["hp"] <= 0) or u["side"] == t["side"] or (not allowBraced and braceBlocksFire(u)) or unitDisarmed(u) or w["k"] == "flak": return false
 	# Brace requires unspent guns, then marks them all fired. Only the answer ignores that mark.
 	if allowBraced and u.get("order") == "brace": w = w.merged({"fired": false}, true)
 	if not weaponReady(w): return false
@@ -4311,7 +4311,7 @@ func settleMirror() -> void:
 		if jt(att.get("ghost")):   # a torpedo hits through a copy of its launcher: reflect onto the live ship (Artoo on PR 1744)
 			for x in B["units"]:
 				if x["id"] == att["id"]: att = x; break
-		if jt(att.get("dead")): continue
+		if jt(att.get("dead")) or att["hp"] <= 0: continue
 		var back = JSM.jsround(e["hull"] * rfx("mirror"))
 		if jt(att.get("boss")): back = min(back, JSM.jsround(att["maxHp"] * 0.1))
 		var loss := _hull_loss(att, back, HullSource.NONLETHAL)
@@ -4546,7 +4546,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 		if jt(u.get("treeSmile")): u["treeSmile"] = 0   # Sable T3a: the bonus belongs to the first shot only
 		var awF = treeSkill("arcsWarm")
 		if awF != null and u["side"] == "player" and w.get("id") == "doom" and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and not jt(o.get("intercept")):
-			var adjs = alive("enemy").filter(func(x): return not is_same(x, t) and not jt(x.get("isSq")) and hdist(x, t) == 1)   # issue 1560: one enemy ship adjacent to the target, as the skill says
+			var adjs = alive("enemy").filter(func(x): return not is_same(x, t) and not jt(x.get("isSq")) and x["hp"] > 0 and hdist(x, t) == 1)   # issue 1560: one enemy ship adjacent to the target, as the skill says
 			JSM.ssort(adjs, func(a, b):
 				return -1.0 if str(a["id"]) < str(b["id"]) else 1.0)
 			if adjs.size() > 0:
@@ -4856,9 +4856,10 @@ func ramUnit(u) -> bool:
 		var sd = JSM.jsround(e.loss.impact * u["fx"]["ramSplash"])
 		var hitl = []
 		for x in B["units"]:
-			if not jt(x.get("dead")) and not is_same(x, t) and x["side"] == t["side"] and hdist(x, t) == 1: hitl.append(x)
+			if not jt(x.get("dead")) and x["hp"] > 0 and not is_same(x, t) and x["side"] == t["side"] and hdist(x, t) == 1: hitl.append(x)
 		for x in hitl:
-			splash_targets.append(_ram_blast_hit(u, x, _hull_loss(x, sd), true))
+			if not jt(x.get("dead")) and x["hp"] > 0:
+				splash_targets.append(_ram_blast_hit(u, x, _hull_loss(x, sd), true))
 	if not splash_targets.is_empty():
 		emit_structured({"t": "aoe_blast", "kind": "ram_splash", "origin": {"q": int(t["q"]), "r": int(t["r"])}, "faction": str(u["fac"]), "targets": splash_targets})
 	if t["hp"] <= 0:
@@ -5063,13 +5064,13 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 			var boon_id = "L_ember" if is_pyre else "e_chain"
 			var near = []
 			for x in B["units"]:
-				if not jt(x.get("dead")) and x["side"] == t["side"] and not is_same(x, t) and hdist(x, t) <= rad: near.append(x)
+				if not jt(x.get("dead")) and x["hp"] > 0 and x["side"] == t["side"] and not is_same(x, t) and hdist(x, t) <= rad: near.append(x)
 			if near.size() > 0: logm(String(t["name"]) + "'s reactor goes up, scorching " + ns(near.size()) + " nearby ship" + ("s" if near.size() > 1 else "") + ".", pp(by))
 			var cf = of_by.get("chainFire")
 			var blast_targets := []
 			var blast_kind := "pyre_nova" if is_pyre else "chain_boom"
 			for x in near:
-				if jt(x.get("dead")): continue
+				if jt(x.get("dead")) or x["hp"] <= 0: continue
 				var origin := _combat_source(by, {"id": blast_kind, "n": "Pyre of Stars" if is_pyre else "Reactor blast"})
 				var loss := _hull_loss(x, cb)
 				var blast := _take_hull(x, loss, origin)
@@ -6783,7 +6784,7 @@ func treeIsRear(u, t, quad) -> bool:
 func _can_bonus_shot(u, w, t) -> bool:
 	return not jt(u.get("dead")) and not jt(t.get("dead")) and u["side"] != t["side"] and not braceBlocksFire(u) and not unitDisarmed(u) and w["k"] != "flak" and not jt(w.get("off")) and inReach(u, w, t)
 func treeExtraShot(u, wi, t, opts) -> bool:   # H4: one weapon fired again, then the gun is put back
-	if B == null or u == null or t == null or jt(u.get("dead")) or jt(t.get("dead")): return false
+	if B == null or u == null or t == null or jt(u.get("dead")) or jt(t.get("dead")) or u["hp"] <= 0 or t["hp"] <= 0: return false
 	var w = u["weapons"][wi] if wi >= 0 and wi < u["weapons"].size() else null
 	if w == null: return false
 	var keep = [w.get("fired"), w.get("cdLeft"), _postFireState(u)]; w["fired"] = false; w["cdLeft"] = 0; var ok = false
@@ -6797,7 +6798,7 @@ func treeSpit(u) -> bool:   # Voice T1b: a ship that did not fire can spit once 
 	if s == null or B == null or u == null or jt(u.get("dead")) or jt(u.get("isSq")) or u["side"] != "player" or unitDisarmed(u) or braceBlocksFire(u): return false
 	var foes = []
 	for t in alive("enemy"):
-		if not jt(t.get("dead")) and not jt(t.get("isSq")): foes.append(t)
+		if not jt(t.get("dead")) and t["hp"] > 0 and not jt(t.get("isSq")): foes.append(t)
 	if foes.size() == 0: return false
 	var tt = null; var td = 1e9
 	for f in foes:
@@ -8400,10 +8401,10 @@ func _useAbility_raw(u, arg = null) -> bool:
 		u["abCd"] = abilityCd(u)
 		var hitList = []
 		for x in alive():
-			if hdist(x, c) <= 1: hitList.append(x)
+			if hdist(x, c) <= 1 and x["hp"] > 0: hitList.append(x)
 		var held := _end_hold; _end_hold = true   # issue 4552: one shell, one blow
 		for x in hitList:
-			if jt(x.get("dead")): continue   # issue 4552: an earlier kill's reactor blast already took it
+			if jt(x.get("dead")) or x["hp"] <= 0: continue   # issue 4552: an earlier kill's reactor blast already took it
 			var dmg = novaDamage(u, x, c)
 			var quad = shieldQuad(x, u); var shN = float(z0(x.get("shp"))); var mN := events.size()
 			var r = applyHit(u, {"pierce": 0.3, "crit": 5, "id": "nova", "n": ABILITIES["nova"]["n"]}, x, dmg, quad); shieldDrained(x, shN, quad, mN)   # issue 1481

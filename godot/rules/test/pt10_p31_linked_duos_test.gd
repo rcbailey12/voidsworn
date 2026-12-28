@@ -52,6 +52,7 @@ func _run() -> void:
 		_test_d_apexrush()
 		_test_d_solarlance()
 		_test_d_burnrun()
+		_test_kill_order_fuzz()
 	print("%s: pt10_p31_linked_duos_test (%d passed, %d failed)" % ["PASS" if fails == 0 else "FAIL", passed, fails])
 	quit(0 if fails == 0 else 1)
 
@@ -347,6 +348,40 @@ func _test_d_arcflash() -> void:
 				and str(rkb1[0].get("weapon_id", "")) == "arc_flash" and float(rkb1[0].get("hull_applied", 0.0)) > 0.0
 			break
 	check(rf_ok, "d_arcflash + Kassar rollingFire: synced picket skips 0-HP neighbor, both kills stay arc_flash")
+	var rf_chain_ok := false
+	for seed_val in range(1, 20):
+		api.new_battle_scenario({"seed": seed_val, "admiral": "kassar", "fac_player": "meridian", "fleet": ["h_picket", "h_picket"],
+			"lineage": {"id": "kassar", "picks": ["A:2:0"], "capstone": null, "mastery": 1},
+			"fac": "sunward", "enemies": ["warden", "warden", "warden"], "obj": "rout", "shape": "open", "map": "open", "dep": "line",
+			"kind": "battle", "sector": 1, "boons": [{"id": "d_arcflash", "r": 0}, {"id": "e_chain", "r": 0}], "relics": []})
+		R.B["terrain"] = {}
+		var ps3: Array = R.B["units"].filter(func(x): return not R.jt(x.get("isSq")) and x["side"] == "player")
+		var es3: Array = R.B["units"].filter(func(x): return not R.jt(x.get("isSq")) and x["side"] == "enemy")
+		var sh3: Dictionary = ps3[0]; var pk3: Dictionary = ps3[1]
+		var e3_0: Dictionary = es3[0]; var e3_1: Dictionary = es3[1]; var e3_2: Dictionary = es3[2]
+		_put(pk3, 4, 8, 0); _put(sh3, 7, 8, 0); _put(e3_1, 8, 8, 3); _put(e3_0, 9, 8, 3); _put(e3_2, 6, 9, 3)
+		sh3["aim"] = 100.0; pk3["aim"] = 100.0
+		sh3["weapons"][0]["shots"] = 1; sh3["weapons"][0]["dmg"] = 3.0; sh3["weapons"][0]["pierce"] = 0.0
+		e3_0["ev"] = 0.0; e3_0["shp"] = 2.0; R.syncShields(e3_0); e3_0["maxHp"] = 500.0; e3_0["hp"] = 10.0
+		e3_1["ev"] = 0.0; e3_1["shp"] = 0.0; R.syncShields(e3_1); e3_1["maxHp"] = 500.0; e3_1["hp"] = 10.0
+		e3_2["ev"] = 0.0; e3_2["shp"] = 0.0; R.syncShields(e3_2); e3_2["maxHp"] = 500.0; e3_2["hp"] = 1.0
+		var pre3: bool = R.treeSkill("rollingFire") != null and R.inSync(sh3) and R.inSync(pk3) \
+			and R.canFire(pk3, pk3["weapons"][0], e3_1) and R.canFire(pk3, pk3["weapons"][0], e3_2) \
+			and not R.canFire(pk3, pk3["weapons"][0], e3_0) and R.hdist(e3_1, e3_2) == 2 and R.hdist(e3_0, e3_2) == 3
+		R.fireWeapon(sh3, 0, e3_0)
+		if float(e3_0["shp"]) <= 0.5 and R.jt(e3_2.get("dead")):
+			var evs3: Array = R.B.get("combat_events", [])
+			var k3_0: Array = evs3.filter(func(ev): return ev.get("target_ship_id") == e3_0["id"] and R.jt(ev.get("is_killing_blow")))
+			var k3_1: Array = evs3.filter(func(ev): return ev.get("target_ship_id") == e3_1["id"] and R.jt(ev.get("is_killing_blow")))
+			var k3_2: Array = evs3.filter(func(ev): return ev.get("target_ship_id") == e3_2["id"] and R.jt(ev.get("is_killing_blow")))
+			var bad_c3: bool = evs3.any(func(ev): return str(ev.get("weapon_id", "")) == "chain_boom" and (ev.get("target_ship_id") == e3_0["id"] or ev.get("target_ship_id") == e3_1["id"]))
+			rf_chain_ok = pre3 and R.jt(e3_0.get("dead")) and R.jt(e3_1.get("dead")) and R.jt(e3_2.get("dead")) \
+				and k3_0.size() == 1 and k3_1.size() == 1 and k3_2.size() == 1 \
+				and str(k3_0[0].get("weapon_id", "")) == "arc_flash" and str(k3_0[0].get("attacker_ship_id", "")) == sh3["id"] and float(k3_0[0].get("hull_applied", 0.0)) > 0.0 \
+				and str(k3_1[0].get("weapon_id", "")) == "arc_flash" and str(k3_1[0].get("attacker_ship_id", "")) == sh3["id"] and float(k3_1[0].get("hull_applied", 0.0)) > 0.0 \
+				and str(k3_2[0].get("attacker_ship_id", "")) == pk3["id"] and float(k3_2[0].get("hull_applied", 0.0)) > 0.0 and not bad_c3
+			break
+	check(rf_chain_ok, "d_arcflash + Kassar rollingFire + e_chain (3-ship): bonus shot kills only 1-HP Warden, original two stay arc_flash")
 
 
 func _test_d_predator() -> void:
@@ -467,3 +502,69 @@ func _test_d_burnrun() -> void:
 	check(ig_2 == 0 and ig_3 >= 15 and stat == ig_3
 		and is_equal_approx(d3 / d0, 1.15) and is_equal_approx(d4 / d0, 1.20) and is_equal_approx(d5 / d0, 1.20),
 		"d_burnrun: ignite moved2=%d/40 moved3=%d/80 (stat=%d), momPct ratios %.2f/%.2f/%.2f" % [ig_2, ig_3, stat, d3 / d0, d4 / d0, d5 / d0])
+
+
+func _test_kill_order_fuzz() -> void:
+	var slots := [[8, 8], [8, 9], [9, 7], [9, 9], [10, 8], [6, 9], [7, 9], [10, 7]]
+	var hps_main := [1.0, 5.0, 10.0, 15.0, 25.0]
+	var hps_near := [1.0, 4.0, 10.0, 14.0, 15.0, 22.0]
+	var bad: Array[String] = []
+	var total_kills := 0
+	var rf_shots := 0
+	for s_idx in range(1, 65):
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 493900 + s_idx
+		var boons: Array = [{"id": "d_arcflash", "r": 0}]
+		if (s_idx & 1) != 0: boons.append({"id": "e_chain", "r": 0})
+		if (s_idx & 2) != 0: boons.append({"id": "d_arcswarm", "r": 0})
+		if (s_idx & 4) != 0: boons.append({"id": "L_ember", "r": 3})
+		var use_kassar: bool = (s_idx & 8) != 0
+		var sc := {"seed": 100 + s_idx, "admiral": "kassar" if use_kassar else "vex",
+			"fac_player": "meridian" if use_kassar else "sunward",
+			"fleet": ["h_picket", "h_picket"] if use_kassar else ["warden", "warden"],
+			"fac": "sunward", "enemies": ["warden", "warden", "warden", "warden"],
+			"obj": "rout", "shape": "open", "map": "open", "dep": "line",
+			"kind": "battle", "sector": 1, "boons": boons, "relics": []}
+		if use_kassar: sc["lineage"] = {"id": "kassar", "picks": ["A:2:0"], "capstone": null, "mastery": 1}
+		api.new_battle_scenario(sc)
+		R.B["terrain"] = {}
+		var ps: Array = R.B["units"].filter(func(x): return not R.jt(x.get("isSq")) and x["side"] == "player")
+		var es: Array = R.B["units"].filter(func(x): return not R.jt(x.get("isSq")) and x["side"] == "enemy")
+		var sh: Dictionary = ps[0]; var pk: Dictionary = ps[1]
+		_put(pk, 4, 8, 0); _put(sh, 7, 8, 0); _put(es[0], 9, 8, 3)
+		sh["aim"] = 100.0; pk["aim"] = 100.0
+		sh["weapons"][0]["shots"] = 1; sh["weapons"][0]["dmg"] = 3.0; sh["weapons"][0]["pierce"] = 0.0
+		es[0]["ev"] = 0.0; es[0]["shp"] = 2.0; R.syncShields(es[0]); es[0]["maxHp"] = 500.0
+		es[0]["hp"] = float(hps_main[rng.randi_range(0, hps_main.size() - 1)])
+		var pool := slots.duplicate()
+		for j in range(1, 4):
+			var pick_i := rng.randi_range(0, pool.size() - 1)
+			var h: Array = pool[pick_i]; pool.remove_at(pick_i)
+			_put(es[j], int(h[0]), int(h[1]), 3)
+			es[j]["ev"] = 0.0; es[j]["shp"] = 2.0 if (rng.randi_range(0, 2) == 0) else 0.0
+			R.syncShields(es[j]); es[j]["maxHp"] = 500.0
+			es[j]["hp"] = float(hps_near[rng.randi_range(0, hps_near.size() - 1)])
+		if s_idx % 5 == 0:
+			es[1]["fx"]["lastStand"] = 1.0; es[1]["usedLastStand"] = false
+		R.fireWeapon(sh, 0, es[0])
+		if use_kassar and R.events.any(func(ev): return ev.get("t") == "fire" and ev.get("unit") == pk["id"]):
+			rf_shots += 1
+		if not R.deferred.is_empty(): bad.append("s%d deferred=%d" % [s_idx, R.deferred.size()])
+		for u in R.B["units"]:
+			if not R.jt(u.get("dead")) and float(u["hp"]) <= 0.0: bad.append("s%d zombie %s" % [s_idx, u["id"]])
+		var evs: Array = R.B.get("combat_events", [])
+		for ev in evs:
+			if R.jt(ev.get("is_killing_blow")) and float(ev.get("hull_applied", 0.0)) <= 0.0:
+				bad.append("s%d 0-dmg kb %s->%s" % [s_idx, ev.get("weapon_id"), ev.get("target_ship_id")])
+			var wid := str(ev.get("weapon_id", ""))
+			if wid in ["chain_boom", "pyre_nova", "arc_flash"] and float(ev.get("hull_applied", 0.0)) <= 0.0:
+				bad.append("s%d 0-dmg %s on %s" % [s_idx, wid, ev.get("target_ship_id")])
+		for e in es:
+			if not R.jt(e.get("dead")): continue
+			total_kills += 1
+			var kbs: Array = evs.filter(func(ev): return ev.get("target_ship_id") == e["id"] and R.jt(ev.get("is_killing_blow")))
+			var deaths: Array = R.events.filter(func(ev): return ev.get("t") == "death" and ev.get("unit") == e["id"])
+			if kbs.size() != 1 or deaths.size() != 1:
+				bad.append("s%d %s kbs=%d deaths=%d" % [s_idx, e["id"], kbs.size(), deaths.size()])
+	check(bad.is_empty() and total_kills >= 40 and rf_shots >= 5,
+		"kill-order fuzz (64 boards): kills=%d, rf_shots=%d, violations=%s" % [total_kills, rf_shots, bad.slice(0, 6)])
