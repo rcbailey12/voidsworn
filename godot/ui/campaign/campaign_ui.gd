@@ -1608,9 +1608,10 @@ func _map_chrome(wrap: Control, bar: Control, col: Control) -> void:
 	key.alignment = HORIZONTAL_ALIGNMENT_LEFT if grid.visible else HORIZONTAL_ALIGNMENT_CENTER
 	if grid.visible:
 		grid.reset_size()
-		var key_h := maxf(key.get_minimum_size().y, grid.size.y + px(12))
-		grid.position = Vector2(key.get_minimum_size().x, roundf((key_h - grid.size.y) * 0.5))
-		key.custom_minimum_size = Vector2(grid.get_rect().end.x + px(14), key_h)
+		var grid_ms := grid.get_combined_minimum_size()
+		var key_h := maxf(key.get_minimum_size().y, grid_ms.y + px(12))
+		grid.position = Vector2(key.get_minimum_size().x, roundf((key_h - grid_ms.y) * 0.5))
+		key.custom_minimum_size = Vector2(grid.position.x + grid_ms.x + px(14), key_h)
 	# Issue 4299 (B2): the protocols and salvage the run carries, always in sight; fewer badges show where the foot is short.
 	var strip: Control = null
 	for shown in [8, 6, 4, 3, 2]:
@@ -2828,7 +2829,7 @@ const HELP := [
 	["", "Between runs, open Progression on the title screen: Armory unlocks hull variants and legacy upgrades with Renown, Doctrine tracks admiral mastery and core sync, and Triumphs records Threat seals and past fleets."],
 	["Your turn", "Each ship moves, turns, and fires once per round. Only Glasswright ships can move after firing."],
 	["", "Forward hexes cost 1 movement, and turning 60 degrees costs 1 movement and 1 turn charge. Press {turn_left} or {turn_right} to turn the ghost before you commit."],
-	["", "Sideslipping diagonally or reversing 1 hex without turning costs 2 movement. Ships can cross asteroids, wrecks, and enemy hulls for +1 movement, but cannot end on an occupied hex."],
+	["", "Sideslipping diagonally or reversing 1 hex without turning costs 2 movement, and crossing asteroids, wrecks, or enemy hulls costs +1 movement. These are base costs, and each faction bends a flight rule (check the flight readout)."],
 	["", "Click an enemy beyond range to plan a burn into range. Click the aimed enemy again with its card open, choose Burn and Fire, or press {confirm} to play the plan."],
 	["", "Stationary ships give enemies +10 aim, while moving 3+ hexes gives -5 to be hit. Flank batteries deal 10% more damage after moving 2+ hexes (45% for Sunward Crusade)."],
 	["Firing arcs", "Fore guns cover a 120 degree front cone, flank mounts cover 120 degrees to each side, and turrets track 360 degrees. Amber overlays mark fore reach and teal overlays mark flanks."],
@@ -2842,14 +2843,14 @@ const HELP := [
 	["Losing and the Hunter", "Losing the station, the relay or a Breakthrough forces a retreat. Your fleet lives. The run ends only when your last ship falls."],
 	["", "A retreat costs each ship 10% hull, moves the Hunter clock and puts you back one stop. You cannot retreat from a sector flagship."],
 	["", "One Hunter can meet you once in each sector. Wins and retreats fill the Hunter clock, and a full clock can bring that meeting forward."],
-	["", "A surviving Hunter pursues you across sectors until destroyed. An Eclipse Hunter rebuilds once before its final hunt."],
+	["", "A surviving Hunter pursues you across sectors until destroyed. An Eclipse Hunter rebuilds once, returning at the Sector 3 flagship if destroyed there."],
 	["", "To abandon a run, choose Save and Quit, then New Run on the title screen. You keep the Renown and mastery earned."],
 	["Brace, abilities and Command", "Brace skips firing to cut incoming hull damage by 40% until your next turn while point defense stays active. Ramming needs a clear straight line ahead and hits harder with longer run-ups."],
 	["", "Carriers start with wings launched, replace 1 lost wing per round from spares, and order wings to Strike or Guard. Your admiral's Command fires once per battle, reaching full power in round 3 or earlier if a ship falls."],
 	["Cores, protocols and your flagship", "4 of the 6 Lattice cores are in range each run, offering 1 of 3 run-long protocols (Common, Rare, or Epic) after signal battles. Combining protocols from 2 cores opens Linked protocols, and each run starts with a flagship loadout pick."],
 	["Between battles", "Hull damage persists between fights. Visit shipyards to repair, buy hulls, fit modules, or upgrade Marks."],
 	["", "Captains earn XP and pick perks on promotion. Salvage grants fleet-wide bonuses for the rest of the run."],
-	["Keys", "Click a blue hex to plan a move, {turn_left}/{turn_right} to turn, or an enemy to aim, then click the planned hex or aimed enemy again to commit. Esc cancels the plan and closes the card, empty space hides the card while keeping aim, clicking the aimed enemy will reopen its card, and {confirm} plays the plan even with the card closed."],
+	["Keys", "Click a blue hex to plan a move, {turn_left}/{turn_right} to turn, or an enemy to aim, then click again to commit. Esc cancels the plan and closes the card, empty space hides the card while keeping aim, clicking the aimed enemy will reopen its card, and {confirm} plays the whole plan even with the card closed."],
 	["", "With nothing planned, {end_ship} ends the ship (the turn in Classic), {next_ship} picks the next ship, and {weapons} arm 1 gun. {brace} braces, {firing_arcs} shows arcs, {command} opens Command, {ability} uses an ability, {ram} arms a ram, and {undo} undoes the last step or unspent move."],
 	["", "On campaign screens, Tab and arrow keys move focus, Enter or Space confirms, Esc closes dialogs, and 1 to 9 pick choices."]]
 # How to play: an index of the sections on the left (a link scrolls to its section), the text in one readable column.

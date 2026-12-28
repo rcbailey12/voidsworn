@@ -41,9 +41,13 @@ func _init() -> void:
 	_run.call_deferred()
 
 
-func _finalize() -> void:
+func _cleanup_scratch() -> void:
 	if FileAccess.file_exists(SCRATCH_PREFS):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(SCRATCH_PREFS))
+
+
+func _finalize() -> void:
+	_cleanup_scratch()
 
 
 func check(ok: bool, what: String) -> void:
@@ -122,6 +126,7 @@ func _run() -> void:
 	StaticCaches.clear_all()
 	check(errors.lines.is_empty(), "zero engine errors (%d: %s)" % [errors.lines.size(), "; ".join(errors.lines.slice(0, 3))])
 	OS.remove_logger(errors)
+	_cleanup_scratch()
 	print("pt10_campaign_ui_polish_check: %d checks, %d failed" % [checks, fails])
 	quit(1 if fails > 0 else 0)
 
