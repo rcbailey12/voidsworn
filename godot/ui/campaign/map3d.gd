@@ -2776,6 +2776,43 @@ func _clamp_pan() -> void:
 	var lim = (_outer_radius() + 6.0) * (1.25 - _uz_t * 0.6)
 	if _pan_t.length() > lim: _pan_t = _pan_t.normalized() * lim
 	if _uz_t >= 0.999: _pan_t = _pan_t.limit_length(_outer_radius() * 0.5)
+func _focus_blocks_keys() -> bool:
+	var vp_now := get_viewport()
+	if vp_now == null: return false
+	var owner := vp_now.gui_get_focus_owner()
+	return owner is LineEdit or owner is TextEdit or owner is CodeEdit
+
+func _handle_map_key(e: InputEventKey) -> bool:
+	if not e.pressed or e.ctrl_pressed or e.alt_pressed or e.meta_pressed or _focus_blocks_keys():
+		return false
+	var code := int(e.keycode) if e.keycode != KEY_NONE else int(e.physical_keycode)
+	match code:
+		KEY_HOME:
+			reset_view()
+			return true
+		KEY_EQUAL, KEY_PLUS, KEY_KP_ADD:
+			zoom_by(0.88)
+			return true
+		KEY_MINUS, KEY_KP_SUBTRACT:
+			zoom_by(1.0 / 0.88)
+			return true
+		KEY_RIGHT, KEY_DOWN, KEY_LEFT, KEY_UP:
+			if _kb_order.is_empty(): return false
+			var cur := _kb_order.find(_hot) if _hot != "" else -1
+			if cur < 0:
+				var p0 := str(ui.picked) if ui != null and ui.get("picked") != null else ""
+				cur = _kb_order.find(p0)
+				_kb = maxi(0, cur)
+			else:
+				_kb = (cur + (1 if code in [KEY_RIGHT, KEY_DOWN] else -1) + _kb_order.size()) % _kb_order.size()
+			if is_visible_in_tree() and not has_focus(): grab_focus()
+			_hot_by_key = true; _hot_by_row = false
+			if ui != null and is_instance_valid(ui.get("_row_tips")): ui._row_tips.dismiss()   # a route row's open card goes: only one box may show
+			_set_hot(str(_kb_order[_kb]))
+			if _avail().has(_hot) and ui != null and ui.has_method("pick_route"): ui.pick_route(_hot)
+			return true
+	return false
+
 func _gui_input(e: InputEvent) -> void:
 	if loading or _flying or backdrop or _controls_covered(): return
 	if e is InputEventMouse and e.position.x < _sheet_edge():
@@ -2806,36 +2843,26 @@ func _gui_input(e: InputEvent) -> void:
 				if e.double_click: fly_to(id)
 			elif id == "" and e.double_click: reset_view()
 	elif e is InputEventKey and e.pressed:
-		match e.keycode:
-			KEY_HOME: reset_view(); accept_event(); return
-			KEY_EQUAL, KEY_PLUS, KEY_KP_ADD: zoom_by(0.88); accept_event(); return
-			KEY_MINUS, KEY_KP_SUBTRACT: zoom_by(1.0 / 0.88); accept_event(); return
-		if e.keycode in [KEY_RIGHT, KEY_DOWN, KEY_LEFT, KEY_UP]:   # the arrow keys walk every stop still ahead: a next jump is picked, any other shows its tip
-			if _kb_order.is_empty(): return
-			var cur = _kb_order.find(_hot) if _hot != "" else -1
-			if cur < 0:
-				var p0 = str(ui.picked) if ui.get("picked") != null else ""
-				cur = _kb_order.find(p0)
-				_kb = max(0, cur)
-			else: _kb = (cur + (1 if e.keycode in [KEY_RIGHT, KEY_DOWN] else -1) + _kb_order.size()) % _kb_order.size()
-			_hot_by_key = true; _hot_by_row = false
-			if is_instance_valid(ui.get("_row_tips")): ui._row_tips.dismiss()   # a route row's open card goes: only one box may show
-			_set_hot(_kb_order[_kb]); accept_event()
-			if _avail().has(_hot) and ui.has_method("pick_route"): ui.pick_route(_hot)
-		elif e.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+		if _handle_map_key(e as InputEventKey):
+			accept_event(); return
+		if e.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 			accept_event()
 			if _hot_by_key and _hot != "" and not _avail().has(_hot): return
 			if not e.echo: ui._confirm_map_jump()
 func _input(e: InputEvent) -> void:
-	if e is InputEventMouseButton and not e.pressed and e.button_index in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
+	if e is InputEventMouseButton and not (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 		_drag = false
-	# Consume the skip before a side-panel button can start another action.
-	if not _flying or not is_visible_in_tree() or _controls_covered(): return
-	var click = e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT
-	var key = e is InputEventKey and e.pressed and not e.echo and e.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]
-	if click or key:
+	if not is_visible_in_tree() or _controls_covered(): return
+	if _flying:
+		# Consume the skip before a side-panel button can start another action.
+		var click := e is InputEventMouseButton and (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT
+		var key := e is InputEventKey and (e as InputEventKey).pressed and not (e as InputEventKey).echo and (e as InputEventKey).keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]
+		if click or key:
+			get_viewport().set_input_as_handled()
+			_finish_flight()
+		return
+	if not loading and not backdrop and e is InputEventKey and _handle_map_key(e as InputEventKey):
 		get_viewport().set_input_as_handled()
-		_finish_flight()
 
 func fly_to(id: String) -> void:
 	if loading and not _flying and not backdrop:
