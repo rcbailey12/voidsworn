@@ -455,6 +455,13 @@ static func _struck_force(fx, hd: Dictionary) -> float:
 	return weapon_force(gun) if LOOK_BY_ID.has(gun) else noted_force(fx)
 
 
+# Capture A keeps the original per-shot recoil. B and C use one 2.5% or 4% hull stroke.
+static func brace_kick_scale() -> float:
+	var raw := OS.get_environment("VS_BRACE_KICK_SCALE").strip_edges()
+	var value := raw.to_float() if raw.is_valid_float() else 1.0
+	return clampf(value, 0.0, 1.6) if is_finite(value) else 1.0
+
+
 static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opts: Dictionary) -> Dictionary:
 	var wid = String(opts.get("weapon_id", ""))
 	var hero_torp: bool = wid in ["htorp", "startorp"]   # ordinary Hullbreaker torps share the rockets look
@@ -544,6 +551,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 	var shot_pts: Array = []   # each shot's aim point (world), so the checks can follow every projectile to its own shot
 	var break_k := int(opts.get("break_k", -1))
 	var last_guided_hit := -INF
+	var kick_scale := brace_kick_scale()
+	var beam_end := 0.0
 	for i in total:
 		var hit: bool = bool(shots[i])
 		var hd: Dictionary = {}
@@ -595,6 +604,7 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 			last_guided_hit = float(r[3])
 		var gun := int(m.get("tur", -1))
 		var fire_at := float(r[2])
+		beam_end = maxf(beam_end, float(r[4]))
 		if iris != null:
 			A.hull.iris_fire(iris, fire_at)
 		if lk == "macro" and A != null and gun < 0:
@@ -602,7 +612,7 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 			fx.spr(from, fire_at - MACRO_GLINT_LEAD, MACRO_GLINT_LEAD, col.lerp(Color.WHITE, 0.65),
 				1.2, 0.85 * ka, 0.45 * ka, 18, Vector3.ZERO, 0.0, 0.0, 0.0, 14.0)
 		if A != null and SHOOTER_RECOIL.has(lk):
-			if A.hull_pivot != null:
+			if kick_scale == 0.0 and A.hull_pivot != null and not fx.reduce_motion and not A._reduce_motion():
 				var inv: Transform3D = A.xf().affine_inverse()
 				var lp := inv * from
 				var back := (inv.basis * (from - (tgt["p"] as Vector3))).normalized()
@@ -628,6 +638,9 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 			Tg.busy_until = maxf(Tg.busy_until, float(r[0]))
 	for k in tur_last:
 		A.hull.turret_release(int(k), float(tur_last[k]))
+	if A != null and lk != "ram" and not fires.is_empty():
+		var light: bool = w == 1 or wid == "turret"
+		A.brace_volley(fx, to_c - from_c, T0 + float(fires.min()), T0 + float(fires.max()), beam_end, guided, light, kick_scale)
 	if A != null and not A.hull.flank_sacs.is_empty() and not fires.is_empty():
 		var focus_ref: WeakRef = weakref(Tg) if Tg != null else null
 		A.hull.follow_flank_target(func() -> Vector3:
@@ -1303,7 +1316,7 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 	return out
 
 
-# One shot: fire, travel, impact. Returns [first impact, end, fire, body arrival] on the effect clock.
+# One shot: [first impact, end, fire, body arrival, beam end before any miss tail] on the effect clock.
 static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Vector3, mn: Vector3, tg: Dictionary, T0: float,
 		col: Color, fac: Dictionary, A, Tg, hd: Dictionary, ka: float, kt: float, faction := "sunward",
 		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null, hero_torp := false, last_guided_hit := -INF,
@@ -1621,6 +1634,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			tf = T0 + 0.3
 			ti = T0 + 0.3
 	_recoil_glare(fx, booked, from, mn, dir, ka, col, lk, w >= 2)
+	var beam_end: float = tend if lk in _BEAM_LOOKS else 0.0
 	if follow:
 		_track_rounds(fx, Tg, tg, from, ti)
 		fx.round_log = null
@@ -1631,7 +1645,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			_impact(fx, lk, w, Tg, tg, ti - hull_delay, col, dir, hd, kt, tend - ti, hero_torp, beam)
 		else:
 			tend = maxf(tend, _miss_fade(fx, lk, Tg, tg, from, tf, ti, col, dir, kt))
-	return [ti - hull_delay, tend + 0.3, tf, ti]
+	return [ti - hull_delay, tend + 0.3, tf, ti, beam_end]
 
 
 # Issue 4183: shells, bolts and bombs used to fly to the point booked at the trigger, while _impact drew the hit on the
