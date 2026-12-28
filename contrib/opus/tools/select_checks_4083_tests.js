@@ -188,8 +188,8 @@ const laws = {
   mixedEdits(s) {
     for (const tool of [...NODE_ONLY, 'tools/recipe/kit.py', 'tools/pc/runner.ps1', 'tools/blender/kits/shared/turrets.py',
       'contrib/opus/tools/story_copy_tests.js', 'docs/a.md', '.claude/rules/ships.md']) {
-      for (const [file, areas, runners] of [['godot/ui/battle/hud.gd', '2,6', '1,2,3,4'], ['godot/audio/a.wav', '4', '1'],
-        ['godot/campaign/data/campaign_tables.json', '3', '1,2']]) {
+      for (const [file, areas, runners] of [['godot/ui/battle/hud.gd', '2,6', '1,2,3,4,5'], ['godot/audio/a.wav', '4', '1'],
+        ['godot/campaign/data/campaign_tables.json', '3', '1,2,3']]) {
         const plan = s.select([file, tool], true, index);
         assert(plan.runGame && plan.gameMode === 'area' && plan.gameAreas.join() === areas && plan.gameShards.join() === runners &&
           plan.gameCoreShard === 1, file + ' with ' + tool + ' gave areas ' + plan.gameAreas + ' on ' + plan.gameShards);
