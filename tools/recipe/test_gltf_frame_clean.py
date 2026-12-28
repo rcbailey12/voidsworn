@@ -17,6 +17,67 @@ def _check(shipj, d):
 _doc = lambda: dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[0])], nodes=[], meshes=[], materials=[dict(name='ext'), dict(name='in_0')], accessors=[], bufferViews=[], buffers=[dict(byteLength=0)])
 
 class FrameCleanUnit(unittest.TestCase):
+    def test_weld_random_corner_streams_against_byte_keys(self):
+        rng = np.random.default_rng(4926)
+        for _ in range(64):
+            g = _doc()
+            writer = D2.Writer(g, b'')
+            n = int(rng.integers(3, 64)) * 3
+            # Repeated positions with different segment labels, in arbitrary draw order.
+            pos = rng.integers(-1, 2, (n, 3)).astype('f4')
+            labels = np.column_stack((rng.integers(0, 4, n), np.zeros(n))).astype('f4')
+            pos[-1], labels[-1] = pos[0], labels[0]
+            idx = rng.permutation(n)
+            fields = {'POSITION': writer.add(pos, 5126, 'VEC3', minmax=True),
+                      D2.LABEL_ATTR: writer.add(labels, 5126, 'VEC2')}
+            pr = dict(attributes=fields, indices=writer.add(idx, 5123, 'SCALAR'))
+            g['meshes'].append(dict(primitives=[pr]))
+            buf, removed = GFC.weld_exact_vertices(g, bytes(writer.blob), 'test')
+            keys = [p.tobytes() + s.tobytes() for p, s in zip(pos, labels)]
+            self.assertEqual(removed, n - len(set(keys)))
+            got = GFC._view(g, buf, pr['indices']).ravel()
+            for key, ref in [('POSITION', pos), (D2.LABEL_ATTR, labels)]:
+                self.assertEqual(GFC._view(g, buf, fields[key])[got].tobytes(), ref[idx].tobytes())
+
+    def test_exact_weld_preserves_every_indexed_corner_and_a16(self):
+        g = _doc()
+        W = D2.Writer(g, b'')
+        streams = dict(POSITION=[0, 0, 0], NORMAL=[0, 0, 1], TANGENT=[1, 0, 0, 1],
+                       TEXCOORD_0=[0, 0], COLOR_0=[255, 255, 255, 0], CUSTOM0=[0, 0],
+                       _MASK=[1], MORPH=[0, 0, 0])
+        streams[D2.LABEL_ATTR] = [1, 0]
+        n = len(streams) + 4
+        at = {}
+        for i, (key, row) in enumerate(streams.items()):
+            a = np.tile(row, (n, 1)).astype(np.float32)
+            if key == 'POSITION':
+                a[1, 0], a[2, 1] = 1, 1
+            if key == 'NORMAL':
+                a[i + 4] = [0, 1, 0]
+            elif key == 'TANGENT':
+                a[i + 4, 3] = -1
+            else:
+                a[i + 4, 0] = 1e-8 if key == 'POSITION' else 2
+            if key == '_MASK':
+                at[key] = W.add(a.ravel(), 5126, 'SCALAR', 34962)
+            else:
+                at[key] = W.add(a, 5121 if key == 'COLOR_0' else 5126, 'VEC' + str(len(row)), 34962, key == 'POSITION')
+        g['accessors'][at['COLOR_0']]['normalized'] = True
+        idx = np.array([[k, 1, 2] for k in [0, *range(3, n)]], np.uint16).ravel()
+        pr = dict(attributes=at, targets=[dict(POSITION=at.pop('MORPH'))],
+                  indices=W.add(idx, 5123, 'SCALAR', 34963))
+        g['meshes'].append(dict(primitives=[pr]))
+        def corners(blob):
+            ix = GFC._view(g, blob, pr['indices']).ravel()
+            return [GFC._view(g, blob, k)[ix].tobytes() for k in (*at.values(), pr['targets'][0]['POSITION'])]
+        original = bytes(W.blob)
+        before = corners(original)
+        self.assertEqual(GFC.weld_exact_vertices(g, original, 'C19_51'), (original, 0))
+        welded, count = GFC.weld_exact_vertices(g, original, 'test')
+        self.assertEqual((count, corners(welded)), (1, before))
+        self.assertTrue(g['accessors'][at['COLOR_0']]['normalized'])
+        self.assertEqual(GFC.weld_exact_vertices(g, welded, 'test'), (welded, 0))
+
     def test_thresholds_pole_safe_repair_exact_w_and_empty_mesh_reject(self):
         self.assertEqual((GFC.FACE_AREA_MIN, GFC.FRAME_SIN_MIN, GFC.FRAME_LEN_MIN), (CE.FACE_AREA_MIN, CE.FRAME_SIN_MIN, CE.FRAME_LEN_MIN))
         g = _doc(); W = D2.Writer(g, b'')
@@ -117,6 +178,7 @@ class FrameCleanUnit(unittest.TestCase):
                 blob, st2 = GFC.clean_gltf_frames(g, blob, repair_interior_tangents=True); self.assertTrue(st2['collapsed_dropped'] > 0 and st2['tangents_repaired'] > 0)
                 self.assertEqual([CE.accessor(g, blob, pr['indices']).size for pr in in_prims], in_tris)
                 for pr in root_prims: t = CE.accessor(g, blob, pr['attributes']['TANGENT']); self.assertTrue(np.isfinite(t).all() and np.isin(t[:, 3], (-1.0, 1.0)).all() and np.allclose(np.linalg.norm(t[:, :3], axis=1), 1.0, atol=1e-4))
+                blob, _ = GFC.weld_exact_vertices(g, blob, code)
                 D2T.put(d, code, g, blob); self.assertEqual(_check(str(sj), d)[:2], (0, []))
 
     def test_paint_stack_triangulate_skips_clean_and_preserves_normals(self):

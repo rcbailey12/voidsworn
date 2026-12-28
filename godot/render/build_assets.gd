@@ -29,6 +29,7 @@ const SKEEP := preload("res://render/shader_keep.gd")
 # bump when the generated files change shape; tools/pc/play_godot.bat rebuilds when gen\v<N>.txt is missing
 const GEN_VERSION := 3
 const ALBEDO_MEAN_VER := 1
+const SHIP_LOD_VER := 1
 const SHADER_BANK_VER := 1
 # Issue 4372: how a ship map's smaller mip levels are made. Colour averages light, not sRGB bytes, and roughness takes up
 # the relief its normal map loses (Toksvig). It is in the pool key of both and in every ship row: a hull built before it
@@ -934,8 +935,10 @@ func _build_a4_ships() -> void:
 		return
 	var codes := da.get_directories()
 	codes.sort()
-	# Issue 4372: a cursor saved before a mip change skips ships whose maps it made stale, so that scan starts over.
+	# A cursor saved before a mip or LOD change would skip stale ships.
 	var resume := max_s > 0.0 and int(manifest.get("next_ship_mip", 0)) == TEX_MIP_VER
+	resume = resume and int(manifest.get("ship_lod_v", 0)) == SHIP_LOD_VER
+	manifest["ship_lod_v"] = SHIP_LOD_VER
 	var start := codes.bsearch(str(manifest.get("next_ship", ""))) if resume else 0
 	var examined := false
 	_stamps.clear()
@@ -961,6 +964,7 @@ func _build_a4_ships() -> void:
 			_upgrade_ship_v4_in_place(code, out, stamp, spec, manifest["ships"][code])
 			continue
 		var e := {"v": GEN_VERSION, "res": out, "mirror": false, "src": stamp, "tex_pool": 1 if shared_tex else 0, "tex_mip": TEX_MIP_VER, "albedo_mean_v": ALBEDO_MEAN_VER}
+		e["lod_v"] = SHIP_LOD_VER
 		var used: Variant = {} if shared_tex else null   # the pool files this hull's three scenes name
 		var shield_out := gen_root.path_join("shields/%s.res" % code) if bool(spec.get("bake_shield", false)) else ""
 		var bake_out := {"look_ok": false, "shield_ok": false}
@@ -1078,10 +1082,11 @@ func _ship_verified(code: String) -> bool:
 	return _ship_current(code, _stamps[code])
 
 
-# The row alone: the builder that wrote it, and how it made the mips (issue 4372).
+# The row alone: builder, mip generation and mesh LOD policy.
 func _row_current(code: String) -> bool:
 	var row: Dictionary = manifest["ships"].get(code, {})
-	return int(row.get("v", 0)) == GEN_VERSION and int(row.get("tex_mip", 0)) == TEX_MIP_VER
+	return int(row.get("v", 0)) == GEN_VERSION and int(row.get("tex_mip", 0)) == TEX_MIP_VER \
+		and int(row.get("lod_v", 0)) == SHIP_LOD_VER
 
 
 func _load_ship_specs() -> void:
@@ -2305,6 +2310,44 @@ func _check_a4_ships() -> void:
 	print("[assets] check: %d A4 ships in the manifest" % n)
 
 
+# Godot 4.7.2 includes normal and paint error in the LOD keys. On dense painted
+# hulls that can keep even the first halving out of reach at battle distance.
+# Change only the switch distances. A constant instance bias loses close detail.
+static func _bake_ship_lods(scene: Node3D, code: String, spec: Dictionary) -> void:
+	var cls := str(spec.get("cls", ""))
+	if cls.is_empty() or cls.to_lower() in ["station", "beacon"]:
+		return
+	var fit := _canonical_fit_scale(scene, code, str(spec.get("fac", "")), cls)
+	if cls == "Squadron":
+		fit *= HT.craft_length() / HT.drawn_length(code, cls)
+	var scales := {}
+	for mi: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh is ArrayMesh:
+			var axes := _rel_xf(mi, scene).basis.get_scale().abs()
+			var scale := fit * maxf(axes.x, maxf(axes.y, axes.z))
+			scales[mi.mesh] = minf(scales.get(mi.mesh, INF), scale)
+	for mesh: ArrayMesh in scales:
+		# One pixel at distance 36 in the 1080p, 45 degree proof. Leave room
+		# beyond cam26 for offset turrets. Space successive halvings apart.
+		var first := 36.0 * 2.0 * tan(deg_to_rad(22.5)) / (1080.0 * maxf(scales[mesh], 0.001))
+		var surfaces: Array = mesh.get("_surfaces")
+		for i in surfaces.size():
+			var lods: Array = surfaces[i].get("lods", [])
+			# Godot 4.7.2 packs indices 0..65535 into two bytes, inclusive.
+			var stride := 2 if mesh.surface_get_array_len(i) <= 65536 else 4
+			for j in range(0, lods.size(), 2):
+				# Retain native error weight for sparse levels. A large jump
+				# that would erase a fitting must still wait until far away.
+				var tris := float(lods[j + 1].size()) / (3 * stride)
+				var weight := clampf(sqrt(64.0 / tris), 0.08, 1.0)
+				var native := float(lods[j])
+				var adjusted := Vector2(first * pow(1.4, j / 2), native * weight).length()
+				# Smooth hulls may already have several cheap levels at cam60.
+				# Keep those transitions outside the close band, in strict order.
+				lods[j] = maxf(first * (1.0 + 0.03 * j), minf(native, adjusted))
+		mesh.set("_surfaces", surfaces)
+
+
 # used: null writes the maps inline; a Dictionary puts them in the gen/tex pool and gathers the pool file names.
 func _glb_to_scene(path: String, out: String, name: String, used: Variant = null,
 		spec: Dictionary = {}, shield_out := "", stamp := "", bake_out: Dictionary = {}) -> bool:
@@ -2320,10 +2363,11 @@ func _glb_to_scene(path: String, out: String, name: String, used: Variant = null
 		if m is BaseMaterial3D and not _compress_material(m as BaseMaterial3D, compressed, mine):
 			return false
 	for mesh in st.get_meshes():
-		# Generate before glTF turns the shared ImporterMeshes into runtime ArrayMeshes.
+		# In 4.7.2 the second (split) angle is ignored. Keep the authored merge policy.
 		mesh.get_mesh().generate_lods(60.0, 25.0, [])
 	var scene := doc.generate_scene(st) as Node3D
 	scene.name = name
+	_bake_ship_lods(scene, name, spec)
 	var look_ok := false
 	if bool(spec.get("bake_look", false)):
 		look_ok = _bake_scene_v4_look(scene, name, spec, mine)

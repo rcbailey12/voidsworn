@@ -966,6 +966,10 @@ if DESTRUCT_V2:
     V2_SUMMARY = dict(segments=len(v2['segments']), joints=len(v2['joints']), joint_faces=len(v2['joint_faces']), rooms=len(v2['rooms']),
                       legal=v2['legal'], sidecar=CODE + '_destruct_v2.json')
     print('[export7] destruct v2:', json.dumps(V2_SUMMARY), flush=True)
+if not UNBAKED:
+    import gltf_frame_clean
+    blob, welded = gltf_frame_clean.weld_exact_vertices(g, blob, CODE)
+    if welded: print(f'[export7] welded {welded} exact duplicate vertices', flush=True)
 del g['buffers'][0]['uri']; g['buffers'][0]['byteLength'] = len(blob)
 
 def pad_atlases(doc, blob, folder, code):
