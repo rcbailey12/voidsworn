@@ -72,6 +72,13 @@ var hover_pill: Control
 var pinned_card: Control
 var _blockers: Array = []
 var _pointer_over_card := false
+var anchor_search_count := 0
+var _content_rev := 0
+var _place_key_k := -1.0
+var _place_key_cur: Array[int] = []
+var _place_key_last: Array[int] = []
+var _place_pin_pos := Vector2.ZERO
+var _place_hov_pos := Vector2.ZERO
 
 var f_name: Font
 var f_body: Font
@@ -206,10 +213,12 @@ func _ready() -> void:
 	pinned_card.gui_input.connect(_on_pinned_gui_input)
 	pinned_card.mouse_entered.connect(func() -> void:
 		_pointer_over_card = true
+		_content_rev += 1
 		_sync_visibility()
 		queue_redraw())
 	pinned_card.mouse_exited.connect(func() -> void:
 		_pointer_over_card = false
+		_content_rev += 1
 		_hover_hit = -1
 		_hover_at = Vector2.INF
 		_set_weapon_hover(-1)
@@ -265,15 +274,17 @@ func _first_words(s: String, f: Font, fs: float, room: float) -> String:
 
 func set_scale_k(new_k: float) -> void:
 	k = new_k
+	_content_rev += 1
 	_rebuild_layout()
 
 
-func set_hover_ship(data: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
+func set_hover_ship(data: Dictionary, anchor: Vector2, ship_box := Rect2(), do_place := true) -> void:
 	hover_data = data
 	hover_anchor = anchor
 	hovered_ship_rect = ship_box
+	_content_rev += 1
 	_sync_visibility()
-	_rebuild_layout()
+	_rebuild_layout(do_place)
 
 
 func clear_hover() -> void:
@@ -282,11 +293,12 @@ func clear_hover() -> void:
 	hover_data = {}
 	hover_anchor = Vector2.ZERO
 	hovered_ship_rect = Rect2()
+	_content_rev += 1
 	_sync_visibility()
 	queue_redraw()
 
 
-func set_pinned_ship(data: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
+func set_pinned_ship(data: Dictionary, anchor: Vector2, ship_box := Rect2(), do_place := true) -> void:
 	if data.is_empty():
 		unpin()
 		return
@@ -304,11 +316,12 @@ func set_pinned_ship(data: Dictionary, anchor: Vector2, ship_box := Rect2()) -> 
 	hover_data = {}
 	hover_anchor = Vector2.ZERO
 	hovered_ship_rect = Rect2()
+	_content_rev += 1
 	_sync_visibility()
-	_rebuild_layout()
+	_rebuild_layout(do_place)
 
 
-func update_anchors(pinned_at: Vector2, hovered_at: Vector2, blockers: Array, vs: Vector2,
+func sync_anchor_inputs(pinned_at: Vector2, hovered_at: Vector2,
 		pinned_box := Rect2(), hovered_box := Rect2()) -> void:
 	if pinned_id != "" and pinned_at.is_finite():
 		pinned_anchor = pinned_at
@@ -318,12 +331,17 @@ func update_anchors(pinned_at: Vector2, hovered_at: Vector2, blockers: Array, vs
 		hover_anchor = hovered_at
 		if hovered_box.has_area():
 			hovered_ship_rect = hovered_box
-	_blockers = blockers
+
+
+func update_anchors(pinned_at: Vector2, hovered_at: Vector2, blockers: Array, vs: Vector2,
+		pinned_box := Rect2(), hovered_box := Rect2()) -> void:
+	sync_anchor_inputs(pinned_at, hovered_at, pinned_box, hovered_box)
 	place(blockers, vs)
 
 
 func unpin() -> void:
 	var was := pinned_id
+	if was != "" or not hover_data.is_empty(): _content_rev += 1
 	pinned_data = {}
 	pinned_id = ""
 	pinned_ship_rect = Rect2()
@@ -415,6 +433,7 @@ func set_dock(slot: Rect2, orders: Rect2, raised := false, room := INF) -> void:
 		return
 	dock_slot = slot
 	dock_room = room
+	_content_rev += 1
 	if is_pinned():
 		_ensure_fonts()
 		_layout_pinned_card()
@@ -435,7 +454,43 @@ func _slot() -> Rect2:
 	return Rect2(Vector2.ZERO, _view_size()).grow(-px(10))
 
 
-func _rebuild_layout() -> void:
+static func append_vec_key(out: Array[int], v: Vector2) -> void:
+	var tag := 0 if not v.is_finite() else (1 if v == Vector2.ZERO else 2)
+	out.append(tag)
+	out.append(roundi(v.x) if tag == 2 else 0)
+	out.append(roundi(v.y) if tag == 2 else 0)
+
+
+static func append_rect_key(out: Array[int], r: Rect2) -> void:
+	var ok := r.has_area() and r.position.is_finite() and r.size.is_finite()
+	out.append(floori(r.position.x) if ok else 0)
+	out.append(floori(r.position.y) if ok else 0)
+	out.append(ceili(r.end.x) if ok else 0)
+	out.append(ceili(r.end.y) if ok else 0)
+
+
+func fill_anchor_key(out: Array[int], blockers: Array, vs: Vector2) -> void:
+	out.clear()
+	var pin_vis := pinned_card != null and pinned_card.visible
+	var hov_vis := hover_pill != null and hover_pill.visible
+	out.append(_content_rev)
+	out.append(int(pin_vis) | (int(hov_vis) << 1) | (int(dock_raised) << 2) | (int(over_ruler) << 3))
+	append_vec_key(out, vs)
+	append_vec_key(out, pinned_card.size if pin_vis else Vector2.INF)
+	append_vec_key(out, pinned_anchor if pin_vis else Vector2.INF)
+	append_rect_key(out, pinned_ship_rect if pin_vis else Rect2())
+	append_vec_key(out, hover_pill.size if hov_vis else Vector2.INF)
+	append_vec_key(out, hover_anchor if hov_vis else Vector2.INF)
+	append_rect_key(out, hovered_ship_rect if hov_vis else Rect2())
+	append_rect_key(out, keep_spot)
+	append_rect_key(out, _slot())
+	append_rect_key(out, dock_orders_rect)
+	out.append(blockers.size())
+	for b in blockers:
+		append_rect_key(out, b as Rect2)
+
+
+func _rebuild_layout(do_place := true) -> void:
 	_ensure_fonts()
 	if hover_pill != null and hover_pill.visible:
 		hover_pill.size = _measure_hover_pill()
@@ -443,13 +498,25 @@ func _rebuild_layout() -> void:
 	if pinned_card != null and pinned_card.visible:
 		_layout_pinned_card()
 		pinned_card.queue_redraw()
-	place(_blockers, _view_size())
+	if do_place:
+		place(_blockers, _view_size())
 	_sync_hover()
 	queue_redraw()
 
 
 func place(blockers: Array, viewport_size: Vector2) -> void:
-	_blockers = blockers
+	fill_anchor_key(_place_key_cur, blockers, viewport_size)
+	var pin_vis := pinned_card != null and pinned_card.visible
+	var hov_vis := hover_pill != null and hover_pill.visible
+	if not _place_key_last.is_empty() and k == _place_key_k and _place_key_cur == _place_key_last:
+		if pin_vis and pinned_card.position != _place_pin_pos:
+			pinned_card.position = _place_pin_pos
+			_sync_hover()
+		if hov_vis and hover_pill.position != _place_hov_pos:
+			hover_pill.position = _place_hov_pos
+			queue_redraw()
+		return
+	_blockers = blockers.duplicate()
 	var margin := px(10)
 	var gap := px(14)
 	var area := Rect2(Vector2(margin, margin), viewport_size - Vector2(margin * 2.0, margin * 2.0))
@@ -463,6 +530,10 @@ func place(blockers: Array, viewport_size: Vector2) -> void:
 	if hover_pill != null and hover_pill.visible:
 		var hr := _place_rect(hover_pill.size, hover_anchor, hovered_ship_rect, area, taken, gap)
 		hover_pill.position = hr.position.round()
+	_place_key_last.assign(_place_key_cur)
+	_place_key_k = k
+	_place_pin_pos = pinned_card.position if pin_vis else Vector2.ZERO
+	_place_hov_pos = hover_pill.position if hov_vis else Vector2.ZERO
 	queue_redraw()
 
 
@@ -486,6 +557,7 @@ func _effective_ship_keepout(anchor: Vector2, ship_box: Rect2) -> Rect2:
 
 
 func _place_rect(sz: Vector2, anchor: Vector2, ship_box: Rect2, area: Rect2, taken: Array, gap: float) -> Rect2:
+	anchor_search_count += 1
 	var a := anchor
 	if a == Vector2.ZERO:
 		a = area.get_center()
