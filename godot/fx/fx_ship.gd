@@ -234,6 +234,13 @@ var _app_pos := Vector3.ZERO
 var _app_yaw := 0.0
 var _reacting := false
 var _rcs_next := 0.0
+var _rcs_vent_key: Array = []
+var _rcs_vent_pts: Array = []
+var _rcs_vent_specs: Array = []
+var _rcs_sorted_valid := false
+var _rcs_last_rv := Vector3.ZERO
+var _rcs_last_pv := Vector3.ZERO
+var _rcs_sorted_rows: Array = []
 var _stutter_until := -1.0
 var _show_rcs := false
 var _power_dip := 0.0
@@ -2524,25 +2531,52 @@ func _react_apply(fx, wi: int) -> void:
 		_rcs(fx)
 
 
+static func _cmp_rcs_row(a: Array, b: Array) -> bool:
+	return float(a[0]) < float(b[0])
+
+
 # Issue 4391 (Playtest 8 note 020): the recoil candidates of a hull with modeled vents are those vents, each scored on the
 # thrust it really gives. Aiming from the box corners asked for vents most hulls do not have (D21_23 has none forward,
 # D9_23 none on its back), and those corrections were skipped. Rows are [score, vent, thrust], best first. Empty for an
 # older hull and for a malformed export, whose corner aims below still fail and are counted.
+# Issue 4928 (G4-1): cache parsed static vent levers and last sorted rows when recoil state is unchanged.
 func _rcs_vents() -> Array:
-	var rows: Array = []
 	if not bool(hull.rcs_mouths_authored):
-		return rows
-	var mid: Vector3 = hull.c
+		return []
+	var pts: Array = hull.points.get("rcs", [])
+	var key := [hull.c, hull.L, pts.size()]
+	if not is_same(pts, _rcs_vent_pts) or key != _rcs_vent_key:
+		_rcs_vent_pts = pts
+		_rcs_vent_key = key
+		_rcs_vent_specs.clear()
+		_rcs_sorted_valid = false
+		var mid: Vector3 = hull.c
+		var L: float = hull.L
+		for pt: Dictionary in pts:
+			var mn: Vector3 = hull._valid_rcs_dir(pt)
+			if mn == Vector3.ZERO:
+				continue
+			var p: Vector3 = pt["p"]
+			var t := -mn
+			_rcs_vent_specs.append([((p - mid) / L).cross(t), p, t])
+	if _rcs_vent_specs.is_empty():
+		return []
+	if _rcs_sorted_valid and _rv == _rcs_last_rv and _pv == _rcs_last_pv:
+		return _rcs_sorted_rows.duplicate()
+	_rcs_last_rv = _rv
+	_rcs_last_pv = _pv
+	_rcs_sorted_valid = true
 	var L: float = hull.L
-	for pt: Dictionary in hull.points.get("rcs", []):
-		var mn: Vector3 = hull._valid_rcs_dir(pt)
-		if mn == Vector3.ZERO:
-			continue
-		var p: Vector3 = pt["p"]
-		var t := -mn
-		rows.append([((p - mid) / L).cross(t).dot(_rv) * 4.0 + t.dot(_pv) / L * 40.0, p, t])
-	rows.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
-	return rows
+	var rows: Array = []
+	rows.resize(_rcs_vent_specs.size())
+	for i in _rcs_vent_specs.size():
+		var spec: Array = _rcs_vent_specs[i]
+		var lever: Vector3 = spec[0]
+		var t: Vector3 = spec[2]
+		rows[i] = [lever.dot(_rv) * 4.0 + t.dot(_pv) / L * 40.0, spec[1], t]
+	rows.sort_custom(_cmp_rcs_row)
+	_rcs_sorted_rows = rows
+	return rows.duplicate()
 
 
 # Attitude corrections from the hull's own vents, or at the hull corners on an older hull, picked so their thrust opposes
@@ -3559,9 +3593,14 @@ func _dmg_request(fx, bypass_queue := false) -> void:
 	fx.later(fx.now + 0.02, func l_dmg_poll() -> void: _dmg_poll(fx))
 
 
-# Live wounds must not queue behind speculative death cuts in the low-priority lanes.
+# Live wounds stay high-priority off-fight (tests/load) and on small <=6-core hosts (1 low lane) so they never block
+# death cuts; on >=8-core live fights (issue 4928 G4-1) they share the bounded low-priority lanes to protect main/Jolt.
+static func _breach_high_priority() -> bool:
+	return not (DEATH.live_fight and DEATH.low_lanes() >= 2)
+
+
 static func _submit_breach(work: BREACH.RebuildWork, job: Dictionary, pool = WorkerThreadPool) -> int:
-	return pool.add_task(BREACH.rebuild.bind(work, job), true, "breach rebuild")
+	return pool.add_task(BREACH.rebuild.bind(work, job), _breach_high_priority(), "breach rebuild")
 
 
 func _dmg_poll(fx) -> void:

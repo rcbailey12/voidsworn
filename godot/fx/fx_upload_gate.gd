@@ -17,7 +17,9 @@ extends RefCounted
 ## A dying hull's surfaces go before every other waiting one, also when it dies while they wait. Workers call this, so it
 ## keeps to typed operators (issue 3499).
 
-const FRAME_BYTES := 4 << 20
+# Issue 4928 (G4-1): tighten per-frame worker upload share from 4 MB to 1 MB so heavy hull surfaces land at most
+# one per frame instead of stalling RenderingServer on combat frames (keeping MAX_DEBT = 3 -> 3 MB max overdraft).
+const FRAME_BYTES := 1 << 20
 const POLL_US := 500
 const STALE_US := 400_000
 const MAX_WAIT_US := 400_000
@@ -71,6 +73,32 @@ static func live() -> bool:
 	var on := _owner != 0
 	_lock.unlock()
 	return on
+
+
+static func has_room() -> bool:
+	_lock.lock()
+	var ok := _owner == 0 or _left > 0
+	_lock.unlock()
+	return ok
+
+
+# Issue 4928 (G4-1): main-thread mesh uploads (pilot scrap) share the same live frame budget as workers without
+# ever blocking the main thread. Preserves test harnesses that park _left below -MAX_DEBT * frame_bytes.
+static func try_take_main(bytes: int, allow_overdraft := false) -> bool:
+	_lock.lock()
+	if _owner == 0:
+		_lock.unlock()
+		return true
+	if _left <= 0 and not allow_overdraft:
+		_lock.unlock()
+		return false
+	var floor_b := -MAX_DEBT * frame_bytes
+	if _left >= floor_b:
+		_left = maxi(_left - bytes, floor_b)
+	_surfaces += 1
+	_bytes += bytes
+	_lock.unlock()
+	return true
 
 
 # Wait for this frame's room, then take it. True: queue the surface. False: the job was stopped, before or during the wait.

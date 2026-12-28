@@ -9,6 +9,8 @@ const HULL := preload("res://fx/fx_hull.gd")
 const WEIGHT := preload("res://fx/weapon_weight.gd")
 const LOOK := preload("res://fx/faction_look.gd")
 const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
+const UPLOAD_GATE := preload("res://fx/fx_upload_gate.gd")   # issue 4928 (G4-1): share frame upload cap with workers
+const LIVE_SCRAP_WORKERS := 1
 const DIR := "res://fx/atlases/layer_pilots/"
 const SUNWARD := "sunward_death"
 const GLASS := "glasswright_death"
@@ -618,6 +620,13 @@ static func _chart_tangents(tri: PackedVector3Array, uv: PackedVector2Array, nor
 	return tangents
 
 
+static func _gate_surface_upload(arrays: Array) -> bool:
+	var bytes := UPLOAD_GATE.bytes_of(arrays)
+	if Thread.is_main_thread():
+		return UPLOAD_GATE.try_take_main(bytes, true)
+	return UPLOAD_GATE.enter(bytes)
+
+
 static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit: float, pending: Dictionary, deadline: int,
 		baked_entry: Dictionary = {}, precomputed: Dictionary = {}) -> ArrayMesh:
 	var surf_count := int(baked_entry.get("surface_count", -1)) if not baked_entry.is_empty() else (baked.get_surface_count() if baked != null else 0)
@@ -678,6 +687,8 @@ static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit: 
 				arrays[Mesh.ARRAY_TEX_UV] = uv
 			if not painted_colors.is_empty(): arrays[Mesh.ARRAY_COLOR] = painted_colors
 			pending.clear()
+		if not _gate_surface_upload(arrays):
+			return null
 		mesh = ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		if precomputed.is_empty() and deadline >= 0 and Time.get_ticks_usec() >= deadline:
@@ -686,6 +697,8 @@ static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit: 
 	else:
 		pending.clear()
 	var s1: Array = baked_entry["s1"] if not baked_entry.is_empty() else baked.surface_get_arrays(1)
+	if not _gate_surface_upload(s1):
+		return null
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, s1)
 	return mesh
 
@@ -732,6 +745,8 @@ static func _mount_scrap(data: Dictionary) -> MeshInstance3D:
 	var part := MeshInstance3D.new()
 	var mesh: ArrayMesh = data["mesh"]
 	part.mesh = mesh
+	# Issue 4928 (G4-1): thrown small scrap plates skip 4-cascade shadow passes (matching _make_frags).
+	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	part.set_surface_override_material(0, data["skin"])
 	for i in range(1, mesh.get_surface_count()):
 		part.set_surface_override_material(i, data["interior"])
@@ -1323,7 +1338,7 @@ static func _finalize_scrap_results(fx, source, prep: Dictionary, deadline: int)
 	var l: float = source.hull.L
 	var start_idx := int(prep.get("worker_idx", 0))
 	for i in range(start_idx, results.size()):
-		if deadline >= 0 and i > start_idx and Time.get_ticks_usec() >= deadline:
+		if deadline >= 0 and i > start_idx and (Time.get_ticks_usec() >= deadline or (UPLOAD_GATE.live() and not UPLOAD_GATE.has_room())):
 			prep["worker_idx"] = i
 			return false
 		var res: Dictionary = results[i]
@@ -1401,8 +1416,13 @@ static func prepare_scrap_async(fx, source, key: String, deadline: int, join_wor
 		prep["load_idx"] = load_idx
 		if not join_worker and Time.get_ticks_usec() >= deadline:
 			return false
+		# Issue 4928 (G4-1): during a live fight, stagger scrap workers and drop high_priority so 4 simultaneous
+		# capital deaths do not pile unbudgeted high-priority threads onto the main thread and Jolt.
+		var live_fight := UPLOAD_GATE.live()
+		if live_fight and not join_worker and fx._scrap_tasks.size() >= LIVE_SCRAP_WORKERS:
+			return false
 		var work := _build_scrap_work(fx, source, key, specs, prep)
-		var tid := WorkerThreadPool.add_task(_run_scrap_worker.bind(work), true)
+		var tid := WorkerThreadPool.add_task(_run_scrap_worker.bind(work), join_worker or not live_fight)
 		fx.register_scrap_task(tid, work)
 		prep["worker"] = work
 		prep["worker_tid"] = tid

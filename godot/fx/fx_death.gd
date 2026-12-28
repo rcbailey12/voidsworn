@@ -54,7 +54,7 @@ const DEBRIS_CAP := 360
 const DEBRIS_FREE_S := 2.0
 const DEBRIS_SETTLE_DAMP := 1.4
 const DEBRIS_SETTLE_ADAMP := 1.2
-const DEBRIS_REST_S := 5.5
+const DEBRIS_REST_S := 3.5
 const WRECK_PHYS_S := 4.0
 const DEBRIS_WOKEN_S := 1.5   # a plate a wreck section knocks awake is at rest again this long after
 const DEBRIS_VARIANTS := 4
@@ -859,6 +859,11 @@ static func plate_spin(sc: int) -> float:
 	return float(PLATE_SPIN[clampi(sc, 0, PLATE_SPIN.size() - 1)])
 
 
+static func _debris_shadow_mode(sc: int) -> GeometryInstance3D.ShadowCastingSetting:
+	# Issue 4928 (G4-1): tiny hit shards (sc == 0, sub-0.3u) skip 4-cascade shadows; larger death plates keep shadows.
+	return GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if sc == 0 else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+
+
 static func _spawn_debris_inner(fx, pos: Vector3, vel: Vector3, count: int, size: float, damp: float, piece: Dictionary) -> void:
 	var st: Dictionary = fx.dstate
 	if not bool(st.get("physics_on", false)) or count <= 0:
@@ -896,6 +901,7 @@ static func _spawn_debris_inner(fx, pos: Vector3, vel: Vector3, count: int, size
 			mi.name = "mesh"
 			mi.mesh = st["debris_meshes"][sc][vi]
 			mi.material_override = st["debris_mat"]
+			mi.cast_shadow = _debris_shadow_mode(sc)
 			b.add_child(mi)
 			fx.pend("debris:mesh_bind", mesh_start)
 			b.set_meta("debris_sc", sc)
@@ -945,7 +951,7 @@ static func _spawn_debris_inner(fx, pos: Vector3, vel: Vector3, count: int, size
 		# The ring can reuse a plate that is still out without parking it first.
 		var mesh := b.get_node("mesh") as MeshInstance3D
 		mesh.transparency = 0.0
-		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mesh.cast_shadow = _debris_shadow_mode(sc)
 		DEBRIS.dress_plate(fx, mesh, piece, _debris_rim(piece))
 
 
@@ -975,7 +981,7 @@ static func _park_plate(fx, rb: RigidBody3D) -> void:
 	if mesh != null:
 		mesh.material_override = fx.dstate.get("debris_mat")
 		mesh.transparency = 0.0
-		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mesh.remove_meta("debris_finish")
 		STAGE_IN.clear_visible_layer(mesh, RENDER_LOOK.FRONT_LAYER | RENDER_LOOK.RIM_LAYER | RENDER_LOOK.RIM_SOFT_LAYER)
 
@@ -3222,7 +3228,7 @@ static func _wreck_lods(arrays: Array, keep_rim := false, abort: CutAbort = null
 		return {}
 	var importer := ImporterMesh.new()
 	importer.add_surface(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	importer.generate_lods(60.0, 25.0, [])
+	importer.generate_lods(60.0, 75.0, [])
 	if not is_same(abort, null) and abort.cancelled():
 		return {}
 	# generate_lods can split hard edges. Only borrow its indices when they
@@ -4167,9 +4173,25 @@ static func low_lanes() -> int:
 # waited over a second of the five it has, ended a moment too late and the wreck stayed whole ("route none"). A dying
 # ship's cut that has to queue takes one of the helper lanes instead, out of the same shared budget, for as long as it runs
 # (fx.gd hurry_death_cut). With no lane to spare (a pool of two threads) it queues as before.
+# Issue 4928 (G4-1): in a live fight, cap active cut helper lanes so low-priority + helper workers stay <= 50% of
+# logical cores (keeping floor >= 1 when budget > 0 so 4-core hosts still hurry a fatal cut). Sub-helpers inside
+# _reserve_cut_lanes take at most half of that live cap so inner batches never starve the main thread or Jolt.
+static func _live_lane_cap(budget: int, sub := false) -> int:
+	if not live_fight or budget <= 0:
+		return budget
+	var threads := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
+	if threads < 0:
+		threads = OS.get_processor_count()
+	var half := maxi(threads / 2, 1)
+	var cap := maxi(half - low_lanes(), 1)
+	if sub:
+		cap = maxi(cap / 2, 1)
+	return mini(budget, cap)
+
+
 static func take_cut_lane() -> bool:
 	_lane_budget_lock.lock()
-	var room := _lanes_in_use < _cut_lane_budget()
+	var room := _lanes_in_use < _live_lane_cap(_cut_lane_budget())
 	if room:
 		_lanes_in_use += 1
 	_lane_budget_lock.unlock()
@@ -4192,7 +4214,7 @@ static func cut_lanes(work: int) -> int:
 
 
 static func _reserve_cut_lanes(work: int, share_lanes: bool) -> int:
-	var total := _cut_lane_budget()
+	var total := _live_lane_cap(_cut_lane_budget(), true)
 	var limit := mini(work, (total + 1) / 2 if share_lanes else total)
 	_lane_budget_lock.lock()
 	var lanes := mini(limit, maxi(total - _lanes_in_use, 0))
@@ -6378,7 +6400,7 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 			fx.finish_death_pieces_now(s, job)
 		if job.get("built", false) and (not needs_paint or job.get("paint_ready", false)):
 			if _hold_for_exact_tell(fx, s, cause, tint, deadline, job, paint_cap): return
-			if not fx.take_split_turn(s, deadline):
+			if not fx.take_split_turn(s, deadline, s.death_big):
 				fx.later(fx.now + 0.000001, _break_up_when_ready.bind(fx, s, cause, tint, deadline))
 				return
 			if s.has_meta("cut_stale_fallback"):
@@ -6388,6 +6410,9 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 			return
 	if prev_ready and (not worker_done or paint_expired):
 		if _hold_for_exact_tell(fx, s, cause, tint, deadline, prev, paint_cap): return
+		if not fx.take_split_turn(s, deadline, s.death_big):
+			fx.later(fx.now + 0.000001, _break_up_when_ready.bind(fx, s, cause, tint, deadline))
+			return
 		fx.discard_ship_cut(s)
 		fx.pend("split:collect_cut", t0)
 		_break_up(fx, s, cause, tint, prev)
@@ -8237,6 +8262,9 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		mi.set_meta(&"wreck_skin", true)
 		mi.mesh = am
 		mi.position = -cen
+		# Issue 4928 (G4-1): hero main hulk section keeps 4-cascade shadows; secondary wreck chunks skip shadow passes.
+		if not is_main:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(mi)
 		if not organic or not wet.is_empty():
 			mi.set_instance_shader_parameter(&"rupture_depth_plane", depth)

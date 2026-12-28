@@ -2077,6 +2077,7 @@ func breach_busy() -> bool:
 # repairs, deferred stages, and sync_ship all honor the cap while normal sync_ship updates (shields/plates/wear) never stall.
 # Dead ships are exempt. Held ships wait in FIFO insertion order and drain oldest first as lanes free.
 const BREACH_REBUILD_CAP := 3
+const LIVE_BREACH_REBUILD_CAP := 2   # issue 4928 (G4-1): tighter live-fight wound cap to protect main/Jolt cores
 var _dmg_held := {}           # ship id -> SHIP waiting for a free rebuild lane (FIFO deduplicated)
 var breach_holds := 0         # checks: rebuild requests held for a free rebuild lane
 var spec_piece_holds := 0     # checks: steps speculative wreck pieces waited for a breach
@@ -2094,7 +2095,8 @@ func breach_rebuilds() -> int:
 func breach_room(s: SHIP = null) -> bool:
 	if not paced() or (s != null and (s.dead or s.damage_pending())):
 		return true
-	return breach_rebuilds() < BREACH_REBUILD_CAP
+	var cap := LIVE_BREACH_REBUILD_CAP if DEATH.live_fight else BREACH_REBUILD_CAP
+	return breach_rebuilds() < cap
 
 
 # Called by fx_ship._dmg_request right before worker submission. Returns true if the ship was queued to wait.
@@ -2136,10 +2138,11 @@ func note_speculative_cut(tid: int) -> void:
 		_spec_cuts[tid] = true
 
 
-# Ships that die together open on separate steps, one each, so their wreck nodes are not all made in one frame. A ship waits
-# three steps at most, and never past its own deadline.
-func take_split_turn(ship: SHIP, deadline: float) -> bool:
-	if paced() and _split_step == step_count and now < deadline and int(_split_waits.get(ship.id, 0)) < 3:
+# Ships that die together open on separate steps, one each, so their wreck nodes are not all made in one frame.
+# A ship waits three steps at most; non-capital splits never wait past their deadline, while simultaneous big/capital
+# breakups (issue 4928 G4-1) still stagger by 1 step past deadline (bounded to 3 steps) so two capitals never spike one frame.
+func take_split_turn(ship: SHIP, deadline: float, stagger_past_deadline := false) -> bool:
+	if paced() and _split_step == step_count and (stagger_past_deadline or now < deadline) and int(_split_waits.get(ship.id, 0)) < 3:
 		_split_waits[ship.id] = int(_split_waits.get(ship.id, 0)) + 1
 		return false
 	_split_waits.erase(ship.id)
@@ -7139,7 +7142,7 @@ func _warm_scrap_draws(tmp: Node3D, sh: SHIP) -> void:
 	if not perf5:
 		return
 	for pair: Array in PILOT.scrap_draws(self, sh):
-		_warm_piece_surface(tmp, int(pair[0]) & (((1 << Mesh.ARRAY_MAX) - 1) | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES), pair[1])
+		_warm_piece_surface(tmp, int(pair[0]) & (((1 << Mesh.ARRAY_MAX) - 1) | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES), pair[1], false, 0.0, false)
 
 
 # Issue 4313: the clear card dim_scene lays over the frame at a big core flash, drawn once so that flash builds nothing.
