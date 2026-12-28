@@ -92,15 +92,32 @@ func _run() -> void:
 				print("%s: %d triangles, aspect %.2f, facet spread %.2f mean %.2f under 0.16 %.2f over 0.66 %.2f" % [f.file, tris, aspect, spread, mean, lo_share, hi_share])
 			if not lo:
 				exts[nm] = ext
-	# each kind draws on its own scans, all of them in the package
+	# Issue 4963: each kind draws on its own scan subset (scan_names_for) plus curated slab/shard/rubble belt shapes
+	# (names_for) so belts do not repeat only 5 rock outlines; hero moonlets and comet nuclei stay out of belts.
+	var belt_extras := {}
+	for entry in (WR.lib().get("rocks", []) as Array):
+		var row: Dictionary = entry
+		if str(row.get("family", "")) in ["slab", "shard", "rubble"]:
+			var nm := str(row.get("name", ""))
+			belt_extras[nm] = true
+			var e: Array = row.get("ext", [])
+			if e.size() == 3:
+				exts[nm] = Vector3(float(e[0]), float(e[1]), float(e[2]))
+	var scan_pools := {}
 	var pools := {}
 	for kind in WR.KINDS:
+		var scan_pool: Array = WR.scan_names_for(kind)
+		_check(scan_pool.size() >= 3, "%s draws on only %d scans" % [kind, scan_pool.size()])
+		for nm in scan_pool:
+			_check(names.has(nm), "%s scan pool draws on %s, which is not in scans.json" % [kind, nm])
+		scan_pools[str(scan_pool)] = true
 		var pool: Array = WR.names_for(kind)
-		_check(pool.size() >= 3, "%s draws on only %d scans" % [kind, pool.size()])
+		_check(pool.size() > scan_pool.size(), "%s belt pool adds no slab/shard/rubble variety beyond its scans" % kind)
 		for nm in pool:
-			_check(names.has(nm), "%s draws on %s, which is not in scans.json" % [kind, nm])
+			_check(names.has(nm) or belt_extras.has(nm), "%s draws on %s, which is neither a shipped scan nor a slab/shard/rubble belt shape" % [kind, nm])
 		pools[str(pool)] = true
-	_check(pools.size() >= 4, "only %d different scan pools across the five kinds" % pools.size())
+	_check(scan_pools.size() >= 4, "only %d different scan pools across the five kinds" % scan_pools.size())
+	_check(pools.size() >= 4, "only %d different belt pools across the five kinds" % pools.size())
 	_key_light()
 	var src := FileAccess.get_file_as_string("res://world/world_rocks.gd")
 	_check(src.count("vec3(1.12, 1.0, 0.84)") == 1 and src.contains("if (kind == 0) { a *= vec3(1.12, 1.0, 0.84); }"), "the warm tan cast must stay on stone only (kind == 0)")

@@ -41,6 +41,8 @@ const SCAN_COUNT := 5
 # Issue 1361: the flattest a rock may be drawn after its kind's squeeze (shortest over longest side), as ROCK_SHADER
 # enforces it (0.32) and world/test/rock_scan_check.gd checks it with the same formula (Fable M5 on PR 1782).
 const DRAWN_ASPECT := 0.32
+# Issue 4963 (Phase 2 Wave 0A): minimum roughness floor for Iron and Ice belt rocks in ROCK_SHADER.
+const ROUGHNESS_FLOOR := 0.54
 static func scan_names() -> Array:
 	if OS.get_environment("VS_PLANET_REMIX") == "0": return []
 	if not _scans_checked:
@@ -249,7 +251,7 @@ void fragment() {
 		float m = clamp(smoothstep(0.66, 0.95, fr) + smoothstep(0.7, 0.8, n2) * 0.2, 0.0, 1.0);
 		a = mix(a, fresh * (0.9 + 0.2 * n3), m);
 		metal = mix(0.12, 0.88, m);
-		rough = mix(0.8, 0.3, m) + n3 * 0.08;
+		rough = max(0.54, mix(0.8, 0.54, m) + n3 * 0.08);
 	} else if (kind == 2) {
 		// Issue 1361: deep charcoal, matte; ash-grey only on the sharpest ridges and a faint speckle
 		a *= 1.0 + smoothstep(0.72, 0.86, n3) * 0.5;
@@ -265,7 +267,7 @@ void fragment() {
 		ice *= ice;
 		a = mix(a, fresh * (0.85 + 0.25 * n2), ice);
 		cracks *= 0.5;
-		rough = mix(0.8, 0.45, ice);
+		rough = max(0.54, mix(0.8, 0.54, ice));
 	} else {
 		// Issue 1361 (Ryan, Nov 22): the "crystal" kind is now ice comets: a dark dusty crust, darker than the pale ice belt,
 		// with a few soft patches of dirty ice on the faces and a faint cold glow only deep in a few vents ("be careful with
@@ -357,6 +359,17 @@ const KIND_SCANS := {
 	"crystal": ["scan_04", "scan_01", "scan_03", "scan_02"],
 }
 
+# Issue 4963 (Phase 2 Wave 0A): curated slab/shard/rubble library shapes mixed alongside each kind's scans in
+# asteroid belts so belts do not repeat only 5 rock outlines. Every entry pairs a full .glb with a _lo.glb and
+# stays at or above DRAWN_ASPECT under its kind's shape_k; moonlet_* and comet_nucleus_* stay strictly out.
+const KIND_BELT_SHAPES := {
+	"stone": ["slab_00", "rubble_00", "rubble_02", "shard_00"],
+	"iron": ["slab_01", "slab_02", "shard_01", "rubble_01"],
+	"carbon": ["rubble_00", "rubble_03", "slab_00", "shard_03"],
+	"ice": ["shard_00", "shard_01", "slab_00", "rubble_02"],
+	"crystal": ["shard_02", "shard_03", "slab_00", "rubble_04"],
+}
+
 
 static func lib() -> Dictionary:
 	if _lib.is_empty() and FileAccess.file_exists(lib_dir + "rocks.json"):
@@ -431,14 +444,34 @@ static func _find_mesh(n: Node) -> MeshInstance3D:
 	return null
 
 
-# the names of the rocks a kind draws on (its families first)
-static func names_for(kind: String) -> Array:
+# The scans a kind draws on (used directly by blocker_visuals.gd for asteroid-hole hero summits).
+static func scan_names_for(kind: String) -> Array:
 	var scans := scan_names()
 	if not scans.is_empty():
 		var out: Array = []
-		for nm in KIND_SCANS.get(kind, scans):
-			if scans.has(nm): out.append(nm)
+		for entry in (KIND_SCANS.get(kind, scans) as Array):
+			var nm := str(entry)
+			if scans.has(nm):
+				out.append(nm)
 		return out if not out.is_empty() else scans.duplicate()
+	return _lib_names_for(kind)
+
+
+# The names of the rocks a belt kind draws on: its scans first (weighted double by world.gd _pick),
+# followed by kind-matched slab/shard/rubble shapes so belts do not repeat only 5 outlines (issue 4963).
+static func names_for(kind: String) -> Array:
+	var scans := scan_names()
+	if not scans.is_empty():
+		var out := scan_names_for(kind)
+		for entry in (KIND_BELT_SHAPES.get(kind, []) as Array):
+			var nm := str(entry)
+			if has_mesh(nm) and has_mesh(nm + "_lo") and not out.has(nm):
+				out.append(nm)
+		return out
+	return _lib_names_for(kind)
+
+
+static func _lib_names_for(kind: String) -> Array:
 	var L := lib()
 	if L.is_empty():
 		return ["fallback_" + kind]

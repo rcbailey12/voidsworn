@@ -893,7 +893,7 @@ func rock_hole(cells: Array, kind: String, hw: Callable, rock_kind: String, info
 	else:
 		_place_boulders(cover, kind, rock_kind, rng)
 	var deck: Array = []
-	var scans := WR.names_for(rock_kind)
+	var scans := WR.scan_names_for(rock_kind)
 	var enough := MASS_MIN if body == "" else COVER_MIN
 	for cell in cells:
 		var key := "%d,%d" % [int(cell[0]), int(cell[1])]
@@ -1002,7 +1002,7 @@ static func _reach(turn: Basis, size: Vector3) -> float:
 # An asteroid mass: one to three large scanned boulders across the hole, each a different size and height and none on the
 # middle of a hex, for the smaller rocks to pile against.
 func _place_boulders(cover: Cover, kind: String, rock_kind: String, rng: RandomNumberGenerator) -> void:
-	var names := WR.names_for(rock_kind)
+	var names := WR.scan_names_for(rock_kind)
 	var n := cover.at.size()
 	var spots: Array = []
 	for a in cover.at.values():
