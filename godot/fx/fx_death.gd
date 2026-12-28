@@ -6389,6 +6389,8 @@ static func _hold_for_exact_tell(fx, s, cause: String, tint: Color, deadline: fl
 
 
 static func _show_exact_tell(fx, s, job: Dictionary) -> float:
+	var sunward: bool = s.faction == "sunward"
+	if sunward and not fx.dstate.has("tear_mat"): return -INF # Keep the planned overlay until the strip is ready.
 	var pieces: Variant = job.get("out")
 	if not pieces is Array or pieces.is_empty(): return -INF
 	var pc0: Dictionary = pieces[0]
@@ -6408,7 +6410,6 @@ static func _show_exact_tell(fx, s, job: Dictionary) -> float:
 	var opening := maxf(fx.now, start + tl.tear_open)
 	var full := maxf(opening + 0.30, start + tl.tear_full)
 	var grow: Array = s.get_meta("death_grow")
-	var sunward: bool = s.faction == "sunward"
 	var m: ShaderMaterial = fx.dstate["tear_mat"].duplicate() if sunward else PILOT.tell_material(fx)
 	if sunward:
 		# Inherit the plan's heat even on a late cut. The hold deadline still uses full.

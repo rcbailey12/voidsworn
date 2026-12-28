@@ -4525,7 +4525,7 @@ varying vec3 cut_p;
 varying float view_d;
 // Both passes sample the same point on the mask when the exact cut replaces the plan.
 float seam_u(vec3 point) {
-	return clamp(0.5 + dot(point - centre, grow) / (2.0 * half_span), 0.0, 1.0) * 6.0;
+	return clamp(0.5 + dot(point - centre, grow) / (2.0 * max(half_span, 0.001)), 0.0, 1.0) * 6.0;
 }
 void vertex() {
 	cut_p = (frame * vec4(VERTEX, 1.0)).xyz;
@@ -4541,7 +4541,8 @@ void vertex() {
 	}
 }
 vec3 molten_seam(vec2 uv, vec2 span) {
-	vec4 art = texture(seam_art, uv);
+	// Six repeats can select a single-row mip at battle distance. Mip 2 keeps the hot centre and clear edges.
+	vec4 art = textureLod(seam_art, uv, 2.0);
 	float heat = smoothstep(span.x, max(span.y, span.x + 0.001), scene_t);
 	float pulse = 1.0 + 0.035 * (1.0 - fx_calm) * sin(scene_t * 14.0);
 	float core = art.r * art.a;
@@ -4553,7 +4554,9 @@ vec3 tear_line(vec3 at, vec3 axis, vec2 open, float pxw) {
 	if (u <= 0.0) { return vec3(0.0); }
 	float w = max(width, pxw * 3.2);
 	if (molten) {
-		vec2 uv = vec2(seam_u(cut_p), clamp(0.5 + dot(cut_p - at, axis) / (w * 8.0), 0.0, 1.0));
+		float across = dot(cut_p - at, axis) / (w * 8.0);
+		if (abs(across) >= 0.5) { return vec3(0.0); }
+		vec2 uv = vec2(seam_u(cut_p), 0.5 + across);
 		return molten_seam(uv, open);
 	}
 	float wig = (1.0 - straight) * (sin(dot(cut_p, vec3(1.7, 8.3, 5.1))) * 0.6 + sin(dot(cut_p, vec3(5.3, 2.9, 11.7))) * 0.4);
@@ -4575,7 +4578,7 @@ vec3 tear_line(vec3 at, vec3 axis, vec2 open, float pxw) {
 void fragment() {
 	float pxw = px_world(1.0, view_d, PROJECTION_MATRIX);
 	vec3 col = edge_strip ? molten_seam(UV, open_a) : tear_line(cut_at, cut_axis, open_a, pxw);
-	if (open_b.x >= 0.0) { col += tear_line(cut_at_b, cut_axis_b, open_b, pxw); }
+	if (!edge_strip && open_b.x >= 0.0) { col += tear_line(cut_at_b, cut_axis_b, open_b, pxw); }
 	col *= tear_gain;
 	if (dot(col, col) < 1e-6) { discard; }
 	ALBEDO = clamp(col * fx_gain, 0.0, 8.0);

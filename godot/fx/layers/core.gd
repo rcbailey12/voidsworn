@@ -262,7 +262,7 @@ void fragment() {
 				vec3 flame = mix(mid_col * mid_col, mid_col, smoothstep(0.12, 0.76, heat));
 				flame = mix(flame, vec3(1.0, 1.0, 1.0), 0.88 * smoothstep(0.76, 1.0, heat));
 				raw = mix(raw, flame * gain * (0.42 + 0.75 * heat), smoothstep(0.03, 0.42, dense_heat * gas.r) * 0.76);
-				fade_in = smoothstep(0.0, min(0.06, lifetime * 0.24), t);
+				fade_in = smoothstep(0.0, max(min(0.06, lifetime * 0.24), 0.001), t);
 			}
 			// Issue 4725: lightning lights itself, on soft cards too (every follow-on seam blast is one). Reduce Flashing keeps
 			// the scene-lit colour above, to the pixel.
