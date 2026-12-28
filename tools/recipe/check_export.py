@@ -49,6 +49,11 @@
 #     turret node lacks its turning mesh, a muzzle, an extra (TURRET_EXTRAS), sits off the mesh, rests aimed backward or rests
 #     outside its own arc.
 #   - a turret owns the wrong slot, weapon, sweep or muzzle, or an all-round exit lacks its moving parent (see export_slots).
+#   - an outward surface that carries its own tangents (every painted stage 7 export) has a face with no area, or a vertex a face
+#     uses whose normal and tangent give no third axis: parallel, short, not a number, or no side (tangent w). Such a vertex is NaN
+#     in the game's light, and Godot's auto LODs reuse it on faces you can see (issue 4908, frame_faults). A surface without
+#     tangents (unbaked=1, or an export from before stage 7 wrote them) gets its frames from Godot at import, so there faces with
+#     no area are a WARNING line and exit 0. Rooms and the inside skin are not checked.
 # Every position and axis is read through the node tree (a turret's muzzle is in its turret's frame), as the game reads it.
 # usage: python check_export.py SHIP_JSON EXPORT_DIR [tol=0.012] [unbaked=1] [src=JOB_DIR]   (src: the stage 5 job folder)
 import os, sys, json, struct, re
@@ -62,6 +67,10 @@ BREACH_CLEAR = .030; BREACH_SECTIONS = ('prow', 'mid', 'eng')
 from glb_io import read_glb  # noqa: E402 (one copy, shared with stage 7)
 import lossless_maps as LOSSLESS  # noqa: E402 (issue 2391: normal and ORM maps stored lossless)
 import destruct_v2 as DESTRUCT_V2  # noqa: E402 (issue 2404: the v2 payload's check)
+
+FACE_AREA_MIN = 1e-12   # issue 4908: twice a face's area, in ship lengths squared. At or under it the face has collapsed
+FRAME_SIN_MIN = 1e-3    # the least sine between normal and tangent. The game repairs a frame under 1e-4 (fx_hull.gd hull_frame_lost)
+FRAME_LEN_MIN = .5      # glTF asks for unit normals and tangents and a tangent w of 1 or -1
 
 CT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 NC = dict(SCALAR=1, VEC2=2, VEC3=3, VEC4=4, MAT4=16)
@@ -104,6 +113,29 @@ def accessor(g, blob, i):
     o = bv.get('byteOffset', 0) + a.get('byteOffset', 0); stride = bv.get('byteStride') or dt.itemsize * nc
     if stride == dt.itemsize * nc: return np.frombuffer(blob, dt, a['count'] * nc, o).reshape(a['count'], nc)
     return np.stack([np.frombuffer(blob, dt, nc, o + k * stride) for k in range(a['count'])])
+
+def frame_faults(pos, idx, normal=None, tangent=None):
+    """(collapsed faces, vertices with no tangent frame) as index arrays. Only vertices that a face uses count. Every test asks
+    for the good case, so a value that is not a number is a fault."""
+    a, b, c = (pos[idx[:, k]].astype(np.float64) for k in range(3))
+    with np.errstate(all='ignore'):
+        faces = np.flatnonzero(~(np.linalg.norm(np.cross(b - a, c - a), axis=1) > FACE_AREA_MIN))
+        if normal is None or tangent is None: return faces, np.zeros(0, int)
+        used = np.unique(idx); n = normal[used].astype(np.float64); t = tangent[used].astype(np.float64)
+        nl = np.linalg.norm(n, axis=1); tl = np.linalg.norm(t[:, :3], axis=1)
+        sine = np.linalg.norm(np.cross(n, t[:, :3]), axis=1) / (nl * tl)
+        good = (nl >= FRAME_LEN_MIN) & (tl >= FRAME_LEN_MIN) & (np.abs(t[:, 3]) >= FRAME_LEN_MIN) & (sine >= FRAME_SIN_MIN)
+        good &= np.isfinite(nl) & np.isfinite(tl) & np.isfinite(t[:, 3])
+    return faces, used[~good]
+
+def frame_report(name, pos, idx, normal=None, tangent=None):
+    """issue 4908: one outward surface's (problems, notes). Its own tangents make a fault a problem; without them it is a warning"""
+    faces, verts = frame_faults(pos, idx, normal, tangent); lines = []
+    at = lambda v: ', '.join(f'{x:.4f}' for x in pos[v])
+    if len(faces): lines.append(f'{name}: {len(faces)} of {len(idx)} faces have no area (issue 4908), the first at {at(idx[faces[0], 0])}')
+    if len(verts): lines.append(f'{name}: {len(verts)} vertices have no tangent frame (issue 4908), the first at {at(verts[0])}')
+    if tangent is not None: return lines, []
+    return [], [f'WARNING: {line}; it has no tangents of its own, so Godot makes them at import' for line in lines]
 
 def node_matrix(n):
     """a glTF node's local 4x4 matrix (matrix, or translation, rotation, scale)"""
@@ -619,6 +651,9 @@ def main():
             if mat != code + '_inside_skin': rooms.append(pos[idx])
             continue
         T.append(pos[idx])
+        frame = [accessor(g, blob, pr['attributes'][k]) if k in pr['attributes'] else None for k in ('NORMAL', 'TANGENT')]
+        fp, fn = frame_report(mat, pos, idx, *frame)
+        probs.extend(fp); notes.extend(fn)
         trim = 'material' in pr and (g['materials'][pr['material']].get('extras') or {}).get('hull_surface')
         if mat == code + '_hull' and M is None: hull_seen = True
         # This is the same hull plating under its original UVs, not a new
