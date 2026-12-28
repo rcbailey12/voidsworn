@@ -92,8 +92,7 @@ static func _variants(ui, column: Control, _career) -> void:
 
 # One thing Renown can buy. It explains itself while there is still a choice to make, and rests on its name once it is owned.
 static func _offer(ui, column: Control, u: Dictionary, act: String, id: String, owned: String, needs: String, tip: String) -> void:
-	var side: Control = _say(ui, owned, &"good", false) if owned != "" else _icon(ui, "lock", &"text_dim")
-	if owned + needs == "": side = ui.abtn("Unlock for %s Renown" % ui.C.numstr(u.cost), act, id, false, true, [[act, id, int(ui.C.META.renown >= u.cost)]])
+	var side: Control = _say(ui, owned, &"good", false) if owned != "" else _icon(ui, "lock", &"text_dim") if needs != "" else ui.abtn("Unlock for %s Renown" % ui.C.numstr(u.cost), act, id, false, true, [[act, id, int(ui.C.META.renown >= u.cost)]])
 	_row(ui, column, u.n, "" if owned != "" else u.d + needs, side).tooltip_text = tip
 
 # ---------------------------------------------------------------- Doctrine

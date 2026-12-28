@@ -56,6 +56,7 @@ func _run() -> void:
 	await _renown()
 	await _orders()
 	await _hovers()
+	await _orphans()
 	await _exits()
 	Scale.set_player(1.0)
 	ui.queue_free()
@@ -365,6 +366,32 @@ func _hovers() -> void:
 	await _open("fallen")
 	check(await _hover("Commander Alexandros Vance-Keller") == "Callsign Cinder. Guns fire twice.", "a fallen captain keeps callsign and trait")
 	check(await _hover("Talia Orlova") == "", "and a captain without them says nothing")
+
+
+# A page thrown away takes every part with it. A part built and never placed would pile up on each redraw.
+func _orphans() -> void:
+	for veteran in [false, true]:
+		for tab in ROUTES:
+			if veteran: _veteran_profile(false)
+			else: _reset()
+			C.META.renown = 100.0
+			await _open(tab)
+			await _open(tab)
+			var before := _loose()
+			for i in 4: await _open(tab)
+			check(_loose() == before, "%s %s: four redraws leave no loose parts (%d to %d)" % ["veteran" if veteran else "fresh", tab, before, _loose()])
+	_reset()
+	C.META.renown = 500.0
+	await _open("variants")
+	await _open("variants")
+	var start := _loose()
+	for order in ["cmd1", "vets", "chest1"]:
+		for ask in _asks("buyLegacy").filter(func(b): return b.get_meta("press_arg", "") == order): ask.pressed.emit()
+		for i in 6: await process_frame
+	check(C.META.unlocked.get("chest1", false) and _loose() == start, "three purchases leave no loose parts (%d to %d)" % [start, _loose()])
+
+
+func _loose() -> int: return int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 
 
 func _exits() -> void:
