@@ -2629,8 +2629,11 @@ static func _session_cut(inputs: Dictionary) -> CutWork:
 # the key is "", so that cut never touches the disk). The worker makes the key and reads or writes the entry; the main
 # thread sees a finished CutWork either way. Nothing here draws from fx.rng (the cut never does), so a hit leaves the
 # battle's random stream as a cold cut does.
-static func _disk_key(work: CutWork) -> String:
-	return CUT_CACHE.key_for(disk_inputs(_cut_key(work.inputs))) if _disk_wanted(work) else ""
+static func _disk_key(work: CutWork, abort: CutAbort = null) -> String:
+	if not _disk_wanted(work):
+		return ""
+	var hashed := disk_inputs(_cut_key(work.inputs), abort)
+	return "" if hashed.is_empty() else CUT_CACHE.key_for(hashed)
 
 
 static func _disk_wanted(work: CutWork) -> bool:
@@ -2644,8 +2647,20 @@ static func _disk_wanted(work: CutWork) -> bool:
 # (fx_destruct_proxy.gd, VS_DESTRUCT_PROXY): the same hull splits another way with it off, so an entry cut with the proxy
 # never serves a launch without it, or the reverse (Arm B on issue 3990). Read on the cut worker, as the cut's own
 # PROXY.wants is.
-static func disk_inputs(cut_key: Dictionary) -> Dictionary:
-	return {"cut": cut_key, "proxy": PROXY.enabled(), "breakup": BREAKUP.REVISION}
+# Issue 4968: each surface goes in as its own hash, so a battle left part way hashes no further one. {} then, and for a
+# surface that is not plain data: no key.
+static func disk_inputs(cut_key: Dictionary, abort: CutAbort = null) -> Dictionary:
+	var cut := cut_key.duplicate()
+	var prints := PackedStringArray()
+	var surfs: Array = cut_key.get("surfs", [])
+	for sd: Dictionary in surfs:
+		var stopped: bool = not is_same(abort, null) and abort.cancelled()
+		var surf_print := "" if stopped else CUT_CACHE.key_for(sd)
+		if surf_print.is_empty():
+			return {}
+		prints.append(surf_print)
+	cut["surfs"] = prints
+	return {"cut": cut, "proxy": PROXY.enabled(), "breakup": BREAKUP.REVISION}
 
 
 # Issue 4968 (PT10 G6-5): one cut's disk look-up, and the batch it is the only item of when it runs beside the cut.
@@ -2657,11 +2672,11 @@ class DiskLook extends RefCounted:
 
 # The key, then the stored pieces with this battle's materials, as the session store gives them. A miss or a bad entry
 # leaves stored empty. Only the key's time is written on the work: the cut may be running on it.
-static func _look_on_disk(work: CutWork, look: DiskLook) -> void:
+static func _look_on_disk(work: CutWork, abort: CutAbort, look: DiskLook) -> void:
 	var start := Time.get_ticks_usec()
-	look.key = _disk_key(work)
+	look.key = _disk_key(work, abort)
 	work.note_ms("key_ms", start)
-	if look.key.is_empty():
+	if look.key.is_empty() or abort.cancelled():   # a battle left while the key was made reads nothing
 		return
 	var stored := CUT_CACHE.read(look.key)
 	if not stored.is_empty():
@@ -2679,10 +2694,20 @@ static func _look_on_disk(work: CutWork, look: DiskLook) -> void:
 # back itself, so the cut's batches can have it. A hit stops this cut alone, never the battle's others.
 static func _look_beside(_item: int, work: CutWork, abort: CutAbort, look: DiskLook) -> void:
 	if not abort.cancelled():
-		_look_on_disk(work, look)
+		_look_on_disk(work, abort, look)
 		if not look.stored.is_empty():
 			work.own_abort.cancel()
 	free_cut_lane()
+
+
+# One cut lane for the look-up, or false: then it comes first. A live fight must have a CPU slot to spare too, or the
+# helper could not begin and a stored cut would only turn up after a whole new one.
+static func _take_look_lane(share_lanes: bool) -> bool:
+	if cut_serial or WorkerThreadPool.get_caller_task_id() < 0 or OS.get_environment("VS_DESTRUCT_LANES") == "0":
+		return false
+	var cpu := UPLOAD_GATE.cpu_stats()   # slots held, urgent waits, peak
+	var crowded: bool = UPLOAD_GATE.live() and (cpu.x >= UPLOAD_GATE.held_limit() or cpu.y > 0)
+	return not crowded and _reserve_cut_lanes(1, share_lanes) > 0
 
 
 # A hit publishes the stored pieces and reports true. Nothing else may still run on the work.
@@ -2916,7 +2941,8 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 			cut.skip_lods()
 		if urgent:
 			cut.hurry()
-		# A speculative live refresh need not compete with rendering and physics on their high-priority lanes.
+		# A speculative live refresh need not compete with rendering and physics on their high-priority lanes. This is the
+		# geometry's: an opening cut's disk look-up may still take one lane (issue 4968, _take_look_lane).
 		cut.use_helpers = urgent or (not refresh and not opening)
 		_init_dirs()
 		RUPTURE.interior_of(s.faction)
@@ -3050,20 +3076,20 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool, worker_m
 	var tc := Time.get_ticks_usec()
 	# Issue 3990: a pristine load-cover cut may be on disk from an earlier launch. The key hashes the hull's geometry, so
 	# it is made here on the worker, never on the main thread. Issue 4968: with a cut lane free (VS_DESTRUCT_LANES=0: never)
-	# a helper makes it while this worker cuts, and a hit stops the cut through `stop`. With none, the look-up comes first.
+	# a helper makes it while this worker cuts, also for an opening cut, whose geometry keeps to this thread. A hit stops
+	# the cut through `stop`. With no lane the look-up comes first.
 	var look := DiskLook.new()
 	var look_item := _look_beside.bind(work, abort, look)
 	var look_task: Array[int] = []
 	var stop := abort
 	if _disk_wanted(work):
-		if not cut_serial and work.use_helpers and not job.has("labels") and WorkerThreadPool.get_caller_task_id() >= 0 \
-				and OS.get_environment("VS_DESTRUCT_LANES") != "0" and _reserve_cut_lanes(1, share_lanes) > 0:
+		if not job.has("labels") and _take_look_lane(share_lanes):
 			stop = CutAbort.new(abort)
 			work.own_abort = stop
-			var help := func() -> void: look.batch.help(look_item, 1)
+			var help := func() -> void: look.batch.help(look_item, 1, true)
 			look_task.append(WorkerThreadPool.add_task(help, true, "death cut disk look-up"))
 		else:
-			_look_on_disk(work, look)
+			_look_on_disk(work, abort, look)
 			if _take_disk_cut(work, abort, look.stored):
 				return
 	work.set_stage("cut")
@@ -4376,8 +4402,9 @@ class CutBatch extends RefCounted:
 	var helpers := 0
 	var helper_items := 0
 
-	func help(work: Callable, count: int) -> void:
-		var slot := UPLOAD_GATE.cpu_slot(false, Callable(), Callable(), false)
+	# With no CPU slot free a helper gives up at once. wait (issue 4968): it asks again until the batch is over.
+	func help(work: Callable, count: int, wait := false) -> void:
+		var slot := UPLOAD_GATE.cpu_slot(false, over if wait else Callable(), Callable(), wait)
 		if slot < 0: return
 		lock.lock()
 		if closed:
@@ -4403,6 +4430,12 @@ class CutBatch extends RefCounted:
 			if i >= count:
 				return
 			work.call(i)
+
+	func over() -> bool:
+		lock.lock()
+		var done := closed
+		lock.unlock()
+		return done
 
 	func close() -> void:
 		lock.lock()

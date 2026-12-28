@@ -200,7 +200,7 @@ class CutAbort extends RefCounted:
 	# A cancellation during the final mesh upload must win before the base becomes visible.
 	func publish_base(work: CutWork, pieces: Array, meshes: Array[ArrayMesh]) -> bool:
 		_lock.lock()
-		var publish := not _cancelled
+		var publish := not cancelled()   # its battle's cancel counts too
 		if publish:
 			work.publish_base(pieces, meshes)
 		_lock.unlock()
@@ -209,6 +209,6 @@ class CutAbort extends RefCounted:
 	# The last LOD upload can outlive cancellation. Keep the published base untouched.
 	func publish_lods(work: CutWork, levels: Array, meshes: Array[ArrayMesh], elapsed: int) -> void:
 		_lock.lock()
-		if not _cancelled:
+		if not cancelled():
 			work.publish_lods(levels, meshes, elapsed)
 		_lock.unlock()
