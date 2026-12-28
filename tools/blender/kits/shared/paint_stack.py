@@ -930,6 +930,25 @@ def triangulate_for_tangents(obj):
     obj.modifiers.move(len(obj.modifiers) - 1, 0)
     with bpy.context.temp_override(object=obj, active_object=obj):
         bpy.ops.object.modifier_apply(modifier=mod.name)
+    me = obj.data
+    if me.shape_keys or not len(me.polygons): return
+    n_poly = len(me.polygons); co = np.empty(len(me.vertices) * 3, np.float32); me.vertices.foreach_get('co', co)
+    pts = co.reshape(-1, 3).astype(np.float64) @ np.asarray(obj.matrix_world.to_3x3(), np.float64).T
+    totals = np.empty(n_poly, np.int32); starts = np.empty(n_poly, np.int32); loop_v = np.empty(len(me.loops), np.int32)
+    me.polygons.foreach_get('loop_total', totals); me.polygons.foreach_get('loop_start', starts); me.loops.foreach_get('vertex_index', loop_v)
+    tris = np.flatnonzero(totals == 3)
+    if not tris.size: return
+    ti = loop_v[starts[tris, None] + np.arange(3, dtype=np.int32)]
+    with np.errstate(all='ignore'): area2 = np.linalg.norm(np.cross(pts[ti[:, 1]] - pts[ti[:, 0]], pts[ti[:, 2]] - pts[ti[:, 0]]), axis=1)
+    kill = tris[~((area2 > 1e-12) & np.isfinite(area2))]
+    if not kill.size: return  # leave clean meshes bit-for-bit untouched
+    keep_n = None
+    if me.has_custom_normals or any(p.use_smooth for p in me.polygons):
+        cn = np.empty(len(me.loops) * 3, np.float32); me.corner_normals.foreach_get('vector', cn); km = np.ones(n_poly, bool); km[kill] = False
+        kl = (starts[km, None] + np.arange(3, dtype=np.int32)).ravel() if (totals == 3).all() else (np.concatenate([np.arange(starts[k], starts[k] + totals[k]) for k in np.flatnonzero(km)]) if km.any() else np.empty(0, np.int32))
+        keep_n = cn.reshape(-1, 3)[kl]
+    bm = bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table(); bmesh.ops.delete(bm, geom=[bm.faces[int(k)] for k in kill], context='FACES_ONLY'); bm.to_mesh(me); bm.free(); me.update()
+    if keep_n is not None and len(me.loops) and len(keep_n) == len(me.loops): me.normals_split_custom_set(list(map(tuple, keep_n.tolist())))
 
 
 def parts_emissive(S):

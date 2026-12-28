@@ -947,24 +947,20 @@ if not UNBAKED:
     need.update(name for name in MAP_SIZES if name.endswith('_emissive'))
     written = {name for name, _ in role.values()}
     if not need.issubset(written): die(f'the map set is not the format\'s: wrote {sorted(written)}, need {sorted(need)}')
+def _clean_frames(doc, data, tag='', **kw):
+    import gltf_frame_clean
+    try: data, st = gltf_frame_clean.clean_gltf_frames(doc, data, **kw)
+    except ValueError as e: die(f'frame clean{tag}: {e}')
+    if st['collapsed_dropped'] or st['tangents_repaired']: print(f"[export7] frame clean{tag}: dropped {st['collapsed_dropped']} faces, repaired {st['tangents_repaired']} tangents across {st['primitives_touched']} primitives", flush=True)
+    return data
+
+if not UNBAKED: blob = _clean_frames(g, blob)
 V2_SUMMARY = None
 if DESTRUCT_V2:
     import destruct_v2
     try: blob, v2 = destruct_v2.apply(g, blob, CODE, ROOMS)
     except ValueError as e: die(f'destruct v2: {e}')
-    if not UNBAKED and v2['cut_triangles']:
-        # Seam cuts interpolate all attributes. Restore unit XYZ and handedness on v2's packed float4 tangents.
-        blob = bytearray(blob)
-        root = next(n for n in g['nodes'] if n.get('name') == CODE)
-        for prim in g['meshes'][root['mesh']]['primitives']:
-            if 'TANGENT' not in prim['attributes']: continue
-            acc = g['accessors'][prim['attributes']['TANGENT']]
-            offset = g['bufferViews'][acc['bufferView']].get('byteOffset', 0) + acc.get('byteOffset', 0)
-            t = np.ndarray((acc['count'], 4), '<f4', blob, offset)
-            t[~t[:, :3].any(axis=1), 0] = 1  # split exactly between opposing directions
-            t[:, :3] /= np.linalg.norm(t[:, :3], axis=1, keepdims=True)
-            t[:, 3] = np.copysign(1, t[:, 3])
-        blob = bytes(blob)
+    if not UNBAKED: blob = _clean_frames(g, blob, ' (post-v2)', repair_interior_tangents=True)
     destruction['v2'] = v2
     open(os.path.join(OUT, CODE + '_destruct_v2.json'), 'w').write(destruct_v2.sidecar(v2, CODE))
     V2_SUMMARY = dict(segments=len(v2['segments']), joints=len(v2['joints']), joint_faces=len(v2['joint_faces']), rooms=len(v2['rooms']),
