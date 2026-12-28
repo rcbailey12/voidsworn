@@ -1206,7 +1206,7 @@ class RestPool extends POOLS.Pool:
 			mi.material_override = _idle
 		else:
 			_layers = mi.layers
-			mi.layers = 0
+			STAGE_IN.set_layers_safe(mi, 0)
 
 	func wake() -> void:
 		if not resting:
@@ -1215,7 +1215,7 @@ class RestPool extends POOLS.Pool:
 		if _idle != null:
 			mi.material_override = _own
 		else:
-			mi.layers = _layers
+			STAGE_IN.set_layers_safe(mi, _layers)
 
 
 # Empty pools rest only in a battle whose warm-up is over, so each draws as itself through every one and none meets its
