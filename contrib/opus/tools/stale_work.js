@@ -30,6 +30,8 @@ const pcStatus = require('./pc_status_check.js');
 const { findOpenBuildPrForBranch, parseIssueBranch, isReviewRecordArm } = require('../../../tools/ci/pr_dedup.js');
 
 const HOUR = 3600e3;
+const PULL_WINDOW_DAYS = 14;
+const MAX_CLOSED_PR_PAGES = 10;
 const SEAT_PREFIX = /^(codex|work|opus|muse|neon|claude|deepseek|sonnet)\//;
 const JOB_LABELS = ['codex', 'opus', 'muse', 'neon', 'deepseek', 'sonnet'];
 
@@ -162,24 +164,51 @@ function gh(args, input) { return execFileSync('gh', args, { input, encoding: 'u
 const jsonLines = s => s.split('\n').filter(Boolean).map(l => JSON.parse(l));
 const autoPrPath = path.join(__dirname, '../../../.github/workflows/auto_pr.yml');
 
+// Fetch all open PRs plus closed PRs updated within the recency window (stopping pagination at the cutoff).
+function fetchPulls(repo, now, request = gh) {
+  const jq = `.[] | {number, state, merged_at, updated_at, created_at, head: .head.ref, head_sha: .head.sha, base: .base.ref, title, body, local_head: (((.head.repo.full_name // "") | ascii_downcase) == ${JSON.stringify(repo.toLowerCase())})}`;
+  const byNumber = new Map(), cutoff = now - PULL_WINDOW_DAYS * 24 * HOUR;
+  for (const p of jsonLines(request(['api', `repos/${repo}/pulls?state=open&per_page=100&sort=updated&direction=desc`, '--paginate', '--jq', jq]))) byNumber.set(p.number, p);
+  for (let page = 1; page <= MAX_CLOSED_PR_PAGES; page++) {
+    const batch = jsonLines(request(['api', `repos/${repo}/pulls?state=closed&per_page=100&sort=updated&direction=desc&page=${page}`, '--jq', jq]));
+    let hitCutoff = false;
+    for (const p of batch) {
+      const updated = Date.parse(p.updated_at || p.merged_at || p.created_at);
+      if (Number.isFinite(updated) && updated < cutoff) { hitCutoff = true; continue; }
+      if (!byNumber.has(p.number)) byNumber.set(p.number, p);
+    }
+    if (hitCutoff || batch.length < 100) break;
+  }
+  return [...byNumber.values()];
+}
+
 function fetchGithub(repo, now, request = gh) {
   const since = new Date(now - 7 * 24 * HOUR).toISOString();
   const defaultBranch = request(['api', `repos/${repo}`, '--jq', '.default_branch']).trim();
   if (!defaultBranch) throw new Error('Could not read the default branch for ' + repo);
   const refs = jsonLines(request(['api', `repos/${repo}/branches?per_page=100`, '--paginate', '--jq', '.[] | {name, sha: .commit.sha}']));
-  const pulls = jsonLines(request(['api', `repos/${repo}/pulls?state=all&per_page=100&sort=updated&direction=desc`, '--paginate', '--jq',
-    `.[] | {number, state, merged_at, updated_at, created_at, head: .head.ref, head_sha: .head.sha, base: .base.ref, title, body, local_head: (((.head.repo.full_name // "") | ascii_downcase) == ${JSON.stringify(repo.toLowerCase())})}`]));
+  const pulls = fetchPulls(repo, now, request);
+  const issues = jsonLines(request(['api', `repos/${repo}/issues?state=closed&since=${since}&per_page=100`, '--paginate', '--jq',
+    '.[] | select(.pull_request == null) | {number, title, state, state_reason, closed_at, labels: [.labels[].name]}']));
+  const openIssueNums = jsonLines(request(['api', `repos/${repo}/issues?state=open&per_page=100`, '--paginate', '--jq', '.[] | select(.pull_request == null) | .number']));
   const patterns = branchPatterns(fs.readFileSync(autoPrPath, 'utf8'));
   const localPulls = pulls.filter(p => p.local_head);
   const coveredHeads = new Set(localPulls.map(p => p.head + ':' + (p.state === 'open' ? '' : p.head_sha)));
+  const mergedHeads = new Set(pulls.filter(p => p.merged_at && (!p.base || p.base === defaultBranch)).map(p => p.head_sha));
+  const activeIssues = new Set([...openIssueNums, ...issues.map(i => i.number),
+    ...pulls.flatMap(p => [issueOf(p.head), issueOf(p.title), ...[...(p.body || '').matchAll(/\bRefs #(\d{2,5})\b/g)].map(m => Number(m[1]))].filter(Boolean))]);
+  const maxKnownIssue = activeIssues.size ? Math.max(...activeIssues) : 0;
+  const byName = new Map(refs.map(r => [r.name, r])), commitDates = new Map(), branches = [];
   // Dates only where a rule needs one: branches with no PR at their tip (and no open build PR for their issue), and partial branches.
-  const branches = [];
   for (const r of refs) {
-    const need = r.name.endsWith('-partial') || (SEAT_PREFIX.test(r.name) &&
-      !coveredHeads.has(r.name + ':') && !coveredHeads.has(r.name + ':' + r.sha) &&
-      !(covered(patterns, r.name) && findOpenBuildPrForBranch(r.name, localPulls)));
-    // A branch no rule needs a date for gets "now"; no rule reads it.
-    r.date = need ? request(['api', `repos/${repo}/commits/${r.sha}`, '--jq', '.commit.committer.date']).trim() : new Date(now).toISOString();
+    const isPartial = r.name.endsWith('-partial'), full = isPartial ? byName.get(r.name.slice(0, -8)) : null;
+    const iss = isPartial ? null : issueOf(r.name);
+    const staleClosed = Boolean(iss && openIssueNums.length && iss <= maxKnownIssue && !activeIssues.has(iss));
+    const need = isPartial ? SEAT_PREFIX.test(r.name) && !(full && full.sha === r.sha) : SEAT_PREFIX.test(r.name) &&
+      !mergedHeads.has(r.sha) && !coveredHeads.has(r.name + ':') && !coveredHeads.has(r.name + ':' + r.sha) &&
+      !(covered(patterns, r.name) ? findOpenBuildPrForBranch(r.name, localPulls) : /^muse\/wip-|\/pin-/.test(r.name)) && !staleClosed;
+    if (need && !commitDates.has(r.sha)) commitDates.set(r.sha, request(['api', `repos/${repo}/commits/${r.sha}`, '--jq', '.commit.committer.date']).trim());
+    r.date = need ? commitDates.get(r.sha) : new Date(now).toISOString();
     branches.push(r);
   }
   for (const p of pulls) {
@@ -188,8 +217,6 @@ function fetchGithub(repo, now, request = gh) {
       '--jq', '[.check_runs[] | select(.app.slug == "github-actions")] | if length == 0 then "none" else (sort_by(.started_at, .id) | last | [.conclusion // "pending", .completed_at] | @tsv) end']).trim();
     [p.checks, p.green_at] = check.split('\t');
   }
-  const issues = jsonLines(request(['api', `repos/${repo}/issues?state=closed&since=${since}&per_page=100`, '--paginate', '--jq',
-    '.[] | select(.pull_request == null) | {number, title, state, state_reason, closed_at, labels: [.labels[].name]}']));
   const comments = jsonLines(request(['api', `repos/${repo}/issues/comments?since=${since}&per_page=100`, '--paginate', '--jq',
     '.[] | {issue: (.issue_url | split("/") | last), user: .user.login, created_at, updated_at, body}']));
   const waitingData = waiting.fetchWaiting(repo, now, { pulls, issues, comments }, request);
@@ -277,4 +304,4 @@ function main() {
   if (failed.length) process.exitCode = 1;
 }
 if (require.main === module) main();
-module.exports = { analyze, branchPatterns, covered, report, fetchGithub, dispatch };
+module.exports = { analyze, branchPatterns, covered, report, fetchPulls, fetchGithub, dispatch, PULL_WINDOW_DAYS, MAX_CLOSED_PR_PAGES };

@@ -38,13 +38,17 @@ const HIGH_RISK = [
   [/^tools\/ci\/.+\.sh$/, 'a script the hosted checks run'],
   // The same kind of file as the gates above: each one decides which checks run, what they read or whether a PR counts as green.
   [/^(?:tools\/ci\/(?:pre_push_lint|pr_checks|tier_floor|godot_registry|select_local_checks)|contrib\/opus\/tools\/(?:run_all_checks|ci_diff_base|sparse_check_inputs))\.js$/, 'a check runner or gate'],
+  [/^(?:security\.md|t3\.json|\.worktreeinclude|\.claude\/(?:hooks\/|settings\.json$)|\.github\/actions\/|tools\/ci\/big_files(?:\.js|_allowlist\.json)$|tools\/pc\/(?:(?:runner_|codex_|work_|lane_|chain_issue\.|job_wrap\.|run_timeout\.|tmo\.|sandbox_handoff\.|scratch_done\.|capture_preflight\.|gpu_slots\.|key_prompt_guard\.|relay|pause_all\.|stop_run\.|t3_worktree_setup\.)|jobs\/opus_job_head[._]))/, 'a security or control-plane file'],
 ];
 const DOCUMENT = /^(?:docs|\.claude\/rules|\.agents\/skills|\.claude\/skills|contrib\/opus\/(?:findings|loop))\/.+\.md$/;
 const STORY = /^godot\/story\/data\/arcs\/[a-z]+\.json$/;
+const CHECKS_LIST = 'godot/tools/ci/godot_checks.txt';
+const CHECK_SCRIPT = /^(?:[A-Za-z0-9_.-]+\/)*test\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.gd$/;
+const CHECK_SETUP = /^(?:-|userdir|fixture:(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.js)$/;
 // The checks find a Godot test only inside a test folder (RULEBOOK 12.3).
 const TEST = /^godot\/(?:.+\/)?test\/(?:.+\/)?[^/]+_(?:check|test)\.gd$|^(?:.+\/)?[^/]+_tests\.js$/;
 const LINTER = /^(?:tools\/ci|contrib\/opus\/tools)\/(?:\w+_lint|ceilings_guard|check_em_dashes|date_near|rules_data_audit|ui_unused_symbols)\.js$/;
-const ISOLATED = /^(?:godot\/(?:ui|fx|audio|music|portraits|render|world)|tools|contrib\/opus\/tools)\//;
+const ISOLATED = /^(?:godot\/(?:ui|fx|audio|music|portraits|render|world|bench|assets)|tools|contrib\/opus\/tools)\//;
 const OTHER_WRITING = /^(?:[^/]+|(?:docs|contrib)\/.+)\.md$|^(?:docs|contrib)\/.+\.(?:png|jpe?g|webp|gif|mp4|webm|pdf)$/;
 
 const BINARY = /\.(?:png|jpe?g|webp|gif|mp4|webm|pdf|glb|res|ogg|wav|mp3|ttf|otf)$/;
@@ -156,6 +160,34 @@ function oneConstant({ path: file, before, after }) {
   return moved.map(([x, y]) => `${x} > ${y}`.toLowerCase()).join(', ');
 }
 
+// Why an edit to godot_checks.txt is not strictly adding new headless check rows, or '' when it is.
+function checksListProblem(file) {
+  if (file.status !== 'M' || file.deleted !== 0 || !(file.added > 0)) return 'deletes or modifies lines';
+  if (file.before === undefined || file.after === undefined) return 'its text was not read';
+  let before, after;
+  try { [before, after] = [file.before, file.after].map(decode); }
+  catch (error) { return 'could not be read as UTF-8: ' + error.message; }
+  if (before.includes('\r') || after.includes('\r')) return 'contains carriage returns';
+  if (before && before.endsWith('\n') !== after.endsWith('\n')) return 'changed the trailing newline';
+  const split = text => !text ? [] : (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n');
+  const was = split(before), now = split(after), added = [];
+  let i = 0;
+  for (const line of now) if (i < was.length && line === was[i]) i++; else added.push(line);
+  if (i !== was.length) return 'deleted, modified or reordered an existing line';
+  if (added.length !== file.added) return 'line count mismatch';
+  const listed = new Set(was.filter(l => l && !l.startsWith('#')).map(l => l.split('|')[1]?.toLowerCase()).filter(Boolean));
+  for (const line of added) {
+    const row = line.split('|');
+    if (/[\x00-\x1f\x7f]/.test(line) || row.length !== 5 || row.some(part => !part.trim())) return 'added line is not a 5-field check row';
+    if (row[0] !== 'headless') return `added "${row[0]}" row (only headless rows qualify)`;
+    if (!CHECK_SCRIPT.test(row[1]) || row[1].split('/').some(p => p === '.' || p === '..') || /save|migrat/i.test(row[1])) return 'added script path is not a safe test script';
+    if (listed.has(row[1].toLowerCase())) return 'added row duplicates an existing script';
+    if (!CHECK_SETUP.test(row[2])) return `added row setup "${row[2]}" is not allowed`;
+    listed.add(row[1].toLowerCase());
+  }
+  return '';
+}
+
 // ---------- the tier ----------
 
 // One changed file: { path, status, oldMode, newMode, added, deleted, before, after }. "added" and "deleted" are null when Git
@@ -174,6 +206,10 @@ function fileTier(file) {
   if (STORY.test(name)) {
     const problem = status === 'M' && file.before !== undefined && file.after !== undefined ? storyProblem(file.before, file.after) : 'a new story file, or its text was not read';
     return problem ? ['2', 'story data, not only words: ' + problem] : ['0A', 'story text, only words changed'];
+  }
+  if (low === CHECKS_LIST) {
+    const problem = checksListProblem(file);
+    return problem ? ['2', 'godot_checks.txt, not added-only headless rows: ' + problem] : ['1', 'added-only headless row(s) in godot_checks.txt'];
   }
   if (TEST.test(name)) return ['0B', 'a test file'];
   if (LINTER.test(name)) return ['0B', 'a linter'];
@@ -260,7 +296,8 @@ function readDiff({ base, head, cwd = ROOT }) {
   const files = [...found.values()];
   if (files.some(({ added }) => added === undefined)) throw new Error('A changed file has no line counts');
   for (const file of files) {
-    const text = /\.json$/i.test(file.path) ? STORY.test(file.path) || ISOLATED.test(file.path) : file.added === 1 && file.deleted <= 1;
+    const low = file.path.toLowerCase();
+    const text = low === CHECKS_LIST || (/\.json$/i.test(low) ? STORY.test(file.path) || ISOLATED.test(file.path) : file.added === 1 && file.deleted <= 1);
     if (!text || !['A', 'M'].includes(file.status) || !file.newMode.startsWith('100')) continue;
     const read = oid => git(['cat-file', 'blob', oid]);
     if (file.status === 'M') file.before = read(file.oldOid);
