@@ -43,7 +43,7 @@ def launch(args, cfg):
     pin = runner.git("rev-parse", "--verify", (args.pin or "HEAD") + "^{commit}")  # every VM checks out this commit
     merged = subprocess.run(["git", "merge-base", "--is-ancestor", pin, "origin/main"], cwd=runner.ROOT)
     require(merged.returncode == 0, f"{pin} is not merged into origin/main. If it should be, run git fetch origin main")
-    ships = list(runner.select("all", args.ships or "voidsworn_S10"))
+    ships = list(runner.select("all", "voidsworn_S10" if args.pilot else args.ships))
     for ship in () if args.pilot else ships:  # every saved bake of it must be stale. Only the one-ship pilot goes unchecked
         found = {stale_bakes.judge(ship, old, pin)[0] for _, old, done in map(stale_bakes.parse_run, args.saved) if ship in done}
         require(found == {"REBAKE"}, f"{ship} is not REBAKE in stale_bakes.py (R604). --saved gives {found or 'no bake of it'}. Only --pilot goes without")
@@ -98,13 +98,13 @@ def main(argv=None):
     parser.add_argument("--zone", choices=[f"us-central1-{letter}" for letter in "abc"], default="us-central1-a")
     parser.add_argument("--pin", help="a commit on main. Without it, a clean and merged HEAD")
     args = parser.parse_args(argv)
+    require(args.sweep or args.pull or args.pilot or (args.ships or "").replace(",", " ").split(), "Use --pilot, or --ships with at least one ship")
     require(args.dry_run or CONFIG.is_file(), "Ryan has not run tools/colab/GCP_SETUP.bat on this PC yet")
-    cfg = DRAFT if args.dry_run else runner.read(CONFIG)
     if args.dry_run or args.pull:
-        return launch(args, cfg) if args.dry_run else pull(cfg, args.pull)
+        return launch(args, DRAFT) if args.dry_run else pull(runner.read(CONFIG), args.pull)
     with closing(sqlite3.connect(LOCK, timeout=0)) as lock:  # one launch or sweep at a time. A crash frees it too
         lock.execute("BEGIN EXCLUSIVE")
-        sweep(cfg, args.force) if args.sweep else launch(args, cfg)
+        sweep(runner.read(CONFIG), args.force) if args.sweep else launch(args, runner.read(CONFIG))
 
 if __name__ == "__main__":
     try:
