@@ -1345,15 +1345,30 @@ func open_detail(which: String, battle_losses: Array = []) -> void:
 	overlay = Control.new()
 	overlay.name = "LedgerDetail"
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = MOUSE_FILTER_STOP
+	overlay.mouse_force_pass_scroll_events = false
 	add_child(overlay)
 	var shade := ColorRect.new()
+	shade.name = "DetailShade"
 	shade.color = Color(GS.INK, 0.96)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.mouse_filter = MOUSE_FILTER_STOP
+	shade.mouse_force_pass_scroll_events = false
+	shade.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventMouseButton:
+			shade.accept_event())
 	overlay.add_child(shade)
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = MOUSE_FILTER_IGNORE
 	overlay.add_child(center)
 	var panel := PanelContainer.new()
+	panel.name = "DetailPanel"
+	panel.mouse_filter = MOUSE_FILTER_STOP
+	panel.mouse_force_pass_scroll_events = false
+	panel.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventMouseButton:
+			panel.accept_event())
 	T3.frame(panel, T3.UTILITY, k)
 	var vs := get_viewport_rect().size
 	var panel_w := minf(vs.x - float(px(48)), float(px(1080)))
@@ -1369,7 +1384,9 @@ func open_detail(which: String, battle_losses: Array = []) -> void:
 	col.add_child(close)
 	var titles := {"cores": "Core sync", "hunter": "Hunter lesson", "record": "The record", "renown": "What it bought", "lineage": "Admiral line", "fleet": "The fleet", "admirals": "Admiral rewards", "losses": "Run timeline / Ship losses"}
 	var title = ui.lbl(str(titles.get(which, which)).to_upper(), 32, TXT, GS.sheet_name()); col.add_child(title)
-	var sc := ScrollContainer.new(); sc.size_flags_vertical = SIZE_EXPAND_FILL; sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; col.add_child(sc)
+	var sc := ScrollContainer.new(); sc.size_flags_vertical = SIZE_EXPAND_FILL; sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.mouse_force_pass_scroll_events = false
+	col.add_child(sc)
 	sc.follow_focus = true
 	var body = ui.vbox(8) if which == "losses" else ui._end_detail_body(d, which)
 	body.size_flags_horizontal = SIZE_EXPAND_FILL; sc.add_child(body)
