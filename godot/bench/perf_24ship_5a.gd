@@ -175,7 +175,11 @@ func _measure() -> void:
 	# The probe waits for the render thread at the start of every effects step, so its own runs are slower: off by default.
 	b.gfx.probe_sync = bool(report.options.get("probe-sync", false))
 	b.gfx.time_impacts = true
+	mark_order(b.hud, "hud.process", _live_cpu)
+	if b.world != null and b.world._living != null:   # a board with no living terrain has nothing to time
+		mark_order(b.world._living, "world.living", _live_cpu)
 	b.gfx.prof_take()
+	b.gfx.light_moves_take()
 	for phase in RECEIPT.FRAMES:
 		await _phase(phase)
 		if not report.errors.is_empty():
@@ -184,6 +188,27 @@ func _measure() -> void:
 	for id in plan.survivors[0] + plan.survivors[1]:
 		if not WORK.live(b.VU[id], b.gfx.ship(id)):
 			report.errors.append("lost survivor " + str(id))
+
+
+# Issue 4944: nodes of one process priority run in tree order, so a plain node on each side of another times its _process
+# and every _process under it. The timed node's script, priority and order stay as they are.
+class OrderMark extends Node:
+	var at := 0
+	var done := Callable()   # set on the mark behind the node
+
+	func _process(_delta: float) -> void:
+		at = Time.get_ticks_usec()
+		if done.is_valid():
+			done.call(at)
+
+
+static func mark_order(node: Node, span: String, trace: Callable) -> void:
+	var first := OrderMark.new()
+	var last := OrderMark.new()
+	last.done = func(end: int) -> void: trace.call(span, first.at, end)
+	node.add_sibling(last)
+	node.add_sibling(first)
+	node.get_parent().move_child(first, node.get_index())
 
 
 func _live_cpu(action: String, start: int, end: int) -> void:
@@ -302,13 +327,14 @@ static func sample(view: RID, gfx, before: Dictionary, phase: String, i: int, wa
 		"process_ms": Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
 		"physics_ms": Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
 		"render_cpu_ms": RenderingServer.viewport_get_measured_render_time_cpu(view),
+		"frame_setup_ms": RenderingServer.get_frame_setup_time_cpu(),   # this frame's; render_cpu_ms comes two frames late
 		"gpu_ms": RenderingServer.viewport_get_measured_render_time_gpu(view),
 		"draws": RenderingServer.viewport_get_render_info(view, 0, 2),
 		"shadow_draws": RenderingServer.viewport_get_render_info(view, 1, 2),
 		"primitives": RenderingServer.viewport_get_render_info(view, 0, 1),
 		"shadow_primitives": RenderingServer.viewport_get_render_info(view, 1, 1),
 		"vram_bytes": int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)),
-		"active_lights": gfx.active_lights(), "shadow_lights": gfx.shadowed_lights(),
+		"active_lights": gfx.active_lights(), "shadow_lights": gfx.shadowed_lights(), "light_moves": gfx.light_moves_take(),
 		"marks_and_plates_usec": marks, "fx_usec": gfx.prof_take(), "cpu_usec": cpu, "pipelines": pipes, "pipeline_delta": changes,
 		"late_count": gfx.late_shader_count(), "damage_pending": pending,
 		"retired_fx": FX.retired_count(), "events": events}

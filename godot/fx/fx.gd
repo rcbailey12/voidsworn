@@ -733,6 +733,7 @@ func reset_encounter() -> void:
 	stats = {"volleys": 0, "deaths": 0}
 	installs.clear()
 	prof.clear()
+	_light_moves = 0
 	_arrival_cuts = 0
 	_cover_warm_done = false   # issue 3990: this battle's roster is the cover warm-up's until the cover ends
 	arrival_warms = 0
@@ -850,6 +851,7 @@ func track_attached_pic(mi: MeshInstance3D, gen: int, anchor: Node3D) -> void:
 var _pic_shelf: Node = null
 var _attached_pics_dirty := false
 var _in_later := false
+var _later_depth := 0   # _call_later's callbacks open now: a soft one due at once runs inside the one that booked it
 
 
 # Bring home every picture riding `anchor` or a node under it, before the anchor is freed.
@@ -1526,12 +1528,15 @@ func step(delta: float) -> void:
 	RenderingServer.global_shader_parameter_set(&"scene_t", now)
 	var t0 := Time.get_ticks_usec()
 	director.step(self, real)
+	var part_us := pend("director", t0)   # issue 4944: these two had been part of "later"
 	_run_later()
+	part_us = pend("later", part_us)
 	_step_live_mesh(t0 + LIVE_MESH_BUDGET)
+	part_us = pend("live_mesh", part_us)
 	if _opening_live and Time.get_ticks_usec() < t0 + LIVE_MESH_BUDGET:
 		_step_opening_cuts()
 	_gate_physics()
-	t0 = pend("later", t0)
+	t0 = pend("later", part_us)
 	_update_feel(real)
 	_update_dim()
 	for id in ships:
@@ -1935,12 +1940,16 @@ func _run_later() -> void:
 
 func _call_later(f: Callable) -> int:
 	var t0 := Time.get_ticks_usec()
+	_later_depth += 1
 	f.call()
+	_later_depth -= 1
 	# issue 220: which deferred step a long frame spent its time in (named lambdas and bound functions)
 	var us := Time.get_ticks_usec() - t0
 	if us > 300:
 		var key := "L:" + String(f.get_method())
 		prof[key] = int(prof.get(key, 0)) + us
+	elif _later_depth == 0:   # issue 4944: the short ones together, each microsecond once
+		prof["L:small"] = int(prof.get("L:small", 0)) + us
 	return us
 
 
@@ -2902,6 +2911,9 @@ var _row_atten := PackedFloat32Array()
 var _row_fog := PackedFloat32Array()
 var _row_spec := PackedFloat32Array()
 var _row_on := PackedByteArray()          # 1: visible, 2: casts a shadow
+# Issue 4944: lights (transit ones too) given a new place or range since light_moves_take(). Either makes the renderer pair
+# the light with its meshes again, once a frame. A light back on where it stood is no move. Without perf6 none are counted.
+var _light_moves := 0
 var _row_new := PackedFloat32Array([0.0, 0.0, 0.0, 0.0, LIGHT_SPEC_BASE])   # this light's new energy, range, falloff, fog and specular, at 32 bits
 var _rank := PackedFloat64Array()
 var _rank_at := PackedVector3Array()
@@ -3197,7 +3209,15 @@ func _order_by_rank(out: Array, rows: Array, n: int) -> bool:
 	return true
 
 
+func light_moves_take() -> int:
+	var moves := _light_moves
+	_light_moves = 0
+	return moves
+
+
 func _light_on(k: int, l: OmniLight3D, pos: Vector3, col: Color) -> void:
+	if _row_pos[k] != pos or _row_range[k] != _row_new[1]:
+		_light_moves += 1
 	if _row_pos[k] != pos:
 		_row_pos[k] = pos
 		l.position = pos
