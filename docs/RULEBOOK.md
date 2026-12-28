@@ -605,7 +605,13 @@ rebake of a ship that has not changed: one Ryan has OK'd at cams 26 and 170 (R54
 unless `tools/colab/stale_bakes.py` says REBAKE. Changed ships are rebaked once per faction after its looks are approved, and
 shown to him again first. A higher-quality rebake needs his word (R584). (3) When the queue is backed up, CPU-only steps run
 in cloud threads. (4) A low-resolution pilot is for Neon's early rounds only, labelled "low-res pilot, Neon only", never for
-Ryan's views or a final (R567). No rented cloud GPU.
+Ryan's views or a final (R567). (5) The only rented cloud GPUs are GCE Spot L4 VMs for bulk fleet Blender bakes, under a hard
+cap of $25 a month (R604, which superseded R565's ban). They run in a Google Cloud project used for nothing else, because the
+launcher account can list and create VMs anywhere in it. The launcher's ledger holds the worst-case VM estimate to that cap. The
+bucket's 7-day clean-up and Ryan's billing alert cover the small storage and download costs. One launch is at most 8 VMs for
+3 hours. Each VM deletes itself, and a sweep after the run must find 0 left. Send only ships that `stale_bakes.py` marks
+REBAKE. The launcher checks that and has no way round it but the one-ship pilot. The first one or two anchor bakes, the Godot
+4.7.2 proofs and Ryan's visual OK stay on the RTX 5080.
 
 3.5 to 3.7 **PC harness.** See the [PC harness rules](../.claude/rules/pc-harness.md) for queue and watchdog jobs, Board PC
 control and PC clones. Jobs run the installed `tools_live` copy, never a branch's or an old `build\tools`. **A confirmed real,

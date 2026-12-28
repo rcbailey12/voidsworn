@@ -902,7 +902,7 @@ class Tests(unittest.TestCase):
             raw = p.read_bytes()
             self.assertIn(b"\r\n", raw)
             self.assertNotIn(b"\n", raw.replace(b"\r\n", b""))
-            self.assertIn(b"-I -B", raw)
+            self.assertIn(b"-I -B" if b"python" in raw.lower() else b"gcloud", raw)  # GCP_SETUP.bat runs no Python
         verifier = (HERE / "SYNC_FROM_DRIVE_CHECK.bat").read_text()
         self.assertIn("--verify %*", verifier)
         self.assertIn("--prepare-inputs --strict", (HERE / "PREPARE_DRIVE_INPUTS.bat").read_text())
