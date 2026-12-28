@@ -3123,7 +3123,13 @@ static func _grid_order_subset(P: PackedVector3Array, idx: PackedInt32Array, rca
 	return ordered
 
 
+const HALO_SLICE := 32   # still patches in one halo slice (PROXY.LEAF triangles each); a smaller halo never leaves the caller
+
+
 # Displace the skin near the damage, mark removed triangles zero-area and collect cavities and overlay skins.
+# Issue 4961: the scorch halo over the still patches reads only the untouched hull, so a worker with cut lanes to spare runs
+# it in slices beside the rest of the surface, all in one batch. The caller claims work too and waits only for helpers that
+# have started, so a full pool cannot lock it. With no lane it is one pass and then the rest, as before.
 static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionary, q: float, cell: float,
 		ovl: float, tess_min: float, cancel: HULL.GeometryCancel, prof := {}, tbase := 0, out_lods := {}, torn := {}):
 	var t_us := Time.get_ticks_usec()
@@ -3135,10 +3141,7 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	var n_raw: Variant = arr[Mesh.ARRAY_NORMAL]
 	if n_raw is PackedVector3Array:
 		N = n_raw
-	var orig_nv := P.size()
-	var nv := orig_nv
 	var nt := idx.size() / 3
-	var has_n := N.size() == nv
 	var cand := PackedInt32Array()
 	var lists: Array = [ents]
 	var maps: Array = [PackedInt32Array(range(ents.size()))]
@@ -3148,14 +3151,12 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	var lin: Array = []
 	var still := PackedInt32Array()
 	var stand: PROXY.Stand = sd.get("stand") as PROXY.Stand
+	var g := {}
 	if not is_same(stand, null):
-		var g: Dictionary = PROXY.gather(stand, ents, tess_min, float(sd.get("stand_slack", 0.0)), _proxy_marks(ents))
+		g = PROXY.gather(stand, ents, tess_min, float(sd.get("stand_slack", 0.0)), _proxy_marks(ents))
 		still = g["still"]
-		cand = g["cand"]
 		lists = g["lists"]
 		maps = g["maps"]
-		tl = g["tl"]
-		tf = g["tf"]
 		lin = g["lin"]
 	else:
 		var grid: Dictionary = sd["grid"]
@@ -3205,12 +3206,101 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 				tmark[t] = 1
 				cand.append(t)
 			tl[t] = 0
+		g = {"cand": cand, "lists": lists, "maps": maps, "tl": tl, "tf": tf, "lin": lin}
 	t_us = PROXY.lap(prof, "gather", t_us)
-	if not still.is_empty():
-		_still_overlays(stand, still, lists, maps, lin, parts, P, idx, N, xf.basis.inverse().transposed(), ovl, xf)
-	t_us = PROXY.lap(prof, "still", t_us)
+	var nb: Basis = xf.basis.inverse().transposed()
+	var patches := still.size() / 2
+	var nh := mini(patches / HALO_SLICE, 64)
+	var lanes := 0
+	var death: Script = null
+	if nh > 0 and not PROXY.serial and WorkerThreadPool.get_caller_task_id() >= 0:
+		death = load("res://fx/fx_death.gd") as Script   # not preloaded: fx_death preloads this file
+		if not is_same(death, null):
+			lanes = int(death.call("_reserve_cut_lanes", nh, true))
+	if lanes <= 0:
+		if patches > 0:
+			_still_overlays(stand, still, lists, maps, lin, parts, P, idx, N, nb, ovl, xf)
+		PROXY.lap(prof, "still", t_us)
+		return _surface_moved(sd, g, ents, parts, edges, q, cell, ovl, tess_min, cancel, prof, tbase, out_lods, torn)
+	# Each slice fills parts of its own. Only the rest of the surface writes the shared ones, past where base marks them now.
+	var base := PackedInt32Array()
+	for pt_v: Variant in parts:
+		base.append(0 if is_same(pt_v, null) else (pt_v as Part).opos.size())
+	var halo: Array[Array] = []
+	for k in nh:
+		var own: Array = []
+		own.resize(parts.size())
+		halo.append(own)
+	var done: Array = [null, t_us]   # the rest's answer, and when it was ready
+	var work := func(i: int) -> void:
+		if i == 0:
+			done[0] = _surface_moved(sd, g, ents, parts, edges, q, cell, ovl, tess_min, cancel, prof, tbase, out_lods, torn)
+			done[1] = Time.get_ticks_usec()
+		elif not _cancelled(cancel):
+			var at := PROXY.slice_of(patches, nh, i - 1)
+			_still_overlays(stand, still.slice(at.x * 2, at.y * 2), lists, maps, lin, halo[i - 1], P, idx, N, nb, ovl, xf)
+	death.call("_run_cut_batch", work, nh + 1, lanes, "wound halo")
+	_join_halo(parts, base, halo)
+	PROXY.lap(prof, "still", int(done[1]))   # only the wait the halo added
+	prof["halo_slices"] = int(prof.get("halo_slices", 0)) + nh
+	return done[0]
+
+
+# Put the halo slices' skin into each part at base, in slice order: ahead of what the rest of this surface added there, and
+# after every earlier surface's, as one pass leaves it.
+static func _join_halo(parts: Array, base: PackedInt32Array, halo: Array[Array]) -> void:
+	for ei in parts.size():
+		var skin := Part.new()
+		var any := false
+		for own: Array in halo:
+			var src_v: Variant = own[ei]
+			if is_same(src_v, null):
+				continue
+			any = true
+			var src: Part = src_v as Part
+			skin.opos.append_array(src.opos)
+			skin.onrm.append_array(src.onrm)
+			skin.ocol.append_array(src.ocol)
+		if not any:
+			continue
+		var dst := _part_of(parts, ei)
+		var at := base[ei]
+		skin.opos.append_array(dst.opos.slice(at))
+		skin.onrm.append_array(dst.onrm.slice(at))
+		skin.ocol.append_array(dst.ocol.slice(at))
+		dst.opos.resize(at)
+		dst.onrm.resize(at)
+		dst.ocol.resize(at)
+		dst.opos.append_array(skin.opos)
+		dst.onrm.append_array(skin.onrm)
+		dst.ocol.append_array(skin.ocol)
+
+
+# The rest of a surface, where marks move or cut it. g: what _surface gathered. Null when nothing changes.
+static func _surface_moved(sd: Dictionary, g: Dictionary, ents: Array, parts: Array, edges: Dictionary, q: float, cell: float,
+		ovl: float, tess_min: float, cancel: HULL.GeometryCancel, prof: Dictionary, tbase: int, out_lods: Dictionary, torn: Dictionary):
+	var cand: PackedInt32Array = g["cand"]
 	if cand.is_empty():
 		return null
+	var t_us := Time.get_ticks_usec()
+	var arr: Array = sd["arrays"]
+	var xf: Transform3D = sd["xf"]
+	var P: PackedVector3Array = sd["P"]
+	var idx: PackedInt32Array = sd["idx"]
+	var N := PackedVector3Array()
+	var n_raw: Variant = arr[Mesh.ARRAY_NORMAL]
+	if n_raw is PackedVector3Array:
+		N = n_raw
+	var orig_nv := P.size()
+	var nv := orig_nv
+	var nt := idx.size() / 3
+	var has_n := N.size() == nv
+	var lists: Array = g["lists"]
+	var maps: Array = g["maps"]
+	var tl: PackedInt32Array = g["tl"]
+	var tf: PackedByteArray = g["tf"]
+	var lin: Array = g["lin"]
+	var stand: PROXY.Stand = sd.get("stand") as PROXY.Stand
 	# split the big triangles near cutting and denting marks first, so a hole smaller than a plate can still be cut
 	var rcand_in := cand
 	if not is_same(stand, null):
