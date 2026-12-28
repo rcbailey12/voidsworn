@@ -418,211 +418,211 @@
       ]
     },
     "grax": {
-      "pick": "Burn hot, clamp onto their hull, and rip the best guns right off the frame!",
+      "pick": "My bow has split nine times. I welded it back each time and went looking for something bigger.",
       "sector": [
-        "Fresh hunting lane, and thermal scopes are blinking! Push reactors past redline!",
-        "Bigger cruisers out here in sector two! Means thicker plate to bolt onto our bows!",
-        "Hollow Sun's glowing ahead! Biggest scrap-pile in known space, and we're taking first cut!"
+        "Open the throttle and let the belt hear us go. I've sat in Rattlehold long enough.",
+        "The wrecks are bigger out here. So was whatever made them. Keep the drives hot.",
+        "There's the Hollow Sun, and Rook's out in that wreckage somewhere. Burn until the gauges complain."
       ],
       "start": [
-        "Stake the claim, all hulls! First captain to clamp a cruiser keeps its bow plate!",
-        "Claws armed, rockets hot! Go hard for the biggest heat spike on the plot!",
-        "Quit poking from long range! Push the thrusters red and smash into their flank!",
-        "Run straight into their firing arc and tear their screens apart up close!"
+        "Pick a hull you can break and burn straight at it. I've already picked mine.",
+        "Drive gangs, give me everything before they've found the range. We can cool the bells on the far side.",
+        "If your teeth aren't rattling, you're too slow. Catch up to me.",
+        "They'll shoot at whoever's closest. That'll be me, so use the time and get in under their guns."
       ],
       "boss": [
-        "Look at the mass on that flagship! Think how many trophy plates we're prying off it!",
-        "Huge command hull ahead! Leave the escorts for later. I want the big wreck!"
+        "Look at the size of it. Nobody could miss that with a bow. Line up behind me.",
+        "It'll hit us hard once. By the time it's loaded again, I want to be touching the hull."
       ],
       "hunter": [
-        "Hey, {rival}! Tracked your sloppy ion wake two jumps out! Hold still for a hull breach!",
-        "So you're the famous {rival}? Good, I needed fresh alloy for my bow!"
+        "Hold your heading, {rival}. I want to hit you at full burn.",
+        "Clear me a lane. Let's find out what holds {rival} together."
       ],
       "kill_flag": [
-        "Cracked their big one wide open! Get corvettes out there before the good alloys slag!",
-        "Flagship's dead! Hands off its main turrets till I claim my cut!",
-        "Ha! Folded like cheap tin! Run down the little ones before they jump!"
+        "There goes the big one. Whoever cracked it, that bow plate's yours. Come and argue if I'm wrong.",
+        "Straight through the wreckage, all of you. The small ones will still be staring at it.",
+        "That was the strongest thing they had. Don't slow down to look at it."
       ],
       "lost": [
-        "Lost one hull. Captain turned slow. Rest of you, burn harder!",
-        "One of ours just popped! Grab their scrap after and hit twice as hard!",
-        "Weak welds gave out on that ship. Close the gap before they reload!"
+        "That hull was keeping pace with me. I should've been farther out in front.",
+        "The gun that did that is still glowing. Go in at full burn before it cools.",
+        "One of ours is gone. I want a strip of that hull on my bow before we jump."
       ],
       "flag_hurt": [
-        "{flagship}'s leaking plasma! Good, now they think they've got a shot. Ram them!",
-        "They just scorched {flagship}'s paint! Push thrusters past safeties and tear their bow off!",
-        "Hull breaches on {flagship}! Seal the doors and dump every rocket pod into them!"
+        "I can see stars through the front of {flagship}.",
+        "If it's loose on {flagship}, let it fall off.",
+        "That's {flagship}'s tenth weld. Don't touch the throttle."
       ],
       "command": [
-        "Push every thruster past the safeties! Burn in and hit them all at once!",
-        "Full overburn across the whole pack! Close the gap and rip them open!",
-        "Redline the drives! Nobody holds back. Slam head-on into their formation!"
+        "Stake the claim. Every drive past the red, and swing hard so their guns can't settle on you.",
+        "Break the safety wires and burn. I want the whole pack through their line before they can aim.",
+        "Drive gangs, I'll find you new engine bells. Burn these ones like you hate them."
       ],
       "win": [
-        "Strip the reactors, pry the emitters, and bolt the clean plates onto our bows!",
-        "Now that's a proper haul! Haul the best hulls back before another pack shows!",
-        "Nothing left moving! Cut the guns loose and weld what holds!",
-        "Hard fight, fat wrecks. Strongest always keeps the scrap!"
+        "Show me who's got the deepest dent. That captain burns beside me on the next hunt.",
+        "Welders to the bow, and don't grind it smooth this time. I like to see where I've been.",
+        "Fill the tanks from the wrecks before you touch the plate. I don't intend to sit here.",
+        "Leave their beacon running. If help's on the way, I want them to find us."
       ],
       "loss": [
-        "Ugh... cracked my own jaw on that one. Next pack brings heavier claws.",
-        "Engines are slag... alright, take the wrecks, you earned this round."
+        "All nine welds held. The hull broke somewhere new.",
+        "The drives are dead, but I'm still coasting the right way. Brace for one more."
       ]
     },
     "sable": {
-      "pick": "Run the drives cold, slip behind their thruster plumes, and cut their radiators quiet.",
+      "pick": "They put all that armor where they expect me. It would be rude to correct them.",
       "sector": [
-        "Busy sector full of fat cruisers leaving bright ion trails. Tell pilots to baffle our drives.",
-        "Good debris cover along these lanes. Perfect spots to wait dark and bite their flanks.",
-        "Everyone's rushing the Hollow Sun with hot engines and blind sterns. Easy pickings."
+        "So many drives lit out here, and nobody's looking behind them. Let ours go cold.",
+        "They've started running in pairs to watch each other's backs. I think they've heard about us.",
+        "The Hollow Sun throws enough glare to hide a whole pack. Put it behind us and stop talking."
       ],
       "start": [
-        "Kill active pings and ride their blind spots. Wait for engine bells, then cut.",
-        "Don't trade shots with their bows. Slide around the flanks and gut the drives.",
-        "Keep drives throttled low until we cross their rear arc, then open everything.",
-        "Let the loud ships draw attention while we slip straight behind their carrier."
+        "Running lights off, please. I'd like to hear what they say when they think they're alone.",
+        "Let them talk. One of them always asks who's watching the rear, and nobody answers.",
+        "Swing wide and drift. When the last engine bell goes past you, light everything.",
+        "One of you be loud out front. The rest of us will be along behind them shortly."
       ],
       "boss": [
-        "Proud heavy flagship pointing every big gun forward while its rear bulkheads sit bare.",
-        "All that armor on the prow, and bare plate over the engines. Hit the engines."
+        "All those guns, and a captain proud enough to point them the same way. Go around.",
+        "There's a repair seam under the engines, painted over. They were hoping I wouldn't look."
       ],
       "hunter": [
-        "Been riding your ion wake for three jumps, {rival}. Your reactors are running sloppy.",
-        "Didn't check behind you before jumping in, did you, {rival}?"
+        "You've been on the open band all day, {rival}. I enjoyed every word.",
+        "I've been behind {rival} for two jumps now. Somebody really should tell them."
       ],
       "kill_flag": [
-        "Opened their flagship right up the spine from behind. Barely scratched the salvage.",
-        "One cut, head-on into the engine bay. That's how you drop a heavy hull.",
-        "Command ship's dark before its gunners even turned around."
+        "Their command ship went out in the middle of an order. I'd have liked to hear the end.",
+        "There. Now the others are all asking each other who's in charge. Take your pick.",
+        "That flagship had lovely armor. I looked at it the whole way around."
       ],
       "lost": [
-        "We're short a ship. Mark whichever gunnery bridge made that shot.",
-        "One escort caught out in the open. Keep moving and stay off their main arcs.",
-        "Sloppy pivot cost us a hull. Don't repeat it."
+        "That crew's still calling for us. Answer them. I don't care who hears.",
+        "One of ours showed a light. Check your own lights before you do anything brave.",
+        "One of their ships can see in the dark. Find out which, and we'll visit it first."
       ],
       "flag_hurt": [
-        "{flagship}'s taking flank fire. Roll hard, break their lock, and hit their stern.",
-        "They finally landed a clean hit on {flagship}. Slip behind cover before they cycle.",
-        "Breach on {flagship}'s port side. Cut power to the glow and change heading."
+        "They've seen {flagship}. Kill the lights and roll.",
+        "Smother that glow on {flagship}. They're aiming by it.",
+        "Well, now {flagship} has everyone's attention. How embarrassing."
       ],
       "command": [
-        "Cycle the rocket pods and hit their blind arcs. Nobody walks out clean.",
-        "Reload tubes and burn into their rear quarters now!",
-        "Every ship, knives out on the flanks! Gut their engines before they turn!"
+        "Tubes full again? Then light every drive at once. They may as well see us now.",
+        "Smile, knives. Reload the tubes and put everything you have into their engine bells.",
+        "Cut now, all of you. Fresh torpedoes into the drives, and stay until the lights go out."
       ],
       "win": [
-        "Quick work, light repairs, and plenty of intact plating. That's how you hunt.",
-        "Barely had to scratch our own paint. Strip the drive coils and jump dark.",
-        "Kill from behind, no mess. Let's collect our share.",
-        "They never even got a decent lock on us. Pack up the good parts."
+        "Somebody out there is still asking who hit them. Let's leave it a mystery.",
+        "Cut the drive coils out whole and leave the rest. I'd like to be gone before anyone looks.",
+        "You can put your lights on now. I want to see who else is smiling.",
+        "Copy down their patrol times before you strip the bridge. We'll be back this way."
       ],
       "loss": [
-        "Someone spotted our cold burn before we closed. Won't let a clumsy crew catch me twice.",
-        "Walked head-on into a crossfire. Burn out before they seal the lane."
+        "They came up behind me with their lights off. I'd have done it just like that.",
+        "Go dark and scatter. I'll leave my lights on a while so they've got something to look at."
       ]
     },
     "mott": {
-      "pick": "Forty loudmouths tried taking this hulk off me, and I'm still in the command harness.",
+      "pick": "Forty captains have tried to take this chair off me. The chair's not even comfortable.",
       "sector": [
-        "Same old junk floating in these lanes from last year's fights. Wake the hangar gangs.",
-        "Sector two's full of twitchy fleets and half-wrecked depots. Keep the listening dishes swept.",
-        "Hollow Sun's right there, ticking like a cracked boiler. Let's grab our cut before it blows."
+        "I stripped that wreck thirty years ago and missed the copper. Send a wing over while we're passing.",
+        "The sixth challenger jumped me in a lane like this. Put the old wings out on both sides.",
+        "So that's the Hollow Sun. I had a reactor go like that once. Stand well back."
       ],
       "start": [
-        "Kick the bays open and dump the swarm! Mind the patched ones, they pull left.",
-        "Hulks, cut clamps and let the scrap fighters loose! Keep them busy while we close.",
-        "Dump the whole launch rack! Let their fancy gunners chase cheap steel.",
-        "Throw the old wings out first and see where their flak's sitting."
+        "Launch the ugly ones first. If they come back, they've earned some paint.",
+        "Bay three sticks. Kick it on the left side, then get out of the way.",
+        "Put the fire charges on the bombers. A burning ship has trouble paying attention to me.",
+        "Anything with a working engine goes out the door. If yours doesn't work, borrow one from the next bay."
       ],
       "boss": [
-        "Big flagship, huh? Seen bigger, stripped bigger, watched half of them pop on magazine hits.",
-        "Shiny command ship ahead. Bet its welds pop loud once our bombers get close."
+        "Number twenty-two came at me in one that big. I still use the heater out of it.",
+        "Big ships burn the same as small ones. It just takes more trips. Keep those bays turning over."
       ],
       "hunter": [
-        "Oh, it's {rival}. Killed the last fool who chased me, and you're even noisier on comms.",
-        "Heard you've been asking after me, {rival}. Wait till you see the fresh junk I bolted on."
+        "You'd be forty-one, {rival}. I'd hoped to stop at a round number.",
+        "Number eleven talked like {rival}. Get the wings out before the speech ends."
       ],
       "kill_flag": [
-        "There goes their crown jewel! Hands off the dorsal cannons till I pick what I want!",
-        "Big ship's cracked! Get the tow cables out before it tumbles into a rock!",
-        "Down goes the fancy flagship. Always cracks faster than the shiny hulls boast."
+        "That's how the last forty went too. Get the fires out before the good parts burn.",
+        "What was the bounty on that one? Read me the ledger twice. Rattlehold always pays short.",
+        "Somebody spent years building that. Check it for rivets we can use."
       ],
       "lost": [
-        "Welds finally gave on that one. Promote whoever drags the wreck back.",
-        "Lost a ship. Told that captain twice to check his stern plating.",
-        "One fewer hull splitting the salvage. Keep the rest flying!"
+        "I told that captain the stern plate was thin. I should've said it louder.",
+        "That hull was older than most of the crew on it. Bring back whoever's left.",
+        "Leave that ship on the launch board. I'll wipe it off when I'm ready."
       ],
       "flag_hurt": [
-        "{flagship}'s held together with stolen rivets and bad temper, and she's not quitting yet!",
-        "Watch the bridge plate on {flagship}! My welders just bolted that seam!",
-        "{flagship}'s taking hits! Dump chaff and push the fighters onto whoever's shooting!"
+        "That part of {flagship} was already broken. Keep launching.",
+        "They've set {flagship} on fire. That's my trick.",
+        "Get the young ones off {flagship}'s bridge. I'll stay."
       ],
       "command": [
-        "Dump every bay, even the half-welded frames! If it flies five seconds, throw it!",
-        "Empty the launch racks! Flood their scopes with scrap until they choke!",
-        "Kick every spare frame out the doors! Swarm them all at once!"
+        "Open every bay. Send out the spares, the half-built ones, and the one we keep for practice.",
+        "Everybody goes again. If your wing just got back, leave the engine running.",
+        "There's one more wing behind the scrap pile. Get it out there, and turn the rest around."
       ],
       "win": [
-        "Still flying, still in charge. That makes forty-one idiots who bet against old welds.",
-        "Not bad for a pile of welded salvage. Haul the intact bays back.",
-        "Still standing while the shiny ships drift cold. Grab the fuel cells.",
-        "Good haul, cheap ammo. Tell the welders they earned extra rations."
+        "Still in the chair. Count the wings back in, and keep the ones that are only a little burnt.",
+        "I've had worse days and better wrecks. Take the fuel cells and leave the trim for Vesh.",
+        "Any young claw who wants this chair can ask me tomorrow. Tonight I'm sleeping in it.",
+        "That old bomber came back on one engine again. Stop fixing it. It's worked out what it likes."
       ],
       "loss": [
-        "Well... guess somebody finally cracked my hull. Took the belt long enough.",
-        "Hulk's breaking in half. Alright, pack, scatter before they strip my harness."
+        "Well. Somebody tell the next one the chair sticks when you lean back.",
+        "Forty-one, then. Get the young ones out through bay three. Kick the left side."
       ]
     },
     "vesh": {
-      "pick": "Every hull out here carries hardware I haven't bolted to my fleet yet, especially yours.",
+      "pick": "I've left a gap on my port flank, four claws wide. I'm waiting for the right ship.",
       "sector": [
-        "Fresh sector, fresh parts list. Aim for bridges and drives, don't vaporize good armor plate.",
-        "Rare alloy hulls operate along these routes. Tell gunners to shoot clean and spare the trim.",
-        "All six factions converging on the Hollow Sun! Do you know how much rare plate is drifting here?"
+        "These lanes are mostly yard iron and mining plate. It's good for patching, but I wouldn't hang any of it.",
+        "That's better. Look at the grain on those wrecks. Weld crews, start me a list.",
+        "Everyone's best work ends up around the Hollow Sun. Clear out the trophy bays."
       ],
       "start": [
-        "Keep hull patches hot and shoot carefully! I want their emitters intact when they fold.",
-        "Don't waste heavy rockets on salvageable cruisers. Crack the cockpits and spare the plating!",
-        "Hold tidy fire lanes. Slagged metal isn't worth half what a clean panel brings.",
-        "Tag their shield arrays first so we can pry them loose without scorching the coils."
+        "Put your shots through the gun ports and leave the plating alone. I can't match that finish.",
+        "Read me the thickness on that lead hull. No, the real figure. You're reading the paint.",
+        "Keep the torches lit while we fight. I won't go home with more holes than plates.",
+        "The one on the left still has its original seams. Break that one last, and gently."
       ],
       "boss": [
-        "Look at the trim on that flagship! Don't core its reactor before I get those armor bands!",
-        "Prime armor on that command hull. Crack the bridge and keep the bow plates whole."
+        "That bow is a single piece. Do you know how rare that is? Shoot the other end.",
+        "I've measured that flagship twice. It'll fit in the main bay if you take it apart carefully."
       ],
       "hunter": [
-        "{rival}, that bow plate is mine. Cleared a weld bay for it already.",
-        "So you're {rival}? Good, I can see two emitters on your hull I want."
+        "Hold still a moment, {rival}. I'm measuring.",
+        "Tell {rival} I've picked out which parts I'm keeping. The rest can go."
       ],
       "kill_flag": [
-        "Command hull's dead. Scorched amidships, sloppy shooting, still worth bolting.",
-        "Command hull's down and the bow trim survived! Tractor teams, move immediately!",
-        "Kill confirmed. Dorsal plating barely blistered. Worth bolting."
+        "Careful with the plasma cutters. I want it opened along the seams, the way it was put together.",
+        "Stop firing. It's dead, and you're chipping the good side.",
+        "Get me a light on that bow before it drifts. Oh, that's old work. That's very old."
       ],
       "lost": [
-        "Hey, that was one of my best-plated escorts! Drag the fragments back after!",
-        "Lost a ship with custom weld-work on its bow! Mark the coordinates!",
-        "Don't let another good hull pop! Keep the armor angles turned clean!"
+        "I hung nineteen plates on that ship myself. I can tell you where each one came from.",
+        "Go back for the crew first. I know what I said about the plating. Go back.",
+        "Mark where that hull broke. It was my weld, and I want to know why."
       ],
       "flag_hurt": [
-        "They just gouged {flagship}'s flank! Weld gangs, seal that breach before we lose the trim!",
-        "Stop letting them scratch {flagship}'s bow! Put fire straight into their main battery!",
-        "{flagship}'s taking hits on my favorite Eclipse plate! Patch it right now!"
+        "They've holed {flagship}. Get me a patch that matches.",
+        "That plate on {flagship} took me years to find.",
+        "Weld {flagship} first. I'll hold the plate myself."
       ],
       "command": [
-        "Patch every seam and bolt the loose plate back down! Keep the fleet whole!",
-        "Weld crews out on full surge! Seal every hull breach right now!",
-        "Emergency plating pass across every ship! Nothing gets left cracked!"
+        "Welders out on the hulls. Use the trophy plate if you have to. I said use it.",
+        "Torches on every breach in the pack. Start with the guns, then the drives, then the pretty parts.",
+        "Close those holes. Overlap the plates two claws and weld both edges, even if they're shooting at you."
       ],
       "win": [
-        "Tractor every wreck and sort the alloys by faction. Not one emitter gets left drifting!",
-        "Good haul. The shield housings came off intact.",
-        "Every bolt, every coil, every panel gets cataloged before we jump!",
-        "Clean work, everyone. Wait till you see how this plating looks on our flagship."
+        "Wrap the small pieces. Last time somebody stacked them, and I'm still polishing out the scratches.",
+        "Find the builder's mark before you cut. I like to know who I'm carrying.",
+        "That gap on my port flank can wait. Nothing here was quite good enough.",
+        "Clean panels go to my bays. The dented ones go to Mott, who'll only dent them again."
       ],
       "loss": [
-        "My whole collection... some sloppy scavenger's going to ruin the finish on those plates.",
-        "Hulls breaking apart and my trophy bays are venting... pull back, save the frames!"
+        "Take the flank plates off before the core goes. Somebody should have them.",
+        "They'll cut it all up for scrap. They won't even look at the marks."
       ]
     },
     "matriarch": {
@@ -1296,17 +1296,17 @@
       "boss_ship": "Iron Mandate"
     },
     "corsair": {
-      "boss_hail": "The First Claim tracked your hot drive wake across two systems! Thanks for hauling shiny hull plate straight to us!",
-      "boss_down": "Damn it... reactor's blowing... alright, you earned the scrap...",
+      "boss_hail": "This is The First Claim. We counted your plumes two jumps ago and cleared the bays for that many hulls.",
+      "boss_down": "Strongest keeps it, same as always. Take the bow plate, and weld it on straight.",
       "boss_hail_pool": [
-        "The First Claim tracked your hot drive wake across two systems! Thanks for hauling shiny hull plate straight to us!",
-        "Look at all that clean armor drifting into The First Claim's kill-box! Claws out, pack!",
-        "Every plate on The First Claim came off a captain like you. Plenty of room on the bow for one more!",
-        "The First Claim to the whole belt: fresh hulls inbound! First claw to crack their flagship gets the best weld!"
+        "This is The First Claim. We counted your plumes two jumps ago and cleared the bays for that many hulls.",
+        "The First Claim is wearing eleven flagships. Come close enough to read the nameplates and you'll be the twelfth.",
+        "Every wreck in this lane belongs to The First Claim. Keep coming and we'll count yours with them.",
+        "The First Claim to the pack. Nobody fires on the bow plate. I've already told the welders where it goes."
       ],
       "boss_down_pool": [
-        "Damn it... reactor's blowing... alright, you earned the scrap...",
-        "Bow's splitting wide open... bolt my good plate onto your hull..."
+        "Strongest keeps it, same as always. Take the bow plate, and weld it on straight.",
+        "The First Claim to the pack. Open the clamps and get clear. We belong to them now."
       ],
       "boss_ship": "The First Claim"
     },
