@@ -197,9 +197,9 @@ try {
     ['tools/ci/plan.js', 'true', 'true', '[]', all, '1'],
     ['tools/ci/brand_new_helper.js', 'true', 'true', '[]', all, '1'],
     ['.claude/settings.json', 'true', 'false', '[]', all, '1'],
-    ['godot/ui/battle/hud.gd\ntools/ci/ui_voice_lint.js', 'true', 'false', '[2,6]', '[1,2,3,4]', '1'],
+    ['godot/ui/battle/hud.gd\ntools/ci/ui_voice_lint.js', 'true', 'false', '[2,6]', '[1,2,3,4,5]', '1'],
     ['godot/story/data/arcs/chorus.json', 'true', 'false', '[100]', '[1]', '0'],
-    ['godot/story/data/arcs/chorus.json\ngodot/story/arc.gd', 'true', 'false', '[3]', '[1,2]', '1'],
+    ['godot/story/data/arcs/chorus.json\ngodot/story/arc.gd', 'true', 'false', '[3]', '[1,2,3]', '1'],
     ['godot/story/data/arcs/chorus.json\n.github/workflows/checks.yml', 'true', 'true', '[]', all, '1'],
   ]) {
     fs.writeFileSync(changedFile, changed + '\n');
