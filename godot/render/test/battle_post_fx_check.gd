@@ -122,7 +122,7 @@ func _run() -> void:
 			textures[lut.resource_path] = true
 	_check(textures.size() == WorldSky.REGION.size(), "each region needs its own grade")
 	_check(Look.battle_lut("unknown") == Look.battle_lut("frontier"), "unknown regions fall back to Frontier")
-	for faction in ["glasswrights", "eclipse"]:
+	for faction in ["sunward", "meridian", "hullbreakers", "glasswrights", "eclipse"]:   # issue 4977: every metal and glass fleet
 		_check(Look.ssr_candidate("max", [{"fac": faction}]), faction + " qualifies for Max SSR")
 		_check(not Look.ssr_candidate("high", [{"fac": faction}]), "High does not qualify")
 		_check(Look.ssr_candidate("max", [{"fac": faction, "dead": true}]),
@@ -131,7 +131,6 @@ func _run() -> void:
 			"fled " + faction + " hull keeps Max SSR steady (no mid-battle look flip)")
 		_check(not Look.ssr_candidate("max", [{"fac": faction, "squadron": true}]),
 			"squadron hulls alone do not qualify")
-	_check(not Look.ssr_candidate("max", [{"fac": "sunward"}]), "opaque metal fleet leaves SSR off")
 	_check(not Look.ssr_candidate("max", [{"fac": "chorus"}]), "satin Chorus shell leaves SSR off (issue 3018)")
 
 	var lens := Lens.new()

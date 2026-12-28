@@ -233,8 +233,8 @@ func _check_post_fx_ssil_and_cinema() -> void:
 
 	# Selective SSR + Cinema hegemony 60/68 hysteresis
 	var heg_unit := [{"fac": "meridian"}]
-	_check(not LOOK.ssr_candidate("max", heg_unit, false, true), "standard Max excludes Meridian from SSR")
-	_check(not LOOK.ssr_candidate("max", heg_unit, true, false), "Cinema Max excludes Meridian SSR at far zoom")
+	_check(LOOK.ssr_candidate("max", heg_unit, false, true), "standard Max gives Meridian SSR (issue 4977)")
+	_check(LOOK.ssr_candidate("max", heg_unit, true, false), "Cinema Max gives Meridian SSR at far zoom (issue 4977)")
 	_check(LOOK.ssr_candidate("max", heg_unit, true, true), "Cinema Max enables Meridian SSR when close")
 	_check(not LOOK.cinema_ssr_close(60.0, false) and LOOK.cinema_ssr_close(59.5, false),
 		"Cinema SSR enters below cam 60")
