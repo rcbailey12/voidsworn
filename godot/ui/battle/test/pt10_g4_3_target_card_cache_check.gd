@@ -721,7 +721,11 @@ func _run() -> void:
 		h._resize_t = -1.0
 	await _frames(2)
 
-	# 2A: Hover-only on player's turn resized 1920x1080 -> 2560x1440 with connected battle._refresh_ui mirror.
+	# 2A: Live continuous scale-changing resize (8 frames of +80x45 at 60 fps, 1920x1080 -> 2560x1440)
+	# calling update_target_card_anchors() BEFORE HUD._process(1.0 / 60.0) on each frame, with connected
+	# battle._refresh_ui mirror (Astra R3 case: 0.12 s resize debounce expiring on frame 8 must stay <= 1 search).
+	while Engine.get_process_frames() < 35:
+		await _frames(1)
 	var r2_hov_info := _hover_info(0, "e1")
 	var r2_at_old := Vector2(1240.0, 360.0)
 	var r2_box_old := Rect2(1190.0, 325.0, 100.0, 70.0)
@@ -732,6 +736,7 @@ func _run() -> void:
 	_sync_both(h_cached, h_ref, Vector2.INF, r2_at_old, Rect2(), r2_box_old, "rescaled_hover_init", 0)
 
 	var seen_live := {"cached": false, "ref": false}
+	var live_at := {"at": r2_at_new, "box": r2_box_new}
 	var refresh_hover_only := func(h: HUD, label: String) -> void:
 		var card: TargetCard = h.target_card
 		var live_hover: bool = card != null and str(card.hover_data.get("id", "")) == "e1"
@@ -740,32 +745,82 @@ func _run() -> void:
 		h.unpin_target()
 		h.set_playing(false)
 		if live_hover:
-			h.set_hover_ship(r2_hov_info, r2_at_new, r2_box_new)
+			h.set_hover_ship(r2_hov_info, live_at["at"] as Vector2, live_at["box"] as Rect2)
 	var cb_h_c := refresh_hover_only.bind(h_cached, "cached")
 	var cb_h_r := refresh_hover_only.bind(h_ref, "ref")
 	h_cached.rescaled.connect(cb_h_c)
 	h_ref.rescaled.connect(cb_h_r)
 
-	var rh_s0 := h_cached.target_card_anchor_searches
-	var rh_u0 := h_cached.target_card_hull_searches
-	root.size = Vector2i(2560, 1440)
-	h_cached._rebuild()
-	h_ref._rebuild()
-	h_cached._resize_t = -1.0
-	h_ref._resize_t = -1.0
-	h_cached.update_target_card_anchors(Vector2.INF, r2_at_new, Rect2(), r2_box_new)
-	h_cached._layout()
-	h_cached.update_target_card_anchors(Vector2.INF, r2_at_new, Rect2(), r2_box_new)
+	var tc_drag0 := h_cached.target_card
+	var rebuilt_frames := 0
+	for step_i in range(1, 9):
+		var cur_vs := Vector2i(1920 + 80 * step_i, 1080 + 45 * step_i)
+		var frac := float(step_i) / 8.0
+		var at_i := r2_at_old.lerp(r2_at_new, frac)
+		var box_i := Rect2(at_i - Vector2(50.0, 35.0), Vector2(100.0, 70.0))
+		live_at["at"] = at_i
+		live_at["box"] = box_i
+		var f_s0 := h_cached.target_card_anchor_searches
+		var f_u0 := h_cached.target_card_hull_searches
+		var f_tc0 := h_cached.target_card
+		var f_c0 := f_tc0.anchor_search_count
+		root.size = cur_vs
+		h_cached.update_target_card_anchors(Vector2.INF, at_i, Rect2(), box_i)
+		h_cached._process(1.0 / 60.0)
+		h_ref.update_target_card_anchors(Vector2.INF, at_i, Rect2(), box_i)
+		h_ref._process(1.0 / 60.0)
+		_check_budget(h_cached, f_tc0, f_s0, f_c0, f_u0, 1, "live_drag_resize[%d]" % step_i)
+		if h_cached.target_card != f_tc0:
+			rebuilt_frames += 1
+	var settle_drag := 0
+	while h_cached._built_vs != Vector2(2560, 1440) and settle_drag < 10:
+		settle_drag += 1
+		var f_s0 := h_cached.target_card_anchor_searches
+		var f_u0 := h_cached.target_card_hull_searches
+		var f_tc0 := h_cached.target_card
+		var f_c0 := f_tc0.anchor_search_count
+		h_cached.update_target_card_anchors(Vector2.INF, r2_at_new, Rect2(), r2_box_new)
+		h_cached._process(1.0 / 60.0)
+		_check_budget(h_cached, f_tc0, f_s0, f_c0, f_u0, 1, "live_drag_settle[%d]" % settle_drag)
+		if h_cached.target_card != f_tc0:
+			rebuilt_frames += 1
+	if h_ref._built_vs != Vector2(2560, 1440):
+		h_ref._rebuild()
+		h_ref._resize_t = -1.0
+	_check(h_cached.target_card != tc_drag0 and rebuilt_frames >= 1,
+		"live continuous 8-frame resize triggered scale rebuild (%d)" % rebuilt_frames)
+	_check(absf(h_cached.k - HUD.scale_for(Vector2(2560, 1440))) < 0.004,
+		"live continuous resize settled HUD at 2560x1440 scale (k=%.3f)" % h_cached.k)
 	_check(bool(seen_live["cached"]) and bool(seen_live["ref"]), "rescaled _refresh_ui sees live hover before unpin/restore")
-	_check(h_cached.target_card_anchor_searches - rh_s0 == 1
-		and h_cached.target_card.anchor_search_count == 1
-		and h_cached.target_card_hull_searches - rh_u0 <= 1,
-		"rescaled hover-only rebuild + _refresh_ui + _layout runs exactly 1 search (hud=%d card=%d hull=%d)" % [
-			h_cached.target_card_anchor_searches - rh_s0,
-			h_cached.target_card.anchor_search_count,
-			h_cached.target_card_hull_searches - rh_u0])
+	_check(h_cached.target_card.anchor_search_count == 1,
+		"rebuilt target card ran exactly 1 search after live continuous resize (got %d)" % h_cached.target_card.anchor_search_count)
 	_check_parity(h_cached, h_ref, Vector2.INF, r2_at_new, Rect2(), r2_box_new, "rescaled_hover_2560x1440")
 	_check_rest(h_cached, Vector2.INF, r2_at_new, Rect2(), r2_box_new, "rescaled_hover_2560x1440")
+
+	# Large-dt live order fallback (2560x1440 -> 1920x1080 with _process(0.20) right after projection): <= 1 search per frame.
+	live_at["at"] = r2_at_old
+	live_at["box"] = r2_box_old
+	var dt_tc0 := h_cached.target_card
+	var dt_s0 := h_cached.target_card_anchor_searches
+	var dt_c0 := dt_tc0.anchor_search_count
+	var dt_u0 := h_cached.target_card_hull_searches
+	root.size = Vector2i(1920, 1080)
+	h_cached.update_target_card_anchors(Vector2.INF, r2_at_old, Rect2(), r2_box_old)
+	h_cached._process(0.20)
+	_check_budget(h_cached, dt_tc0, dt_s0, dt_c0, dt_u0, 1, "live_large_dt_resize_f1")
+	var dt_tc1 := h_cached.target_card
+	var dt_s1 := h_cached.target_card_anchor_searches
+	var dt_c1 := dt_tc1.anchor_search_count
+	var dt_u1 := h_cached.target_card_hull_searches
+	h_cached.update_target_card_anchors(Vector2.INF, r2_at_old, Rect2(), r2_box_old)
+	h_cached._process(1.0 / 60.0)
+	_check_budget(h_cached, dt_tc1, dt_s1, dt_c1, dt_u1, 1, "live_large_dt_resize_f2")
+	_check(h_cached._built_vs == Vector2(1920, 1080) and h_cached.target_card != dt_tc0,
+		"large-dt live resize finishes rebuild cleanly on next frame with <= 1 search per frame")
+	h_ref._rebuild()
+	h_ref._resize_t = -1.0
+	_check_parity(h_cached, h_ref, Vector2.INF, r2_at_old, Rect2(), r2_box_old, "live_large_dt_resize")
+	_check_rest(h_cached, Vector2.INF, r2_at_old, Rect2(), r2_box_old, "live_large_dt_resize")
 	h_cached.rescaled.disconnect(cb_h_c)
 	h_ref.rescaled.disconnect(cb_h_r)
 

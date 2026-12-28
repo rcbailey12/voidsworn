@@ -423,6 +423,7 @@ var target_card_hull_searches := 0
 var target_card_anchor_recomputes := 0
 var _defer_tc_anchor := false
 var _in_layout := false
+var _tc_search_frame := -1
 var _tc_scales := Vector2(-1.0, -1.0)
 var _tc_key_cur: Array[int] = []
 var _tc_key_last: Array[int] = []
@@ -1245,6 +1246,12 @@ func update_target_card_anchors(pinned_at := Vector2.INF, hovered_at := Vector2.
 		_sync_target_card_dock()
 		return
 	if not _in_layout:
+		var view_vs := get_viewport().get_visible_rect().size
+		if view_vs != _built_vs and (Engine.get_process_frames() < 30 or (_resize_t >= 0.0 and _resize_t <= maxf(get_process_delta_time(), 1.0 / 60.0))):
+			_resize_t = -1.0
+			var old_card := target_card
+			_rebuild()
+			if target_card != old_card: return
 		_in_layout = true
 		_layout_panels()
 		_in_layout = false
@@ -1277,6 +1284,7 @@ func update_target_card_anchors(pinned_at := Vector2.INF, hovered_at := Vector2.
 	target_card.place(panels, vs)
 	var searched := target_card.anchor_search_count > before
 	if searched: target_card_anchor_searches += 1
+	if searched: _tc_search_frame = Engine.get_process_frames()
 	_tc_key_last.assign(_tc_key_cur)
 	_tc_scales = scales
 	_tc_last_pin_pos = target_card.pinned_card.position if pin_vis else Vector2.INF
@@ -1296,6 +1304,7 @@ func update_target_card_anchors(pinned_at := Vector2.INF, hovered_at := Vector2.
 	if _tip_cover(pill.grow(room), avoid) > 0:
 		target_card_hull_searches += 1
 		if not searched: target_card_anchor_searches += 1
+		_tc_search_frame = Engine.get_process_frames()
 		var at := clear_tip_position(pill.position, pill.size, bounds, avoid, room)
 		if at.is_finite():
 			target_card.hover_pill.position = at
@@ -3344,8 +3353,8 @@ func _process(dt: float) -> void:
 	if vs != _built_vs:
 		if _resize_t < 0.0:
 			_resize_t = 0.12
-		_resize_t -= dt
-		if _resize_t <= 0.0 or Engine.get_process_frames() < 30:
+		_resize_t = maxf(0.0, _resize_t - dt)
+		if (_resize_t <= 0.0 or Engine.get_process_frames() < 30) and _tc_search_frame != Engine.get_process_frames():
 			_resize_t = -1.0
 			_rebuild()
 	if _banner_dur > 0.0:
@@ -3365,6 +3374,7 @@ func _process(dt: float) -> void:
 		toast_lbl.modulate.a = (1.0 if _toast_t > 0.0 else 0.0) if comms_still else clampf(_toast_t / 0.4, 0.0, 1.0)
 	if root != null:
 		_layout()
+	_tc_search_frame = -1
 
 
 # Issue 4302: at the larger UI scales the deck fills the right side up to the enemy's block, so the terrain key or a tip
