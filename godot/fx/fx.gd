@@ -330,7 +330,9 @@ var perf5 := true   # issue 4313: VS_LOSSLESS_PERF5=0 takes the older paths
 var perf6 := true   # issue 4326: VS_LOSSLESS_PERF6=0 likewise
 var visual_pilot_c := true   # issue 4352: VS_VISUAL_PILOT_C=0 draws muzzles, shield hits, rounds and hits as before
 var probe_sync := false   # the bench's --probe-sync: time the wait for the render thread at the start of each step
-var time_impacts := false   # the bench's: split each impact's time into its parts (impact_part)
+var time_impacts := false   # the bench's: split each impact's time, and "later" (issue 4958), into parts (impact_part)
+var probe_setup := false   # the bench's (issue 4958): make the renderer do its waiting setup just before and after _show_lights
+var _probe_us := 0         # what those took this step, left out of the step's own timers
 var _pose_windows := 0
 var ships = {}
 var wrecks: Array = []
@@ -1494,6 +1496,7 @@ func step(delta: float) -> void:
 		RenderingServer.force_sync()
 		pend("force_sync", sync_us)
 	var frame_start := Time.get_ticks_usec()
+	_probe_us = 0
 	step_count += 1
 	_pace_workers(perf5 and _fight_live())
 	free_poses()   # a script error inside a window must not leave it open
@@ -1536,7 +1539,9 @@ func step(delta: float) -> void:
 	part_us = pend("live_mesh", part_us)
 	if _opening_live and Time.get_ticks_usec() < t0 + LIVE_MESH_BUDGET:
 		_step_opening_cuts()
+	var lap := impact_part("opening_cuts", part_us)
 	_gate_physics()
+	impact_part("physics_gate", lap)
 	t0 = pend("later", part_us)
 	_update_feel(real)
 	_update_dim()
@@ -1552,7 +1557,7 @@ func step(delta: float) -> void:
 	hold_poses()
 	_update_lights()
 	free_poses()
-	t0 = pend("lights", t0)
+	t0 = pend("lights", t0 + _probe_us)
 	_update_smoke()   # issue 4205: lit smoke reads the lights just drawn
 	t0 = pend("smoke", t0)
 	for k in pools:
@@ -1569,7 +1574,7 @@ func step(delta: float) -> void:
 	pend("pools", t0)
 	if manual:
 		_remember_displayed_contacts()
-	pend("frame_cpu", frame_start)
+	pend("frame_cpu", frame_start + _probe_us)
 
 
 var _ssil_hold_from := -INF
@@ -1759,9 +1764,27 @@ func pend(name: String, t0: int) -> int:
 	return t1
 
 
-# One part of an impact, timed only while the bench asks: normal play never reads the clock for it.
+# One part of an impact or of "later", timed only while the bench asks: normal play never reads the clock for it.
 func impact_part(name: String, t0: int) -> int:
 	return pend(name, t0) if time_impacts else 0
+
+
+# Issue 4958, the bench's: a query far from everything makes the renderer set up all that waits, here and timed, not at the
+# next freed node or the draw. A light's new place reaches the renderer only after every _process, so `lights` sends it first.
+func flush_setup(part: String, lights := false) -> void:
+	var t0 := Time.get_ticks_usec()
+	if lights:
+		for l: OmniLight3D in _lpool + _tpool:
+			l.force_update_transform()
+	RenderingServer.instances_cull_aabb(AABB(Vector3.ONE * 1e7, Vector3.ONE), get_world_3d().scenario)
+	var us := pend(part, t0) - t0
+	_probe_us += us
+	# The director thins effects on slow frames. It reads the scripts' time, or with no frame limit, as on the bench, the
+	# time from step to step. Both leave the flush out.
+	if int(director._marks[0]) >= 0:
+		director._marks[0] += us
+	if director._last_frame_usec > 0:
+		director._last_frame_usec += us
 
 
 func prof_take() -> Dictionary:
@@ -1925,18 +1948,24 @@ func _mark_attached_pics_dirty() -> void:
 
 func _run_later() -> void:
 	var cutoff: float = now
+	var lap := 0   # issue 4958: the bench's, so a long step with no long callback still gets a name
 	_in_later = true
 	while not _later.is_empty() and float(_later[0][0]) <= cutoff:
+		if time_impacts: lap = Time.get_ticks_usec()
 		var e := _pop_later()
+		if time_impacts: pend("later_pop", lap)
 		if e.size() > 3:
 			_soft(e[1])
 		else:
 			_call_later(e[1])
-	_drain_soft()
+	if time_impacts: lap = Time.get_ticks_usec()
+	var called := _drain_soft()   # these callbacks have their own names, so the lap leaves them out
+	if time_impacts: lap = pend("later_soft", lap + called)
 	_in_later = false
 	if _attached_pics_dirty:
 		_attached_pics_dirty = false
 		_prune_attached_pics()
+		if time_impacts: pend("later_prune", lap)
 
 
 func _call_later(f: Callable) -> int:
@@ -2002,14 +2031,18 @@ func _soft(f: Callable) -> void:
 
 
 # The callbacks that did not fit, oldest first. While any wait, newer ones queue behind them, so every step reaches this
-# with its whole budget and runs at least one: the queue always empties.
-func _drain_soft() -> void:
+# with its whole budget and runs at least one: the queue always empties. Returns the microseconds the callbacks took.
+func _drain_soft() -> int:
 	var i := 0
+	var called := 0
 	while i < _soft_due.size() and (_soft_spent < SOFT_BUDGET_US or not paced()):
-		_soft_spent += _call_later(_soft_due[i])
+		var us := _call_later(_soft_due[i])
+		_soft_spent += us
+		called += us
 		i += 1
 	if i > 0:
 		_soft_due = _soft_due.slice(i)
+	return called
 
 
 # Microseconds of shared main-thread work left in this step. `reserve` keeps a slice back for the next in line.
@@ -3064,7 +3097,9 @@ func _update_lights() -> void:
 		n += 1
 	_lsrc.resize(w)
 	if perf6:
+		if probe_setup: flush_setup("setup_other")
 		_show_lights(n, cp)
+		if probe_setup: flush_setup("setup_lights", true)
 		return
 	# brightest first, nearer lights count more when the pool is short
 	# Issue 3063: the key shot's lights count four times over, and a blast that holds a shadow always keeps its slot
