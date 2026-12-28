@@ -105,6 +105,7 @@ func _run() -> void:
 				exts[nm] = Vector3(float(e[0]), float(e[1]), float(e[2]))
 	var scan_pools := {}
 	var pools := {}
+	var checked_extras := {}
 	for kind in WR.KINDS:
 		var scan_pool: Array = WR.scan_names_for(kind)
 		_check(scan_pool.size() >= 3, "%s draws on only %d scans" % [kind, scan_pool.size()])
@@ -114,7 +115,40 @@ func _run() -> void:
 		var pool: Array = WR.names_for(kind)
 		_check(pool.size() > scan_pool.size(), "%s belt pool adds no slab/shard/rubble variety beyond its scans" % kind)
 		for nm in pool:
-			_check(names.has(nm) or belt_extras.has(nm), "%s draws on %s, which is neither a shipped scan nor a slab/shard/rubble belt shape" % [kind, nm])
+			var s := str(nm)
+			_check(names.has(s) or belt_extras.has(s), "%s draws on %s, which is neither a shipped scan nor a slab/shard/rubble belt shape" % [kind, s])
+			if belt_extras.has(s) and not checked_extras.has(s):
+				checked_extras[s] = true
+				for suf in ["", "_lo"]:
+					var full_nm := s + str(suf)
+					var m := WR.mesh(full_nm)
+					var box := m.get_aabb().size
+					var raw_aspect := minf(box.x, minf(box.y, box.z)) / maxf(box.x, maxf(box.y, box.z))
+					_check(raw_aspect >= WR.DRAWN_ASPECT, "%s raw aspect %.3f is flatter than %.2f (board depth fragments omit rock_ext)" % [full_nm, raw_aspect, WR.DRAWN_ASPECT])
+					var colors: PackedColorArray = m.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+					var b := PackedFloat32Array()
+					b.resize(colors.size())
+					for i in colors.size():
+						b[i] = colors[i].b
+					_check(b.size() > 0, "%s normalized mesh has no COLOR_0" % full_nm)
+					if b.size() > 0:
+						b.sort()
+						var spread := b[int(b.size() * 0.98)] - b[int(b.size() * 0.02)]
+						var mean := 0.0
+						var low := 0
+						var high := 0
+						for v in b:
+							mean += v
+							if v < 0.16: low += 1
+							if v > 0.66: high += 1
+						mean /= b.size()
+						var lo_share := float(low) / b.size()
+						var hi_share := float(high) / b.size()
+						var tail_min := 0.1 if str(suf) == "_lo" else 0.18
+						_check(spread >= MIN_FACET_RANGE, "%s facet spread %.2f (minimum %.2f)" % [full_nm, spread, MIN_FACET_RANGE])
+						_check(mean >= 0.3 and mean <= 0.52, "%s facet mean %.2f (want 0.30 to 0.52)" % [full_nm, mean])
+						_check(lo_share >= tail_min and lo_share <= 0.42, "%s facet share under 0.16 is %.2f (want %.2f to 0.42)" % [full_nm, lo_share, tail_min])
+						_check(hi_share >= tail_min and hi_share <= 0.38, "%s facet share over 0.66 is %.2f (want %.2f to 0.38)" % [full_nm, hi_share, tail_min])
 		pools[str(pool)] = true
 	_check(scan_pools.size() >= 4, "only %d different scan pools across the five kinds" % scan_pools.size())
 	_check(pools.size() >= 4, "only %d different belt pools across the five kinds" % pools.size())
@@ -142,6 +176,7 @@ func _run() -> void:
 	_check(WR.lib().get("crystals", []).is_empty(), "rocks.json lists crystal clusters again (Ryan scrapped them, Nov 22)")
 	for f in DirAccess.get_files_at(DIR):
 		_check(not (f.begins_with("crystal_") and f.ends_with(".glb")), "%s is back in %s (Ryan scrapped the crystal clusters, Nov 22)" % [f, DIR])
+	WR.clear_static()
 	print("rock_scan_check: %d failures" % failures)
 	quit(1 if failures > 0 else 0)
 

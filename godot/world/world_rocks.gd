@@ -25,6 +25,9 @@ static var _lib: Dictionary = {}   # not GPU: rocks.json
 static var _detail: Texture3D = null
 static var _scans: Array = []   # not GPU: scan names
 static var _scans_checked := false
+static var _scan_pools := {}   # not GPU: cache key -> Array of scan names per kind
+static var _belt_pools := {}   # not GPU: cache key -> Array of belt names per kind
+static var _pool_probe_count: int = 0   # not GPU: has_mesh probes run while building cached belt pools
 static var fallbacks: Array = []   # not GPU: names mesh() had to draw as a fallback sphere
 
 
@@ -32,6 +35,8 @@ static var fallbacks: Array = []   # not GPU: names mesh() had to draw as a fall
 static func clear_static() -> void:
 	_meshes.clear()
 	_detail = null
+	_scan_pools.clear()
+	_belt_pools.clear()
 
 # The CC0 scans and their explicit far meshes are one package. A partial
 # copy must not make some of the seeded choices turn into fallback spheres.
@@ -361,10 +366,11 @@ const KIND_SCANS := {
 
 # Issue 4963 (Phase 2 Wave 0A): curated slab/shard/rubble library shapes mixed alongside each kind's scans in
 # asteroid belts so belts do not repeat only 5 rock outlines. Every entry pairs a full .glb with a _lo.glb and
-# stays at or above DRAWN_ASPECT under its kind's shape_k; moonlet_* and comet_nucleus_* stay strictly out.
+# keeps raw and squeezed aspect >= DRAWN_ASPECT (0.32), including board.gd depth fragments without rock_ext;
+# moonlet_* and comet_nucleus_* stay strictly out.
 const KIND_BELT_SHAPES := {
 	"stone": ["slab_00", "rubble_00", "rubble_02", "shard_00"],
-	"iron": ["slab_01", "slab_02", "shard_01", "rubble_01"],
+	"iron": ["slab_00", "rubble_03", "shard_01", "rubble_01"],
 	"carbon": ["rubble_00", "rubble_03", "slab_00", "shard_03"],
 	"ice": ["shard_00", "shard_01", "slab_00", "rubble_02"],
 	"crystal": ["shard_02", "shard_03", "slab_00", "rubble_04"],
@@ -401,6 +407,8 @@ static func mesh(name: String) -> Mesh:
 		if mi != null:
 			m = mi.mesh
 		n.free()
+	if m != null and _is_belt_library(name):
+		m = _normalize_belt_mesh(m)
 	if m == null:
 		m = fallback_mesh(name)
 		if not fallbacks.has(name):   # one entry per name, so a long session never grows it (Board on PR 1782)
@@ -444,31 +452,127 @@ static func _find_mesh(n: Node) -> MeshInstance3D:
 	return null
 
 
+static func _is_belt_library(name: String) -> bool:
+	return name.begins_with("slab_") or name.begins_with("shard_") or name.begins_with("rubble_")
+
+
+# Issue 4963: rockgen.py baked binary fracture masks into COLOR_0.b and near-flat 0.97 cavity into COLOR_0.r.
+# Remap belt library meshes once at load onto scan_facet.py's ranked ridge convexity (rank^1.5, mean 0.40) and
+# matched cavity AO so mixed belt rocks pass scan bounds and brightness parity across all five biomes.
+static func _normalize_belt_mesh(src: Mesh) -> Mesh:
+	if not (src is ArrayMesh) or src.get_surface_count() != 1:
+		return src
+	var arrays := src.surface_get_arrays(0)
+	if not (arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array and arrays[Mesh.ARRAY_NORMAL] is PackedVector3Array and arrays[Mesh.ARRAY_INDEX] is PackedInt32Array):
+		return src
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var norms: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var n := verts.size()
+	if n <= 0 or norms.size() != n or indices.size() < 3:
+		return src
+	var out := src.duplicate() as ArrayMesh
+	var mdt := MeshDataTool.new()
+	if out == null or mdt.create_from_surface(out, 0) != OK or mdt.get_vertex_count() != n:
+		return src
+	var c_raw = arrays[Mesh.ARRAY_COLOR]
+	var colors: PackedColorArray = (c_raw as PackedColorArray).duplicate() if (c_raw is PackedColorArray and (c_raw as PackedColorArray).size() == n) else PackedColorArray()
+	if colors.size() != n:
+		colors.resize(n); colors.fill(Color(0.95, 0.0, 0.4, 0.5))
+	var remapped := _remap_facet_colors(verts, norms, indices, colors)
+	for i in n:
+		mdt.set_vertex_color(i, remapped[i])
+	out.shadow_mesh = null
+	out.clear_surfaces()
+	return out if mdt.commit_to_surface(out) == OK else src
+
+
+static func _remap_facet_colors(verts: PackedVector3Array, norms: PackedVector3Array, indices: PackedInt32Array, colors: PackedColorArray) -> PackedColorArray:
+	var n := verts.size()
+	var nb := PackedVector3Array(); nb.resize(n); nb.fill(Vector3.ZERO)
+	var deg := PackedInt32Array(); deg.resize(n); deg.fill(0)
+	for t in range(0, indices.size() - 2, 3):
+		var a := indices[t]; var b := indices[t + 1]; var c := indices[t + 2]
+		nb[a] += verts[b] + verts[c]; nb[b] += verts[c] + verts[a]; nb[c] += verts[a] + verts[b]
+		deg[a] += 2; deg[b] += 2; deg[c] += 2
+	var fine := PackedFloat32Array(); fine.resize(n)
+	var broad := PackedFloat32Array(); broad.resize(n)
+	var b_mean := 0.0
+	for i in n:
+		fine[i] = (verts[i] - nb[i] / float(maxi(deg[i], 1))).dot(norms[i])
+		broad[i] = verts[i].dot(norms[i])
+		b_mean += broad[i]
+	b_mean /= float(n)
+	var sf := PackedFloat32Array(); sf.resize(n); sf.fill(0.0)
+	for t in range(0, indices.size() - 2, 3):
+		var a := indices[t]; var b := indices[t + 1]; var c := indices[t + 2]
+		sf[a] += fine[b] + fine[c]; sf[b] += fine[c] + fine[a]; sf[c] += fine[a] + fine[b]
+	var f_mean := 0.0
+	for i in n:
+		sf[i] = (sf[i] + fine[i]) / float(deg[i] + 1)
+		f_mean += sf[i]
+	f_mean /= float(n)
+	var f_var := 0.0; var b_var := 0.0
+	for i in n:
+		var df := sf[i] - f_mean; f_var += df * df
+		var db := broad[i] - b_mean; b_var += db * db
+	var f_std := maxf(sqrt(f_var / float(n)), 1e-6)
+	var b_std := maxf(sqrt(b_var / float(n)), 1e-6)
+	var score := PackedFloat32Array(); score.resize(n)
+	for i in n:
+		score[i] = ((sf[i] - f_mean) / f_std) * 0.65 + ((broad[i] - b_mean) / b_std) * 0.35
+	var sorted := score.duplicate()
+	sorted.sort()
+	var inv_n := 1.0 / float(maxi(n - 1, 1))
+	for i in n:
+		var r := float(mini(sorted.bsearch(score[i]), n - 1)) * inv_n
+		var col := colors[i]
+		col.r = clampf(col.r * (0.64 + 0.34 * r), 0.35, 1.0)
+		col.b = r * sqrt(r)
+		colors[i] = col
+	return colors
+
+
+static func _pool_key(kind: String) -> String:
+	return "%s|%d|%s" % [lib_dir, 0 if OS.get_environment("VS_PLANET_REMIX") == "0" else 1, kind]
+
+
 # The scans a kind draws on (used directly by blocker_visuals.gd for asteroid-hole hero summits).
 static func scan_names_for(kind: String) -> Array:
+	var key := _pool_key(kind)
+	if _scan_pools.has(key): return (_scan_pools[key] as Array).duplicate()
 	var scans := scan_names()
+	var out: Array = []
 	if not scans.is_empty():
-		var out: Array = []
 		for entry in (KIND_SCANS.get(kind, scans) as Array):
 			var nm := str(entry)
-			if scans.has(nm):
-				out.append(nm)
-		return out if not out.is_empty() else scans.duplicate()
-	return _lib_names_for(kind)
+			if scans.has(nm): out.append(nm)
+		if out.is_empty(): out = scans.duplicate()
+	else:
+		out = _lib_names_for(kind)
+	_scan_pools[key] = out
+	return out.duplicate()
 
 
 # The names of the rocks a belt kind draws on: its scans first (weighted double by world.gd _pick),
 # followed by kind-matched slab/shard/rubble shapes so belts do not repeat only 5 outlines (issue 4963).
 static func names_for(kind: String) -> Array:
+	var key := _pool_key(kind)
+	if _belt_pools.has(key): return (_belt_pools[key] as Array).duplicate()
 	var scans := scan_names()
+	var out: Array = []
 	if not scans.is_empty():
-		var out := scan_names_for(kind)
+		out = scan_names_for(kind)
 		for entry in (KIND_BELT_SHAPES.get(kind, []) as Array):
 			var nm := str(entry)
-			if has_mesh(nm) and has_mesh(nm + "_lo") and not out.has(nm):
-				out.append(nm)
-		return out
-	return _lib_names_for(kind)
+			_pool_probe_count += 1
+			if not has_mesh(nm): continue
+			_pool_probe_count += 1
+			if has_mesh(nm + "_lo") and not out.has(nm): out.append(nm)
+	else:
+		out = _lib_names_for(kind)
+	_belt_pools[key] = out
+	return out.duplicate()
 
 
 static func _lib_names_for(kind: String) -> Array:
@@ -654,6 +758,8 @@ class Batch:
 				dust_mat.set_shader_parameter("scanned", false)
 				dust_materials[mat_id] = dust_mat
 			mat = dust_materials[mat_id]
+		elif max_scale < 1.5 and not mesh_name.ends_with("_lo") and (mesh_name.begins_with("slab_") or mesh_name.begins_with("shard_") or mesh_name.begins_with("rubble_")):
+			mesh_name += "_lo"
 		if shadow and not scorch and max_scale < SMALL_SHADOW_SCALE_MIN:
 			shadow = false
 		var key := "%s|%d|%d%s" % [mesh_name, mat.get_instance_id(), 1 if shadow else 0, "|scorch" if scorch else ""]
