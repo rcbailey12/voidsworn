@@ -1267,6 +1267,16 @@ func _build_inspector() -> void:
 	sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_ship_sub_lbl = sub_lbl
 	_head_v.add_child(sub_lbl)
+	var milestones: Array = C.mk_traits(selected)
+	if not milestones.is_empty():   # issue 4940: the Mark milestones by name, their rules on the hover. Mk I keeps its height.
+		var names := milestones.map(func(m: Dictionary) -> String: return m["n"])
+		var tag := Kit.role_label(" / ".join(PackedStringArray(names)), "Shipyard summary", "stats", k, SYTheme.TEXT)
+		tag.name = "MarkMilestones"
+		_head_v.add_child(tag)
+		var rules_said := milestones.map(func(m: Dictionary) -> String: return ui._wrap_words("%s: %s" % [m["n"], m["d"]]))
+		for l: Label in [sub_lbl, tag]:   # the wide broker's one-row head shows the first alone
+			l.mouse_filter = MOUSE_FILTER_PASS
+			l.tooltip_text = "\n".join(PackedStringArray(rules_said))
 
 	# 2. Scrollable inspector middle so any viewport height/scale fits cleanly without pushing the bay off-screen
 	var insp_body_host: VBoxContainer = _inspector
@@ -1412,7 +1422,7 @@ func _sync_inspector_density() -> void:
 			_ship_sub_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
 			_ship_sub_lbl.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 			_reparent(_ship_name_lbl, _name_row)
-			_reparent(_ship_sub_lbl, _head_v)
+			_reparent(_ship_sub_lbl, _head_v, 1)
 		_ship_name_lbl.mouse_filter = MOUSE_FILTER_STOP if _plan_on else MOUSE_FILTER_IGNORE
 		_ship_name_lbl.focus_mode = FOCUS_ALL if _plan_on else FOCUS_NONE
 	if is_instance_valid(_cap_face_ctrl):
@@ -2040,6 +2050,8 @@ func _build_actions(action_col: BoxContainer) -> void:
 	if mark["old"] < 3:
 		b.tooltip_text = "Upgrade %s to Mk %s (+20%% %s, +20%% weapon damage) for %s" % ["bio-ship carapace" if is_ch else "ship hull", C.roman(mark["new"]),
 			"carapace" if is_ch else "hull and shields", mark_price]
+		var won: Array = C.mk_traits({"tpl": selected["tpl"], "mk": mark["new"]})
+		if not won.is_empty(): b.tooltip_text += "\n" + ui._wrap_words("Unlocks %s: %s" % [won.back()["n"], won.back()["d"]])
 	item = _with_reason(action_col, b, str(mark["disabled_reason"]))
 	if _plan_on:
 		var ranks := _row(3)

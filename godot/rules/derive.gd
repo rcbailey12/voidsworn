@@ -178,6 +178,24 @@ static func core_eat_fx(run: Variant, ship: Dictionary, hulls: Dictionary, facti
 	return [(row as Dictionary)["fx"]] if row is Dictionary else [{"hpPct": float(tb["CORE_EAT_HULL"])}]
 
 
+# Issue 4940 (PT10 P3.2): Mk II unlocks the hull class milestone and Mk III adds the faction masterwork, oldest first. A Carrier
+# with no hangar (the Gun-hulk) takes the Cruiser row. Wings and boss hulls have no class row, so they get neither.
+static func mk_traits(ship: Dictionary, hulls: Dictionary, factions: Dictionary, tb: Dictionary) -> Array:
+	var mk: float = float(z0(ship.get("mk")))
+	if mk < 2.0:
+		return []
+	var table: Dictionary = tb["MK_TRAITS"]
+	var h: Dictionary = hulls[ship["tpl"]]
+	var cls: String = str(h.get("cls"))
+	if cls == "Carrier" and not jt(h.get("hangar")):
+		cls = "Cruiser"
+	var by_cls: Dictionary = table["cls"]
+	if not by_cls.has(cls):
+		return []
+	var by_fac: Dictionary = table["fac"]
+	return [by_cls[cls]] if mk < 3.0 else [by_cls[cls], by_fac[faction_of_tpl(ship["tpl"], hulls, factions)]]
+
+
 static func w_name(fac: Variant, id: Variant, fac_wnames: Dictionary, wpn: Dictionary) -> Variant:
 	var fw: Variant = fac_wnames.get(fac) if fac != null else null
 	if fw is Dictionary and jt((fw as Dictionary).get(id)):
@@ -302,6 +320,8 @@ static func derive(
 			lst.append((perks[p] as Dictionary)["fx"])
 	lst += asp
 	lst += core_eat_fx(run, ship, hulls, factions, tb)
+	for row: Dictionary in mk_traits(ship, hulls, factions, tb):
+		lst.append(row["fx"])
 	var fx := sum_fx(lst, tb["FX_CAPS"])
 	var mk_val: float = float(ship["mk"]) if jt(ship.get("mk")) else 1.0
 	var mm: float = 1.0 + MK_STEP * (mk_val - 1.0)
