@@ -305,13 +305,38 @@ $keptConfig = $config.Replace('config/icon="res://a.png"' + $nl, '')
 $key = Get-SharedGodotHash ((Get-FileHash $engine).Hash + (Get-FileHash (Join-Path $Fixture 'godot4359.exe')).Hash +
   (Get-SharedGodotHash $keptConfig).ToUpperInvariant() + $variant)
 
+# Issue 4983: both a normal output and one past MAX_PATH under the old name must publish and seed.
+$deepPc = Join-Path $Fixture 'deep'
+$deepPool = Join-Path $deepPc 'slots/shared_godot'
+$deepJob = New-Checkout $deepPc 'playtest_export' 'out_20261223_010000_1' $config
+$legacy = "import-$($deepJob.Pin)-$key"
+$baseLength = "$deepPool/$legacy/imported/$((Get-Outputs 'a.png')[0])".Length
+$longAsset = ('a' * [Math]::Max(1, 276 - $baseLength)) + '.png'
+Write-Text (Join-Path $deepJob.Project $longAsset) 'deep pixels'
+$null = Invoke-SharedExportImportSeed $deepPc $deepJob.Project $engine
+$null = Invoke-FakeImport $deepJob.Project
+Assert-Lines (Publish-SharedExportDonor $deepPc $deepJob.Project $engine) 'published' 'with 3 assets\z' 'deep publication'
+$deepDir = [IO.Directory]::GetDirectories($deepPool, 'import-*')[0]
+$file = (Get-Outputs $longAsset)[0]
+Assert-That ("$deepPool/$legacy/imported/$file".Length -ge 275 -and "$deepDir/imported/$file".Length -lt 240) 'MAX_PATH margin'
+Assert-That ((Get-SharedDonorProblem $deepDir) -ceq '') 'deep donor verifies'
+$deepReader = New-Checkout $deepPc 'playtest_export' 'out_20261223_010001_2' $config
+Write-Text (Join-Path $deepReader.Project $longAsset) 'deep pixels'
+Write-Text (Join-Path $deepReader.Project "$longAsset.import") (Get-Options $longAsset)
+Assert-Lines (Invoke-SharedExportImportSeed $deepPc $deepReader.Project $engine) 'seeded' 'warm reuse .* 3 assets' 'deep and short outputs'
+# A legacy donor can hash successfully even when its output ACLs cannot be read. The next save must fix that pin.
+[IO.Directory]::Move($deepDir, (Join-Path $deepPool $legacy))
+Assert-Lines (Publish-SharedExportDonor $deepPc $deepJob.Project $engine) 'published' 'with 3 assets\z' 'refresh a deep legacy donor'
+Assert-That ([IO.Directory]::Exists($deepDir) -and [IO.Directory]::Exists((Join-Path $deepPool $legacy))) 'legacy cleanup belongs to the janitor'
+
 $night = New-Checkout $pc 'opus1663night' 'out_20261223_020000_1' $config
 Assert-SharedImportScratch $night.Project (Join-Path $Fixture 'temp') $pc
 Assert-Lines (Invoke-SharedExportImportSeed $pc $night.Project $engine) 'fallback' 'shared pool missing' 'cold start'
 Assert-That (-not [IO.Directory]::Exists($pool)) 'reading never creates the pool'
 Assert-That ((Invoke-FakeImport $night.Project) -eq 2) 'two cold imports'
 Assert-Lines (Publish-SharedExportDonor $pc $night.Project $engine) 'published' 'with 2 assets\z' 'first publication'
-$first = "import-$($night.Pin)-$key"
+$prefix = $key.Substring(0,16)
+$first = "import-$($night.Pin)-$prefix"
 Assert-That ((Get-Donors) -join ',' -ceq $first) "one donor, keyed by project.godot as it was before the import: $(Get-Donors)"
 Assert-That ((Get-SharedDonorProblem (Join-Path $pool $first)) -ceq '') 'the donor verifies'
 $firstTree = Get-TreeText (Join-Path $pool $first)
@@ -327,7 +352,7 @@ Assert-That ([IO.File]::ReadAllText((Join-Path $next.Project 'made.png.import'))
 Assert-That ((Invoke-FakeImport $next.Project) -eq 0) 'nothing is imported again'
 $borrowed = Get-TreeText (Join-Path $next.Project '.godot/imported') -Times
 Assert-Lines (Publish-SharedExportDonor $pc $next.Project $engine) 'published' 'with 2 assets\z' 'publication of borrowed outputs'
-$second = "import-$($next.Pin)-$key"
+$second = "import-$($next.Pin)-$prefix"
 Assert-That ((Get-Donors) -join ',' -ceq ((@($first, $second) | Sort-Object) -join ',')) 'both pins, no stage left'
 Assert-That ($borrowed -ceq (Get-TreeText (Join-Path $next.Project '.godot/imported') -Times)) 'the checkout keeps its borrowed outputs and stamps'
 Assert-That ($firstTree -ceq (Get-TreeText (Join-Path $pool $first))) 'the lender is unchanged'
@@ -354,6 +379,21 @@ $goodManifest = [IO.File]::ReadAllText($manifestFile)
 $digest = (Get-FileHash -LiteralPath (Join-Path $next.Project 'hit.png')).Hash
 Assert-That ($goodManifest.Contains($digest)) 'the manifest names the source digest'
 function Set-Manifest($text) { [IO.File]::Delete($manifestFile); [IO.File]::WriteAllText($manifestFile, $text) }
+# Mutating any one of the 64 digits must fail, even when the directory hint still matches.
+foreach ($i in 0..63) {
+  $digit = if ($key[$i] -eq '0') { '1' } else { '0' }
+  $wrong = $key.Remove($i,1).Insert($i,$digit)
+  Set-Manifest $goodManifest.Replace($key, $wrong)
+  $why = try { $null = Read-SharedDonorManifest (Join-Path $pool $second) $key; 'accepted' } catch { $_.Exception.Message }
+  $expected = if ($i -lt 16) { 'invalid donor identity' } else { 'incompatible donor key' }
+  Assert-That ($why -ceq $expected) "changed digit $i : $why"
+}
+Set-Manifest $goodManifest.Replace($next.Pin, ('0' * 40))
+Assert-That ((Get-SharedDonorProblem (Join-Path $pool $second)) -match 'identity') 'full pin must match'
+$collision = $goodManifest.Replace($key, ($prefix + ('0' * 48)))
+Set-Manifest $collision
+Assert-Lines (Publish-SharedExportDonor $pc $next.Project $engine) 'failed' 'prefix collision' 'same prefix, different full key'
+Assert-That ([IO.File]::ReadAllText($manifestFile) -ceq $collision) 'a colliding donor cannot be replaced'
 foreach ($source in "$digest/$digest", $digest.ToLowerInvariant()) {
   Set-Manifest $goodManifest.Replace($digest, $source)
   Assert-That ((Get-SharedDonorProblem (Join-Path $pool $second)) -ceq '') "$source is a source digest"
@@ -409,9 +449,9 @@ Assert-Lines (Publish-SharedExportDonor $pc $bad.Project $engine) 'published' 'w
 Assert-That ((($script:marked | Sort-Object) -join ',') -ceq (((Get-Outputs 'made.png') | Sort-Object) -join ',')) "only proven outputs become read-only: $($script:marked)"
 Set-Item function:Set-PayloadReadOnly $realReadOnly
 if ($windowsHost) { ([IO.File]::Open((Join-Path $bad.Project ".godot/imported/$output"), 'Open', 'Write', 'ReadWrite')).Dispose() }
-$rows = Read-SharedDonorManifest (Join-Path $pool "import-$($bad.Pin)-$key")
+$rows = Read-SharedDonorManifest (Join-Path $pool "import-$($bad.Pin)-$prefix")
 Assert-That ($rows.Count -eq 1 -and $rows[0].Res -ceq 'made.png') 'only the proven asset is offered to others'
-Assert-That (-not [IO.File]::Exists((Join-Path $pool "import-$($bad.Pin)-$key/imported/$output"))) 'the bad bytes never reach the pool'
+Assert-That (-not [IO.File]::Exists((Join-Path $pool "import-$($bad.Pin)-$prefix/imported/$output"))) 'the bad bytes never reach the pool'
 
 # What a save does when an output changes after its proof. Each checkout here has a setting of its own, so no donor fits:
 # its import is cold and its outputs are its own, writable as Godot left them.
@@ -426,6 +466,10 @@ function New-ColdCheckout($attemptName, $setting) {
   return $made
 }
 function Get-DonorOf($made) { return @([IO.Directory]::GetDirectories($pool, "import-$($made.Pin)-*"))[0] }
+function Get-SavePath($made) {
+  $identity = ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $made.Project '.godot/shared_import_identity.json')))
+  return Join-Path $pool "import-$($made.Pin)-$($identity.compat.Substring(0,16))"
+}
 function Set-FlippedByte($file) {
   # Another first byte with the same size and write time, so only the content can tell.
   $time = [IO.File]::GetLastWriteTimeUtc($file)
@@ -535,7 +579,7 @@ foreach ($made in $cold, $mixed) {
   }
   $failAt = 0
   # Everything is ready, and the donor cannot take its name.
-  $taken = Join-Path $pool "import-$($made.Pin)-$((ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $made.Project '.godot/shared_import_identity.json')))).compat)"
+  $taken = Get-SavePath $made
   Write-Text $taken 'in the way'
   Assert-Undone $made 'not published' 'a donor that cannot be renamed' { Publish-SharedExportDonor $pc $made.Project $engine }
   [IO.File]::Delete($taken)
@@ -543,7 +587,7 @@ foreach ($made in $cold, $mixed) {
 # Another program that wants to read the receipt, from the first permission change until the save is over. Its open file used
 # to keep the receipt from being taken back, and the next clear then deleted what it still named: this checkout's own outputs.
 $coldLinks = Join-Path $cold.Project '.godot/shared_import_links.txt'
-$taken = Join-Path $pool "import-$($cold.Pin)-$((ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $cold.Project '.godot/shared_import_identity.json')))).compat)"
+$taken = Get-SavePath $cold
 $script:reader = $null; $script:turnedAway = 0
 function Set-PayloadReadOnly($file) {
   if (-not $script:reader) { try { $script:reader = [IO.File]::OpenRead($coldLinks) } catch { $script:turnedAway++ } }
@@ -638,7 +682,7 @@ if ($windowsHost) {
     Set-Acl -LiteralPath $file -AclObject $acl
     $script:sealedCount++
   }
-  $taken = Join-Path $pool "import-$($sealed.Pin)-$((ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $sealed.Project '.godot/shared_import_identity.json')))).compat)"
+  $taken = Get-SavePath $sealed
   Write-Text $taken 'in the way'
   $result = Publish-SharedExportDonor $pc $sealed.Project $engine 3>$null
   [IO.File]::Delete($taken)
@@ -728,7 +772,7 @@ $before = Get-TreeText $pool
 Assert-Lines (Publish-SharedExportDonor $pc $flagged.Project $engine) 'skipped' '\(no asset passed verification\), 2 left out because a file has the read-only attribute\z' 'an output and a stamp with the attribute'
 Assert-That ($before -ceq (Get-TreeText $pool)) 'nothing of them reaches the pool'
 Set-ReadOnlyFlag $flaggedStamp $false
-$taken = Join-Path $pool "import-$($flagged.Pin)-$((ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $flagged.Project '.godot/shared_import_identity.json')))).compat)"
+$taken = Get-SavePath $flagged
 Write-Text $taken 'in the way'
 Assert-Undone $flagged 'not published' 'a donor that cannot be renamed, beside an output with the attribute' { Publish-SharedExportDonor $pc $flagged.Project $engine }
 [IO.File]::Delete($taken)
@@ -936,10 +980,13 @@ foreach ($name in 'hit.png', 'made.png') {
   Assert-That $text.Contains($digest) "the donor names the digest of $name"
   $text = $text.Replace($digest, $digest.ToLowerInvariant())
 }
-$small = @(foreach ($letter in 'a', 'b') {
+$fullKey = (ConvertFrom-Json $text).compat
+$small = @(foreach ($letter in 'a', 'b', 'c') {
   $folder = $original.Replace($cold.Pin, $letter * 40)
   Copy-Item -LiteralPath $original -Destination $folder -Recurse
-  [IO.File]::WriteAllText((Join-Path $folder 'ready.json'), $text)
+  $copy = $text.Replace($cold.Pin, $letter * 40)
+  if ($letter -eq 'c') { $copy = $copy.Replace($fullKey, ($fullKey.Substring(0,16) + ('0' * 48))) }
+  [IO.File]::WriteAllText((Join-Path $folder 'ready.json'), $copy)
   [IO.Directory]::SetLastWriteTimeUtc($folder, [DateTime]::UtcNow.AddHours(-30))
   [IO.Path]::GetFileName($folder)
 })
@@ -947,9 +994,9 @@ $small = @(foreach ($letter in 'a', 'b') {
 $places = & {
   . (Join-Path $RepoRoot 'tools/pc/janitor_shared_godot.ps1')
   function Log($line) { }
-  Get-RetainedSharedDonors $pool $original.Substring($original.Length - 64)
+  Get-RetainedSharedDonors $pool $fullKey.Substring(0,16)
 }
-Assert-That ((@($places | Sort-Object) -join ',') -ceq ($small -join ',')) "the newest two are kept: $places"
+Assert-That ((@($places | Sort-Object) -join ',') -ceq ($small -join ',')) "the newest two per full key are kept: $places"
 [IO.Directory]::Delete($original, $true)
 $warm = New-Checkout $pc 'playtest_export' 'out_20261223_135000_1' $config.Replace('x/y=1', 'x/y=7')
 Assert-Lines (Invoke-SharedExportImportSeed $pc $warm.Project $engine) 'seeded' 'warm reuse .* 2 assets' 'and they seed both assets'
@@ -1116,7 +1163,7 @@ Assert-That ((Invoke-FakeImport $job.Project) -eq 0) 'the copied import is compl
 Assert-Lines (Publish-SharedExportDonor $slotPc $job.Project $engine) 'published' 'with 2 assets\z' 'an export warmed by a slot publishes too'
 $slotFile = Join-Path $slotProject ".godot/imported/$first1"
 [IO.File]::AppendAllText($slotFile, 'x')
-Assert-That ((Get-SharedDonorProblem (Join-Path $slotPc "slots/shared_godot/import-$($job.Pin)-$key")) -ceq '') 'the slot shares no file with the donor'
+Assert-That ((Get-SharedDonorProblem (Join-Path $slotPc "slots/shared_godot/import-$($job.Pin)-$prefix")) -ceq '') 'the slot shares no file with the donor'
 $again = New-Checkout $slotPc 'playtest_export' 'out_20261223_170000_7' $config
 Assert-Lines (Invoke-SharedExportImportSeed $slotPc $again.Project $engine) 'seeded' 'warm reuse' 'with a donor in the pool the slot is not used'
 Write-Output 'PASS slot fallback'
@@ -1212,7 +1259,7 @@ try {
           options = (Get-FileHash "$source.import").Hash; files = @("$stem.ctex");
           file_hashes = @{ "$stem.ctex" = $ctexHash }; stamp = 'YQ==' }
       })
-      [IO.File]::WriteAllText((Join-Path $cold.Snapshot 'ready.json'), (@{assets=$assets} | ConvertTo-Json -Depth 6))
+      [IO.File]::WriteAllText((Join-Path $cold.Snapshot 'ready.json'), (@{pin=$cold.Pin; compat=$expected; assets=$assets} | ConvertTo-Json -Depth 6))
       [IO.File]::WriteAllText((Join-Path $exe.Project 'option.png.import'), 'different')
       [IO.File]::WriteAllText((Join-Path $exe.Project 'source.png'), 'different')
     } finally { $cold.Lock.Dispose() }

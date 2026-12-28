@@ -659,6 +659,9 @@ function Test-SharedImportCheckoutWarm($project) {
   return $true
 }
 
+# Keep the full pin for queue and mirror holds. Only the lookup hint is short (48 fewer characters on PS 5.1).
+$script:sharedDonorPattern = '\Aimport-([0-9a-f]{40})-([0-9a-f]{16}|[0-9a-f]{64})\z'
+
 function Open-SharedImport($root, $project, $exe, $variant, [switch]$ReadOnlySeed, $Publication = $null, $LockSeconds = 0) {
   # Publication (issue 4359) is the identity recorded before the import. That state only saves a donor: it seeds
   # nothing and leaves the finished checkout's borrowed outputs and stamps in place.
@@ -695,15 +698,15 @@ function Open-SharedImport($root, $project, $exe, $variant, [switch]$ReadOnlySee
     $null = [IO.Directory]::CreateDirectory($target)
     $state.Target = $target
     $state.Links = Assert-PayloadPath $project '.godot/shared_import_links.txt'
-    $state.Snapshot = Assert-PayloadPath $pool "import-$pin-$compat"
+    $state.Snapshot = Assert-PayloadPath $pool "import-$pin-$($compat.Substring(0,16))"
     if ($Publication) { $state.Snapshots = @(); return $state }
     # Unlink the last pass's borrowed outputs before checking current inputs. Leave Godot's sidecars private.
     Clear-SharedImportLinks $project
     $state.Snapshots = @(Get-ChildItem -LiteralPath $pool -Directory -Filter 'import-*' | Where-Object {
-      if ($_.Name -cnotmatch '\Aimport-[0-9a-f]{40}-[0-9a-f]{64}\z' -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      if ($_.Name -cnotmatch $script:sharedDonorPattern -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         $state.Skips.invalidDonor++; return $false
       }
-      if (-not $_.Name.EndsWith("-$compat", [StringComparison]::Ordinal)) { $state.Skips.incompatible++; return $false }
+      if (-not $compat.StartsWith($Matches[2], [StringComparison]::Ordinal)) { $state.Skips.incompatible++; return $false }
       try {
         if (-not [IO.File]::Exists((Resolve-SharedSafePath $_.FullName 'ready.json'))) { $state.Skips.notReady++; return $false }
       } catch {
@@ -721,12 +724,29 @@ function Format-SharedImportEvidence($state, $phase) {
   return "shared Godot $phase engine=$($state.Engine) project.godot=$($state.ProjectHash) variant=$variant compat=$($state.Compat) matchingDonors=$($state.Snapshots.Count) skips=[$counts] $($state.Assets) assets, $($state.Linked) linked bytes, published=$($state.Published)"
 }
 
-function Read-SharedDonorManifest($snapshotPath) {
-  # One donor's ready.json as checked rows. Throws on anything missing, malformed or outside the donor, so no caller
-  # (seeding, publishing, the janitor) can act on a manifest another one would have refused.
+function Read-SharedDonorIndex($snapshotPath) {
+  $name = [IO.Path]::GetFileName($snapshotPath)
   $readyPath = Resolve-SharedSafePath $snapshotPath 'ready.json'
   $manifest = ConvertFrom-Json ([IO.File]::ReadAllText($readyPath))
-  return ,(Read-SharedAssetRows $manifest $snapshotPath (Resolve-SharedSafePath $snapshotPath 'imported'))
+  if ($name -cnotmatch $script:sharedDonorPattern) { throw 'invalid donor name' }
+  $pin = $Matches[1]; $key = $Matches[2]
+  # Old manifests have neither field. Only a legacy directory carries both complete values itself.
+  if ($key.Length -eq 64 -and !$manifest.PSObject.Properties['pin'] -and !$manifest.PSObject.Properties['compat']) {
+    return @{ Compat = $key; Manifest = $manifest }
+  }
+  if ($manifest.pin -isnot [string] -or $manifest.pin -cne $pin -or $manifest.compat -isnot [string] -or
+      $manifest.compat -cnotmatch '\A[0-9a-f]{64}\z' -or !$manifest.compat.StartsWith($key, [StringComparison]::Ordinal)) {
+    throw 'invalid donor identity'
+  }
+  return @{ Compat = $manifest.compat; Manifest = $manifest }
+}
+
+function Read-SharedDonorManifest($snapshotPath, [string[]]$ExpectedCompat, $Index = $null) {
+  # One donor's ready.json as checked rows. Throws on anything missing, malformed or outside the donor, so no caller
+  # (seeding, publishing, the janitor) can act on a manifest another one would have refused.
+  if (!$Index) { $Index = Read-SharedDonorIndex $snapshotPath }
+  if ($ExpectedCompat -and $ExpectedCompat -cnotcontains $Index.Compat) { throw 'incompatible donor key' }
+  return ,(Read-SharedAssetRows $Index.Manifest $snapshotPath (Resolve-SharedSafePath $snapshotPath 'imported'))
 }
 
 function Read-SharedAssetRows($manifest, $snapshotPath, $dataDir) {
@@ -799,15 +819,17 @@ function Read-SharedAssetRows($manifest, $snapshotPath, $dataDir) {
   return ,$parsedEntries
 }
 
-function Get-SharedDonorProblem($snapshotPath, [switch]$StructureOnly) {
+function Get-SharedDonorProblem($snapshotPath, [switch]$StructureOnly, $Index = $null, [switch]$CheckMaxPath) {
   # '' for a usable donor, else what proves it is not. Throws when one of its files could not be read just now, because
   # that proves neither, and no caller may remove or replace a donor on it. StructureOnly checks the manifest and that every
   # output is a plain file; the full check also reads every output and compares its SHA-256, about 9 GB for a whole import.
   try {
-    $rows = Read-SharedDonorManifest $snapshotPath
+    $rows = Read-SharedDonorManifest $snapshotPath -Index $Index
     if (-not $rows.Count) { return 'the manifest lists no assets' }
     foreach ($row in $rows) {
       foreach ($name in $row.Outputs) {
+        # File reads can succeed where the Windows PowerShell ACL lookup will fail.
+        if ($CheckMaxPath -and $row.DataDir.Length + 1 + $name.Length -ge 260) { return 'output reaches MAX_PATH' }
         $info = [IO.FileInfo]::new((Resolve-SharedSafePath $row.DataDir $name))
         if (-not $info.Exists) { return "missing output $name" }
         if ($info.IsReadOnly) { return "output $name has the read-only attribute" }
@@ -895,7 +917,7 @@ function Import-SharedGodotSeed($state, [switch]$ReadOnlySeed) {
   $candidates = @{}
   foreach ($snapshot in $state.Snapshots) {
     $parsedEntries = $null
-    try { $parsedEntries = Read-SharedDonorManifest $snapshot.FullName } catch {
+    try { $parsedEntries = Read-SharedDonorManifest $snapshot.FullName $state.Compat } catch {
       # One that is only held by another program is passed over. It is not on the list of donors a later save may replace.
       if (Test-SharedReadError $_.Exception) { $state.Skips.notReady++; continue }
       $parsedEntries = $null
@@ -1329,13 +1351,30 @@ function Publish-SharedExportDonor($root, $project, $exe, $variant = '--headless
 
 function Save-SharedGodotSeed($state) {
   $retire = ''
+  if ($state.Publication -and ![IO.Directory]::Exists($state.Snapshot)) {
+    # Reuse a verified old donor in place. A failed proof (including MAX_PATH) publishes under the short name.
+    $legacy = Assert-PayloadPath $state.Pool "import-$($state.Pin)-$($state.Compat)"
+    if ([IO.Directory]::Exists($legacy) -and !(Get-SharedDonorProblem $legacy -CheckMaxPath)) {
+      $state.Snapshot = $legacy
+      $state.Kept = $true
+      [IO.Directory]::SetLastWriteTimeUtc($legacy, [DateTime]::UtcNow)
+      return
+    }
+  }
   if ([IO.Directory]::Exists($state.Snapshot)) {
     # Issue 4359: a donor for this pin that seeding refused, or that fails its own hashes, used to block every later
     # save. It is replaced by the verified import; a good one stays.
-    $state.Replaced = if (-not [IO.File]::Exists((Assert-PayloadPath $state.Snapshot 'ready.json'))) { 'it never finished' }
-      elseif ($state.BadDonors.Contains($state.Snapshot)) { 'seeding refused it' }
-      elseif ($state.Publication) { Get-SharedDonorProblem $state.Snapshot }
-      else { '' }
+    if (-not [IO.File]::Exists((Assert-PayloadPath $state.Snapshot 'ready.json'))) { $state.Replaced = 'it never finished' }
+    else {
+      $index = $null
+      try { $index = Read-SharedDonorIndex $state.Snapshot } catch {
+        if (Test-SharedReadError $_.Exception) { throw }
+        $state.Replaced = "unusable manifest: $($_.Exception.Message)"
+      }
+      if ($index -and $index.Compat -cne $state.Compat) { throw 'donor key prefix collision' }
+      if ($state.BadDonors.Contains($state.Snapshot)) { $state.Replaced = 'seeding refused it' }
+      elseif ($index -and $state.Publication) { $state.Replaced = Get-SharedDonorProblem $state.Snapshot -Index $index }
+    }
     if (-not $state.Replaced) {
       $state.Kept = $true
       if ($state.Publication) { [IO.Directory]::SetLastWriteTimeUtc($state.Snapshot, [DateTime]::UtcNow) }
@@ -1432,7 +1471,8 @@ function Save-SharedGodotSeed($state) {
       foreach ($copy in $copies) { Remove-SharedLink $copy }
     })
     if (-not $assets.Count) { return }
-    [IO.File]::WriteAllText((Join-Path $stage 'ready.json'), (@{ assets = $assets } | ConvertTo-Json -Depth 6 -Compress))
+    $manifest = @{ pin = $state.Pin; compat = $state.Compat; assets = $assets }
+    [IO.File]::WriteAllText((Join-Path $stage 'ready.json'), ($manifest | ConvertTo-Json -Depth 6 -Compress))
     # Every asset is staged. Only now does the checkout change, and a save that fails from here on puts it back.
     $receipt = Open-SharedLinkReceipt $state.Links
     Add-SharedLinkReceipt $receipt @($shared.Keys | ForEach-Object { "$_`t$($shared[$_])" })
