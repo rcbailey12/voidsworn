@@ -190,8 +190,8 @@ func _fits(tag: String) -> void:
 	# The scroll box and its frame both stretch with a page that is too wide, so measure against the column _kit_page asked for and the window.
 	var page: Control = scroll.get_child(0)
 	check(page.size.x <= page.custom_minimum_size.x + 1, "%s: the page keeps its column width (%.0f of %.0f)" % [tag, page.size.x, page.custom_minimum_size.x])
-	var frame_box: Rect2 = ui.page_box.find_child("PageConsole", true, false).get_global_rect()
-	check(frame_box.position.x >= 8 and frame_box.end.x <= root.size.x - 8, "%s: the frame stands inside the window (%s)" % [tag, frame_box])
+	var console: Control = ui.page_box.find_child("PageConsole", true, false)
+	check(console != null and console.global_position.x >= 8 and console.get_global_rect().end.x <= root.size.x - 8, "%s: the frame stands inside the window (%s)" % [tag, console.get_global_rect() if console != null else "no frame"])
 	var boxes := []
 	for n in _shown("Label", scroll) + _shown("Button", scroll):
 		if n.text == "": continue
