@@ -281,7 +281,14 @@ func _run() -> void:
 		"rearm resets gun yaw, busy, and jam flags")
 	check((mount.turrets[0]["segs"] as Array).is_empty(), "rearm clears queued turret segments")
 	check(rig.get_bone_pose_rotation(b_idx).is_equal_approx(mount.turrets[0]["bind"] as Quaternion), "rearm restores fitted gun bone to bind pose")
-	gw.remove_meta("craft_gun")
+	# Minimal run dict without t0/life (as explosion_alignment_4183_check passes to _craft_shots) must still fire cleanly.
+	_flush_pools(fx)
+	var min_run := {"gun": mount, "body": body, "focus": Vector3(20.0, 0.0, 0.0),
+		"shots": [{"at": fx.now, "stop": fx.now + 0.4, "col": Color.WHITE, "power": 1.0, "length": 1.0, "width": 0.2}]}
+	WEAP._craft_shots(fx, min_run)
+	check((min_run["shots"] as Array).is_empty() and int(fx.pools["stk"].n_pending) == 1, "_craft_shots handles run dict without t0/life")
+	if gw.has_meta("craft_gun"):
+		gw.remove_meta("craft_gun")
 	gw.queue_free()
 	await process_frame
 

@@ -4385,7 +4385,8 @@ static func _craft_stat(fx, field: String) -> void:
 
 static func _free_craft_node(node) -> void:
 	if is_instance_valid(node) and not node.is_queued_for_deletion():
-		node.remove_meta("craft_gun"); node.queue_free()
+		if node.has_meta("craft_gun"): node.remove_meta("craft_gun")
+		node.queue_free()
 
 static func _recycle_craft_run(fx, r: Dictionary) -> void:
 	r["gen"] = -1
@@ -4465,7 +4466,7 @@ static func _craft_focus(run: Dictionary) -> Vector3:
 
 static func _craft_shots(fx, run: Dictionary) -> void:
 	var pending: Array = run["shots"]
-	var run_end: float = float(run["t0"]) + float(run["life"])
+	var run_end: float = float(run["t0"]) + float(run["life"]) if run.has("t0") and run.has("life") else INF
 	for i in range(pending.size() - 1, -1, -1):
 		var shot: Dictionary = pending[i]
 		if fx.now < float(shot["at"]):
