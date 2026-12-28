@@ -2,6 +2,30 @@ extends SceneTree
 # Refs #975. Cache a checked station GLB, then read back what the board uses.
 const PROPS = preload("res://assets/ships/a4_props.gd")
 
+# Issue 4964. Distance LODs, made while the meshes are still ImporterMeshes, with the ship bake's call (build_assets.gd).
+# The full-detail faces stay as they are, so size, bounds and collision do not move.
+static func add_lods(state: GLTFState) -> void:
+	for item in state.get_meshes():
+		item.get_mesh().generate_lods(60.0, 25.0, [])
+
+static func lod_levels(station: Node) -> int:
+	var levels := 0
+	for child in station.find_children("*", "MeshInstance3D", true, false):
+		for surface: Dictionary in child.mesh.get("_surfaces"):
+			var lods: Array = surface.get("lods", [])
+			levels += lods.size() / 2   # a switch distance, then its indices
+	return levels
+
+# Save a station cache, with the old one copied to kept, or say why not. No distance LODs: refused before any file is touched.
+static func save_cache(station: Node, path: String, kept := "") -> String:
+	if lod_levels(station) == 0: return "no distance LODs, the cache on disk is unchanged"
+	var disk := ProjectSettings.globalize_path(path)
+	DirAccess.make_dir_recursive_absolute(disk.get_base_dir())
+	if kept != "" and FileAccess.file_exists(path) and DirAccess.copy_absolute(disk, ProjectSettings.globalize_path(kept)) != OK:
+		return "could not keep the old cache"
+	var packed := PackedScene.new()
+	return "" if packed.pack(station) == OK and ResourceSaver.save(packed, path, ResourceSaver.FLAG_COMPRESS) == OK else "cache write"
+
 func _init() -> void:
 	var path := "res://assets/ships/station_T2/station_T2.glb"
 	var doc := GLTFDocument.new()
@@ -25,13 +49,12 @@ func _init() -> void:
 					image.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_GENERIC)
 				textures[key] = ImageTexture.create_from_image(image)
 			material.set(prop, textures[key])
+	add_lods(state)
 	var node := doc.generate_scene(state)
 	if node == null: quit(1); return
-	var packed := PackedScene.new()
-	if packed.pack(node) != OK: quit(1); return
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://gen/ships"))
-	if ResourceSaver.save(packed, "res://gen/ships/station_T2.scn", ResourceSaver.FLAG_COMPRESS) != OK:
-		printerr("T2 INSTALL FAILED: cache write"); quit(1); return
+	var levels := lod_levels(node)
+	var problem := save_cache(node, "res://gen/ships/station_T2.scn")
+	if problem != "": printerr("T2 INSTALL FAILED: ", problem); quit(1); return
 	node.free()
 	var readback := PROPS.station(46.0)
 	if readback == null or not readback.has_meta("station_T2"):
@@ -46,6 +69,6 @@ func _init() -> void:
 			var material := child.get_active_material(i) as BaseMaterial3D
 			if material == null or (material.albedo_texture == null and not material.emission_enabled):
 				printerr("T2 INSTALL FAILED: unpainted surface"); quit(1); return
-	print("T2 INSTALL READBACK PASS: ", triangles, " triangles; ", surfaces, " surfaces; world scale retained")
+	print("T2 INSTALL READBACK PASS: ", triangles, " triangles; ", surfaces, " surfaces; ", levels, " LOD levels; world scale retained")
 	readback.free()
 	quit(0)
