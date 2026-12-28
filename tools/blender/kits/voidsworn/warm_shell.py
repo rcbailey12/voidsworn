@@ -234,39 +234,47 @@ def _crest(kit, solids, skin, height):
     def hit(surface, x, y):
         return surface.ray_cast(Vector((x, y, height)), down)[0]
 
+    def blocked(centre, r):
+        for i, (p, d) in enumerate(kit.keepouts):
+            if (centre - p).length >= d + r:
+                continue
+            # A stern engine's round keep-out swells up through the deck over it, so the engine's own reach round its axis
+            # decides (kit.plate_clear reads the same record for the forged cladding).
+            if i not in kit.keepout_normal or (centre - kit.keepout_fit[i][0]).yz.length < kit.keepout_hole[i][1] + r:
+                return True
+        return False
+
     def plan():
-        for scale in (1., .84, .68, .53, .42):
+        # Every Sunward hull is bilateral, so the crest sits on the centreline (PT10 note_029): a smaller crest there beats
+        # a larger one off to the side, and a hull with no clean centreline seat stops the build. The last, smallest scale
+        # looks in finer steps: S11's one clear stretch is the short stern deck behind its spire block.
+        stations = (.50, .45, .40, .56, .34, .61, .26, .68, .22, .30, .72, .18, .78, *(i / 100 for i in range(9, 97)))
+        for scale in (1., .84, .68, .53, .42, .34):
             r = length * size * scale
-            stations = (.50, .45, .40, .56, .34, .61, .26, .68, .22, .30, .72, .18, .78)
-            for fraction in (*stations, *(i / 100 for i in range(9, 94, 2))):
+            for fraction in stations if scale > .34 else (i / 500 for i in range(45, 481)):
                 x = length * (.5 - fraction)
                 if any(abs(s - x) < r * 1.06 for s in seams):
                     continue
-                # Prefer the centreline. Use the first solid deck patch wide enough
-                # that the badge does not straddle a weapon mount or break seam.
-                for offset in (0., .034, -.034, .057, -.057, .085, -.085, .10, -.10):
-                    y = offset * length
-                    centre, normal, _, _ = solids.ray_cast(Vector((x, y, height)), down)
-                    if centre is None or normal.z < .65:
-                        continue
-                    if any((centre - p).length < d + r for p, d in kit.keepouts):
-                        continue
+                centre, normal, _, _ = solids.ray_cast(Vector((x, 0., height)), down)
+                if centre is None or normal.z < .88 or blocked(centre, r):
+                    continue
 
-                    def plane(u, v):
-                        return centre.z - ((u - x) * normal.x + (v - y) * normal.y) / normal.z
+                def plane(u, v):
+                    return centre.z - ((u - x) * normal.x + v * normal.y) / normal.z
 
-                    footprint = [(x + r * f * cos(t), y + r * f * sin(t))
-                                 for f in (.52, 1.) for t in (i * tau / 16 for i in range(16))]
-                    seats = [hit(solids, u, v) for u, v in footprint]
-                    if any(p is None or abs(p.z - plane(p.x, p.y)) > .26 * r for p in seats):
-                        continue
-                    actual = [hit(skin, u, v) for u, v in [(x, y), *footprint]]
-                    if any(p is None for p in actual):
-                        continue
-                    top = max(p.z - plane(p.x, p.y) for p in actual)
-                    if top - min(p.z - plane(p.x, p.y) for p in seats) < max(.42 * r, .012 * length):
-                        return centre, normal.normalized(), r, top, plane
-        raise ValueError(f'{kit.code}: no clear dorsal seat for the Sunward crest')
+                # The rays end at r, so the outer ring is the medallion's true edge: it must lie on level deck.
+                footprint = [(x + r * f * cos(t), r * f * sin(t))
+                             for f in (.52, 1.) for t in (i * tau / 32 for i in range(32))]
+                seats = [solids.ray_cast(Vector((u, v, height)), down)[:2] for u, v in footprint]
+                if any(p is None or n.z < .80 or abs(p.z - plane(p.x, p.y)) > .18 * r for p, n in seats):
+                    continue
+                actual = [hit(skin, u, v) for u, v in [(x, 0.), *footprint]]
+                if any(p is None for p in actual):
+                    continue
+                top = max(p.z - plane(p.x, p.y) for p in actual)
+                if top - min(p.z - plane(p.x, p.y) for p, _ in seats) < max(.42 * r, .012 * length):
+                    return centre, normal.normalized(), r, top, plane
+        raise ValueError(f'{kit.code}: no clear centreline seat for the Sunward crest')
 
     centre, n_deck, r, top, plane = plan()
 

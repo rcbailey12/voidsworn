@@ -1,10 +1,13 @@
 """Run with Blender in background mode and --python-exit-code 1."""
 
 import sys
+from math import cos, radians, sin
 from pathlib import Path
+from types import SimpleNamespace
 
 import bmesh
 import bpy
+from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 HERE = Path(__file__).resolve().parent
@@ -291,6 +294,81 @@ def _check_zero_strake_overlaps(kit):
     return len(strakes), len(details), portbezels, fin_lights, recessed_count, socket_vp_count, socket_islands
 
 
+def _check_crest_seat(kit):
+    """PT10 note_029, read off the finished ship: the medallion is centred, its whole rim lies on level upward-facing deck,
+    and it touches no gun, engine, spire or other fitting."""
+    objs = [o for o in kit.coll.objects if o.type == 'MESH' and len(o.data.polygons)]
+    rays = kit.coll.objects['sun_crest_rays']
+    pts = [rays.matrix_world @ v.co for v in rays.data.vertices]
+    cx, cy = ((min(p[i] for p in pts) + max(p[i] for p in pts)) / 2 for i in (0, 1))
+    r = (max(p.x for p in pts) - min(p.x for p in pts)) / 2
+    assert abs(cy) <= 1e-4, f'{kit.code}: sunburst crest sits {cy:.3f} off the centreline'
+    deck = warm_shell._surface([o for o in objs if o.get('role') == 'hull' and not o.name.startswith('sun_')
+                                and '_plates_' not in o.name and '_rivets' not in o.name
+                                and not warm_shell.is_strake_object(o)])
+
+    def drop(radius, deg):
+        return deck.ray_cast(Vector((cx + radius * cos(radians(deg)), cy + radius * sin(radians(deg)), kit.length)),
+                             Vector((0, 0, -1)))
+    mid, up = drop(0., 0)[:2]
+    assert up.z >= .88, f'{kit.code}: crest centre sits on a slope (normal z {up.z:.2f})'
+    steep = set()
+    for deg in range(360):
+        p, n = drop(r, deg)[:2]
+        assert p is not None, f'{kit.code}: crest rim hangs off the deck at {deg} degrees'
+        if n.z < .80:
+            steep.add(deg)
+        level = mid.z - ((p.x - mid.x) * up.x + (p.y - mid.y) * up.y) / up.z
+        assert abs(p.z - level) <= .19 * r, f'{kit.code}: deck falls {level - p.z:.3f} under the crest rim at {deg} degrees'
+    # The rim may cross the thin chamfer of a raised centre panel (V17, SF3: 2 degrees of it); a flank is a longer run.
+    assert not any(all((deg + k) % 360 in steep for k in range(6)) for deg in steep), (
+        f'{kit.code}: crest rim lies on a sloped flank at {sorted(steep)[:12]} degrees')
+    fittings = [(o.name, _bvh(o)) for o in objs if o.get('role') not in ('hull', 'interior')]
+    for part, _ in CREST_PARTS:
+        lo, hi, tree = _bvh(kit.coll.objects['sun_crest_' + part])
+        hits = [name for name, (flo, fhi, ftree) in fittings if _aabb_hit(lo, hi, flo, fhi) and tree.overlap(ftree)]
+        assert not hits, f'{kit.code}: sun_crest_{part} runs into {hits[:4]}'
+    return cx, r
+
+
+def _fixture_crest(section, keepouts=(), engine_reach=None):
+    """_crest on a plain 20-long deck with this (y, z) cross-section: (centre y, scale), or None when it refuses the deck.
+    engine_reach marks the keep-outs as stern engines whose bodies reach that far round their axis."""
+    n = len(section)
+    deck = BVHTree.FromPolygons([(x, y, z) for x in (-10., 10.) for y, z in section],
+                                [(i, i + n, i + n + 1, i + 1) for i in range(n - 1)])
+    engines = range(len(keepouts)) if engine_reach is not None else ()
+    kit = SimpleNamespace(code='fixture', length=20., inside=[], keepouts=[(Vector(p), d) for p, d in keepouts],
+                          keepout_normal={i: Vector((-1, 0, 0)) for i in engines},
+                          keepout_fit={i: (Vector(keepouts[i][0]), 0., 1., 1.) for i in engines},
+                          keepout_hole={i: (0., engine_reach) for i in engines},
+                          change=lambda *a: None, _obj=lambda *a, **k: None)
+    try:
+        centre, r = warm_shell._crest(kit, deck, deck, 20.)
+    except ValueError:
+        return None
+    return round(centre.y, 4), round(r / (20. * .043), 2)
+
+
+def check_crest_rules():
+    flat = [(-4, 1), (4, 1)]
+    assert _fixture_crest(flat) == (0., 1.), 'a clear deck takes the full-size crest amidships'
+    # Mounts down the port side leave a full-size seat to starboard and a smaller one on the centreline: the centreline wins.
+    mounts = [((i / 4, 1.1, 1.), .4) for i in range(-40, 41)]
+    assert _fixture_crest(flat, mounts) == (0., .68), 'a smaller centred crest must beat a larger one off to the side'
+    # A 45 degree flank bevel that drops too little for the height test, then a cliff whose lower deck faces up.
+    bevel = [(-4, .9), (-.9, .9), (-.8, 1.), (.8, 1.), (.9, .9), (4, .9)]
+    cliff = [(-4, .8), (-.8001, .8), (-.8, 1.), (.8, 1.), (.8001, .8), (4, .8)]
+    assert _fixture_crest(bevel) == (0., .84), 'the crest rim must not rest on a flank bevel'
+    assert _fixture_crest(cliff) == (0., .84), 'the crest rim must not hang over a drop'
+    assert _fixture_crest([(-4, -2.31), (4, 2.31)]) is None, 'a 30 degree slope is no dorsal deck'
+    # A stern engine's round keep-out covers the whole deck: only the engine's own reach may refuse the seat.
+    stern = [((0., 0., -1.), 50.)]
+    assert _fixture_crest(flat, stern, engine_reach=.5) == (0., 1.), 'an engine well under the deck must not block it'
+    assert _fixture_crest(flat, stern, engine_reach=1.9) is None, 'an engine that reaches the deck blocks it'
+    assert _fixture_crest(flat, stern) is None, 'any other mount keeps its whole keep-out'
+
+
 def check(design):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     kit = variants.build(design)
@@ -309,6 +387,9 @@ def check(design):
         for sx in seams:
             assert not (x_lo < sx < x_hi), f'{kit.code}: {name} crosses transverse break seam x={sx:.3f}'
 
+    crest_x, crest_r = _check_crest_seat(kit)
+    if design is voidsworn_S8:  # Daybreak keeps its full earlier size, now on the centreline.
+        assert crest_r >= .029 * kit.length, f'{kit.code}: crest shrank to {crest_r:.3f}'
     rays = objs['sun_crest_rays']
     dome = objs['sun_crest_domed_disc']
     bezel = objs['sun_crest_bezel']
@@ -353,7 +434,7 @@ def check(design):
     if design is not voidsworn_SB4:
         assert len(fin_lights) > 0 and len(fin_lights) == len(tips), (
             f'{kit.code}: sun_tip fin lights checked ({len(fin_lights)}) != lit caps ({len(tips)})')
-    print(f'PASS {kit.code}: forged crest (10 parts), {len(rows["P"])} window pairs, '
+    print(f'PASS {kit.code}: forged crest (10 parts, centred at x {crest_x:.2f}, radius {crest_r:.3f}), {len(rows["P"])} window pairs, '
           f'{n_recessed} recessed armored viewports/lamps, {n_sock_isl} flush strake sockets ({n_sock_vp} vps), '
           f'0 strake/detail overlaps ({n_strakes} strakes x {n_details} details; '
           f'{len(portbezels)} portbezels, {len(flight)} bay lamps, {len(fin_lights)} sun_tip fin lights), '
@@ -382,6 +463,7 @@ for code in ('V16_37', 'V17_37', 'V18_51'):
     assert 'sun_bronze' in ship_stack.ZONES and 'sun_gold' in ship_stack.ZONES
     assert 'sun_window' in ship_stack.GLOW_HULL and 'sun_tip' in ship_stack.GLOW
     assert 'sun_window' in ship_stack.ENGINE_GLOW['extra_zones']
+check_crest_rules()
 total_portbezels = 0
 total_bay_lamps = 0
 total_fin_lights = 0
@@ -399,7 +481,7 @@ assert total_portbezels == 8, f'expected 8 checked Vigil portbezels across fleet
 assert total_bay_lamps == 22, f'expected 22 checked Hearth sun_flight_ bay lamps across fleet, got {total_bay_lamps}'
 assert total_fin_lights > 0, f'expected non-zero sun_tip fin lights checked across fleet, got {total_fin_lights}'
 assert total_sockets >= 12, f'expected >= 12 flush strake-to-viewport sockets across fleet, got {total_sockets}'
-print(f'PASS warm_shell_selftest: all 9 Sunward hulls, forged crest, recessed armored viewports ({total_recessed}), '
+print(f'PASS warm_shell_selftest: all 9 Sunward hulls, centred forged crest, recessed armored viewports ({total_recessed}), '
       f'integrated flush strake sockets ({total_sockets}), and zero-strake-overlap checks verified '
       f'(totals checked: {total_portbezels} portbezels, {total_bay_lamps} sun_flight_ bay lamps, '
       f'{total_fin_lights} sun_tip fin lights)', flush=True)
