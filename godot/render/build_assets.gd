@@ -30,6 +30,7 @@ const SKEEP := preload("res://render/shader_keep.gd")
 const GEN_VERSION := 3
 const ALBEDO_MEAN_VER := 1
 const SHIP_LOD_VER := 1
+const SHIP_TEX_VER := 1   # Issue 4929: role caps after full-resolution mip generation
 const SHADER_BANK_VER := 1
 # Issue 4372: how a ship map's smaller mip levels are made. Colour averages light, not sRGB bytes, and roughness takes up
 # the relief its normal map loses (Toksvig). It is in the pool key of both and in every ship row: a hull built before it
@@ -74,6 +75,7 @@ var start_manifest_ok := false   # issue 3081: the run began from a readable man
 var micro_owed := false   # issue 4396: bake_micro_arrays() left a faction without good arrays, by failing or by running out of time
 var import_failures: Array = []   # issue 3081: hulls or parts this run could not import (any one stops the prune)
 var shared_tex := OS.get_environment("VS_SHARED_SHIP_TEX") != "0"   # issue 4043: A4 ship maps in gen/tex
+var ship_tex_ver := 0 if OS.get_environment("VS_SHIP_TEX_CAP") == "0" else SHIP_TEX_VER
 var prune_hi := OS.get_environment("VS_PRUNE_SUPERSEDED_HI") != "0"   # issue 4043: gen/hi scenes gen/ships replaces
 var bake_look_v4 := OS.get_environment("VS_BAKE_LOOK_V4") != "0"   # issue 4108: offline LOOK.hull() + room bake
 var bake_shields_v4 := OS.get_environment("VS_BAKE_SHIELDS_V4") != "0"   # issue 4108: offline gen/shields/*.res bake
@@ -305,24 +307,26 @@ func _tex(path: String, normal := false, srgb := true) -> Texture2D:
 
 
 # The exact uncompressed image the encoder reads. The pool hashes this, so one key always means one compressed result.
-static func _canonical(img: Image) -> void:
+static func _canonical(img: Image, cap := 0) -> void:
 	if img.is_compressed():
 		img.decompress()
 	if img.has_mipmaps():
 		img.clear_mipmaps()
 	if img.get_format() != Image.FORMAT_RGBA8 and img.get_format() != Image.FORMAT_RGB8:
 		img.convert(Image.FORMAT_RGBA8 if img.detect_alpha() != Image.ALPHA_NONE else Image.FORMAT_RGB8)
-	_pad_to_blocks(img)
+	_pad_to_blocks(img, cap)
 
 
 # BC7 and BC5 store blocks of four. Image.compress() widens any other size itself, repeating the last row and column, but
 # after the mips are made: each level is then a little off, and a 63 map gains a last level nobody filled (issue 4372). The
 # same widening before the mips keeps level 0 as it always drew. One and two texel sides need none.
-static func _pad_to_blocks(img: Image) -> void:
+static func _pad_to_blocks(img: Image, cap := 0) -> void:
 	var w := img.get_width()
 	var h := img.get_height()
-	var pw := w if w < 3 else (w + 3) / 4 * 4
-	var ph := h if h < 3 else (h + 3) / 4 * 4
+	# Align the first retained level too, so BC compression never pads after slicing.
+	var block := 4 << _skip_mips(img, cap)
+	var pw := _padded_side(w, block)
+	var ph := _padded_side(h, block)
 	if pw == w and ph == h:
 		return
 	var out := Image.create_empty(pw, ph, false, img.get_format())
@@ -335,18 +339,37 @@ static func _pad_to_blocks(img: Image) -> void:
 	img.copy_from(out)
 
 
+static func _padded_side(side: int, block: int) -> int:
+	if side <= block / 2:   # retained side of one or two texels
+		block = 4
+	return side if side < 3 else (side + block - 1) / block * block
+
+
+static func _skip_mips(img: Image, cap: int) -> int:
+	var level := 0
+	while cap > 0 and maxi(img.get_width(), img.get_height()) > (cap << level):
+		level += 1
+	return level
+
+
 # srgb: a colour or emissive map. false is plain data (AO, roughness, metal, masks). paired_normal: the uncompressed normal
 # map of the same material, given for a roughness or ORM map only.
-func _compress(img: Image, normal := false, srgb := true, paired_normal: Image = null) -> Texture2D:
-	_canonical(img)
+func _compress(img: Image, normal := false, srgb := true, paired_normal: Image = null, cap := 0) -> Texture2D:
+	_canonical(img, cap)
+	var first := _skip_mips(img, cap)
 	if normal:
-		img.generate_mipmaps()
+		img.generate_mipmaps(first > 0)   # normalize averaged normals when they become the new base
 	elif srgb:
 		img = linear_light_mips(img)
 	elif paired_normal != null:
 		img = toksvig_mips(img, paired_normal)
 	else:
 		img.generate_mipmaps()
+	# Keep the existing chain verbatim. In particular, mip 1 already includes the
+	# full normal's variance, and emission has been averaged in linear light.
+	if first > 0:
+		img = Image.create_from_data(maxi(1, img.get_width() >> first), maxi(1, img.get_height() >> first),
+			true, img.get_format(), img.get_data().slice(img.get_mipmap_offset(first)))
 	# the ship texture rule (godot/assets/ships/README.md, A4): BC7 high quality for colour, ORM and emissive; BC5 for
 	# normal maps (RGTC from the normal source); mipmaps on; nothing HDR. Falls back to S3TC where BC7 is unavailable.
 	if normal:
@@ -900,7 +923,7 @@ func _build_hi(code: String) -> void:
 				continue
 			if (jm[mi] as Dictionary).has("emissiveTexture") and not ((jm[mi] as Dictionary).get("extensions", {}) as Dictionary).has("KHR_materials_emissive_strength"):
 				bm.emission_energy_multiplier = 4.0   # as the A2 max mode: windows and running lights reach bloom
-			_compress_material(bm, compressed)
+			_compress_material(bm, compressed, null, false)   # legacy gen/hi flagships keep their 8K maps
 		var scene := doc.generate_scene(st)
 		root.add_child(scene)
 	_own(root, root)
@@ -935,10 +958,12 @@ func _build_a4_ships() -> void:
 		return
 	var codes := da.get_directories()
 	codes.sort()
-	# A cursor saved before a mip or LOD change would skip stale ships.
+	# A cursor saved before a mip, cap or LOD change would skip stale ships.
 	var resume := max_s > 0.0 and int(manifest.get("next_ship_mip", 0)) == TEX_MIP_VER
 	resume = resume and int(manifest.get("ship_lod_v", 0)) == SHIP_LOD_VER
+	resume = resume and int(manifest.get("ship_tex_v", -1)) == ship_tex_ver
 	manifest["ship_lod_v"] = SHIP_LOD_VER
+	manifest["ship_tex_v"] = ship_tex_ver
 	var start := codes.bsearch(str(manifest.get("next_ship", ""))) if resume else 0
 	var examined := false
 	_stamps.clear()
@@ -965,6 +990,7 @@ func _build_a4_ships() -> void:
 			continue
 		var e := {"v": GEN_VERSION, "res": out, "mirror": false, "src": stamp, "tex_pool": 1 if shared_tex else 0, "tex_mip": TEX_MIP_VER, "albedo_mean_v": ALBEDO_MEAN_VER}
 		e["lod_v"] = SHIP_LOD_VER
+		e["tex_v"] = ship_tex_ver
 		var used: Variant = {} if shared_tex else null   # the pool files this hull's three scenes name
 		var shield_out := gen_root.path_join("shields/%s.res" % code) if bool(spec.get("bake_shield", false)) else ""
 		var bake_out := {"look_ok": false, "shield_ok": false}
@@ -1082,11 +1108,11 @@ func _ship_verified(code: String) -> bool:
 	return _ship_current(code, _stamps[code])
 
 
-# The row alone: builder, mip generation and mesh LOD policy.
+# The row alone: builder, mip generation, map caps and mesh LOD policy.
 func _row_current(code: String) -> bool:
 	var row: Dictionary = manifest["ships"].get(code, {})
 	return int(row.get("v", 0)) == GEN_VERSION and int(row.get("tex_mip", 0)) == TEX_MIP_VER \
-		and int(row.get("lod_v", 0)) == SHIP_LOD_VER
+		and int(row.get("lod_v", 0)) == SHIP_LOD_VER and int(row.get("tex_v", -1)) == ship_tex_ver
 
 
 func _load_ship_specs() -> void:
@@ -2431,9 +2457,23 @@ class ShipSourceImages extends GLTFDocumentExtension:
 		return OK
 
 
+# Stage 7 material names survive GLB import, including Blender's .001 suffix.
+# Room separation only stamps fx_authored_interior later in the look bake.
+static func ship_map_cap(bm: BaseMaterial3D, prop: String) -> int:
+	var tags := bm.resource_name.get_slice(".", 0).to_lower().split("_")
+	if prop == "emission_texture" or "glow" in tags:
+		return 1024
+	var extras: Variant = bm.get_meta("extras", {})
+	if "inside" in tags or "interior" in tags or HULL.interior_material(bm) or (extras is Dictionary and extras.get("ps_inside", 0) == 1):
+		return 1024
+	if "parts" in tags or prop not in ["albedo_texture", "normal_texture"]:
+		return 2048
+	return 4096
+
+
 # used_tex: null compresses inline (the gen/hi scenes, VS_SHARED_SHIP_TEX=0); a Dictionary takes each map from the gen/tex
 # pool and records the pool file names in it. Returns false if a pool texture could not be written or reloaded.
-func _compress_material(bm: BaseMaterial3D, compressed: Dictionary, used_tex: Variant = null) -> bool:
+func _compress_material(bm: BaseMaterial3D, compressed: Dictionary, used_tex: Variant = null, a4 := true) -> bool:
 	var pool := gen_root.path_join("tex") + "/"
 	# Taken before the loop swaps the maps out. glTF packs roughness in green, often in the same image as AO and metal: every
 	# slot that holds that image gets the one Toksvig result, so a hull still carries one ORM file.
@@ -2452,13 +2492,16 @@ func _compress_material(bm: BaseMaterial3D, compressed: Dictionary, used_tex: Va
 			var normal: bool = prop == "normal_texture"
 			var srgb: bool = prop in ["albedo_texture", "emission_texture"]
 			var relief: Image = paired if t == rough_tex and not normal and not srgb else null
-			var key := [t.get_instance_id(), normal, srgb, normal_tex.get_instance_id() if relief != null else 0]
+			var cap := ship_map_cap(bm, prop) if a4 and ship_tex_ver != 0 else 0
+			if maxi(t.get_width(), t.get_height()) <= cap:
+				cap = 0   # identical encoder input, including small shared fixtures
+			var key := [t.get_instance_id(), normal, srgb, normal_tex.get_instance_id() if relief != null else 0, cap]
 			if not compressed.has(key):
 				var src := _source_image(t, compressed)
 				if src == null:
 					continue
 				var img := src.duplicate() as Image
-				var built := _pooled(img, normal, srgb, relief) if used_tex is Dictionary else _compress(img, normal, srgb, relief)
+				var built := _pooled(img, normal, srgb, relief, cap) if used_tex is Dictionary else _compress(img, normal, srgb, relief, cap)
 				if built == null:
 					return false
 				compressed[key] = built
@@ -2569,9 +2612,9 @@ static func upgrade_pool_tex_uncompressed(tex_path: String) -> bool:
 # A miss or unreadable/corrupt file encodes via _compress(), validates the temp file before touching the destination,
 # swaps via backup-and-restore, and fails closed (returns null) on any error.
 # Issue 4372: see pool_key() for what else tells two files apart.
-func _pooled(img: Image, normal: bool, srgb := true, paired_normal: Image = null) -> Texture2D:
-	_canonical(img)
-	var key_file := pool_key(img, normal, srgb, paired_normal)
+func _pooled(img: Image, normal: bool, srgb := true, paired_normal: Image = null, cap := 0) -> Texture2D:
+	_canonical(img, cap)
+	var key_file := pool_key(img, normal, srgb, paired_normal, cap)
 	var dir := gen_root.path_join("tex")
 	var tex_path := dir.path_join(key_file)
 	recover_backup(tex_path)
@@ -2585,7 +2628,7 @@ func _pooled(img: Image, normal: bool, srgb := true, paired_normal: Image = null
 			if hit_img != null and not hit_img.is_empty():
 				tex_fresh[key_file] = true
 				return hit
-	var tex := _compress(img, normal, srgb, paired_normal)
+	var tex := _compress(img, normal, srgb, paired_normal, cap)
 	var tmp := dir.path_join("tmp_%d_%s" % [OS.get_process_id(), key_file])
 	if ResourceSaver.save(tex, tmp, 0) != OK:
 		if FileAccess.file_exists(tmp):
@@ -2601,10 +2644,8 @@ func _pooled(img: Image, normal: bool, srgb := true, paired_normal: Image = null
 
 
 # The pool file name for one encoder input (img already canonical). Colour and Toksvig maps name how their mips were made, and
-# a Toksvig map the normal map it was made with. Normal and plain data maps keep the plain key: their mips are still
-# generate_mipmaps() byte averages, so a file an older build left under that key is the right one. A map that _canonical()
-# widened hashes at its new size, which no older file has.
-static func pool_key(img: Image, normal: bool, srgb: bool, paired_normal: Image = null) -> String:
+# a Toksvig map the normal map it was made with. Only sliced maps leave their old pool keys.
+static func pool_key(img: Image, normal: bool, srgb: bool, paired_normal: Image = null, cap := 0) -> String:
 	var how := ""
 	if not normal and srgb:
 		how = "srgb%d|" % TEX_MIP_VER
@@ -2612,6 +2653,8 @@ static func pool_key(img: Image, normal: bool, srgb: bool, paired_normal: Image 
 		var relief := paired_normal.duplicate() as Image
 		_canonical(relief)
 		how = "toksvig%d|%d|%d|%d|%s|" % [TEX_MIP_VER, relief.get_width(), relief.get_height(), relief.get_format(), _sha256(relief.get_data())]
+	if cap > 0:
+		how += "cap%d|%d|" % [SHIP_TEX_VER, cap]
 	var head := "%d|%d|%d|%d|%d|%s" % [GEN_VERSION, img.get_width(), img.get_height(), img.get_format(), int(normal), how]
 	var hc := HashingContext.new()
 	hc.start(HashingContext.HASH_SHA256)
