@@ -26,7 +26,18 @@ static func of(C, family: String, id: String, rarity := 0) -> Dictionary:
 		return {"icon": "", "on": "", "figure": "", "pills": [], "short": full, "hover": full}
 	var face := row.merged(row.get("tier", {}).get(str(rarity), {}), true)   # with what a Rare or Epic copy says differently
 	var said := pills(face, func(fig: Dictionary) -> String: return figure(fig, fx))
-	return {"icon": face["icon"], "on": face.get("on", ""), "figure": said[0]["text"], "pills": said, "short": face["short"], "hover": full}
+	var result := {"icon": face["icon"], "on": face.get("on", ""), "figure": said[0]["text"], "pills": said, "short": face["short"], "hover": full}
+	if family == "boon":
+		if C.BOONS[id].has("duo"):
+			result["pair"] = C.BOONS[id]["duo"].map(func(core): return Color(C.PATRONS[core]["col"]))
+		match id:
+			"d_hunter", "r_jink": result["steps"] = {"solid": 3}
+			"r_burn": result["steps"] = {"solid": 3, "ghosts": int(fx["speed"])}
+			"r_mom":
+				# The battle counts the first four hexes this turn (rules.gd, momPct).
+				const LIMIT := 4
+				result["steps"] = {"solid": LIMIT, "peak": "+" + _pct(fx["momPct"] * LIMIT) + " max dmg"}
+	return result
 
 
 # A row's one or two figures as pills. print_fig turns a fig cell into words. A tone is one of the kit's PILL_TONES, and a

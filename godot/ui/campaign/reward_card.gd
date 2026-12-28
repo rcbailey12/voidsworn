@@ -15,6 +15,7 @@ const GS = preload("res://ui/theme/glass_shell.gd")
 const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const Icons = preload("res://ui/battle/icons/keel_icons.gd")
 const RewardFace = preload("res://ui/campaign/reward_face.gd")
+const DeckParts := preload("res://ui/battle/deck_parts.gd")
 
 # Design px. The key's gutter and the pills' rail are one width on every card, so names, tags and pills line up down a list.
 const GUTTER := 26.0
@@ -24,6 +25,125 @@ const PILL_GAP := 6.0
 const BADGE := 48.0
 const HERO := 34.0
 const CORNER := 18.0
+const GOLD := Color("#e8cf6a")
+const TIERS := {"common": [1, Color("#8998ab")], "rare": [2, Color("#62ccff")], "epic": [3, Color("#c58bff")],
+	"linked": [2, GOLD], "legendary": [4, GOLD]}
+static var _scope_pattern := RegEx.create_from_string("(?i)^(fleet-wide|ships?|ships? only) *\\(([0-9]+)\\)$")
+
+
+class RarityPips extends Control:
+	var count: int
+	var ink: Color
+	var pair: Array
+
+	func _init(tier: String, cores: Array, k: float) -> void:
+		name = "RewardTag"
+		mouse_filter = MOUSE_FILTER_IGNORE
+		size_flags_horizontal = SIZE_SHRINK_END
+		count = TIERS[tier][0]
+		ink = TIERS[tier][1]
+		if tier == "linked": pair = cores if cores.size() == 2 else [GOLD, GOLD]
+		custom_minimum_size = Vector2(4, 1) * T3.px(12, k)
+
+	func _draw() -> void:
+		var unit := size.y
+		if pair.size() == 2:
+			for i in 2:
+				var centre := Vector2(size.x - unit * (1.75 - i * 1.25), unit * 0.5)
+				GS.diamond(self, centre, unit * 0.5, GOLD)
+				GS.diamond(self, centre, unit * 0.38, pair[i])
+			return
+		var side := roundf(unit * 0.65)
+		var slots := maxi(3, count)
+		var start := Vector2(size.x - side - (slots - 1) * unit, (unit - side) * 0.5).round()
+		GS.draw_pips(self, start, 1.0, count, ink, side, side, unit - side, slots, Color("#536170"))
+
+
+class HexStrip extends Control:
+	var solid: int
+	var ghosts: int
+	var ramp: bool
+	var ink: Color
+
+	func _init(steps: Dictionary, col: Color, k: float) -> void:
+		name = "RewardHexes"
+		mouse_filter = MOUSE_FILTER_IGNORE
+		solid = steps["solid"]
+		ghosts = steps.get("ghosts", 0)
+		ramp = steps.has("peak")
+		ink = T3.colour(&"text_quiet") if ghosts else col
+		custom_minimum_size = Vector2(T3.px(24 * (solid + ghosts), k), T3.px(26, k))
+
+	func _draw() -> void:
+		DeckParts._paint(self, marks())
+
+	func marks() -> Array:
+		var out := []
+		var pitch := size.x / (solid + ghosts)
+		var stroke := maxf(1.0, pitch * 0.075)
+		for i in solid + ghosts:
+			var centre := Vector2((i + 0.5) * pitch, size.y * 0.5)
+			var points := DeckParts.hexagon(centre, pitch * 0.44)
+			var col := ink if i < solid else T3.colour(&"good")
+			DeckParts._fill(out, "step" if i < solid else "ghost", points, Color(col, 0.25 + 0.22 * i if ramp else 0.28))
+			# The fill keeps six colours. Only the outline repeats its first vertex.
+			points = DeckParts._closed(points)
+			if i < solid:
+				DeckParts._line(out, "edge", points, col, stroke, 1.0)
+			else:
+				for j in 6:
+					for t in [0.0, 0.5]:
+						var dash := [points[j].lerp(points[j + 1], t), points[j].lerp(points[j + 1], t + 0.3)]
+						DeckParts._line(out, "dash", dash, col, stroke, 1.0)
+				for v in [Vector2.UP, Vector2.RIGHT]:
+					DeckParts._line(out, "plus", [centre - v * pitch * 0.15, centre + v * pitch * 0.15], col, stroke, 1.0)
+		return out
+
+
+# Cache the painter's polygons across hover, selection and focus changes. A HUD badge only wears the gold frame.
+static func tier_trim(b: Control, k: float, tier: String) -> void:
+	var layout := func(): b.set_meta("reward_trim", _trim_marks(b.size, k, tier))
+	layout.call()
+	b.resized.connect(layout)
+	b.draw.connect(func(): DeckParts._paint(b, b.get_meta("reward_trim", [])))
+
+
+static func _trim_marks(size: Vector2, k: float, tier: String) -> Array:
+	const STROKE := 1.4
+	var out := []
+	var badge := tier == "badge"
+	var ink: Color = GOLD if badge else TIERS[tier][1]
+	# bake_t3_art.gd: the command face drops 1 px on press and leaves 2 px below when raised.
+	# Keep even the soft edge of the stroke's 60 degree joins inside both silhouettes.
+	var pad := ceilf(DeckParts._edge(STROKE, k) / cos(PI / 6.0) + (0.0 if badge else k) + 0.25)
+	var bottom := size.y - pad - (0.0 if badge else 2.0 * k)
+	var right := size.x - pad
+	var run := (12.0 if badge else 9.0) * k - pad * 0.5
+	var rise := run * T3.CHAMFER_SLOPE
+	if right - pad <= 2.0 * run or bottom - pad <= 2.0 * rise: return out
+	if ink == GOLD:
+		var frame := PackedVector2Array([
+			Vector2(pad + run, pad), Vector2(right - run, pad),
+			Vector2(right, pad + rise), Vector2(right, bottom - rise),
+			Vector2(right - run, bottom), Vector2(pad + run, bottom),
+			Vector2(pad, bottom - rise), Vector2(pad, pad + rise)])
+		DeckParts._fill(out, "GildedTint", frame, Color("#a5603221"))
+		DeckParts._line(out, "GildedFrame", DeckParts._closed(frame), GOLD, STROKE, k)
+	if badge: return out
+	# Cut the rim on the same two diagonals. The glow starts at its inner edge and fades only to the right.
+	var width := T3.px(5, k)
+	var inset := (run - width) * T3.CHAMFER_SLOPE
+	var top := Vector2(pad + width, pad + inset)
+	var foot := Vector2(pad + width, bottom - inset)
+	var rim := PackedVector2Array([Vector2(pad, pad + rise), top, foot, Vector2(pad, bottom - rise)])
+	DeckParts._fill(out, "RarityRim", rim, ink)
+	if tier != "common":
+		var fade := Vector2(T3.px(7, k), 0)
+		var lit := Color(ink, 0.48)
+		var clear := Color(ink, 0.0)
+		out.append({"kind": "RarityGlow", "points": PackedVector2Array([top, top + fade, foot + fade, foot]),
+			"cols": PackedColorArray([lit, clear, clear, lit]), "uv": PackedVector2Array(), "tex": null})
+	return out
 
 
 # The hover's words for a player on the keys. It is open while three things hold: the keys are on its control, some of that
@@ -37,7 +157,7 @@ class FullText extends PanelContainer:
 	var _pointer := false   # the pointer has moved since
 	var _found := []   # what the last place was found among
 
-	func _init(on: Control, words: String, k: float) -> void:
+	func _init(on: Control, words: String, k: float, scope := "") -> void:
 		_on = on
 		_k = k
 		name = "RewardFull"
@@ -47,7 +167,12 @@ class FullText extends PanelContainer:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_theme_stylebox_override("panel", GS.tip(k))
 		_words = Kit.label(words, 17, k, GS.TEXT)
-		add_child(_words)
+		if scope.is_empty(): add_child(_words)
+		else:
+			var detail := Dialog.column(4, k)
+			add_child(detail)
+			detail.add_child(_words)
+			detail.add_child(Kit.label(scope.to_upper(), 17, k, T3.colour(&"text_quiet"), GS.medium(), false))
 		on.focus_entered.connect(_refresh)
 		on.focus_exited.connect(_refresh)
 
@@ -145,16 +270,16 @@ class FullText extends PanelContainer:
 
 
 ## The whole rule behind a short line, on the control's hover and for the keys.
-static func full_text(on: Control, words: String, k: float) -> void:
+static func full_text(on: Control, words: String, k: float, scope := "") -> void:
 	on.tooltip_text = tip_lines(words)
-	if words != "": for_keys(on, words, k)
+	if words != "": for_keys(on, words, k, null, scope)
 
 
 ## The whole rule in sight while the keys are on this control: see FullText.
 ## by: the control that holds the rule, when it is not this one (a plain button holds no words but its own).
-static func for_keys(on: Control, words: String, k: float, by: Control = null) -> void:
-	on.accessibility_description = words
-	(on if by == null else by).add_child(FullText.new(on, words, k))
+static func for_keys(on: Control, words: String, k: float, by: Control = null, scope := "") -> void:
+	on.accessibility_description = words if scope.is_empty() else words + "\n" + scope
+	(on if by == null else by).add_child(FullText.new(on, words, k, scope))
 
 
 ## Words broken into lines for a tooltip, which does not wrap by itself.
@@ -189,7 +314,50 @@ static func line(face: Dictionary) -> String:
 
 ## The part of a make() spec that comes from a reward's face, in its core's or its kind's colour.
 static func dress(face: Dictionary, k: float, col: Color) -> Dictionary:
-	return {"mark": badge(face["icon"], k, col, "", face["on"]), "pills": face["pills"], "effect": face["short"], "role": "short", "tip": face["hover"]}
+	return {"mark": badge(face["icon"], k, col, "", face["on"]), "pills": face["pills"], "effect": face["short"], "role": "short",
+		"tip": face["hover"], "steps": face.get("steps", {}), "pair": face.get("pair", [])}
+
+
+# The campaign sends one tag for the tier, core names, eligibility and any other notes.
+static func _metadata(raw: String, who: String) -> Dictionary:
+	var data := {"tier": "", "scope": "", "count": "", "icon": "hull", "notes": raw.to_upper()}
+	var notes := PackedStringArray()
+	for field in raw.split("·", false):
+		var part := field.strip_edges()
+		var key := part.to_lower().get_slice(":", 0).trim_suffix(" duo")
+		var scope := _scope_pattern.search(part)
+		if TIERS.has(key):
+			data.tier = key
+			if part.contains(":"): notes.append(part.split(":", true, 1)[1].strip_edges())
+		elif scope:
+			data.scope = part
+			data.count = scope.get_string(2)
+			if scope.get_string(1).to_lower() == "fleet-wide": data.icon = "fleet_pill"
+		elif part.to_lower() == "0 eligible ships":
+			data.scope = part
+			data.count = "0"
+		else: notes.append(part)
+	if data.tier != "" or data.count != "":
+		data.notes = "  ".join(notes)
+		if data.count == "" and who.begins_with("Affects "): data.count = who.get_slice(" ", 1)
+	return data
+
+
+static func _scope(meta: Dictionary, k: float) -> PanelContainer:
+	var chip := PanelContainer.new()
+	chip.name = "RewardScope"
+	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	chip.add_theme_stylebox_override("panel", T3.art_box("t3_pill", k))
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", T3.px(4, k))
+	chip.add_child(row)
+	var icon := mark(meta.icon, k, T3.colour(&"text_quiet"), true)
+	icon.custom_minimum_size = Vector2.ONE * T3.px(22, k)
+	row.add_child(icon)
+	row.add_child(Kit.label(meta.count, 17, k, T3.colour(&"text"), GS.num(), false))
+	return chip
 
 
 ## spec: name, effect ("" leaves no line), and optionally role (the effect's text role), tag, tag_col, who, mark (a Control
@@ -205,7 +373,12 @@ static func make(k: float, spec: Dictionary) -> PanelContainer:
 	if not off: b.sb_selected = Dialog.pick_boxes(true, k, 16.0, 11.0)["normal"]
 	b.ring = GS.focus_ring(k)
 	b.set_meta("reward_card", true)
-	full_text(b, str(spec.get("tip", "")), k)
+	var meta := _metadata(str(spec.get("tag", "")), str(spec.get("who", "")))
+	var tier: String = meta.tier
+	if tier != "":
+		tier_trim(b, k, tier)
+		b.accessibility_name = "%s, %s" % [spec["name"], tier.capitalize()]
+	full_text(b, str(spec.get("tip", "")), k, meta.scope)
 	var row := HBoxContainer.new()
 	row.name = "RewardRow"
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -230,12 +403,18 @@ static func make(k: float, spec: Dictionary) -> PanelContainer:
 	title.name = "RewardName"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
-	if str(spec.get("tag", "")) != "":
-		var tag := Kit.role_label(str(spec["tag"]).to_upper(), "Modals", "requirement", k, T3.text_safe(spec.get("tag_col", T3.colour(&"text_quiet"))), GS.medium(), "hint")
-		tag.autowrap_mode = TextServer.AUTOWRAP_OFF
-		tag.name = "RewardTag"
+	if meta.count != "":
+		title.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		Kit.wrap_safe(title, GS.semi(), Kit.role_px("choice", k), T3.px(300, k))
+		head.add_child(_scope(meta, k))
+	if meta.notes != "":
+		var tag := Kit.role_label(meta.notes, "Modals", "requirement", k, T3.text_safe(spec.get("tag_col", T3.colour(&"text_quiet"))), GS.medium(), "hint")
+		tag.name = "RewardTag" if tier == "" else "RewardNotes"
 		tag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		head.add_child(tag)
+		if tier == "":
+			tag.autowrap_mode = TextServer.AUTOWRAP_OFF
+			head.add_child(tag)
+		else: words.add_child(tag)
 	var said := str(spec["effect"])
 	if said != "":
 		var effect: Control = Dialog.effect(said, k, T3.colour(&"text")) if Dialog.has_drawback(said) \
@@ -243,6 +422,14 @@ static func make(k: float, spec: Dictionary) -> PanelContainer:
 		effect.name = "RewardEffect"
 		effect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		words.add_child(effect)
+	var steps: Dictionary = spec.get("steps", {})
+	if not steps.is_empty():
+		var diagram := HBoxContainer.new()
+		diagram.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		diagram.add_theme_constant_override("separation", T3.px(10, k))
+		diagram.add_child(HexStrip.new(steps, TIERS[tier][1] if tier != "" else T3.colour(&"text"), k))
+		if steps.has("peak"): diagram.add_child(Kit.label(steps.peak, 17, k, T3.colour(&"good"), GS.num(), false))
+		words.add_child(diagram)
 	if str(spec.get("who", "")) != "":
 		var who := Kit.role_label(str(spec["who"]), "Modals", "fleet fit", k, T3.colour(&"text_quiet"), GS.sheet_medium(), "hint")
 		who.name = "RewardWho"
@@ -250,6 +437,14 @@ static func make(k: float, spec: Dictionary) -> PanelContainer:
 		words.add_child(who)
 	for extra in spec.get("extra", []): words.add_child(extra)
 	var pills: Array = spec.get("pills", [])
+	var holder: BoxContainer = row
+	if tier != "":
+		var stack := Dialog.column(4, k)
+		stack.size_flags_horizontal = Control.SIZE_SHRINK_END
+		stack.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(stack)
+		stack.add_child(RarityPips.new(tier, spec.get("pair", []), k))
+		holder = stack
 	if not pills.is_empty():
 		var rail := Dialog.column(int(PILL_GAP), k)
 		rail.name = "RewardRail"
@@ -259,7 +454,7 @@ static func make(k: float, spec: Dictionary) -> PanelContainer:
 		# Room for two pills on every card that has one, so a card is no shorter for having one. Its text can round a pill up
 		# by a pixel.
 		rail.custom_minimum_size = Vector2(T3.px(RAIL, k), 2 * (T3.px(T3.PILL_HEIGHT, k) + 1) + T3.px(PILL_GAP, k))
-		row.add_child(rail)
+		holder.add_child(rail)
 		for p: Dictionary in pills:
 			var one := pill(str(p["text"]), &"neutral" if off else StringName(p["tone"]), k)
 			one.size_flags_horizontal = Control.SIZE_SHRINK_END
