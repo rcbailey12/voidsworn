@@ -96,6 +96,7 @@ var _map_focus_key := ""
 var _sector_detail_run
 var _sector_detail_number := 0
 var _sector_extra := PackedStringArray()
+const FLAGSHIPS := {"sunward": "Sunward", "meridian": "Meridian", "hullbreakers": "Hullbreaker", "chorus": "Chorus", "glasswrights": "Glasswright", "eclipse": "Eclipse"}   # issue 4942: whose flagship a trophy came off
 const ROUTE_TEACHING := "Cut through to the command fleet holding the jump gate. Stops carrying a Lattice core signal award run-long system protocols."
 
 
@@ -3655,7 +3656,9 @@ func _modal(md: Dictionary) -> void:
 				mark.tooltip_text = RewardCard.tip_lines(C.BOON_D[key][0] + tier)
 				v.add_child(mark)
 			for r in d["opts"]:
-				add(v, reward_card("takeRelic", r, acts, RewardCard.dress(RewardCard.relic(C, r), k, HULL).merged({"name": C.relicName(r)})))
+				var prize := RewardCard.dress(RewardCard.relic(C, r), k, HULL).merged({"name": C.relicName(r)})
+				if C.jt(C.RELICS[r].get("boss")): prize.merge({"tag": "Legendary: %s Flagship" % FLAGSHIPS[C.RELICS[r]["src"][0]], "tag_col": RewardCard.GOLD}, true)
+				add(v, reward_card("takeRelic", r, acts, prize))
 			v.add_child(foot([]))
 		"promote":
 			var s = d["ship"]; h2.call("Promotion")

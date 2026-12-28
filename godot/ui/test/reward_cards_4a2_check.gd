@@ -1,5 +1,5 @@
 extends SceneTree
-## Issues 4545 and 4595 (Refs 4366): the 78 rewards of REWARD_FACE and the 24 of RELIC_CARDS as the player meets them, on
+## Issues 4545 and 4595 (Refs 4366): the 78 rewards of REWARD_FACE and the 30 of RELIC_CARDS as the player meets them, on
 ## the real screens, at four windows by three UI scales:
 ##   1. Cards: every protocol (at all four rarities), perk, refit and piece of salvage wears its own marks (one large one,
 ##      and a heavy small one in the corner when its row names one), with no letter in the well. Its digit stands alone in a
@@ -31,8 +31,8 @@ const StaticCaches := preload("res://render/static_caches.gd")
 
 const WINDOWS := [Vector2i(1024, 768), Vector2i(1280, 1024), Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const SCALES := [1.0, 1.15, 1.3]
-const REWARDS := {"boon": 47, "perk": 14, "refit": 17, "relic": 24}
-const CARDS := 47 * 4 + 14 + 17 + 24   # at each window and scale
+const REWARDS := {"boon": 47, "perk": 14, "refit": 17, "relic": 30}
+const CARDS := 47 * 4 + 14 + 17 + 30   # at each window and scale
 const MAX_WORDS := 24
 const WHOLE := {"boon:i_line": "-12% hull damage", "boon:s_ion": "+22% vs shields", "boon:s_regen": "+18% recharge", "boon:a_long": "+1 hex",
 	"boon:r_prow": "+35% ram damage, Half recoil", "boon:i_wall": "-40% hull damage", "boon:L_iron": "1 hull left", "boon:L_star": "95% to hit",
@@ -86,7 +86,7 @@ func _run() -> void:
 	ui.map3d.intel = MapIntel.new(C)
 	_new_run("sunward")
 	var held := {"boon": C.BOONS, "perk": C.PERKS, "refit": C.MODULES, "relic": C.RELICS}
-	check(held.keys().all(func(f): return held[f].size() == REWARDS[f]), "the tables hold 47 protocols, 14 perks, 17 refits and 24 pieces of salvage")
+	check(held.keys().all(func(f): return held[f].size() == REWARDS[f]), "the tables hold 47 protocols, 14 perks, 17 refits and 30 pieces of salvage")
 	for window: Vector2i in WINDOWS:
 		for scale: float in SCALES:
 			root.size = window

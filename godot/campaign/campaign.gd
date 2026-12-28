@@ -1605,7 +1605,8 @@ func changeFleet(fn: Callable) -> void:
 func commandCap() -> float:
 	if RUN == null: return 0.0
 	var relics = RUN.get("relics")
-	return float(z0(RUN.get("cpCap"))) + (1.0 if relics is Array and relics.has("ledger2") else 0.0)
+	if not relics is Array: return float(z0(RUN.get("cpCap")))
+	return float(z0(RUN.get("cpCap"))) + (1.0 if relics.has("ledger2") else 0.0) + float(z0(runFx().get("bossCp")))   # issue 4942 Mandate Registry Relay
 func fleetCP() -> float:
 	var t = 0.0
 	for s in RUN["fleet"]: t += float(HULLS[s["tpl"]]["cp"])
@@ -1788,7 +1789,11 @@ func fitBlock(sh, m) -> String:
 # even to refill an old preview or a Hunter's pair.
 const RETIRED_DROP_RELICS := ["ledger", "logbook", "salvage"]
 func relicPool(fleet: Array = _fleet_or_empty()) -> Array:
-	return RELICS.keys().filter(func(r): return not RETIRED_DROP_RELICS.has(r) and not RUN["relics"].has(r) and relicUseful(r, fleet))
+	return RELICS.keys().filter(func(r): return not RETIRED_DROP_RELICS.has(r) and not jt(RELICS[r].get("boss")) and not RUN["relics"].has(r) and relicUseful(r, fleet))
+# Issue 4942: the six trophies come only from a flagship's vault. "fill" is the ordinary pool, for a late run that holds nearly all six.
+func bossRelicPool(fill: Array, fleet: Array = _fleet_or_empty()) -> Array:
+	var pool: Array = RELICS.keys().filter(func(r): return jt(RELICS[r].get("boss")) and not RUN["relics"].has(r) and relicUseful(r, fleet))
+	return pool if pool.size() >= 3 else pool + fill
 func randomRelic(fleet: Array = _fleet_or_empty()) -> Variant:
 	var pool := relicPool(fleet)
 	return pick(pool) if pool.size() > 0 else null
@@ -5440,7 +5445,7 @@ func applyOutcome(r) -> Array:
 			out.append(str(f["cap"]["full_name"]) + " loses " + numstr(before - float(f["cap"]["xp"])) + " experience.")
 	if payment >= 0:
 		var rl = RUN["relics"].pop_at(payment); changeFleet(_noop); out.append("You give up " + relicName(rl) + ".")
-		if rl == "ledger2": _warn_over_command_limit(out)
+		if rl in ["ledger2", "b_mandate"]: _warn_over_command_limit(out)
 	if jt(r.get("repairOne")):
 		var cands = RUN["fleet"]
 		if jt(upgraded_uid) and cands.size() > 1: cands = cands.filter(func(sh): return sh.get("uid") != upgraded_uid)
@@ -5931,7 +5936,7 @@ func rewardFlow(summary: Dictionary) -> void:
 		W["relicChoice"] = eliteRelicOffer(node)   # issue 4049 Package 3A: the pair the map showed
 	elif cfg["kind"] == "elite" or cfg["kind"] == "boss":
 		var pool := shuffle(relicPool())
-		W["relicChoice"] = _vault_offer(pool, str(cfg.get("fac", ""))) if cfg["kind"] == "boss" else pool.slice(0, 2)
+		W["relicChoice"] = _vault_offer(bossRelicPool(pool), str(cfg.get("fac", ""))) if cfg["kind"] == "boss" else pool.slice(0, 2)
 	else: W["relicChoice"] = []
 	var wr = []
 	var seen := []

@@ -77,6 +77,7 @@ headless|campaign/test/arc_hook_test.gd|-|-|story arc hook: arcs off or empty ch
 headless|campaign/test/pt10_salvage_variety_p21_check.gd|-|-|issue 4875: seeded wreck refits prefer distinct offers, then unowned gear, with scrap and bracing preserved
 headless|campaign/test/pt10_p22a_agency_core_draw_check.gd|-|-|issue 4913: fleet-aware Core draws, Flag captain promotions and mature Chorus sacrifices
 headless|campaign/test/pt10_p22b_keystone_check.gd|-|-|issue 4933: flagship Keystone picks, fleet fit, save recovery and Mk II for all admirals
+headless|campaign/test/pt10_p33_boss_relics_test.gd|-|-|issue 4942: six flagship trophies come only from boss vaults, survive Continue, pay their battle effects and wear gold
 headless|campaign/test/boon_fleet_test.gd|-|-|issues 1075 and 1147: protocol cards explain fleet fit, caps, refits and Brace eligibility without changing offers, RNG or saves
 headless|campaign/test/capstone_mastery_test.gd|-|-|capstone mastery opens at 240, 340 and 460 XP after evolution
 headless|campaign/test/capstone_mastery_iii_test.gd|-|-|issue 1650: every capstone has one Mastery III row and rules handler, every admiral a Mastery I row, and only the chosen capstone reaches a run
