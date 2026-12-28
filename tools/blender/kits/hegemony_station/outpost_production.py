@@ -90,18 +90,18 @@ def main():
         tiles=dict(source=str(a.t2_glb), sha256=hashlib.sha256(Path(a.t2_glb).read_bytes()).hexdigest()) if a.t2_glb
         else 'rebaked through the T2 paint route',
         bounds=P.review.bounds(objs), uniform_scale=uniform_scale, modules=rows, details=details,
-        triangles=sum(v['triangles'] for v in after.values()),
+        triangles=sum(v['triangles'] - v['collapsed'] for v in after.values()),
         inside_triangles=sum(v['triangles'] for v in after.values() if v['inside']),
         lit_window_faces=sum(r['lit_faces'] for r in window_counts), paint_direction=paint_direction,
         maps=dict(resolution=P.RES, tile_world=P.TILE_WORLD),
         stencil_font=stencil,
         source_hashes=P.source_hashes('outpost.py', 'outpost_production.py')))
     bpy.ops.wm.save_as_mainfile(filepath=str(out / 'station_outpost_painted.blend'))
-    export(root, move, objs, out)
+    export(root, move, objs, out, after)
     print('OUTPOST PRODUCTION COMPLETE', flush=True)
 
 
-def export(root, move, objs, out):
+def export(root, move, objs, out, rows):
     """As review.export: per-module meshes joined into one static mesh, wear named as COLOR_0. Nothing moves."""
     copies = []
     for ob in objs:
@@ -125,6 +125,7 @@ def export(root, move, objs, out):
                               export_materials='EXPORT', export_vertex_color='NAME',
                               export_vertex_color_name='T2_geometry_wear', export_all_vertex_colors=False,
                               export_attributes=True)
+    P.clean_export(out / (OUT_NAME + '.glb'), rows)
 
 
 if __name__ == '__main__':

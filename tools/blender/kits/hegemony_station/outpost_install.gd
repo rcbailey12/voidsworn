@@ -2,6 +2,7 @@ extends SceneTree
 # Refs #1791. Cache the painted outpost GLB as gen/ships/station_outpost.scn (the board's small-station scene), then read
 # back what the 1-hex hole and the 3-hex teaching cluster use. T2's own cache is never touched. Args: <glb path>.
 const PROPS = preload("res://assets/ships/a4_props.gd")
+const T2 = preload("install.gd")
 
 func _init() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -28,6 +29,7 @@ func _init() -> void:
 					image.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_GENERIC)
 				textures[key] = ImageTexture.create_from_image(image)
 			material.set(prop, textures[key])
+	T2.add_lods(state)
 	var node := doc.generate_scene(state)
 	if node == null: quit(1); return
 	node.set_meta("outpost_export_sha256", FileAccess.get_sha256(args[0]))
@@ -52,13 +54,16 @@ func _init() -> void:
 		if readback == null or not readback.get_meta("station_outpost", false):
 			printerr("OUTPOST INSTALL FAILED: the ", spot, " spot still uses the giant station"); quit(1); return
 		var triangles := 0
+		var levels := 0
 		for child in readback.find_children("*", "MeshInstance3D", true, false):
+			levels += T2.lod_levels(child.mesh)
 			for i in child.mesh.get_surface_count():
 				triangles += child.mesh.surface_get_arrays(i)[Mesh.ARRAY_INDEX].size() / 3
 				var material := child.get_active_material(i) as BaseMaterial3D
 				if material == null or (material.albedo_texture == null and not material.emission_enabled):
 					printerr("OUTPOST INSTALL FAILED: unpainted surface"); quit(1); return
-		print("OUTPOST ", spot, ": scale ", snappedf(float(readback.get_meta("station_scale")), 0.001), "; ", triangles, " triangles")
+		if levels == 0: printerr("OUTPOST INSTALL FAILED: no distance LODs"); quit(1); return
+		print("OUTPOST ", spot, ": scale ", snappedf(float(readback.get_meta("station_scale")), 0.001), "; ", triangles, " triangles; ", levels, " LOD levels")
 		readback.free()
 	if not ResourceLoader.exists(PROPS.T2_PATH):
 		print("OUTPOST note: no station_T2 cache here, so the big-spot readback is skipped")

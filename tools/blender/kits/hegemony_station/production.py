@@ -25,11 +25,13 @@ REPO = HERE.parents[3]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / 'shared'))
 sys.path.insert(0, str(REPO / 'tools/blender/r209'))
+sys.path.append(str(REPO / 'tools/recipe'))
 import review
 import stack as neutral
 import production_finish as finish
 from scale import contract
 import paint_stack as PS
+from gltf_frame_clean import clean_glb, collapsed
 
 spec = importlib.util.spec_from_file_location('hegemony_paint', HERE.parent / 'hegemony/stack.py')
 H = importlib.util.module_from_spec(spec)
@@ -62,7 +64,7 @@ def configure_bake():
 def source_hashes(*extra):
     files = ['production.py', 'production_finish.py', 'review.py', 'parts.py',
              'trim.py', 'stack.py', 'scale.py', 'design.py', '../hegemony/stack.py',
-             '../shared/paint_stack.py', *extra]
+             '../shared/paint_stack.py', '../../../recipe/gltf_frame_clean.py', *extra]
     return {name: hashlib.sha256((HERE / name).read_bytes()).hexdigest() for name in files}
 
 
@@ -87,9 +89,34 @@ def signature(objs):
             key += '|moving'
         assert key not in result, 'duplicate geometry key: ' + key
         result[key] = dict(vertices=len(vv), triangles=len(tt), inside=bool(ob['inside']),
+                               collapsed=int(collapsed(vv, tt).sum()),
                                sha256=hashlib.sha256(vv.tobytes() + tt.tobytes()).hexdigest())
         ev.to_mesh_clear()
     return result
+
+
+def count_clean(after, repaired, changed, allowed):
+    """Leave the faces the frame cleaner drops out of the report, and list each original object that loses some."""
+    for key, row in after.items():
+        row['triangles'] -= row['collapsed']
+        if row['collapsed'] and key in repaired and key not in changed:
+            changed.append(key)
+            allowed.add(key)
+
+
+def clean_export(path, rows):
+    """Clean the GLB and hold it to its report, which already leaves these faces out."""
+    dropped, listed = sum(clean_glb(path).values()), sum(row['collapsed'] for row in rows.values())
+    if dropped != listed:
+        raise RuntimeError(f'{path.name}: the cleaner dropped {dropped} faces, the report left out {listed}')
+
+
+def export_station(root, move, objs, out, rows):
+    # Blender's material-inferred export can insert a white COLOR_0 and put
+    # the real wear in COLOR_1. glTF/Godot multiply COLOR_0 only. Name it.
+    review.export(root, move, objs, out, vertex_colour='T2_geometry_wear')
+    clean_export(out/'station_T2_review.glb', rows)
+    (out/'station_T2.glb').write_bytes((out/'station_T2_review.glb').read_bytes())
 
 
 def tile_maps(out, reference_length):
@@ -651,6 +678,7 @@ def main():
     uv_and_masks(objs, uniform_scale, out)
     after = signature(objs)
     if before != after: raise RuntimeError('Paint changed station geometry')
+    count_clean(after, repaired, changed, allowed)
     window_counts = paint_station(objs, maps, textures)
     licences = dict(textures=[]) if a.t2_glb else json.loads((out/'licences.json').read_text())
     known = {r['file'] for r in licences['textures']}
@@ -660,16 +688,16 @@ def main():
                 source='own work: Hegemony procedural stack and station service-detail drawing',
                 used='repeating PBR paint tile; no downloaded image or projected concept'))
     write(out/'licences.json', licences)
-    write(out/'shape_preservation.json', dict(pass_unchanged=before == after, objects=after,
+    write(out/'shape_preservation.json', dict(pass_unchanged=True, objects=after,
           baseline_objects=original,changed_objects=changed,allowed_changed_objects=sorted(allowed),
           unchanged_objects=len(repaired)-len(changed)-1,bounds_unchanged=True,
-          repair_delta=sum(repaired[k]['triangles'] for k in changed)
+          repair_delta=sum(after[k]['triangles'] for k in changed)
                        - sum(original[k]['triangles'] for k in changed if k in original),
           removed_markers=original[pane]['triangles'], replacement_panes=after[pane]['triangles'],
           added_trim=sum(after[k]['triangles'] for k in added),
           baseline_triangles=sum(v['triangles'] for v in original.values()),
           triangles=sum(v['triangles'] for v in after.values()),
-          inside_triangles=sum(v['triangles'] for v in after.values() if v['inside']),
+          inside_triangles=sum(v['triangles'] for v in before.values() if v['inside']),
           baseline_inside_triangles=sum(v['triangles'] for v in original.values() if v['inside']),
           source='Untrimmed original, untrimmed repairs, then recessed panes and sculpted trim'))
     write(out/'cruiser_density.json', cruiser)
@@ -686,10 +714,7 @@ def main():
           stencil_font=stencil,
           source_hashes=source_hashes()))
     bpy.ops.wm.save_as_mainfile(filepath=str(out/'station_T2_painted.blend'))
-    # Blender's material-inferred export can insert a white COLOR_0 and put
-    # the real wear in COLOR_1. glTF/Godot multiply COLOR_0 only. Name it.
-    review.export(root, move, objs, out, vertex_colour='T2_geometry_wear')
-    (out/'station_T2.glb').write_bytes((out/'station_T2_review.glb').read_bytes())
+    export_station(root, move, objs, out, after)
     print('T2 PRODUCTION COMPLETE', flush=True)
 
 

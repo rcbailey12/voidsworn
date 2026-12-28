@@ -826,7 +826,7 @@ def build_faction_bay(bay_key: str, tiles_dir: Path, out_path: Path, reuse_tiles
         stats[name] = dict(verts=len(ob.data.vertices), tris=tris, mats=[m.name for m in ob.data.materials])
         print(f'[bay:{bay_key}] part {name:24s} verts={len(ob.data.vertices):5d} tris={tris:5d}', flush=True)
 
-    BASE_KIT.export_glb(root, objs, out_path)
+    BASE_KIT.export_glb(root, objs, out_path, stats)  # cleans the GLB and keeps stats true to it
     total_tris = sum(v['tris'] for v in stats.values())
     print(f'[bay:{bay_key}] total parts={len(stats)} total_tris={total_tris}', flush=True)
 
