@@ -216,7 +216,7 @@ func _test_d_arcswarm() -> void:
 	var wings: Array = R.B["units"].filter(func(u): return R.jt(u.get("isSq")) and u["side"] == "player" and not R.jt(u.get("dead")))
 	var sq_ion: float = R.ionOf(wings[0], wings[0]["weapons"][0]) if not wings.is_empty() else 0.0
 	var ship_ion: float = R.ionOf(carrier, carrier["weapons"][0])
-	var broke := false; var short_ev := false; var stat := 0; var sarc_stat := -1
+	var broke := false; var short_ev := false; var stat := 0; var sarc_stat := -1; var both_stat := 0; var both_sarc := -1
 	for seed_val in range(1, 20):
 		var s2 := _battle(["warden"], [{"id": "d_arcswarm", "r": 0}], ["h_picket"], seed_val)
 		var u: Dictionary = s2[0][0]; var foe: Dictionary = s2[1][0]
@@ -225,12 +225,22 @@ func _test_d_arcswarm() -> void:
 		R.fireWeapon(u, 0, foe)
 		if float(foe["shp"]) <= 0.5:
 			broke = true
-			short_ev = R.events.any(func(ev): return ev.get("weapon") == "arc_short" and is_equal_approx(float(ev.get("hull", 0.0)), 12.0))
+			short_ev = R.events.any(func(ev): return ev.get("t") == "hit" and str(ev.get("weapon", "")) == "arc_short" and is_equal_approx(float(ev.get("hull", 0.0)), 12.0))
 			stat = int(R.z0(R.B.get("boonStats", {}).get("d_arcswarm")))
 			sarc_stat = int(R.z0(R.B.get("boonStats", {}).get("s_arc")))
 			break
-	check(is_equal_approx(sq_ion, 1.75) and is_equal_approx(ship_ion, 1.0) and broke and short_ev and stat >= 1 and sarc_stat == 0,
-		"d_arcswarm: wing ionOf=%.2f (ship %.2f), shield break 12 arcShort (stat=%d, s_arc=%d)" % [sq_ion, ship_ion, stat, sarc_stat])
+	for seed_val in range(1, 20):
+		var s3 := _battle(["warden"], [{"id": "s_arc", "r": 0}, {"id": "d_arcswarm", "r": 0}], ["h_picket"], seed_val)
+		var u3: Dictionary = s3[0][0]; var foe3: Dictionary = s3[1][0]
+		_put(u3, 6, 8, 0); _put(foe3, 8, 8, 3)
+		u3["aim"] = 100.0; foe3["ev"] = 0.0; foe3["shp"] = 2.0; R.syncShields(foe3); foe3["maxHp"] = 500.0; foe3["hp"] = 500.0
+		R.fireWeapon(u3, 0, foe3)
+		if float(foe3["shp"]) <= 0.5:
+			both_stat = int(R.z0(R.B.get("boonStats", {}).get("d_arcswarm")))
+			both_sarc = int(R.z0(R.B.get("boonStats", {}).get("s_arc")))
+			break
+	check(is_equal_approx(sq_ion, 1.75) and is_equal_approx(ship_ion, 1.0) and broke and short_ev and stat >= 1 and sarc_stat == 0 and both_stat >= 1 and both_sarc == 0,
+		"d_arcswarm: wing ionOf=%.2f (ship %.2f), shield break 12 arcShort (stat=%d, s_arc=%d, both=%d/%d)" % [sq_ion, ship_ion, stat, sarc_stat, both_stat, both_sarc])
 
 
 func _test_d_arcram() -> void:
@@ -240,6 +250,7 @@ func _test_d_arcram() -> void:
 	foe["shMax"] = 200.0; foe["shp"] = 200.0; R.syncShields(foe); foe["maxHp"] = 500.0; foe["hp"] = 500.0
 	var info = R.ramInfo(u)
 	var est: Dictionary = R.ramRunEstimate(u, info)
+	var ui_ram: Dictionary = api.ui_info(u["id"])["ram"]
 	var ok: bool = R.ramUnit(u)
 	var dmg_taken: float = 500.0 - float(foe["hp"])
 	var sh_down: bool = R.events.any(func(ev): return ev.get("t") == "shield_down" and ev.get("unit") == foe["id"])
@@ -250,9 +261,11 @@ func _test_d_arcram() -> void:
 	var sw := _battle(["penitent"], [{"id": "d_arcram", "r": 0}], ["h_picket"])
 	_put(sw[0][0], 6, 8, 0); _put(sw[1][0], 9, 8, 3); sw[0][0]["hexMoved"] = 3
 	var hc_with: float = R._hitChance_raw(sw[1][0], sw[1][0]["weapons"][0], sw[0][0])
-	check(ok and float(foe["shp"]) == 0.0 and sh_down and is_equal_approx(dmg_taken, float(est["dmg"]) + 20.0)
+	check(ok and float(foe["shp"]) == 0.0 and sh_down and is_equal_approx(dmg_taken, float(ui_ram["dmg"]))
+		and is_equal_approx(float(est["dmg"]), float(est["baseDmg"]) + 20.0) and is_equal_approx(float(est["arcDmg"]), 20.0)
+		and is_equal_approx(float(est["soak"]) + float(est["shStrip"]), 200.0)
 		and stat >= 1 and is_equal_approx(hc_base - hc_with, 15.0),
-		"d_arcram: strips 200 shields, deals ram+20 (%.1f vs %.1f+20), burnEv cuts aim %.1f->%.1f" % [dmg_taken, float(est["dmg"]), hc_base, hc_with])
+		"d_arcram: strips 200 shields (soak %.0f+strip %.0f), dmg %.1f == ui_info %.1f (base %.1f+20), burnEv %.1f->%.1f" % [float(est["soak"]), float(est["shStrip"]), dmg_taken, float(ui_ram["dmg"]), float(est["baseDmg"]), hc_base, hc_with])
 
 
 func _test_d_arcflash() -> void:
@@ -297,8 +310,13 @@ func _test_d_predator() -> void:
 	var sp1: int = int(R.z0(carrier.get("spare"))); var healed: float = float(carrier["hp"]) - hp0
 	var pstat: int = int(R.z0(R.B.get("boonStats", {}).get("d_predator")))
 	var fstat: int = int(R.z0(R.B.get("boonStats", {}).get("h_feast")))
-	check(crits_base == 0 and crits_with >= 20 and sp1 == sp0 + 1 and is_equal_approx(healed, want_heal) and pstat >= 1 and fstat == 0,
-		"d_predator: sqCrit %d->%d/200, wing kill gives +1 spare & %.0f hull (stat=%d, h_feast=%d)" % [crits_base, crits_with, healed, pstat, fstat])
+	var sb2 := _battle(["reliquary"], [{"id": "h_feast", "r": 0}, {"id": "d_predator", "r": 0}], ["h_picket"], 7, true)
+	var sq2: Dictionary = R.B["units"].filter(func(u): return R.jt(u.get("isSq")) and u["side"] == "player" and not R.jt(u.get("dead")))[0]
+	R.killUnit(sb2[1][0], sq2)
+	var bpstat: int = int(R.z0(R.B.get("boonStats", {}).get("d_predator")))
+	var bfstat: int = int(R.z0(R.B.get("boonStats", {}).get("h_feast")))
+	check(crits_base == 0 and crits_with >= 20 and sp1 == sp0 + 1 and is_equal_approx(healed, want_heal) and pstat >= 1 and fstat == 0 and bpstat >= 1 and bfstat == 0,
+		"d_predator: sqCrit %d->%d/200, wing kill gives +1 spare & %.0f hull (stat=%d, h_feast=%d, both=%d/%d)" % [crits_base, crits_with, healed, pstat, fstat, bpstat, bfstat])
 
 
 func _test_d_apexrush() -> void:
@@ -310,6 +328,7 @@ func _test_d_apexrush() -> void:
 	_put(u, 6, 8, 0); _put(foe, 8, 8, 3)
 	u["hp"] = float(u["maxHp"]) - 40.0; u["pyre"] = false
 	var est: Dictionary = R.ramRunEstimate(u, R.ramInfo(u))
+	var ui_ram: Dictionary = api.ui_info(u["id"])["ram"]
 	var hp0: float = float(u["hp"]); var want_heal: float = JSM.jsround(float(u["maxHp"]) * 0.12)
 	var ok1: bool = R.ramUnit(u)
 	var hp_after: float = float(u["hp"])
@@ -321,9 +340,11 @@ func _test_d_apexrush() -> void:
 	u2["hp"] = float(u2["maxHp"]) - 40.0; u2["pyre"] = true
 	var est2: Dictionary = R.ramRunEstimate(u2, R.ramInfo(u2)); var hp2_0: float = float(u2["hp"])
 	var ok2: bool = R.ramUnit(u2)
-	check(is_equal_approx(sp_with - sp_base, 1.0) and ok1 and is_equal_approx(hp_after, hp0 - float(est["recoil"]) + want_heal)
-		and heal_ev and stat >= 1 and ok2 and is_equal_approx(float(u2["hp"]), hp2_0 - float(est2["recoil"])),
-		"d_apexrush: +1 speed, ram heals %.0f hull (pyre blocks heal), ram_heal=%s, stat=%d" % [want_heal, heal_ev, stat])
+	check(is_equal_approx(sp_with - sp_base, 1.0) and ok1 and is_equal_approx(float(est["ramHeal"]), want_heal)
+		and is_equal_approx(hp_after, hp0 - float(ui_ram["recoil"]) + float(est["ramHeal"]))
+		and heal_ev and stat >= 1 and ok2 and is_equal_approx(float(est2["ramHeal"]), 0.0)
+		and is_equal_approx(float(u2["hp"]), hp2_0 - float(est2["recoil"])),
+		"d_apexrush: +1 speed, ram heals %.0f hull (forecast %.0f, pyre %.0f), ram_heal=%s, stat=%d" % [want_heal, float(est["ramHeal"]), float(est2["ramHeal"]), heal_ev, stat])
 
 
 func _test_d_solarlance() -> void:
