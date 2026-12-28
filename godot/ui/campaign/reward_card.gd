@@ -100,27 +100,50 @@ class HexStrip extends Control:
 		return out
 
 
-# Inset overlays leave the kit's selection and keyboard focus edges visible.
-static func gild(b: Control, k: float) -> void:
-	var frame := StyleBoxFlat.new()
-	frame.bg_color = Color("#a5603221")
-	frame.border_color = GOLD
-	frame.set_border_width_all(T3.px(1.4, k))
-	b.add_theme_stylebox_override("GildedFrame", frame)
-	b.draw.connect(func(): b.draw_style_box(frame, Rect2(Vector2.ZERO, b.size).grow(-T3.px(2, k))))
+# Cache the painter's polygons across hover, selection and focus changes. A HUD badge only wears the gold frame.
+static func tier_trim(b: Control, k: float, tier: String) -> void:
+	var layout := func(): b.set_meta("reward_trim", _trim_marks(b.size, k, tier))
+	layout.call()
+	b.resized.connect(layout)
+	b.draw.connect(func(): DeckParts._paint(b, b.get_meta("reward_trim", [])))
 
 
-static func _rarity(b: Control, tier: String, k: float) -> void:
-	var rim := StyleBoxFlat.new()
-	rim.bg_color = TIERS[tier][1]
-	if rim.bg_color == GOLD: gild(b, k)
+static func _trim_marks(size: Vector2, k: float, tier: String) -> Array:
+	const STROKE := 1.4
+	var out := []
+	var badge := tier == "badge"
+	var ink: Color = GOLD if badge else TIERS[tier][1]
+	# bake_t3_art.gd: the command face drops 1 px on press and leaves 2 px below when raised.
+	# Keep even the soft edge of the stroke's 60 degree joins inside both silhouettes.
+	var pad := ceilf(DeckParts._edge(STROKE, k) / cos(PI / 6.0) + (0.0 if badge else k) + 0.25)
+	var bottom := size.y - pad - (0.0 if badge else 2.0 * k)
+	var right := size.x - pad
+	var run := (12.0 if badge else 9.0) * k - pad * 0.5
+	var rise := run * T3.CHAMFER_SLOPE
+	if right - pad <= 2.0 * run or bottom - pad <= 2.0 * rise: return out
+	if ink == GOLD:
+		var frame := PackedVector2Array([
+			Vector2(pad + run, pad), Vector2(right - run, pad),
+			Vector2(right, pad + rise), Vector2(right, bottom - rise),
+			Vector2(right - run, bottom), Vector2(pad + run, bottom),
+			Vector2(pad, bottom - rise), Vector2(pad, pad + rise)])
+		DeckParts._fill(out, "GildedTint", frame, Color("#a5603221"))
+		DeckParts._line(out, "GildedFrame", DeckParts._closed(frame), GOLD, STROKE, k)
+	if badge: return out
+	# Cut the rim on the same two diagonals. The glow starts at its inner edge and fades only to the right.
+	var width := T3.px(5, k)
+	var inset := (run - width) * T3.CHAMFER_SLOPE
+	var top := Vector2(pad + width, pad + inset)
+	var foot := Vector2(pad + width, bottom - inset)
+	var rim := PackedVector2Array([Vector2(pad, pad + rise), top, foot, Vector2(pad, bottom - rise)])
+	DeckParts._fill(out, "RarityRim", rim, ink)
 	if tier != "common":
-		rim.shadow_color = Color(rim.bg_color, 0.48)
-		rim.shadow_size = T3.px(7, k)
-		rim.shadow_offset.x = rim.shadow_size * 0.75
-	b.add_theme_stylebox_override("RarityRim", rim)
-	var pad := T3.px(2, k)
-	b.draw.connect(func(): b.draw_style_box(rim, Rect2(pad, pad, T3.px(5, k), b.size.y - pad * 2)))
+		var fade := Vector2(T3.px(7, k), 0)
+		var lit := Color(ink, 0.48)
+		var clear := Color(ink, 0.0)
+		out.append({"kind": "RarityGlow", "points": PackedVector2Array([top, top + fade, foot + fade, foot]),
+			"cols": PackedColorArray([lit, clear, clear, lit]), "uv": PackedVector2Array(), "tex": null})
+	return out
 
 
 # The hover's words for a player on the keys. It is open while three things hold: the keys are on its control, some of that
@@ -353,7 +376,7 @@ static func make(k: float, spec: Dictionary) -> PanelContainer:
 	var meta := _metadata(str(spec.get("tag", "")), str(spec.get("who", "")))
 	var tier: String = meta.tier
 	if tier != "":
-		_rarity(b, tier, k)
+		tier_trim(b, k, tier)
 		b.accessibility_name = "%s, %s" % [spec["name"], tier.capitalize()]
 	full_text(b, str(spec.get("tip", "")), k, meta.scope)
 	var row := HBoxContainer.new()

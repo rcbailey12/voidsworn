@@ -31,6 +31,7 @@ func check(ok: bool, what: String) -> void:
 func _run() -> void:
 	var c := C.new()
 	check(c.load_tables() == "", "campaign tables")
+	c.RUN = {"boons": [{"id": "d_hunter"}, {"id": "L_iron", "r": 3}, {"id": "L_iron"}, {"id": "r_mom", "r": 1}], "relics": []}
 	root.content_scale_size = Vector2i.ZERO
 	for window: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(1280, 1024), Vector2i(2560, 1440)]:
 		root.size = window
@@ -41,6 +42,9 @@ func _run() -> void:
 			list.theme = Card.UiF2.build_theme(k)
 			list.size.x = Scale.px(820, k)
 			root.add_child(list)
+			var badges := Strip.make(c, k)
+			badges.theme = list.theme
+			root.add_child(badges)
 			for row: Array in CASES:
 				var spec := Card.dress(Card.RewardFace.of(c, "boon", row[0], row[1]), k, Color.WHITE)
 				var scope := "FLEET-WIDE (3)" if row[2] == "COMMON" else "Fleet-wide (3)"
@@ -50,6 +54,14 @@ func _run() -> void:
 				at = "%s x%.2f %s" % [window, scale, CASES[i][0]]
 				_inspect(list.get_child(i), CASES[i], k)
 			check(list.size.x <= Scale.px(820, k) and list.get_child(2).get_global_rect().end.y <= window.y, "offer fits")
+			var group := badges.find_child("BuildProtocols", true, false)
+			for i in 4:
+				at = "%s x%.2f HUD %d" % [window, scale, i]
+				var badge: Control = group.get_child(i + 1)
+				check(badge.size.x == Scale.px(34, k), "badge width")
+				if i == 2: check(badge.tooltip_text.contains("Legendary"), "Legendary without saved rank")
+				_trim(badge, k, true, GOLD if i < 3 else Color.WHITE, false)
+			badges.free()
 			list.free()
 	# A ship-specific scope keeps the eligibility line and any unrelated tag words.
 	for n in [0, 1, 2, 9, 12]:
@@ -63,15 +75,48 @@ func _run() -> void:
 				chip.find_children("*", "TextureRect", true, false)[0].texture == Card.Icons.glyph("hull", true), "ship scope")
 			check(card.find_children("*", "Label", true, false).any(func(l): return l.text == "Reserve"), "note retained")
 			card.free()
-	c.RUN = {"boons": [{"id": "d_hunter"}, {"id": "L_iron", "r": 3}, {"id": "r_mom", "r": 1}], "relics": []}
-	var badges := Strip.make(c, 1.0)
-	var group := badges.find_child("BuildProtocols", true, false)
-	for i in 3: check(group.get_child(i + 1).has_theme_stylebox_override("GildedFrame") == (i < 2), "HUD rim %d" % i)
-	badges.free()
 	Scale.set_player(1.0)
 	preload("res://render/static_caches.gd").clear_all()
 	print("M3A protocol cards: ", failures, " failures")
 	quit(int(failures > 0))
+
+# Test all eight half planes of the baked silhouette. The outline includes the soft edge and the longest miter.
+func _inside(point: Vector2, size: Vector2, k: float, badge: bool, reach: float) -> bool:
+	var x := minf(point.x, size.x - point.x)
+	# Intersect the pressed top (down 1) with the raised face (bottom 2 reserved for its shadow).
+	var y := minf(point.y - (0.0 if badge else k), size.y - point.y - (0.0 if badge else 2.0 * k))
+	var cut := (12.0 if badge else 9.0) * k
+	var normal := Vector2(Card.T3.CHAMFER_SLOPE, 1.0).normalized()
+	return minf(x, y) > reach and normal.dot(Vector2(x - cut, y)) > reach
+
+func _trim(b: Control, k: float, badge: bool, ink: Color, glow: bool) -> void:
+	check(not b.has_theme_stylebox_override("RarityRim") and not b.has_theme_stylebox_override("GildedFrame"), "no square overlays")
+	var marks := {}
+	for mark: Dictionary in b.get_meta("reward_trim", []):
+		marks[mark.kind] = mark
+		var reach: float = (mark.w * 0.5 + Card.DeckParts.SOFT) / cos(PI / 6.0) if mark.has("w") else 0.0
+		for p: Vector2 in mark.points:
+			check(_inside(p, b.size, k, badge, reach), "%s outside bevel at %s" % [mark.kind, p])
+	check(marks.has("GildedFrame") == (ink == GOLD) and marks.has("GildedTint") == (ink == GOLD), "gold frame and tint")
+	if marks.has("GildedFrame") and marks.has("GildedTint"):
+		var frame: Dictionary = marks.GildedFrame
+		var shape: PackedVector2Array = marks.GildedTint.points
+		check(frame.col == GOLD and frame.w > 0 and shape.size() == 8 and frame.points == Card.DeckParts._closed(shape), "gold octagon")
+		for i in range(1, shape.size(), 2):
+			var v := shape[(i + 1) % shape.size()] - shape[i]
+			check(absf(v.x) > 0 and absf(absf(v.y) - Card.T3.CHAMFER_SLOPE * absf(v.x)) < 0.001, "frame angle")
+	check(marks.has("RarityRim") != badge and marks.has("RarityGlow") == glow, "rarity rim and bounded glow")
+	if not marks.has("RarityRim"): return
+	var rim: PackedVector2Array = marks.RarityRim.points
+	check(marks.RarityRim.cols[0] == ink and rim.size() == 4 and is_equal_approx(rim[1].x - rim[0].x, Scale.px(5, k)), "rim width and ink")
+	for edge in [rim[0] - rim[1], rim[3] - rim[2]]:
+		check(absf(absf(edge.y) - Card.T3.CHAMFER_SLOPE * absf(edge.x)) < 0.001, "rim follows bevel")
+	if marks.has("RarityGlow"):
+		var q: PackedVector2Array = marks.RarityGlow.points
+		var cols: PackedColorArray = marks.RarityGlow.cols
+		check(q.size() == 4 and q[0] == rim[1] and q[3] == rim[2] and q[1].x > q[0].x and q[1] - q[0] == q[2] - q[3]
+			and q[0].y == q[1].y, "glow runs inward only")
+		check(cols[0].a > 0 and cols[0] == cols[3] and cols[1].a == 0 and cols[2].a == 0, "glow fades to transparent")
 
 func _inspect(card: Control, row: Array, k: float) -> void:
 	var labels := card.find_children("*", "Label", true, false).filter(func(l): return l.is_visible_in_tree())
@@ -79,10 +124,7 @@ func _inspect(card: Control, row: Array, k: float) -> void:
 	check(not words.to_upper().contains("FLEET-WIDE") and not words.contains("COMMON") and not words.contains("RARE"), "raw tag on face")
 	if row[0] == "d_hunter": check(words.contains("Astra + Rook"), "paired cores")
 	if row[7] != "": check(words.contains(row[7]), "peak " + row[7])
-	var rim := card.get_theme_stylebox("RarityRim") as StyleBoxFlat
-	check(rim != null and rim.bg_color == row[4] and (row[1] != 1 or rim.shadow_size > 0), "rarity rim and glow")
-	var frame := card.get_theme_stylebox("GildedFrame") as StyleBoxFlat
-	check((frame != null and frame.border_color == GOLD and frame.border_width_top > 0) == (row[4] == GOLD), "gold frame")
+	_trim(card, k, false, row[4], row[3] > 1)
 	var chip := card.find_child("RewardScope", true, false)
 	check(chip != null and chip.find_children("*", "Label", true, false)[0].text == "3" and
 		chip.find_children("*", "TextureRect", true, false)[0].texture == Card.Icons.glyph("fleet_pill", true), "fleet icon and count")
