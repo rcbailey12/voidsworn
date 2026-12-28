@@ -228,18 +228,27 @@ static func route_hazard(C, region: String) -> Dictionary:
 		"detail": "%s on %d of %d jumps. %s" % [row["on"], legs.count(best), JUMPS, row["rule"]]}
 
 
-# This sector's own Hunter: {name, pills, detail}, or {} with none. C.hunterRead only reads: a screen never builds a
+# Issue 4907 (note_008): read-only 6A persistent-pursuit cue for the active living Hunter.
+static func hunter_pursuit(C) -> String:
+	var N = View.hunter_read(C)
+	if not (N is Dictionary) or C.jt(N.get("dead")) or float(C.z0(N.get("met"))) >= 3.0: return ""
+	if C.jt(View.hunter_beh(C, N).get("revive")):
+		return "Final hunt" if C.jt(N.get("revived")) else "Rebuilds once when destroyed"
+	return "Pursues until destroyed"
+
+
+# This sector's own Hunter: {name, pills, detail, pursuit}, or {} with none. C.hunterRead only reads: a screen never builds a
 # commander (RULEBOOK 9.9). The clock is taught after the first battle, so until then the hover leaves it out.
 static func route_hunter(C) -> Dictionary:
 	var N = C.hunterRead()
 	if not (N is Dictionary) or not C.FACTIONS.has(N.get("fac")): return {}
 	var fleet := str(C.FACTIONS[N["fac"]]["n"])
-	if C.jt(N.get("dead")): return {"name": fleet, "pills": [["", "No Hunter this sector", &"good"]], "detail": ""}
+	if C.jt(N.get("dead")): return {"name": fleet, "pills": [["", "No Hunter this sector", &"good"]], "detail": "", "pursuit": ""}
 	var gate: bool = C.hunterBossOnly(N)
 	var detail := "%s came back and waits beside the flagship." if gate else "%s. You fight one Hunter in every sector, before the rest stop."
 	if not gate and int(C.RUN.get("stats", {}).get("battles", 0)) >= 1:
 		detail += " Winning fills the Hunter clock and can bring it sooner."
-	return {"name": fleet, "detail": detail % C.hunterFull(N),
+	return {"name": fleet, "detail": detail % C.hunterFull(N), "pursuit": hunter_pursuit(C),
 		"pills": [["hunter_clock", "1 fight this sector", &"threat"], ["gate_skull", "At the gate", &"neutral"] if gate else ["move", "On the route", &"neutral"]]}
 
 
@@ -364,7 +373,11 @@ static func conditions_strip(ui, enemy_fac: String, F: Dictionary, cond, intro: 
 	if not hunter.is_empty():
 		var met := _row("Hunter", red, screen, k, _hunter_mark(k), 1, red)
 		met[0].set_meta("route_hunter", true)
-		met[1].add_child(_named(ui, hunter["name"], hunter["pills"], screen, hunter["detail"]))
+		var met_detail := str(hunter["detail"])
+		var pursuit := str(hunter.get("pursuit", ""))
+		if pursuit != "" and met_detail != "" and not met_detail.contains(pursuit):
+			met_detail += " " + pursuit + "."
+		met[1].add_child(_named(ui, hunter["name"], hunter["pills"], screen, met_detail))
 		rows.add_child(met[0])
 	rows.add_child(T3.tick_divider(k, T3.UTILITY, true))
 	if not intro:
@@ -378,7 +391,7 @@ static func conditions_strip(ui, enemy_fac: String, F: Dictionary, cond, intro: 
 	var effects := condition_pills(C, cond, is_ch)
 	if not effects.is_empty():
 		var called := str(cond["n"])
-		var state := _row(called, dim, screen, k, RewardCard.mark(CONDITION_MARKS.get(called, "next"), k, T3.colour(&"text_quiet")))
+		var state := _row(called, T3.colour(&"text"), screen, k, RewardCard.mark(CONDITION_MARKS.get(called, "next"), k, T3.colour(&"warn")))
 		state[0].set_meta("sector_condition", called)
 		state[1].add_child(_explained(ui, _pills(effects, k), CONDITION_RULES.get(called, View.condition_detail(C, cond))))
 		rows.add_child(state[0])

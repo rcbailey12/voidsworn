@@ -51,7 +51,9 @@ func _danger(n: Dictionary, hunter: bool) -> Dictionary:
 	if C.heatOn("h_elite"): threat *= 1.08; why.append(["Threat: Veteran escorts", 1.08])
 	if hunter: threat = _hunter_threat(threat, tough, why)
 	var ratio = threat / max(0.5, P)
-	for i in BANDS.size():
+	# Issue 4907 (note_021, note_027): keep "Easy" for ordinary battles, but floor elite, boss and Hunter stops at "Even".
+	var min_band := 1 if (hunter or kind in ["elite", "boss"] or t in ["elite", "boss"]) else 0
+	for i in range(min_band, BANDS.size()):
 		var b = BANDS[i]
 		if ratio < b[0]: return {"ratio": ratio, "band": b[1], "level": i + 1, "budget": budget, "threat": threat, "power": P, "why": why}
 	return {}
