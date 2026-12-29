@@ -434,6 +434,8 @@ var _tc_last_hov_pos := Vector2.INF
 
 func _ready() -> void:
 	layer = 10
+	visibility_changed.connect(func():
+		if not visible: set_wave_marks({}))
 	font = GS.sheet_body()
 	font_semi = GS.sheet_medium()
 	font_name = GS.sheet_name()
@@ -2476,6 +2478,7 @@ func phase_actor_id() -> String:
 
 
 func set_wave_marks(m: Dictionary) -> void:
+	if not visible or cinematic or is_instance_valid(endcard): m = {}
 	if m == _wave:
 		return
 	_wave = m
@@ -2516,6 +2519,7 @@ func wave_tag_avoid() -> Array:
 
 var _visible_tag := ""
 var _arrival_rect := Rect2()
+const BLAST_ICON := 20.0
 
 
 func place_wave_tag() -> void:
@@ -2532,11 +2536,20 @@ func place_wave_tag() -> void:
 		var keep := wave_ghost_box()
 		if tag != "" and ghost.is_finite():
 			var warn := bool(_wave.get("lethal", false))
+			var zone := str(_wave.get("blast", ""))
 			var chips: PackedStringArray = _wave.get("chips", PackedStringArray([tag])).duplicate()
 			while not chips.is_empty():
 				tag = " · ".join(chips)
-				r = wave_tag_box(ghost, tag, warn, avoid, [], keep)
+				r = wave_tag_box(ghost, tag, warn, avoid, [], keep, zone != "")
 				if r.has_area(): break
+				if zone != "" and chips[-1] == zone:
+					# Keep higher priority warnings and replace only the cannon word with its glyph.
+					tag = tag.trim_suffix(zone)
+					r = wave_tag_box(ghost, tag, warn, avoid, [], keep, true)
+					if not r.has_area() and tag != "":
+						tag = ""
+						r = wave_tag_box(ghost, tag, warn, avoid, [], keep, true)
+					break
 				if warn and chips.size() == 2 and chips[0].begins_with("DEAD STAR"):
 					chips.remove_at(0)
 				else: chips.remove_at(chips.size() - 1)
@@ -2551,16 +2564,18 @@ func place_wave_tag() -> void:
 		if is_instance_valid(_wave_layer): _wave_layer.queue_redraw()
 
 
-func _wave_tag_size(text: String, warn: bool) -> Vector2:
+func _wave_tag_size(text: String, warn: bool, blast := false) -> Vector2:
 	var fs := s(17)
 	var tw := font_semi.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var mark := float(s(Kit.MARK_SIZE)) + float(s(8)) if warn else 0.0
-	return Vector2(ceilf(tw + mark + float(s(10)) * 2.0), ceilf(font_semi.get_height(fs)) + float(s(10)))
+	var icon := float(s(BLAST_ICON)) if blast else 0.0
+	if blast: mark += icon + (0 if text.is_empty() or text.ends_with(" ") else s(6))
+	return Vector2(ceilf(tw + mark + float(s(10)) * 2.0), ceilf(maxf(font_semi.get_height(fs), icon)) + s(10))
 
 
 # Prefer the nearest clear position. Both panels and plate rectangles are hard exclusions.
-func wave_tag_box(at: Vector2, text: String, warn: bool, avoid: Array = [], soft: Array = [], spot := Rect2()) -> Rect2:
-	var sz := _wave_tag_size(text, warn)
+func wave_tag_box(at: Vector2, text: String, warn: bool, avoid: Array = [], soft: Array = [], spot := Rect2(), blast := false) -> Rect2:
+	var sz := _wave_tag_size(text, warn, blast)
 	var vs := get_viewport().get_visible_rect().size
 	var screen := Rect2(Vector2.ONE * float(s(M)), vs - Vector2.ONE * float(s(M)) * 2.0)
 	var keep := spot if spot.has_area() else Rect2(at, Vector2.ZERO).grow(float(s(22)))
@@ -2576,6 +2591,20 @@ func wave_tag_box(at: Vector2, text: String, warn: bool, avoid: Array = [], soft
 			if _tip_cover(r.grow(room), avoid) == 0 and _tip_cover(r.grow(room), soft) == 0:
 				return r
 	return Rect2()
+
+
+func _draw_blast_icon(ci: CanvasItem, center: Vector2, zone: String, col: Color) -> void:
+	var w := Kit.wave_stroke(k)
+	var r := (float(s(BLAST_ICON)) - w) * 0.5
+	if zone == "DIRECT":
+		ci.draw_arc(center, r * 0.69, 0, TAU, 32, col, w, true)
+		for d: Vector2 in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+			ci.draw_line(center + d * r * 0.52, center + d * r, col, w, true)
+	else:
+		center.x -= r * 0.78
+		for radius: float in [0.64, 1.13, 1.62]:
+			ci.draw_arc(center, r * radius, -0.66, 0.66, 16, col, w, true)
+	ci.draw_circle(center, r * 0.22, col, true, -1.0, true)
 
 
 func _draw_wave_marks() -> void:
@@ -2602,17 +2631,29 @@ func _draw_wave_marks() -> void:
 		var ay := _arrival_rect.get_center().y - font_semi.get_height(s(17)) * 0.5 + font_semi.get_ascent(s(17))
 		ci.draw_string(font_semi, Vector2(_arrival_rect.position.x + s(10), roundf(ay)), _wave.arrival, HORIZONTAL_ALIGNMENT_LEFT, -1, s(17), danger)
 	var tag := _visible_tag
-	if has_ghost and tag != "" and wave_tag_rect.has_area():
+	var zone := str(_wave.get("blast", ""))
+	if has_ghost and (tag != "" or zone != "") and wave_tag_rect.has_area():
 		var warn := bool(_wave.get("lethal", false))
 		var r := wave_tag_rect
 		ci.draw_rect(r, Color(GS.INK, 0.92))
 		ci.draw_rect(r, danger if warn else steel, false, maxf(1.0, k))
 		var fs := s(17)
 		var x := r.position.x + float(s(10))
+		var base := roundf(r.get_center().y - font_semi.get_height(fs) * 0.5 + font_semi.get_ascent(fs))
+		if zone != "":
+			var at := tag.find(zone)
+			var prefix := tag.left(at) if at >= 0 else tag
+			if prefix != "":
+				ci.draw_string(font_semi, Vector2(x, base), prefix, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, S_TEXT)
+				x += font_semi.get_string_size(prefix, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+				tag = tag.trim_prefix(prefix)
 		if warn:
 			Kit.draw_warn(ci, Vector2(x + float(s(Kit.MARK_SIZE)) * 0.5, r.get_center().y), k)
 			x += float(s(Kit.MARK_SIZE)) + float(s(8))
-		var base := roundf(r.get_center().y - font_semi.get_height(fs) * 0.5 + font_semi.get_ascent(fs))
+		if zone != "":
+			var mid := Vector2(x + s(BLAST_ICON) * 0.5, r.get_center().y)
+			_draw_blast_icon(ci, mid, zone, danger if warn else Kit.colour(&"warn"))
+			x += s(BLAST_ICON) + s(6)
 		ci.draw_string(font_semi, Vector2(x, base), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, S_TEXT)
 
 
@@ -3146,6 +3187,7 @@ func _sync_board_layers() -> void:
 		return
 	_seat_watch()
 	var clear := cinematic or is_instance_valid(endcard)
+	if clear: set_wave_marks({})
 	plates_root.visible = not clear and not _menu_up() and not is_key_bindings_open()
 	_wave_layer.visible = not clear
 	_edge_layer.visible = not clear and not bool(_last.get("letterbox", false))
@@ -3750,6 +3792,7 @@ func over_ui(p: Vector2) -> bool:
 
 # kind: "player", "enemy" or "" (hidden); bb: the strip's text; progress 0..1 (enemy turn only, negative hides the bar)
 func set_phase(kind: String, bb: String, progress := -1.0, actor := {}) -> void:
+	if kind != _phase_kind and _wave.has("ghost"): set_wave_marks({})
 	_last["set_phase"] = [kind, bb, progress, actor]
 	_phase_kind = kind
 	ledger.phase = {"kind": kind, "text": bb, "p": progress, "actor": actor}

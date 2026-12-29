@@ -144,6 +144,9 @@ var TBL := {}               # the rules tables (FACTIONS, ADMIRALS, ABILITIES, O
 var PACE := {}
 var V := {}                # the view the picture is synced to
 var VU := {}               # id -> unit in V
+var _blast_shooter := {}   # novaDamage inputs copied while indexing this view, never a live rules reference
+var _blast_rim: MeshInstance3D
+var _rim_hexes := []
 var disp := {}             # id -> {hp, sh} as drawn (changes as hits land)
 var regen_unlocks := {}    # id -> number of lock expiries played, so a late hit cannot restore an expired lock
 var views := {}            # id -> ShipView
@@ -956,6 +959,8 @@ func _begin(a) -> void:
 		gfx.stage_hull_stock = keep_hull_stock
 	board.stage_hulk_stock = keep_hull_stock
 	_gen += 1   # issue 1433: work still awaiting from the last battle on this node is stale now
+	_blast_outline([])
+	_blast_shooter = {}
 	_clear_comms()
 	if _cinematic_mode:   # issue 4407: a battle begun straight over this one starts with its HUD up
 		_cinematic_mode = false
@@ -1877,6 +1882,7 @@ static func plate_status(rules, unit) -> int:
 
 func _index_view() -> void:
 	VU.clear()
+	_blast_shooter = {}
 	_plate_state.clear()
 	_plate_proj_cache.clear()
 	_mark_inputs.clear()
@@ -1884,6 +1890,8 @@ func _index_view() -> void:
 	_mark_death_sig.clear()
 	var can_read_rules: bool = api != null and _api_join() and api.has_method("unit")
 	var rules_obj = _R() if can_read_rules else null
+	var lock = V.get("locked_blast")
+	var shooter = lock.get("shooter") if lock is Dictionary else null
 	for u in V["units"]:
 		VU[u["id"]] = u
 		var friend: bool = u["side"] == "player"
@@ -1892,6 +1900,8 @@ func _index_view() -> void:
 		var plate_name: String = u["name"]
 		var parts := ShipSections.read(u)
 		var ru = api.unit(str(u["id"])) if can_read_rules else null
+		if u.id == shooter and ru != null:
+			_blast_shooter = {"id": u.id, "side": u.side, "dmg": ru.dmg}
 		var rc := HudModel.regen_cue(rules_obj, ru, u)
 		_plate_state[u["id"]] = {"name": plate_name, "friend": friend, "sections": parts,
 			"urgent": plate_status(rules_obj, ru), "sync": 0, "pd": 0,
@@ -5338,6 +5348,8 @@ func _step_cut_overlays(dt: float) -> void:
 	if alpha == 1.0 and _cut_overlay_alpha == 1.0:
 		return
 	_cut_overlay_alpha = alpha
+	if is_instance_valid(_blast_rim):
+		(_blast_rim.material_override as ShaderMaterial).set_shader_parameter("fade", float(board_view) if reduce_motion or reduce_flashing else alpha)
 	if is_instance_valid(board):
 		board.set_cut_overlay_alpha(alpha)
 	# Ordinary cut-ins still fade the plate layer. During a kill it draws only the two participants.
@@ -7765,6 +7777,7 @@ func _plan_tactics() -> void:
 
 func _clear_overlay() -> void:
 	_reset_tactics()
+	_blast_outline([])
 	plate_odds = {}   # Artoo on PR 3161: no stale hit odds on the markers once planning ends
 	_ghost_threat = {}
 	_fans("")
@@ -7782,6 +7795,9 @@ func _clear_overlay() -> void:
 # Do not read ahead to a new aim or Command while this activation still plays.
 func _retire_blast() -> void:
 	V["locked_blast"] = {}
+	_blast_outline([])
+	_ghost_threat = {}
+	hud.set_wave_marks({})
 	_overlay()
 	# The pill and open plan compare their previous dictionaries to decide when to redraw.
 	var next_watch := _watch_last.duplicate(true)
@@ -7804,6 +7820,51 @@ func _mark_blast(hexes: Array, fills: Dictionary, rings: Dictionary, styles := {
 		styles.erase(key)
 
 
+func _locked_blast() -> Dictionary:
+	var shot = V.get("locked_blast")
+	if not shot is Dictionary or not ThreatWatch.valid_blast(shot) or V.get("over") or ended: return {}
+	var foe: Dictionary = VU.get(shot.shooter, {})
+	if foe.get("side") != "enemy" or foe.get("dead", false) or foe.get("fled", false): return {}
+	return shot if board.index.is_empty() or board.on_board(int(shot.center.q), int(shot.center.r)) else {}
+
+
+# Keep the seven base rings. Add an inset center ring with four sight ticks and paired dashes
+# only along the outside of the cluster. Build one static band mesh per footprint, below the hulls.
+func _blast_outline(hexes: Array) -> void:
+	if hexes.is_empty():
+		if is_instance_valid(_blast_rim): _blast_rim.hide()
+		return
+	if not is_instance_valid(_blast_rim) or _blast_rim.is_queued_for_deletion():
+		_blast_rim = MeshInstance3D.new()
+		_blast_rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_blast_rim.material_override = Board.LS.mark_material(Board.LS.col("blast").lightened(0.45))
+		board.add_child(_blast_rim)
+		_rim_hexes = []
+	_blast_rim.show()
+	if hexes == _rim_hexes: return
+	_rim_hexes = hexes
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for cell: Vector2i in hexes:
+		var c: Vector3 = board.hex_world(cell.x, cell.y, -0.32)
+		var center: bool = cell == hexes[0]
+		if center:
+			for d: Vector3 in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
+				Board.LS.mark_band_into(st, c + d * Board.HS * 0.55, c + d * Board.HS * 0.98)
+		for i in 6:
+			var a := Board._corner(i)
+			var b := Board._corner(i + 1)
+			if not center and board.world_hex(c + (a + b) * Board.HS) in hexes: continue
+			var p := c + a * Board.HS * 0.84
+			var q := c + b * Board.HS * 0.84
+			if center:
+				Board.LS.mark_band_into(st, p, q)
+			else:
+				Board.LS.mark_band_into(st, p.lerp(q, 0.07), p.lerp(q, 0.39))
+				Board.LS.mark_band_into(st, p.lerp(q, 0.61), p.lerp(q, 0.93))
+	_blast_rim.mesh = st.commit()
+
+
 func _overlay() -> void:
 	if quitting or board == null or not is_instance_valid(board):
 		return
@@ -7819,10 +7880,11 @@ func _overlay() -> void:
 		board.set_danger(_danger_bands())
 	if _threat_busy and _worker_owns_rules():
 		return   # issue 1433: keep the last drawing; the publish redraws it (no blank reach area while the map computes)
-	var shot: Dictionary = V.get("locked_blast", {})
+	var shot := _locked_blast()
 	var marked := _blast_hexes(int(shot.center.q), int(shot.center.r)) if not shot.is_empty() else []
 	if not _can_act():
 		_clear_overlay()
+		_blast_outline(marked)
 		var fire_rings := {}
 		# Player fire, else an enemy volley (issue 3370 run 4): same hex highlight on target and shooter.
 		var shown_aim: Dictionary = _fire_aim if not _fire_aim.is_empty() else aim
@@ -7975,6 +8037,7 @@ func _overlay() -> void:
 			if float(_threat_one[k]) > 0.0:
 				reach[k] = true
 	board.set_reach(reach)   # an outline round the area, not a fill (PC pictures, Nov 22)
+	_blast_outline(marked)
 	_mark_blast(marked, fills, rings, styles)
 	board.set_overlay(fills, rings, styles)
 	board.set_focus(_pos(sel) if sel != "" and views.has(sel) else cam.t)
@@ -8457,7 +8520,13 @@ func _ghost_threat_for(u: Dictionary, st) -> Dictionary:
 	ex["world"] = world / float(maxi(1, foot.size()))
 	ex["cells"] = cells
 	ex["keys"] = gkeys
-	ex["chips"] = movement_chips(_R(), ru, st, ex, V.get("locked_blast", {}))
+	var shot := _locked_blast()
+	ex["shot"] = shot.duplicate(true)
+	ex["blast"] = {}
+	if not shot.is_empty() and ru != null:
+		var source: Dictionary = _blast_shooter if _blast_shooter.get("id") == shot.shooter else VU[shot.shooter]
+		ex.blast = ThreatWatch.blast_exposure(_R(), ru, st, shot, source, total, cut)
+	ex["chips"] = movement_chips(_R(), ru, st, ex)
 	ex["text"] = " · ".join(ex.chips)
 	ex["ver"] = int(api.version)
 	ex["unit"] = str(u["id"])
@@ -8468,12 +8537,15 @@ static func movement_chips(rules, ru, st, exposure: Dictionary, shot := {}) -> P
 	var chips := PackedStringArray()
 	if ru == null or rules.moveHexCount(st) <= 0: return chips
 	var projected: Dictionary = rules.stateView(ru, st)
-	var marked: bool = not shot.is_empty() and rules.hdist(projected, shot.center) <= 1
+	var blast: Dictionary = exposure.get("blast", {})
+	var zone := str(blast.get("zone", "")) if shot.is_empty() else ThreatWatch.blast_zone(rules, projected, shot)
 	var well = rules.B.get("well")
 	if well != null and not rules.jt(ru.get("isSq")) and rules.hdist(projected, well) <= rules.WELL_RIM:
 		chips.append("DEAD STAR -%d" % rules.WELL_DMG)
 	if exposure.lethal and exposure.now > 0: chips.append(exposure_text(exposure.now, exposure.now))
-	var limit := 3 if exposure.lethal else 2
+	if zone != "": chips.append(zone)
+	var limit := 3 if exposure.lethal or blast.get("lethal", false) else 2
+	if chips.size() >= limit: return chips
 	for w in projected.weapons:
 		var rake := roundi(100.0 * rules.rakeBonus(projected, w))
 		if rake > 0 and rules.weaponReady(w) and not rules.unitDisarmed(projected):
@@ -8483,7 +8555,7 @@ static func movement_chips(rules, ru, st, exposure: Dictionary, shot := {}) -> P
 	if cover > 0 and chips.size() < limit: chips.append("COVER -%d%%" % cover)
 	var evade := roundi(rules.motionHit(projected))
 	if evade < 0 and chips.size() < limit: chips.append("EVASIVE %d%%" % evade)
-	if not exposure.lethal and chips.size() < limit and (exposure.now > 0 or (exposure.was > 0 and not marked)):
+	if not exposure.lethal and chips.size() < limit and (exposure.now > 0 or (exposure.was > 0 and zone == "")):
 		# "Safe" is about enemy guns, so a spot on the dead star's rim never says it beside the pull's own damage.
 		var rim := not chips.is_empty() and chips[0].begins_with("DEAD STAR")
 		chips.append("No enemy can fire" if rim and exposure.now == 0 else exposure_text(exposure.now, exposure.was))
@@ -8913,11 +8985,10 @@ func _nova_blast(q: int, r: int) -> Dictionary:
 
 func _blast_hexes(q: int, r: int) -> Array:
 	var c := Vector2i(q, r)
-	var board_hexes: Array = V.get("hexes", [])
-	if board_hexes.is_empty(): return [c] + _HEX_DIRS.map(func(d): return c + d)
-	var hexes := []
-	for h in board_hexes:
-		if _hex_d(q, r, int(h.q), int(h.r)) <= 1: hexes.append(Vector2i(int(h.q), int(h.r)))
+	var hexes := [c]
+	for d: Vector2i in _HEX_DIRS:
+		var h := c + d
+		if board.index.is_empty() or board.on_board(h.x, h.y): hexes.append(h)
 	return hexes
 
 
@@ -10394,6 +10465,7 @@ func _plan_back() -> void:
 
 
 func _plan_clear() -> void:
+	if not _ghost_threat.is_empty() and is_instance_valid(hud) and hud.has_method("set_wave_marks"): hud.set_wave_marks({})
 	_ghost_threat = {}
 	_reset_tactics()
 	plan = null
@@ -10458,6 +10530,10 @@ func _cancel(why: String) -> void:
 		_clear_queued_inputs("cancel")   # a click that cancels has its own place in the line, so what was given after it still counts
 	if mode == "ram":
 		mode = ""
+	if not _ghost_threat.get("blast", {}).is_empty():
+		# A stationary pointer must not immediately recreate the canceled warning as a hover.
+		hover = Vector2i(99999, 99999)
+		board.set_hover(hover.x, hover.y)
 	cmd_armed_t = -9.0
 	_plan_clear()
 	wing_sel = ""
@@ -13558,7 +13634,10 @@ func _wave_marks(vs: Vector2) -> void:
 			m["arrival"] = "R%d · x%d" % [_pursuit.round, _pursuit.hexes.size()]
 		if is_instance_valid(_sync_line) and _sync_line.visible and (busy or api.phase != "player"): _sync_line.hide()
 		var gt := _ghost_threat
-		if not busy and not thinking and not gt.is_empty() and int(gt.get("ver", -1)) == int(api.version) and api.phase == "player" and str(gt.get("unit", "")) == sel:
+		if not gt.is_empty() and (int(gt.ver) != int(api.version) or api.phase != "player" or gt.unit != sel or gt.shot != _locked_blast()):
+			_ghost_threat = {}
+			gt = {}
+		if not busy and not thinking and not gt.is_empty():
 			var gp := _screen_at(gt.world)
 			if gp.is_finite():
 				m["ghost"] = gp
@@ -13567,7 +13646,8 @@ func _wave_marks(vs: Vector2) -> void:
 				if not gt.chips.is_empty():
 					m["chips"] = gt.chips
 					m["tag"] = str(gt.text)
-					m["lethal"] = bool(gt.lethal)
+					m["lethal"] = bool(gt.lethal) or gt.blast.get("lethal", false)
+					if not gt.blast.is_empty(): m["blast"] = gt.blast.zone
 				var arcs: Array = []
 				for id in gt.ids:
 					var sv = views.get(id)
