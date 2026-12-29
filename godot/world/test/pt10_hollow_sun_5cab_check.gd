@@ -86,8 +86,11 @@ func _edge_counts(edges: MeshInstance3D) -> Dictionary:
 	if edges == null or edges.mesh == null: return out
 	var cols: PackedColorArray = edges.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
 	for i in range(0, cols.size(), 6):
+		var c := cols[i]
 		for k in out:
-			if cols[i].is_equal_approx(LS.ROLE["edge_" + k]): out[k] += 1
+			var ref: Color = LS.ROLE["edge_" + k]
+			if absf(c.r - ref.r) < 0.01 and absf(c.g - ref.g) < 0.01 and absf(c.b - ref.b) < 0.01 and absf(c.a - ref.a) < 0.01:
+				out[k] += 1
 	return out
 
 
