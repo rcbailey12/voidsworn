@@ -181,6 +181,11 @@ func _daybreak(alt: bool) -> void:
 	_check(not shot.is_empty() and not save.is_empty() and save.round == 2, "Daybreak announces a loaded or nearly ready shell before the round save")
 	if shot.is_empty() or save.is_empty(): return
 	_check(shot.shooter == u.id and shot.due_round == 2 and r.hdist(p, shot.center) == 0 and not events.any(func(e): return e.t == "ability" and e.ab == "nova"), "no surprise shell")
+	var decoded: Dictionary = API.Snap.unpack(save.bytes, save.size).root
+	var board: Dictionary = decoded.B
+	for bad in [{"blast_cancellations": {}}, {"units": [p]}, {"units": [u.merged({"dead": true}, true)]}]:
+		decoded.B = board.merged(bad, true)
+		_check(not api._round_snapshot_has_shape(decoded), "Continue needs a living shooter and an array of cancellations")
 	for steps in [0, 1, 2]:
 		var fresh := API.new()
 		fresh.load_rules()
@@ -211,13 +216,20 @@ func _daybreak(alt: bool) -> void:
 	_check(r.hdist(escort, shot.center) > 1 and r.launchHexes(escort).all(func(h): return r.hdist(h, shot.center) > 1), "the escort exits and replacement wings launch clear")
 	escort.merge({"q": 14, "r": 8, "cls": "Dreadnought", "facing": 3}, true)
 	p.r += 3
-	u.mp = 0
-	u.turnsLeft = 0
+	u.merge({"mp": 0, "turnsLeft": 0}, true)
+	r.B.blast_cancellations = {}
 	r.aiUnit(u)
 	_check(u.abCd == 0 and p.hp == 200 and r.B.get("blast_cancellations", [{}])[0].get("reason") == "escort", "a friendly bow cancels despite another valuable center")
 	_check(r.B.has("locked_blast"), "only a new warning can threaten the new center")
 	r.killUnit(u, p)
 	_check(api.view().locked_blast.is_empty(), "death clears Daybreak's mark")
+	_setup(alt, ["ascendant"], ["penitent"], {"kind": "boss", "fac": "sunward"})
+	u.merge({"ab": "nova", "abCd": 0, "hp": 70, "mp": 0, "turnsLeft": 0, "weapons": []}, true)
+	p.merge({"activated": true, "weapons": [_gun("doom").merged({"dmg": 200, "r": 9, "acc": 100}, true)]}, true)
+	r.B.tree = [{"k": "firstThroat", "key": "matriarch:C:0:0"}]
+	r.aiUnit(u)
+	_check(r.B.tr.firstThroatUsed == 1 if alt else u.braced, "Daybreak skips or braces with a loaded cannon")
+	_check(u.get("noNovaTarget", false) and not r.B.has("locked_blast"), "no unannounced shot after a skip or Brace")
 
 
 func _setup_shield(pool: float, skill := "", mastery := 0, boons := []) -> void:

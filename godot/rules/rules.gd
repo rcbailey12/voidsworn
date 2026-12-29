@@ -9480,10 +9480,10 @@ func _ai_nova_hex(u) -> Variant:
 	return best if best_value >= AI_NOVA_MIN else null
 
 # Daybreak calls one shot at the end of its turn. A skipped activation never consumes it.
-func daybreakBoss(u) -> bool:
-	if u.get("tpl") != "ascendant" or u.side != "enemy" or u.fac != "sunward" or not jt(u.get("boss")): return false
-	var cfg: Dictionary = B.get("cfg", {})
-	return cfg.get("kind") == "boss" or str(cfg.get("fightGrade", "")) == "boss"
+func daybreakBoss(u, cfg = null) -> bool:
+	if str(u.get("tpl")) != "ascendant" or u.side != "enemy" or str(u.get("fac")) != "sunward" or not jt(u.get("boss")): return false
+	if cfg == null: cfg = B.get("cfg", {})
+	return str(cfg.get("kind")) == "boss" or str(cfg.get("fightGrade", "")) == "boss"
 
 func _ally_blast(u, st) -> bool:
 	return B.has("locked_blast") and u.side == "enemy" and hdist(posView(u, st.q, st.r, st.get("f")), B.locked_blast.center) <= 1
@@ -9498,7 +9498,8 @@ func _cancel_blast(reason: String) -> void:
 	var shot: Dictionary = B.locked_blast
 	B.erase("locked_blast")
 	shot.merge({"reason": reason, "round": B.round})
-	B.get_or_add("blast_cancellations", []).append(shot)
+	if not B.get("blast_cancellations") is Array: B["blast_cancellations"] = []
+	B["blast_cancellations"].append(shot)
 	emit({"t": "blast_cancel", "unit": shot.shooter, "reason": reason})
 
 func _fire_locked_blast(u) -> void:
@@ -9728,6 +9729,7 @@ func aiUnit(u) -> void:
 		for x in B["units"]:
 			if jt(x.get("pflag")) and not jt(x.get("dead")): fg = x; break
 		if fg != null and jt(fg.get("activated")):
+			if daybreakBoss(u) and not B.has("locked_blast"): u["noNovaTarget"] = true
 			B["tr"]["firstThroatUsed"] = 1; treeFx(fg, "firstThroat", "one more throat opens"); return
 	if u["side"] == "enemy" and not jt(B.get("cmdEUsed")) and B.get("cmdENext") != null:
 		bossCmdFire()
@@ -9944,8 +9946,8 @@ func aiUnit(u) -> void:
 	if fired == null or not live.call() or jt(B.get("over")): return
 	if not aiAfterFire(u, live, runner): return
 	if not jt(fired) and aiShouldBrace(u, true): giveOrder(u, "brace")
-	if daybreak and live.call() and not jt(B.get("over")) and not jt(u.get("braced")) and u.get("ab") == "nova" and u.abCd <= 1:
-		var center = _ai_nova_hex(u)
+	if daybreak and live.call() and not jt(B.get("over")) and u.get("ab") == "nova" and u.abCd <= 1:
+		var center = null if jt(u.get("braced")) else _ai_nova_hex(u)
 		u["noNovaTarget"] = center == null
 		if center != null:
 			B["locked_blast"] = {"center": center, "shooter": u.id, "due_round": int(B.round) + 1}

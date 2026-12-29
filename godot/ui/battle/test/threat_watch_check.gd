@@ -331,9 +331,16 @@ func c_edges() -> void:
 		check(facts("plan").threat == locked, "the plan and pill agree on both threats")
 		R.B.erase("locked_blast")
 		foe.abCd = 0
-		foe.braced = true
+		R.giveOrder(foe, "brace")
 		R.B.side = "enemy"
 		check(facts("read").cannon.rounds == 1 and facts("read").when == &"in", "Brace delays only the cannon")
+		if alt:
+			foe.braced = false
+			R.B.tree = [{"k": "firstThroat", "key": "matriarch:C:0:0"}]
+			K.P[0].activated = true
+		R.aiUnit(foe)
+		R.startSideTurn("enemy")
+		check(R.canAbility(foe) and Watch.timing(facts("read").cannon) == ["NO TARGET", "YET"], "after a skip or Brace a loaded Daybreak has no announced shot")
 		foe.dead = true
 		check(facts("read").is_empty(), "death clears both clocks")
 	K.deal({"seed": 3, "admiral": admiral_of("sunward"), "fleet": FLEETS["sunward"], "fac": "meridian", "enemies": FLEETS["meridian"]}); uncrown()

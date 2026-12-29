@@ -54,14 +54,16 @@ func _check(ok: bool, msg: String) -> void:
 		printerr("FAIL: ", msg)
 
 
-func _battle(api) -> TestBattle:
+func _battle(api, full_hud := false) -> TestBattle:
 	var b := TestBattle.new()
 	b.api = api
 	b.board = TestBoard.new()
 	b.add_child(b.board)
 	b.hud = TestHud.new()
-	b.hud.log_text = RichTextLabel.new()
-	b.hud.add_child(b.hud.log_text)
+	if full_hud: b.add_child(b.hud)
+	else:
+		b.hud.log_text = RichTextLabel.new()
+		b.hud.add_child(b.hud.log_text)
 	b.sfx = Sfx.new()
 	b.arrow = MeshInstance3D.new()
 	b.path_line = MeshInstance3D.new()
@@ -287,8 +289,9 @@ func _nova() -> void:
 func _daybreak() -> void:
 	var api := API.new()
 	api.load_rules()
-	api.new_battle_scenario("s1")
-	var b := _battle(api)
+	api.new_battle_scenario({"seed": 5067, "admiral": "vex", "fleet": ["penitent"], "fac": "sunward", "enemies": ["ascendant"],
+		"kind": "boss", "sector": 1, "obj": "rout", "shape": "open", "map": "open", "dep": "line"})
+	var b := _battle(api, true)
 	var tb: TestBoard = b.board
 	var center := {"q": 10, "r": 6}
 	api.R.B.locked_blast = {"center": center, "shooter": api.R.caps("enemy")[0].id, "due_round": 2}
@@ -310,13 +313,22 @@ func _daybreak() -> void:
 		api.R.B.well = center
 		_check(q == 7 or not Battle.movement_chips(api.R, ship, st, ex, b.V.locked_blast).has("No enemy can fire"), "the rim gives no false reassurance")
 		api.R.B.well = null
+	api.R.B.cmdENext = 2
+	var watch := b._watch_info(true)
+	var plan := b._plan_info(true)
+	b.hud.set_watch(watch)
+	b.hud.set_plan(plan)
+	b.hud._toggle_plan()
+	_check(b.hud.threat_pill.spec.segments.size() == 4 and b.hud.plan_card.layout.tips.has("kill"), "Wrath and the cannon share the pill and open plan")
 	b.busy = true
 	api.R.B.erase("locked_blast")
 	b._overlay()
 	_check(tb.last_fills.size() == 7, "playback holds the displayed blast until the view catches up")
-	_sync(b)
-	b._overlay()
-	_check(tb.last_fills.is_empty(), "the next view clears the mark")
+	b._retire_blast()
+	_check(watch.has("cannon") and plan.threat.has("cannon"), "retiring the shot leaves both previous warnings intact")
+	_check(b.hud.threat_pill.spec.segments.size() == 3 and b.hud.threat_pill.info.kind == &"command", "only Wrath remains on the pill")
+	_check(b.hud.plan_card.visible and not b.hud.plan_card.layout.tips.has("kill"), "the open plan drops the cannon during playback")
+	_check(tb.last_fills.is_empty(), "playback clears the mark before the next view")
 	_done(b)
 
 

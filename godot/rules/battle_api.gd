@@ -1553,6 +1553,8 @@ func _round_snapshot_has_shape(s: Variant) -> bool:
 	if not (b.get("units") is Array and b.get("terrain") is Dictionary and b.get("cfg") is Dictionary): return false
 	if not (b.get("round") is int and b["round"] >= 1 and b.get("side") in ["player", "enemy"]): return false
 	if not _finite_number(b.get("emptyRounds", 0)): return false   # the handoff counts on from it
+	if not b.get("blast_cancellations", []) is Array: return false
+	var shooter_found := not b.has("locked_blast")
 	if b.has("locked_blast"):
 		var shot = b.locked_blast
 		if not (shot is Dictionary and shot.get("shooter") is String and shot.get("due_round") is int): return false
@@ -1561,10 +1563,11 @@ func _round_snapshot_has_shape(s: Variant) -> bool:
 		if not u is Dictionary: return false
 		if R.jt(u.get("dead")) or R.jt(u.get("treeOff")): continue
 		if not (u.get("id") is String and u.get("side") is String): return false
+		if not shooter_found and u.id == b.locked_blast.shooter and R.daybreakBoss(u, b.cfg): shooter_found = true
 		for axis in ["q", "r"]:
 			if not _finite_number(u.get(axis)): return false
 		if R.hx2(u) and not _finite_number(u.get("facing")): return false
-	return true
+	return shooter_found
 
 # Presentation queries use the same hex line and blocker predicates as combat.
 # They return copies and never consume random numbers or change battle state.

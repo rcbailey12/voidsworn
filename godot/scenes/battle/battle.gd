@@ -7783,12 +7783,17 @@ func _clear_overlay() -> void:
 func _retire_blast() -> void:
 	V["locked_blast"] = {}
 	_overlay()
-	if _watch_last.get("kind") == &"cannon": _watch_last = {}
-	else: _watch_last.erase("cannon")
-	hud.set_watch(_watch_last)
+	# The pill and open plan compare their previous dictionaries to decide when to redraw.
+	var next_watch := _watch_last.duplicate(true)
+	if next_watch.get("kind") == &"cannon": next_watch.clear()
+	else: next_watch.erase("cannon")
+	_watch_last = next_watch
+	hud.set_watch(next_watch)
 	if _plan_last.has("threat"):
-		_plan_last.threat = _watch_last
-		hud.set_plan(_plan_last)
+		var next_plan := _plan_last.duplicate(true)
+		next_plan["threat"] = next_watch
+		_plan_last = next_plan
+		hud.set_plan(next_plan)
 
 
 func _mark_blast(hexes: Array, fills: Dictionary, rings: Dictionary, styles := {}) -> void:
