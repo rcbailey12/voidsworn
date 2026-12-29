@@ -47,7 +47,7 @@ function deliverTo(body) {
   if (/\b(?:not|except|excluding|never|without)\b/i.test(line)) throw new Error('"Deliver to" names an exception. List only the allowed paths: ' + line);
   const paths = line.split(/[\s,;()`]+/).map(token => token.replace(/^['"]+|['".:]+$/g, ''))
     .filter(token => /^[\w.*<>@+-]+(?:\/[\w.*<>@+-]+)*\/?$/.test(token) && !token.split('/').includes('..') &&
-      (token.includes('/') || /^(?:[A-Z][\w-]*\.md|\.\w+|[\w-]+\.(?:js|json|bat|yml|toml))$/.test(token)) &&
+      (token.includes('/') || /^(?:[A-Z][\w-]*\.md|\.\w+|[\w-]+\.(?:js|json|bat|yml|toml|py))$/.test(token)) &&
       // "**/x" or "*" would allow the whole repo.
       /^[\w.@+-]+$/.test(token.split('/')[0]));
   if (!paths.length) throw new Error('"Deliver to" names no repo path: ' + line);
