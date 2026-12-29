@@ -6616,9 +6616,11 @@ func _deploy_move_skill() -> String:
 	return ""
 
 func _deploy_well() -> Variant:
-	var W: Variant = B.get("well") if B is Dictionary else null
+	var cfg: Variant = B.get("cfg") if B is Dictionary else null
+	if not (cfg is Dictionary and jt((cfg as Dictionary).get("finaleWell"))): return null
+	var W: Variant = B.get("well")
 	if W is Dictionary and W.has("q") and W.has("r"): return W
-	var m: Variant = B.get("map") if B is Dictionary else null
+	var m: Variant = B.get("map")
 	var ds: Variant = m.get("deadstar") if m is Dictionary else null
 	return ds if (ds is Dictionary and ds.has("q") and ds.has("r")) else null
 
