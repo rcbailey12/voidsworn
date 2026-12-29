@@ -885,8 +885,36 @@ def _locked_glow_material(zone, hull=False):
     return _glow_material_from(LOCKED_GLOW, zone, hull=hull)
 
 
+def _brood_layers(c, zone, tiles):
+    """Compress the final satin signal after wet, seam and organ overrides, preserving any fifth output."""
+    col, height, raw, _, *extra = surface_layers(c, zone, tiles)
+    # The hook receives no atlas id. Use the stricter of the 172 and 174 byte minima on both.
+    low = 174 / 255
+    if zone in ('bone', 'chitin', 'cartilage'):
+        base, spread = .80, .16
+    elif zone in ('flesh', 'flesh2', 'hide'):
+        base, spread = .82, .08
+    elif zone in ('carapace', 'scar'):
+        base, spread = .76, .16
+    else:
+        base, spread = .702, .05
+    delta = math_(c.nt, 'SUBTRACT', raw, .50)
+    rough = math_(c.nt, 'ADD', base, math_(c.nt, 'MULTIPLY', delta, spread), clamp=True)
+    return col, height, math_(c.nt, 'MAXIMUM', rough, low), 0., *extra
+
+
 def for_ship(code):
-    """Pin approved, installed B21_11 and B22_11 to their accepted stack so they never drift."""
+    """Keep the installed controls and private comparisons separate from named Wave 4 bakes."""
+    import os
+    if not os.environ.get('R209_LOOK_VARIANT') and (_ship_stem(), code) in (
+            ('chorus_C10', 'B16_23'), ('chorus_C11', 'B21_11'),
+            ('chorus_C12', 'B19_11'), ('chorus_C13', 'B20_11')):
+        from types import SimpleNamespace
+        extras = dict(rim=.013, rim_tint=.30, ao_light=.11, coat=0., coat_rough=.92)
+        layers = dict(LAYERS, bump_distance=.0014, bump_strength=.55)
+        return SimpleNamespace(**{**globals(), 'surface_layers': _brood_layers, 'LAYERS': layers,
+                                  'AO_FLOOR': 138 / 255, 'AUTHORED_EXTRAS': extras,
+                                  'PARTS_EMISSIVE_ATLAS': True, 'EMISSIVE_STRENGTH': .48})
     if code not in LOCKED_GAME_CODES:
         return None
     from types import SimpleNamespace

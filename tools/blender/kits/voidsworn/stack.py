@@ -398,6 +398,30 @@ def for_ship(code):
         layers = dict(layers, colour_grain=0., coat_roughness=LAYERS['coat_roughness'])
         panels = partial(vigil_panel_nodes, span=.08, seat=.58, lip_gain=.12)
         zones = ZONES
+    # Only a named Wave 4 production recipe gets this profile. Keep the legacy code-only look.
+    from pathlib import Path
+    stem = Path(os.environ.get('R209_SHIP', '')).stem
+    if (stem, code) in (('voidsworn_S10', 'V16_37'), ('voidsworn_S11', 'V15_37'),
+                        ('voidsworn_V18', 'V18_51'), ('voidsworn_S8', 'V1b_r_23'),
+                        ('voidsworn_S9O', 'V14_23')):
+        # The reference's 43-byte bare specks are not a safe floor for broad iron or exposed wear.
+        layers.update(rough_floor=113 / 255, bare_roughness=113 / 255, rough_grain=.035,
+                      coat_roughness=0., mottle_range=0.)
+        zones = {name: dict(z) for name, z in zones.items()}
+        for name, z in zones.items():
+            if name == 'siron' or name.startswith('siron_'):
+                z['rough'] = (149 if name == 'siron_engine' else 135) / 255
+            elif name == 'siron2' or name.startswith('siron2_'):
+                z['rough'] = .66
+            elif name == 'sworn' or name.startswith('sworn_'):
+                z.update(rough=137 / 255, metal=.84)
+            elif name in ('sbronze', 'sun_bronze', 'sun_gold'):
+                z['rough'] = .46
+        # Use this sheet's glow objects. The Hammer light array is tied to the anchor geometry.
+        return SimpleNamespace(**{**globals(), 'LAYERS': layers, 'ZONES': zones, 'panel_nodes': panels,
+                                  'hull_bump_distance': lambda _: .0014, 'AO_FLOOR': 71 / 255,
+                                  'BEVEL_NORMAL': True, 'EMISSIVE_ATLAS': True, 'PARTS_EMISSIVE_ATLAS': True,
+                                  'DECALS': vigil_decals() if code == 'V16_37' else DECALS})
     pilot = {}
     if code == 'V17_37' and os.environ.get('R209_STAGE1') == '1':
         pilot.update(BEVEL_NORMAL=True, EMISSIVE_ATLAS=True, PARTS_EMISSIVE_ATLAS=True, SELF_LIGHTS=_hammer_lights())

@@ -656,6 +656,32 @@ def decal_atlas(res=1024, code=None):
 CRAFT_FINISH = dict(max_length=1.6, rough_streak=.18, rough_streak_scale=12.0)
 
 
+def for_ship(code):
+    """Dominion ceramic and trim for reviewed combat sheets only. Station and craft keep their own finish."""
+    from pathlib import Path
+    from types import SimpleNamespace
+    stem = Path(os.environ.get('R209_SHIP', '')).stem
+    if (stem, code) not in (('hegemony_H9E', 'H9_23'), ('hegemony_IM5', 'H4_11'),
+                            ('hegemony_H8', 'H8_23'), ('hegemony_H7', 'H7_23')):
+        return None
+    # The shared graph mixes wear after the plate clamp. Keep both endpoints above 131.
+    layers = dict(LAYERS, rough_floor=131 / 255, bare_roughness=139 / 255, rough_grain=.006,
+                  coat_roughness=.026, scuff=.19, scuff_roughness=.022, cavity_roughness=.13,
+                  wear=.90, wear_scale=28., rough_streak=0., rough_streak_scale=12.)
+    zones = {name: dict(z) for name, z in ZONES.items()}
+    for name, (rough, metal) in {
+        'hgrey': (.54, .13), 'hpanel': (.58, .12), 'hroof': (.56, .13), 'hgrey2': (.78, .06),
+        'hmetal': (139 / 255, .90), 'htrim': (139 / 255, .88), 'hbevel': (.56, .86),
+        'hgunmetal': (.62, .85), 'hinlay': (139 / 255, .85), 'dark': (.80, .04),
+    }.items():
+        zones[name].update(rough=rough, metal=metal)
+    for name, z in zones.items():
+        if name.startswith('nozzle_'):
+            z['rough'] = .78 if name == 'nozzle_hgrey2' else 153 / 255
+        z['wear'] = min(z.get('wear', layers['wear']), layers['wear'])
+    return SimpleNamespace(**{**globals(), 'LAYERS': layers, 'ZONES': zones, 'AO_FLOOR': 107 / 255})
+
+
 def configure_size(length=None):
     """Select the craft finish from the sheet length; reset before every bake."""
     import bpy
