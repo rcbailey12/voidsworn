@@ -99,6 +99,18 @@ func _hooks() -> void:
 	var rams := [2, 3].map(func(mk): _board("c_marauder", mk); return R.ramEstimate(u, e))
 	check(absf(rams[1].dmg / rams[0].dmg - 1.35) < 0.03 and absf(rams[1].recoil / rams[0].recoil - 0.5) < 0.05, "c_marauder Mk 3 rams 35% harder for half the recoil: " + str(rams))
 
+# SPARE-CAP-3 (Ryan, Dec 28 2026): Ashgrove's Mastery I already keeps 2 spare wings, so a cap of 3 has room for Deck Scramble.
+# An Epic Spore Hatch adds 2 more and shows that the cap still holds. Rows: Mk II with the Hatch, then Mk I, II and III without.
+func _spare_cap() -> void:
+	var seen := []
+	for port in [R, C]:
+		for row in [[2, [{"id": "h_hatch", "r": 2}]], [1, []], [2, []], [3, []]]:
+			port.RUN = {"admiral": "ashgrove", "relics": [], "boons": row[1], "lineage": {"capstone": "ashgrove:cap:0", "mastery": 1}}
+			seen.append(int(port.derive(_ship("reliquary", row[0]))["fx"]["spareWings"]))
+	var aboard := [1, 2].map(func(mk): return int(R.wingSpare(R.makeUnit("player", "reliquary", {"ship": _ship("reliquary", mk), "preview": true}))))
+	check(seen == [3, 2, 3, 3, 3, 2, 3, 3] and aboard == [5, 6], "Ashgrove Mastery I and a Mk II Carrier keep 3 spare wings, never more: %s, aboard %s" % [seen, aboard])
+	C.RUN = null
+
 func _counter(boons: Array) -> Array:
 	_board("cathedral", 3, boons)
 	u["braced"] = true
@@ -142,6 +154,7 @@ func _run() -> void:
 	C.persist_on = false
 	_table()
 	_hooks()
+	_spare_cap()
 	var bare := _counter([])
 	var held := _counter([{"id": "i_brace", "r": 0}])
 	check(bare == [15.0, 0, true] and held[0] == 33.0 and held[1] == 1 and not held[2], "counter-fire is credited to Iron Discipline only when the run holds it: %s %s" % [bare, held])
