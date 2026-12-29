@@ -43,6 +43,7 @@ const MIX_RELEASE := 0.25
 const ENGINE_ATTACK_S := 0.25
 const ENGINE_RELEASE_S := 0.35
 const STEAL_FADE_S := 0.06
+const DEATH_BED_STEAL_FADE_S := 0.35
 # Issue 4641 (B16A): a ship's own damage cues (dmg_*) asked for below this gain are the light ones: a penetrating hit's small
 # vent, a dead generator's sputter. The failure itself is asked for at full gain.
 const LIGHT_DAMAGE_GAIN := 0.5
@@ -75,7 +76,7 @@ var on := true
 # 1.0 is the mix as it was before the sliders existed.
 var effects_vol := 1.0
 var tactical_vol := 1.0
-var max_voices := 34
+var max_voices := 64
 var _amb: AudioStreamPlayer
 var _terrain_beds := {}
 var _late_beds := {}   # one opening request per bed while its clip is still being prefetched
@@ -1336,7 +1337,8 @@ func _stop_voice(v: Dictionary) -> void:
 
 func _steal(v: Dictionary) -> void:
 	_drop(v)
-	var fade_s := ENGINE_RELEASE_S if v.name == "engine" and not str(v.get("tag", "")).is_empty() else STEAL_FADE_S
+	var fade_s := ENGINE_RELEASE_S if v.name == "engine" and not str(v.get("tag", "")).is_empty() else (
+		DEATH_BED_STEAL_FADE_S if v.name == "death_bed" else STEAL_FADE_S)
 	for p in v.players:
 		if is_instance_valid(p):
 			if p.has_meta("_fade_tw"):

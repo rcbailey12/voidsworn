@@ -354,9 +354,9 @@ func _weapon_bites_4399(s: Sfx) -> void:
 		s.stop_all()
 		s.max_voices = voices
 		s.play("boom_l", {"pos": Vector3.ZERO})
-		s.play("patter_hull", {"pos": Vector3.ZERO, "gain": 0.30})
+		s.play("hit_glance", {"pos": Vector3.ZERO, "gain": 0.01})
 		for cue in s.cues:
-			for i in (int(s.cues[cue]["max"]) if cue.begins_with("gun_") else 0):
+			for i in (int(s.cues[cue]["max"]) if cue.begins_with("gun_") or cue.begins_with("lance") or cue.begins_with("torp") else 0):
 				if s.active.size() < voices - room:
 					s.last.clear()
 					s.play(cue, {"pos": Vector3.ZERO})
@@ -369,7 +369,7 @@ func _weapon_bites_4399(s: Sfx) -> void:
 			prism.call(far)
 			_ok(at.call("hit_obsidian", far) == 1 and not bitten.call() and s.active.size() == voices,
 				"cap %d, last voice %s: a far hit plays its material and starts no bite" % [voices, last])
-			_ok(at.call("patter_hull", Vector3.ZERO) == 1, "cap %d, last voice %s: the nearer graze stays audible" % [voices, last])
+			_ok(at.call("hit_glance", Vector3.ZERO) == 1, "cap %d, last voice %s: the nearer graze stays audible" % [voices, last])
 	# Two far hits always play two materials: the first one's bite makes way when there is no third voice.
 	for room in [3, 2]:
 		crowd.call(cap, room)
@@ -377,7 +377,7 @@ func _weapon_bites_4399(s: Sfx) -> void:
 			prism.call(far)
 			_ok(at.call("hit_obsidian", far) == i + 1 and at.call("hit_las", far) == (1 if i == 0 else room - 2),
 				"room for %d: far hit %d has its material" % [room, i + 1])
-		_ok(at.call("patter_hull", Vector3.ZERO) == 1 and s.active.size() == cap, "room for %d: two far hits leave the nearer graze audible" % room)
+		_ok(at.call("hit_glance", Vector3.ZERO) == 1 and s.active.size() == cap, "room for %d: two far hits leave the nearer graze audible" % room)
 
 	# Review R2: cooling debris and the other priority 0 cues already give way to every hit. A bite ranks below them too.
 	_ok(s.cues.values().all(func(c): return int(c["pri"]) > Sfx.BITE_PRI), "every cue outranks a bite")
@@ -633,7 +633,7 @@ func _move_audio_2465(s: Sfx, api: API) -> void:
 		if s.active.size() == s.max_voices:
 			break
 	_ok(s.active.size() == s.max_voices and s.active.all(func(v): return v.name != "engine"),
-		"one-shots fill all 34 slots without counting the running engine")
+		"one-shots fill all %d slots without counting the running engine" % s.max_voices)
 	s.move_engine("during_salvo", wing.get_position, "chorus", 0.34, false)
 	var running: Array = s.by_cue.get("engine", [])
 	_ok(running.size() == 2 and running.has(first) and running.all(func(v): return v.players[0].playing),
@@ -974,7 +974,9 @@ func _battle_audio_polish_4281(s: Sfx) -> void:
 	await create_timer(0.28).timeout
 	_ok(not is_instance_valid(eng_p), "4281 engine release retires player after 0.35 s")
 
-	# Non-engine anchored loop keeps fast 40 ms attack / 60 ms release.
+	# Looped death_bed keeps 40 ms attack and uses lengthened 0.35 s steal fade (issue 5030).
+	_ok(is_equal_approx(Sfx.DEATH_BED_STEAL_FADE_S, 0.35) and is_equal_approx(Sfx.STEAL_FADE_S, 0.06),
+		"5030 death_bed steal fade is 0.35 s while one-shot steal fade stays 0.06 s")
 	s.play("death_bed", {"pos": Vector3.ZERO, "anchor": anchor, "tag": "bed_fade_4281", "death": true})
 	var bed_voice: Dictionary = (s.by_cue.get("death_bed", []) as Array)[0]
 	var bed_p: AudioStreamPlayer3D = bed_voice["players"][0]
@@ -983,8 +985,23 @@ func _battle_audio_polish_4281(s: Sfx) -> void:
 	_ok(is_instance_valid(bed_p) and is_equal_approx(bed_p.volume_db, bed_target_db),
 		"4281 non-engine anchored loop keeps 40 ms attack (%.2f vs %.2f)" % [bed_p.volume_db, bed_target_db])
 	s.stop_tag("bed_fade_4281", false)
+	await create_timer(0.14).timeout
+	_ok(is_instance_valid(bed_p) and bed_p.playing and bed_p.volume_db < bed_target_db - 1.0 and bed_p.volume_db > -59.0,
+		"5030 death_bed steal fade stays active mid-release at 140 ms (%.2f dB)" % (bed_p.volume_db if is_instance_valid(bed_p) else -999.0))
+	await create_timer(0.28).timeout
+	_ok(not is_instance_valid(bed_p), "5030 death_bed steal fade retires player after 0.35 s")
+
+	# Non-engine, non-death_bed anchored cue keeps fast 40 ms attack / 60 ms release.
+	s.play("hulk_vent", {"pos": Vector3.ZERO, "anchor": anchor, "tag": "vent_fade_4281", "death": true})
+	var vent_voice: Dictionary = (s.by_cue.get("hulk_vent", []) as Array)[0]
+	var vent_p: AudioStreamPlayer3D = vent_voice["players"][0]
+	var vent_target_db := linear_to_db(float(vent_voice["base"][0]))
+	await create_timer(0.10).timeout
+	_ok(is_instance_valid(vent_p) and is_equal_approx(vent_p.volume_db, vent_target_db),
+		"4281 non-engine non-bed anchored cue keeps 40 ms attack (%.2f vs %.2f)" % [vent_p.volume_db, vent_target_db])
+	s.stop_tag("vent_fade_4281", false)
 	await create_timer(0.12).timeout
-	_ok(not is_instance_valid(bed_p), "4281 non-engine loop keeps 60 ms release")
+	_ok(not is_instance_valid(vent_p), "4281 non-engine non-bed cue keeps 60 ms release")
 
 	# 4. Keep UI clicks audible during capital deaths: quiet() ducks battle_sfx + death + music_duck, leaving sfx + ui untouched.
 	s.stop_all()
@@ -1152,8 +1169,8 @@ func _run() -> void:
 	heard.clear()
 	for i in 10:
 		s.play("pop", {"pos": Vector3.ZERO})
-	await create_timer(0.2).timeout
-	_ok(heard.count("pop") == 1, "one pop for a cascade of rapid wing pops")
+	await create_timer(float(s.cues["pop"]["defer"]) + 0.08).timeout
+	_ok(heard.count("pop") == 2, "rapid 10-pop cascade caps to two staggered pops (%d)" % heard.count("pop"))
 	var hud := HudEar.new()
 	battle.hud = hud
 	hud.menu = hud
