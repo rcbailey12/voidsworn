@@ -12,6 +12,8 @@ const View = preload("res://campaign/campaign_view.gd")
 const Portrait = preload("res://ui/campaign/fleet_portrait.gd")
 const RowHover = preload("res://ui/campaign/row_hover.gd")
 const SYTheme = preload("res://ui/theme/shipyard_theme.gd")
+const ULTRAWIDE := 2.0        # aspect threshold matching shipyard.gd so 16:9 stays identical at every UI scale
+const PAGE_W := 1920.0        # design px: widest manifest page on 21:9 and wider monitors
 var ui
 var C
 var state: Dictionary
@@ -19,6 +21,8 @@ var back := ""
 var k := 1.0
 var width := 1920.0
 var height := 1080.0
+var page_x := 72.0
+var page_w := 1920.0
 var manifest_w: float
 var middle_x: float
 var middle_w: float
@@ -35,12 +39,15 @@ var row_hover: RowHover
 
 func setup(host, data: Dictionary, local_state: Dictionary) -> void:
 	ui = host; C = ui.C; state = local_state; back = str(data.get("back", "")); k = ui.k
-	var size = ui.get_viewport().get_visible_rect().size / k; width = size.x; height = size.y
-	var usable := width - 144.0 - 2.0 * 32.0
+	var raw_size: Vector2 = ui.get_viewport().get_visible_rect().size
+	var size: Vector2 = raw_size / k; width = size.x; height = size.y
+	page_w = minf(width, PAGE_W) if raw_size.x > raw_size.y * ULTRAWIDE else width
+	page_x = (width - page_w) * 0.5 + 72.0
+	var usable := page_w - 144.0 - 2.0 * 32.0
 	manifest_w = usable * 0.32
-	middle_x = 72 + manifest_w + 32
+	middle_x = page_x + manifest_w + 32.0
 	middle_w = usable * 0.42
-	sheet_x = middle_x + middle_w + 32
+	sheet_x = middle_x + middle_w + 32.0
 	sheet_w = usable * 0.26
 	name = "FL5"; set_anchors_preset(Control.PRESET_FULL_RECT); theme = GS.ledger_theme(k)
 	var veil = TextureRect.new(); veil.texture = GS.ledger_veil(); veil.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -99,7 +106,7 @@ func picture(ship: Dictionary, rect: Rect2, parent: Control) -> void:
 	Portrait.bind_target(art, tr)
 
 func build() -> void:
-	head("Fleet", Rect2(72, 38, 400, 78), 52)
+	head("Fleet", Rect2(page_x, 38, 400, 78), 52)
 	var damaged = C.RUN["fleet"].filter(func(s): return float(s["hp"]) < float(C.derive(s)["maxHp"]))
 	words(str(C.RUN["fleet"].size()), Rect2(middle_x + middle_w * 0.2, 48, 150, 56), 40, GS.TEXT, GS.num_bold())
 	words("SHIPS", Rect2(middle_x + middle_w * 0.2, 108, 150, 26), 17, GS.TEXT_DIM)
@@ -118,26 +125,26 @@ func build() -> void:
 		var title_text := str(fa["n"]).to_upper()
 		var measured_h := ceilf(GS.sheet_name().get_multiline_string_size(title_text, HORIZONTAL_ALIGNMENT_LEFT, title_w * k, ui.px(28)).y / k)
 		var title_h := maxf(38.0, measured_h + 4.0)
-		var title = head(fa["n"], Rect2(72, 140, title_w, title_h))
+		var title = head(fa["n"], Rect2(page_x, 140, title_w, title_h))
 		title.set_meta("fa_title", true)
 		title.mouse_filter = MOUSE_FILTER_PASS; title.tooltip_text = fa["d"] + "\n" + fa["cost"]
 		var cost_h := maxf(28.0, ceilf(GS.num().get_multiline_string_size(cost, HORIZONTAL_ALIGNMENT_RIGHT, cost_w * k, ui.px(17)).y / k) + 4.0)
-		var price_x := 72.0 + manifest_w - change_w - 10.0 - cost_w
+		var price_x := page_x + manifest_w - change_w - 10.0 - cost_w
 		var price = words(cost, Rect2(price_x, 148, cost_w, cost_h), 17, GS.TEXT2, GS.num())
 		price.set_meta("fa_price", true)
 		price.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		price.mouse_filter = MOUSE_FILTER_PASS; price.tooltip_text = fa["cost"]
-		var change := link(change_text, Rect2(72 + manifest_w - change_w, 142, change_w, 36), func(): mode("doctrine"))
+		var change := link(change_text, Rect2(page_x + manifest_w - change_w, 142, change_w, 36), func(): mode("doctrine"))
 		change.alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		change.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-		change.position.x = (72 + manifest_w) * k - change.size.x
+		change.position.x = (page_x + manifest_w) * k - change.size.x
 		rule_y = maxf(184.0, maxf(140.0 + title_h, 148.0 + cost_h) + 6.0)
 	var extra_y := rule_y - 184.0
 	var rule = ColorRect.new(); rule.color = GS.SHEET_HAIR; rule.mouse_filter = MOUSE_FILTER_IGNORE
 	rule.set_meta("fa_rule", true)
-	at(rule, Rect2(72, rule_y, width - 144, 1))
+	at(rule, Rect2(page_x, rule_y, page_w - 144.0, 1))
 	manifest_scroll = ScrollContainer.new(); manifest_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	at(manifest_scroll, Rect2(50, 210 + extra_y, manifest_w + 22, height - 314 - extra_y))
+	at(manifest_scroll, Rect2(page_x - 22.0, 210 + extra_y, manifest_w + 22, height - 314 - extra_y))
 	row_hover = RowHover.new()
 	row_hover.column = manifest_scroll
 	row_hover.gap = ui.px(12)
@@ -152,7 +159,7 @@ func build() -> void:
 		if not tight: cp_head.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		for ship in group: row(ship, group == damaged, list)
 	if C.RUN["fleet"].is_empty():
-		var empty_lbl := words("No ships in the fleet.", Rect2(72, 216 + extra_y, manifest_w, 40))
+		var empty_lbl := words("No ships in the fleet.", Rect2(page_x, 216 + extra_y, manifest_w, 40))
 		empty_lbl.set_meta("fa_empty", true)
 	workspace = Control.new(); at(workspace, Rect2(middle_x, 216 + extra_y, middle_w, height - 330 - extra_y))
 	detail = Control.new(); at(detail, Rect2(sheet_x, 210 + extra_y, sheet_w, height - 330 - extra_y))

@@ -7,21 +7,40 @@ extends Control
 
 const Portraits := preload("res://portraits/portraits.gd")
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590: crest files keep the old faction ids (stems)
+const UiScale := preload("res://ui/ui_scale.gd")
 const DIM_TINT := Color(0.55, 0.56, 0.58, 0.55)
+const DEFAULT_SIZE := 56.0
 
 var fac := ""
 var glyph := ""
 var col := Color("#d0a64b")
 var dim := false
 var font: Font = null
+var _uses_default_size := false
+var _default_applied := Vector2.ZERO
 
 
 func _ready() -> void:
 	if custom_minimum_size == Vector2.ZERO:
-		custom_minimum_size = Vector2(56, 56)
+		_uses_default_size = true
+		_sync_default_size()
+		var vp := get_viewport()
+		if vp != null and not vp.size_changed.is_connected(_sync_default_size): vp.size_changed.connect(_sync_default_size)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# the logos are 512 px art drawn small: sample their mipmaps so fine silver lines stay clean at tab size
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+
+func _exit_tree() -> void:
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(_sync_default_size): vp.size_changed.disconnect(_sync_default_size)
+
+func _sync_default_size() -> void:
+	if not _uses_default_size: return
+	if _default_applied != Vector2.ZERO and custom_minimum_size != _default_applied:
+		_uses_default_size = false; return
+	var vs: Vector2 = get_viewport_rect().size if is_inside_tree() else Vector2(1920.0, 1080.0)
+	var side := float(UiScale.px(DEFAULT_SIZE, UiScale.k_for(vs)))
+	_default_applied = Vector2(side, side); custom_minimum_size = _default_applied
 
 
 static func logo(f: String) -> Texture2D:

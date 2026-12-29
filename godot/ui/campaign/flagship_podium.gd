@@ -6,6 +6,7 @@ extends Control
 const Ship = preload("res://render/ship_view.gd")
 const HT = preload("res://render/hull_table.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
+const UiScale := preload("res://ui/ui_scale.gd")
 const GS = preload("res://ui/theme/glass_shell.gd")
 const World = preload("res://world/world.gd")
 const Look = preload("res://render/look.gd")
@@ -19,6 +20,7 @@ const GANTRY_YAW := -23.0
 const GANTRY_TURN := 6.0
 const ORBIT_REST := 2.5
 const SILHOUETTE_INSET := 24.0
+const OUTLINE_INSET_V := 40.0
 const BAY_FRAME_LAYER := 1 << 10   # layer 11: bay kit receives light and BayKey shadows, excluded from BaySpot shadow_caster_mask
 var code := ""
 var installed := false
@@ -227,6 +229,18 @@ func aim_over(x: float) -> void:
 		_fit_camera()
 
 
+func _ui_k() -> float:
+	var vs: Vector2 = get_viewport_rect().size if is_inside_tree() else size
+	return UiScale.k_for(vs if vs.y > 0.0 else (size if size.y > 0.0 else Vector2(1920.0, 1080.0)))
+
+func _sync_outline_offsets() -> void:
+	if not is_instance_valid(_outline): return
+	var k := _ui_k(); var ox := float(UiScale.px(SILHOUETTE_INSET, k)); var oy := float(UiScale.px(OUTLINE_INSET_V, k))
+	_outline.offset_left = ox; _outline.offset_right = -ox; _outline.offset_top = oy; _outline.offset_bottom = -oy
+
+func _enter_tree() -> void: _sync_outline_offsets()
+
+
 func _fit_camera() -> void:
 	if size.x > 0.0 and size.y > 0.0:
 		var at := clampf(_focus_x, 1.0, size.x - 1.0) if _focus_x >= 0.0 else size.x * 0.5
@@ -236,8 +250,8 @@ func _fit_camera() -> void:
 		_camera.fov = rad_to_deg(2.0 * atan(maxf(_fit_vertical, _fit_horizontal / aspect)))
 		_camera.h_offset = -shift / (size.y * 0.5) * _fit_depth * tan(deg_to_rad(_camera.fov) * 0.5)
 		if is_instance_valid(_silhouette):
-			_silhouette.offset_left = SILHOUETTE_INSET + maxf(0.0, shift * 2.0)
-			_silhouette.offset_right = -SILHOUETTE_INSET + minf(0.0, shift * 2.0)
+			var ox := float(UiScale.px(SILHOUETTE_INSET, _ui_k()))
+			_silhouette.offset_left = ox + maxf(0.0, shift * 2.0); _silhouette.offset_right = -ox + minf(0.0, shift * 2.0)
 		_sync_c37_sky_px()
 
 
@@ -344,8 +358,8 @@ func _show_silhouette(hull_code: String, accent: Color) -> void:
 	tr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	tr.anchor_top = 0.30
 	tr.anchor_bottom = 0.93
-	tr.offset_left = SILHOUETTE_INSET
-	tr.offset_right = -SILHOUETTE_INSET
+	var ox := float(UiScale.px(SILHOUETTE_INSET, _ui_k()))
+	tr.offset_left = ox; tr.offset_right = -ox
 	_silhouette = tr
 
 
@@ -612,8 +626,8 @@ func _add_outline(fac: String, cls: String, accent: Color) -> void:
 	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	tr.modulate = Color(accent.lerp(GS.TEXT3, 0.45), 0.6)
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tr.offset_left = 24; tr.offset_right = -24; tr.offset_top = 40; tr.offset_bottom = -40
 	add_child(tr)
+	_sync_outline_offsets()
 
 
 func _mesh_bounds(view) -> AABB:
@@ -643,6 +657,7 @@ static func framing_distance(bounds: AABB, aspect: float, fov: float, pitch := 1
 
 
 func _frame() -> void:
+	_sync_outline_offsets()
 	if not installed:
 		_bay_dirty = true
 		return
