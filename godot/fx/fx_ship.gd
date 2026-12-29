@@ -941,7 +941,13 @@ func _step_drive_light(fx, dt: float, burning: bool) -> void:
 		_stop_drive_light()
 		return
 	if burning:
-		_drive_heat = clampf((_eng_cur - IDLE_GLOW) / 1.1, 0.0, 1.0)
+		# Keep the visible heat on relight, then limit the fall while the nozzle catches up.
+		var carry := 0.0
+		if not _drive_light.is_empty():
+			carry = _drive_heat - dt / _drive_cool_s
+			if _drive_left < _drive_cool_s:
+				carry = _drive_heat * smoothstep(0.0, _drive_cool_s, _drive_left)
+		_drive_heat = maxf(carry, clampf((_eng_cur - IDLE_GLOW) / 1.1, 0.0, 1.0))
 		_drive_left = _drive_cool_s
 		if _drive_light.is_empty():
 			if _drive_heat <= 0.0:

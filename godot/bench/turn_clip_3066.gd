@@ -95,7 +95,8 @@ func _run() -> void:
 	var out := str(args.get("out", "user://turn_clip_3066"))
 	DirAccess.make_dir_recursive_absolute(out)
 	var routes := str(args.get("routes", DEFAULT_ROUTES)).split(",")
-	if routes.has("drive") and SV.HT.code_for(str(args.get("faction", "sunward")), "Cruiser").is_empty():
+	args["faction"] = SV.FactionIds.canon(str(args.get("faction", "sunward")).to_lower())
+	if routes.has("drive") and SV.HT.code_for(args["faction"], "Cruiser").is_empty():
 		printerr("TURN3066 FAIL unknown drive faction")
 		quit(1)
 		return
@@ -240,7 +241,7 @@ func _path(name: String) -> Array:
 func _fly(route: String, r_cam: float, seconds: float, out: String) -> Dictionary:
 	var path := _path(route)
 	var ship: Dictionary = SHIPS[ROUTES[route]["ship"]]
-	var faction := str(args.get("faction", "sunward")) if route == "drive" else "sunward"
+	var faction: String = args["faction"] if route == "drive" else "sunward"
 	if route == "drive":
 		ship = ship.duplicate()
 		ship.code = SV.HT.code_for(faction, "Cruiser")

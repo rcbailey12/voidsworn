@@ -43,9 +43,20 @@ func _burn(fx: FX, faction: String) -> void:
 	fx.step(DT)
 	_check(lamp.visible and is_equal_approx(lamp.light_energy, peak * 0.45), faction + " calm intensity")
 	fx.reduce_flashing = false
+	var cool: float = THRUST.TABLE[faction]["cool_s"]
+	fx.set_engine(faction, 0.06)   # brake into a bend, then relight before the glow fades
+	fx.step(0.10)
+	var previous := lamp.light_energy
+	_check(lamp.visible and previous > 0.0 and previous < peak, faction + " cooling into bend")
+	fx.set_engine(faction, 2.0)
+	for frame in 20:
+		fx.step(DT)
+		var allowed := 0.0 if frame == 0 else peak * DT / cool + 1e-6
+		_check(lamp.visible and lamp.light_energy >= previous - allowed, faction + " relight frame " + str(frame))
+		previous = lamp.light_energy
+	_check(is_equal_approx(previous, peak), faction + " back at full thrust")
 	fx.set_engine(faction, 0.35)
 	fx.step(0.25)
-	var cool: float = THRUST.TABLE[faction]["cool_s"]
 	_check(cool >= 0.35 and cool <= 0.50 and lamp.visible and lamp.light_energy < peak, faction + " cooling")
 	fx.step(cool - 0.25 + 0.001)
 	_check(fx._lsrc.is_empty() and fx.active_lights() == 0, faction + " source expired")
