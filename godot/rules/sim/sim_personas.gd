@@ -2,7 +2,10 @@ extends RefCounted
 ## One pilot per campaign. Only this private stream supplies mistakes and tie noise.
 
 const IDS := ["baseline", "novice", "casual", "tactician", "shark", "brawler", "kiter",
-	"capital", "swarm", "gambler", "turtle"]
+	"capital", "swarm", "gambler", "turtle", "aggro", "kite", "minmax", "econ_hoard", "econ_spend"]
+const RYAN_MATRIX := ["baseline", "novice", "aggro", "kite", "minmax", "econ_hoard", "econ_spend"]
+static func is_valid(name: String) -> bool: return name in ["", "all", "matrix"] or name in IDS
+static func resolve(name: String) -> Array: return RYAN_MATRIX if name == "all" else (IDS if name == "matrix" else [name if not name.is_empty() else "baseline"])
 
 var id: String
 var logging: bool
@@ -29,7 +32,7 @@ func mistake() -> float:
 
 
 func disciplined() -> bool:
-	return id in ["tactician", "shark"]
+	return id in ["tactician", "shark", "minmax"]
 
 
 func uses_ability() -> bool:
@@ -43,15 +46,17 @@ func command(due: bool, offensive: bool, near: int, hurt: bool, round_number: in
 	match id:
 		"novice": return due and chance(0.035)
 		"casual": return due and chance(0.35)
-		"tactician", "shark":
+		"tactician", "shark", "minmax":
 			if offensive:
 				return near >= 2 or (near > 0 and round_number >= 3)
 			return due or hurt
+		"aggro": return (near >= 1 or round_number >= 2) if offensive else due
+		"kite": return due if offensive else (due or hurt or near >= 1)
 	return due
 
 
 func retreat(players: Array, enemies: Array, round_number: int) -> bool:
-	if round_number < 2 or id not in ["novice", "casual", "shark", "tactician", "turtle"]:
+	if round_number < 2 or id not in ["novice", "casual", "shark", "tactician", "turtle", "kite", "minmax"]:
 		return false
 	var own := 0.0
 	var opponent := 0.0
@@ -66,12 +71,14 @@ func retreat(players: Array, enemies: Array, round_number: int) -> bool:
 		"casual": return weakest < 0.25 and opponent > own * 1.5 and chance(0.25)
 		"shark": return opponent > own * 1.25 or (weakest < 0.22 and opponent > own * 0.65)
 		"turtle": return opponent > own * 1.75 and weakest < 0.45
+		"kite": return round_number >= 3 and (weakest < 0.40 or opponent > own * 1.50)
+		"minmax": return opponent > own * 2.2 and weakest < 0.18
 	return opponent > own * 2.0 and weakest < 0.2
 
 
 func route(kind: String, hp: float, funds: float) -> float:
 	match id:
-		"novice": return mistake()
+		"novice": return mistake() + (-35.0 if hp < 0.60 and kind == "drydock" else 0.0)
 		"casual":
 			if hp < 0.75 and kind in ["drydock", "shipyard"]:
 				return 80
@@ -81,18 +88,25 @@ func route(kind: String, hp: float, funds: float) -> float:
 		"brawler", "shark": return 45 if kind == "elite" else 0
 		"gambler": return {"event": 110, "elite": 65, "drydock": -160}.get(kind, 0)
 		"capital", "swarm", "tactician": return 28 if kind == "shipyard" and funds >= 150 else 0
+		"aggro": return float({"elite": 80.0, "battle": 35.0, "drydock": -60.0 if hp >= 0.35 else 20.0}.get(kind, 0.0))
+		"kite": return float({"drydock": 75.0, "shipyard": 55.0, "event": 20.0, "elite": -55.0}.get(kind, 0.0))
+		"minmax": return 65.0 if kind == "elite" and hp >= 0.65 else (55.0 if kind == "shipyard" and funds >= 110.0 else 0.0)
+		"econ_hoard": return -25.0 if hp >= 0.45 and kind in ["shipyard", "drydock"] else 0.0
+		"econ_spend": return (60.0 if funds >= 80.0 else 0.0) if kind == "shipyard" else (70.0 if kind == "drydock" and hp < 0.80 else 0.0)
 	return 0
 
 
-func risk(outcome) -> float:
+func risk(outcome, hp := 1.0) -> float:
 	var r: Dictionary = outcome if outcome is Dictionary else {}
 	var gamble: bool = outcome is String or r.has("gamble")
 	var risky: bool = gamble or r.has("fight") or r.has("ambush") or r.has("dmgOne") \
 		or r.has("dmgBig") or r.has("dmgAll") or r.has("payRelic") or r.has("loseMod")
 	if id == "gambler":
 		return (2000 if gamble else 1000 if risky else 0) + (250 if r.get("relic") else 0)
-	if risky and id in ["turtle", "casual"]:
+	if risky and id in ["turtle", "casual", "kite"]:
 		return -1000
+	if id == "aggro": return (120.0 if hp >= 0.40 and (r.get("fight") or r.get("ambush")) else 0.0) + (90.0 if r.get("dmgPctUp") or r.get("power") or r.get("upgradeOne") else 0.0)
+	if id == "econ_hoard": return (-500.0 if float(r.get("cost", 0)) > 0.0 else 0.0) + float(r.get("cred", 0))
 	return 0
 
 
@@ -112,6 +126,8 @@ func build_bonus(fx) -> float:
 		"swarm":
 			if ["wingPct", "hangar", "wingHp", "wingDmg", "hive"].any(func(k): return fx.has(k)):
 				return 35
+		"aggro": return 35 if ["ramPct", "ramGuard", "ramHeal", "ramArc", "juggBrace", "torpPct", "torpCd", "battShots", "broadPct", "speed", "hpPct", "momPct", "momIgnite", "broadIgnite"].any(func(k): return fx.has(k)) else 0
+		"kite": return 30 if ["lancePct", "lanceRange", "longAim", "ev", "turns", "aim", "shPct", "regenPct", "bracePlus", "relayCover", "lineGuard", "bastion", "sqPct", "hangar", "hullRegenPct"].any(func(k): return fx.has(k)) else 0
 	return 0
 
 
