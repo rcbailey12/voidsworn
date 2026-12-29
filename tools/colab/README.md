@@ -56,6 +56,9 @@ The reviewed list in `stale_bakes.py` exempts only exact before and after source
 
 ## Bulk bakes on rented Google GPUs (R604)
 
+**Deprecated (`COLAB-5080-DROP-GCP`):** GCP Spot L4 bulk baking is retired.
+Direct bulk bakes to `voidsworn_a100_bulk_bake.ipynb` on Colab A100 instead.
+
 For 20 or more stale ships. The PC is quicker for one or two. Google Compute Engine Spot VMs with one L4 GPU each run the same runner with no notebook and no clicks, under a hard cap of **$25 a month**. A ship takes about 20 minutes, and the whole fleet about 2 hours and $9 on 8 VMs.
 
 **Ryan, once, in normal Chrome:** upgrade Google Cloud Billing from the free trial if it asks, because trial accounts cannot rent GPUs. Use a Google Cloud project that is **only for these bakes**, because the launcher account can see and create VMs anywhere in it. If `embers-517219` runs anything else, make a new project and type its ID when the file asks. Then double-click **GCP_SETUP.bat**, answer its two questions and sign in. It stops if it finds any other VM in the project. It installs Google Cloud CLI, makes a private bucket that deletes its files after 7 days and two small accounts, saves the launcher's key in `%USERPROFILE%\.config\voidsworn` and signs out the account he used. The launcher works only after a run that ends in **PASS**, with nobody but the launcher account signed in. It creates no VM. It keeps its own Google Cloud settings in the `gcloud` folder there, so any other Google Cloud sign-in on the PC stays as it is. Two last steps, on the pages it prints. Set a **billing alert at $25**, because the launcher's cap is an estimate. Then ask Google for **8 preemptible (Spot) L4 GPUs in us-central1**, **8 GPUs (all regions)** and **64 CPUs in us-central1**. Running the file again is safe and never resets the spending record.
