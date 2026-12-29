@@ -155,8 +155,8 @@ func _check_classic_start_campaign() -> bool:
 
 func _check_classic_bot_parity() -> bool:
 	var cfg := {"seed": 5079, "kind": "battle", "fac": "sunward", "col": 3, "obj": "rout",
-		"dep": "line", "shape": "open", "map": "open", "enemies": [{"tpl": "warden"}, {"tpl": "cathedral"}]}
-	var sim := _stage_sim("thale", "hullbreakers", ["c_marauder", "i_song"], cfg)
+		"dep": "line", "shape": "open", "map": "open", "enemies": [{"tpl": "warden"}, {"tpl": "vs_penitent_g"}]}
+	var sim := _stage_sim("malek", "hullbreakers", ["c_marauder", "i_song"], cfg)
 	if sim == null:
 		return false
 	sim.matrix = true
@@ -165,9 +165,13 @@ func _check_classic_bot_parity() -> bool:
 	var e0: Dictionary = sim.caps("enemy")[0]
 	var e1: Dictionary = sim.caps("enemy")[1]
 	p0.merge({"q": 4, "r": 5, "facing": 0, "abCd": 2, "mp": 5, "turnsLeft": 2}, true)
-	p1.merge({"q": 5, "r": 8, "facing": 0, "abCd": 2, "mp": 8, "turnsLeft": 2}, true)
-	e0.merge({"q": 7, "r": 5, "facing": 3, "hp": 25, "shp": 0, "sh": [0, 0, 0, 0]}, true)
-	e1.merge({"q": 10, "r": 8, "facing": 3}, true)
+	p1.merge({"q": 5, "r": 8, "facing": 3, "abCd": 2, "mp": 2, "turnsLeft": 0, "hexMoved": 2, "shp": 0, "sh": [0, 0, 0, 0]}, true)
+	e0.merge({"q": 7, "r": 5, "facing": 3, "hp": 10, "shp": 0, "sh": [0, 0, 0, 0]}, true)
+	e1.merge({"q": 10, "r": 8, "facing": 3, "hp": 300, "maxHp": 300}, true)
+	for w in p1.weapons:
+		w.acc = 500
+	for w in e1.weapons:
+		w.acc = 100
 	sim.fight(SimBot.new(sim), false)
 	var cmd_ok: bool = int(sim.B.usage.cmd) >= 1
 	var ram_ok: bool = int(sim.matrix_stats.rams.player) >= 1
@@ -241,9 +245,11 @@ func _check_lock_react() -> bool:
 	var boss4: Dictionary = sim4.caps("enemy")[0]
 	var p4: Dictionary = sim4.caps("player")[0]
 	boss4.merge({"q": 16, "r": 6, "facing": 3, "hp": 370}, true)
-	p4.merge({"q": 10, "r": 6, "facing": 3, "mp": 2, "turnsLeft": 0, "abCd": 2}, true)
+	p4.merge({"q": 10, "r": 6, "facing": 3, "mp": 2, "turnsLeft": 0, "abCd": 2, "hexMoved": 2, "shp": 0, "sh": [0, 0, 0, 0]}, true)
 	for w in p4.weapons:
 		w.acc = 500
+	for w in boss4.weapons:
+		w.acc = 100
 	var c4 := {"q": 8, "r": 6}
 	sim4.B["locked_blast"] = {"center": c4, "shooter": boss4.id, "due_round": 2}
 	var bot4 := SimBot.new(sim4)
@@ -251,7 +257,9 @@ func _check_lock_react() -> bool:
 	bot4.lock_react = true
 	sim4._run_player_ship(bot4, p4, false)
 	var route_after: Variant = sim4.fadeRoute(p4)
-	var fade_safe_ok := route_after is Dictionary and sim4.hdist(p4, c4) > 1
+	var stayed_safe: bool = route_after is Dictionary and sim4.hdist(p4, c4) > 1
+	var unguarded_faded_in: bool = stayed_safe and sim4.fadeMove(p4) and sim4.hdist(p4, c4) <= 1
+	var fade_safe_ok := stayed_safe and unguarded_faded_in
 
 	var ok := dodge_ok and brace_ok and kill_ok and fade_safe_ok
 	print("PASS " if ok else "FAIL ", "lock_react dodge=", dodge_ok, " brace=", brace_ok, " kill=", kill_ok, " fade_safe=", fade_safe_ok)

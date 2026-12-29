@@ -441,7 +441,7 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 
 func useAbility(u, arg = null) -> bool:
 	var boss_nova: bool = u != null and u.side == "enemy" and jt(u.get("boss")) and u.get("ab") == "nova" and arg is Dictionary and arg.get("hex") is Dictionary
-	var hit_count := alive("player").filter(func(x): return x.hp > 0 and hdist(x, arg.hex) <= 1).size() if boss_nova else 0
+	var hit_count := alive("player").filter(func(x): return x.hp > 0 and hdist(x, arg.get("hex")) <= 1).size() if boss_nova else 0
 	var used := super.useAbility(u, arg)
 	if used and boss_nova:
 		blast_stats.shots_fired += 1; blast_stats.shots_hit += int(hit_count > 0); blast_stats.shots_dodged += int(hit_count == 0)
