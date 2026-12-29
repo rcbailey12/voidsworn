@@ -469,7 +469,7 @@ func _migrate_ledger(run: Dictionary) -> void:
 		run["ledgerBaseCap"] = true
 func runDefaults() -> Dictionary:
 	return {"fac": "sunward", "foes": null, "admiral": "vex", "credits": 0, "cpCap": 10, "sector": 1, "relics": [], "inventory": [], "fleet": [], "pos": null,
-		"stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0, "lost": 0}, "t0": 0, "fallen": [], "timeline": [], "ambush": false, "over": false, "boons": [], "patrons": [],
+		"stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0, "lost": 0}, "t0": 0.0, "fallen": [], "timeline": [], "ambush": false, "over": false, "boons": [], "patrons": [],
 		"aspect": null, "flagUid": null, "heat": [], "mastery": 0, "altFleet": false, "cmdOverride": null, "giftBoon": null, "reserve": [], "seenEvents": [],
 		"eventQueue": [], "regionsUsed": [], "condsUsed": [], "curNode": null, "reinf": 0, "flags": {}, "hunter": null, "verbUsed": 0, "verbNext": null, "boonRerolls": 0,
 		"eatenCore": null, "eatCoreSeen": false}
@@ -956,14 +956,47 @@ func _report_write(ok: bool) -> void:
 	last_save_ok = ok
 	if not ok: toast("This computer could not save the game (is the disk full?).")
 
+static func _keep_corrupt(path: String) -> bool:
+	if not FileAccess.file_exists(path): return true
+	var src := FileAccess.open(path, FileAccess.READ)
+	if src == null: return false
+	var want := src.get_length()
+	var bytes := src.get_buffer(want)
+	src.close()
+	if bytes.size() != want: return false
+	var stem := ProjectSettings.globalize_path(path).trim_suffix(".json") + ".corrupt"
+	var dest := stem + ".json"
+	var n := 0
+	while not DirAccess.dir_exists_absolute(dest) and FileAccess.file_exists(dest):
+		if SaveRename.staged_matches(dest, bytes): return true
+		n += 1
+		dest = stem + ".%d.json" % n
+	var tmp := dest + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null: return false
+	var ok := f.store_buffer(bytes)
+	f.flush()
+	ok = ok and f.get_error() == OK and f.get_length() == bytes.size()
+	f.close()
+	if ok and SaveRename.staged_matches(tmp, bytes) and SaveRename.backup_state(dest) == "missing" \
+			and DirAccess.rename_absolute(tmp, dest) == OK:
+		return true
+	DirAccess.remove_absolute(tmp)
+	return false
+
 static func _commit_save(path: String, data: String, cleared_run: bool) -> bool:
 	# Atomic: the new save is written whole to a temp file, flushed and checked, then renamed over the old one, so a crash or a
 	# power cut mid-write leaves either the old save or the new one, never half a file. The save before it becomes the .bak.
+	var backup := path + ".bak"
 	if cleared_run:
 		# Prepare a profile-only backup first so a successful abandon cannot be undone by a damaged primary later.
 		# Until the primary write succeeds it still takes precedence over the staged backup.
-		var backup := path + ".bak"
-		var prior := FileAccess.get_file_as_string(backup)
+		for copy in [path, backup]:
+			if FileAccess.file_exists(copy) and not _complete_save(_dec(_json_quiet(FileAccess.get_file_as_string(copy)))):
+				if not _keep_corrupt(copy):
+					push_warning("campaign: save blocked to protect the damaged save")
+					return false
+		var prior := FileAccess.get_file_as_string(backup) if FileAccess.file_exists(backup) else ""
 		if _write_atomic(backup, data):
 			if _write_atomic(path, data): return true
 			if prior.is_empty(): prior = FileAccess.get_file_as_string(path)
@@ -973,8 +1006,18 @@ static func _commit_save(path: String, data: String, cleared_run: bool) -> bool:
 	if FileAccess.file_exists(path):
 		var prev = FileAccess.get_file_as_string(path)
 		# Only a complete primary may replace the backup used for profile recovery.
-		if prev != data and _complete_save(_dec(_json_quiet(prev))):
-			if not _write_atomic(path + ".bak", prev): push_warning("campaign: could not refresh the backup save")
+		if prev != data:
+			if _complete_save(_dec(_json_quiet(prev))):
+				if FileAccess.file_exists(backup) and not _complete_save(_dec(_json_quiet(FileAccess.get_file_as_string(backup)))):
+					if not _keep_corrupt(backup):
+						push_warning("campaign: save blocked to protect the damaged backup")
+						return false
+				if not _write_atomic(backup, prev):
+					push_warning("campaign: could not refresh the backup save")
+					return false
+			elif not _keep_corrupt(path):
+				push_warning("campaign: save blocked to protect the damaged save")
+				return false
 	return _write_atomic(path, data)
 
 static func _write_atomic(path: String, text: String) -> bool:
@@ -986,10 +1029,24 @@ static func _write_atomic(path: String, text: String) -> bool:
 	f.close()
 	if not ok:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp)); return false
-	return DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path)) == OK
+	if DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path)) != OK:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp)); return false
+	return true
 static func _json_quiet(t: String) -> Variant:   # a damaged save is expected now and then: parse without an engine error
 	var j = JSON.new()
 	return j.data if j.parse(t) == OK else null
+static func _id_text(v) -> String:
+	if v is int: return str(v)
+	if v is float and is_finite(v) and v == floor(v) and absf(v) < 9007199254740992.0: return str(int(v))
+	if v is String:
+		var s: String = v
+		if s.ends_with(".0") and s.left(-2).is_valid_int(): return s.left(-2)
+		return s
+	return str(v)
+static func _norm_identity(v) -> String:
+	if not (v is String): return ""
+	var parts := (v as String).split("|", true, 1)
+	return _id_text(parts[0]) + "|" + parts[1] if parts.size() == 2 else v
 # Issue 2217: single-slot save invariant. One profile owns one save path plus its .bak, and _persist_save
 # only ever writes .bak from that same path, so a backup with no run is this slot's profile from before the
 # run started (or the abandon snapshot) and belongs to the same save. Identity metadata in a backup run
@@ -1005,12 +1062,12 @@ static func _run_identity(r) -> String:
 static func _same_save(primary: Dictionary, backup) -> bool:
 	if not (backup is Dictionary): return false
 	var b_run = backup.get("run")
-	var b_id := _run_identity(b_run)
+	var b_id := _norm_identity(_run_identity(b_run))
 	if not _has_run(b_run):
 		# Profile-only backup: the same slot's pre-run profile. Reject any identity metadata it still carries
 		# unless it matches the primary run.
-		return b_id == "" or b_id == _run_identity(primary.get("run"))
-	return _has_run(primary.get("run")) and b_id != "" and _run_identity(primary.get("run")) == b_id
+		return b_id == "" or b_id == _norm_identity(_run_identity(primary.get("run")))
+	return _has_run(primary.get("run")) and b_id != "" and _norm_identity(_run_identity(primary.get("run"))) == b_id
 # A complete primary wins even if it is profile-only. A readable primary that kept its run but lost its
 # profile takes the profile from the backup of the same save (issue 2217), never from a different save.
 # A valid primary run is never replaced by another save's run: when the profile cannot be borrowed, the
@@ -1046,12 +1103,15 @@ static func _resolve_save(primary, backup, recovery: Dictionary = {}) -> Diction
 	if not saneRun(resolved.get("run")):
 		resolved.erase("run")
 		resolved["brokenRun"] = true
+	if (primary != null or backup != null) and not saneSave(resolved) and not saneMeta(resolved.get("meta")) and not _has_run(resolved.get("run")):
+		return {"brokenRun": true}
 	return resolved
 
 static func _read_save(path: String, recovery: Dictionary = {}) -> Dictionary:
 	var primary = _dec(_json_quiet(FileAccess.get_file_as_string(path)))
 	var resolved := _resolve_save(primary, _dec(_json_quiet(FileAccess.get_file_as_string(path + ".bak"))), recovery)
-	if resolved.is_empty() and (FileAccess.file_exists(path) or FileAccess.file_exists(path + ".bak")):
+	if not saneSave(resolved) and not saneMeta(resolved.get("meta")) and not _has_run(resolved.get("run")) \
+			and (FileAccess.file_exists(path) or FileAccess.file_exists(path + ".bak")):
 		resolved["brokenRun"] = true
 	return resolved
 
@@ -1123,6 +1183,11 @@ func load_save_text(s: String, bak: String = "") -> void:
 		_toast_backup_recovery(data)
 func persist_load() -> void:
 	flush_async_saves()
+	if persist_on:
+		for copy in [save_path, save_path + ".bak"]:
+			if FileAccess.file_exists(copy) and not _complete_save(_dec(_json_quiet(FileAccess.get_file_as_string(copy)))):
+				if not _keep_corrupt(copy):
+					push_warning("campaign: could not preserve " + copy + ". Will retry before saving.")
 	var recovery := {}
 	var data := _read_save(save_path, recovery)
 	_apply_save(data)
@@ -3530,7 +3595,7 @@ func _resume_saved_battle() -> bool:
 	# The snapshot carries its own run (taken at the round start), so it does not need the checkpoint to point at the fight: the
 	# checkpoint is usually the map before the stop was entered (Artoo on PR 1486). It must belong to the same run, and any newer
 	# checkpoint outside a battle has already dropped it (saveRun).
-	elif str(SAVED_RUN.get("t0")) != str(sb.get("t0")): why = "the save belongs to another run"
+	elif _id_text(SAVED_RUN.get("t0")) != _id_text(sb.get("t0")): why = "the save belongs to another run"
 	elif SAVED_RUN.get("reward") != null: why = "the run has already reached its reward"
 	var res = {}
 	if why == "":
@@ -3569,8 +3634,21 @@ func _unpack_outcome(sb: Dictionary) -> Dictionary:
 	var root = u["root"]
 	if not (root is Dictionary and root.get("B") is Dictionary and root.get("run") is Dictionary and root["B"].get("cfg") is Dictionary
 			and root["B"].get("units") is Array and saneRun(root["run"])): return {"error": "the snapshot has the wrong shape"}
-	if sb["fp"] != BattleAPI.snapshot_fingerprint(): root["run"] = migrateRun(root["run"], last_load_renamed)
-	root["B"]["busy"] = false   # decided with enemy orders still queued, it was saved in the middle of their turn
+	var b: Dictionary = root["B"]
+	var cfg: Dictionary = b["cfg"]
+	var rnd_no = b.get("round")
+	if not (cfg.get("kind") is String and str(cfg["kind"]) != "" and (rnd_no is int or rnd_no is float) and is_finite(float(rnd_no))):
+		return {"error": "the snapshot has the wrong shape"}
+	for unit in b["units"]:
+		if not (unit is Dictionary and unit.get("side") is String and (unit.get("ship") == null or unit.get("ship") is Dictionary)):
+			return {"error": "the snapshot has the wrong shape"}
+	if sb["fp"] != BattleAPI.snapshot_fingerprint():
+		root["run"] = migrateRun(root["run"], last_load_renamed)
+		SaveRename.faction_tree(cfg, last_load_renamed, "battle cfg")
+		SaveRename.hunter_cfg(cfg, last_load_renamed)
+		SaveRename.faction_tree(b["units"], last_load_renamed, "battle units")
+	if _unplayable_run(root["run"]): return {"error": "the snapshot has the wrong shape"}
+	b["busy"] = false   # decided with enemy orders still queued, it was saved in the middle of their turn
 	return root
 
 static func _round_restore_message(why: String) -> String:
@@ -3612,7 +3690,7 @@ func save_battle_round(snap: Dictionary) -> bool:
 		_pin_hunter_reinforcements()
 		snap = _pin_packed_round(snap)
 	if snap.is_empty(): return false
-	var round_data := {"campaignRng": rng.rng_s, "node": RUN["curNode"], "t0": str(RUN.get("t0")), "round": snap["round"], "fp": snap["fp"], "size": snap["size"], "data": Marshalls.raw_to_base64(snap["bytes"])}
+	var round_data := {"campaignRng": rng.rng_s, "node": RUN["curNode"], "t0": _id_text(RUN.get("t0")), "round": snap["round"], "fp": snap["fp"], "size": snap["size"], "data": Marshalls.raw_to_base64(snap["bytes"])}
 	if outcome != "": round_data["outcome"] = outcome
 	_stamp_save(false)
 	if not persist_on:
@@ -5533,7 +5611,7 @@ func _restore_legacy_story_modifier() -> void:
 	if not legacy or jt(RUN.get("storyNext")) or int(RUN["sector"]) != 3: return
 	# The old mid-battle checkpoint erased the modifier but retained the story choice.
 	var beat = TB.STORY_BEAT3[RUN["fac"]]
-	var choice = str(RUN["flags"].get(beat["id"], ""))
+	var choice = _id_text(RUN["flags"].get(beat["id"], ""))
 	var old_o = beat.get("legacy_o", beat["o"])   # issue 1990: a numbered choice names one of the options that played before
 	if not choice.is_valid_int() or int(choice) < 0 or int(choice) >= old_o.size(): return
 	var mods = _story_modifiers(old_o[int(choice)]["r"], {})
@@ -5824,7 +5902,8 @@ static func _sector_no(run: Dictionary) -> int:
 
 # The loader drops a finale its profile was already paid for, so the title must not offer to continue it (issue 4477).
 static func _finale_paid(run, meta) -> bool:
-	return _is_finale(run) and meta is Dictionary and meta.get("lastVictoryReward") == _run_identity(run)
+	var id := _norm_identity(_run_identity(run))
+	return _is_finale(run) and meta is Dictionary and id != "" and _norm_identity(meta.get("lastVictoryReward")) == id
 
 func _victory_reward() -> void:
 	# Keep the victory and rewardNext contract for simulators that take the first choice.

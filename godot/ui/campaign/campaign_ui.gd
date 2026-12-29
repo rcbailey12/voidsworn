@@ -119,6 +119,7 @@ func _ready() -> void:
 	Kit.watch_sound(self)   # issue 1448: every button and choice on every campaign screen and dialog plays the ui cues
 
 const MAP_PREFS := "user://campaign_map.json"
+const PlayerSettings := preload("res://main/player_settings.gd")
 static var prefs_path := MAP_PREFS   # checks point this at a scratch file before they build a UI
 # One read and one merge-write for the map's remembered choices (detail, fleet folded), so saving one never drops another.
 static func read_map_prefs() -> Dictionary:
@@ -129,12 +130,12 @@ static func read_map_prefs() -> Dictionary:
 static func write_map_prefs(patch: Dictionary) -> void:
 	var data := read_map_prefs()
 	data.merge(patch, true)
-	var f = FileAccess.open(prefs_path, FileAccess.WRITE)
-	if f != null: f.store_string(JSON.stringify(data))
+	if not PlayerSettings._replace_file(JSON.stringify(data), prefs_path):
+		push_warning("campaign_ui: could not write map prefs " + prefs_path)
 func _load_map_quality() -> String:   # the map's own toggle wins; otherwise the game's Graphics setting (Low -> low)
 	var pq = read_map_prefs().get("quality")
 	if pq in ["high", "low"]: return pq
-	var saved := preload("res://main/player_settings.gd").read_saved()
+	var saved := PlayerSettings.read_saved()
 	return "low" if saved.get("quality") == "low" else "high"
 
 
@@ -1699,7 +1700,8 @@ var _col_entered_key := ""
 func _fleet_hidden_pref() -> bool:
 	if not _fleet_pref_read:
 		_fleet_pref_read = true
-		fleet_hidden = bool(read_map_prefs().get("fleet_hidden", false))
+		var raw: Variant = read_map_prefs().get("fleet_hidden", false)
+		fleet_hidden = raw if raw is bool else false
 	return fleet_hidden
 func _store_fleet_hidden(on: bool) -> void:   # the choice itself: saved at once, whatever the column does next
 	fleet_hidden = on; _fleet_pref_read = true

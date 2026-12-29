@@ -283,6 +283,8 @@ func _migrate(d: Dictionary, renamed: Array = []) -> Dictionary:
 		for key in ["runs", "wins", "best", "battles", "kills", "lost"]: a[key] = _number(a.get(key))
 	var live: Dictionary = d["live"]
 	if live.has("key"):
+		if live["key"] is String: live["key"] = _norm_live_key(live["key"])
+		if live.get("fight") is String: live["fight"] = _id_text(live["fight"])
 		for key in ["arc_choices", "arc_labels"]:
 			if live.has(key) and not live[key] is Dictionary: live[key] = {}
 		for key in ["kind", "fire", "ord", "ab", "boons"]:
@@ -369,18 +371,36 @@ static func _stage_profile(path: String, bytes: PackedByteArray) -> bool:
 
 # ---------------------------------------------------------------- the live run
 
+static func _id_text(v) -> String:
+	if v is int: return str(v)
+	if v is float and is_finite(v) and v == floor(v) and absf(v) < 9007199254740992.0: return str(int(v))
+	if v is String:
+		var s: String = v
+		if s.ends_with(".0") and s.left(-2).is_valid_int(): return s.left(-2)
+		return s
+	return str(v)
+
+
+static func _norm_live_key(v) -> String:
+	if not (v is String): return ""
+	var parts := (v as String).split(":", true, 1)
+	return "%s:%s" % [_id_text(parts[0]), parts[1]] if parts.size() == 2 else v
+
+
 static func run_key(run) -> String:
 	if not (run is Dictionary):
 		return ""
-	return "%s:%s" % [str(run.get("t0", 0)), str(run.get("admiral", ""))]
+	return "%s:%s" % [_id_text(run.get("t0", 0)), str(run.get("admiral", ""))]
 
 
 func _live(run: Dictionary) -> Dictionary:
 	var key := run_key(run)
-	if str(P["live"].get("key", "")) != key:
+	if _norm_live_key(P["live"].get("key", "")) != key:
 		P["live"] = {"key": key, "fac": str(run.get("fac", "")), "admiral": str(run.get("admiral", "")), "sector": int(run.get("sector", 1)),
 			"sector_lost": 0, "sector_battles": 0, "battles": 0, "kills": 0, "lost": 0, "unscarred": 0,
 			"kind": {}, "fire": {}, "aim": 0, "ram": 0, "ord": {}, "ab": {}, "cmd": 0}
+	elif P["live"].get("key", "") != key:
+		P["live"]["key"] = key
 	return P["live"]
 
 
@@ -442,7 +462,7 @@ static func both_levels(a: String, b: String) -> String:
 
 
 static func _fight_seed(B: Dictionary) -> String:
-	return str(B["cfg"].get("seed")) if B.get("cfg") is Dictionary else ""
+	return _id_text(B["cfg"].get("seed")) if B.get("cfg") is Dictionary else ""
 
 
 # The level of one fight, saved as it is set up and again on every Continue. The setting can change in between, each Continue
@@ -450,14 +470,15 @@ static func _fight_seed(B: Dictionary) -> String:
 # this record knows the level the enemy fleet was rolled at. A fight met part way with no record is unknown.
 func note_fight(run: Dictionary, B: Dictionary, level: String) -> void:
 	var L := _live(run)
-	var was := fight_level(run, B) if L.get("fight") == _fight_seed(B) or int(B.get("round", 1)) > 1 else level
-	L.merge({"fight": _fight_seed(B), "fight_ai": both_levels(was, level)}, true)
+	var seed_id := _fight_seed(B)
+	var was := fight_level(run, B) if _id_text(L.get("fight", "")) == seed_id or int(B.get("round", 1)) > 1 else level
+	L.merge({"fight": seed_id, "fight_ai": both_levels(was, level)}, true)
 	save_profile()
 
 
 func fight_level(run: Dictionary, B: Dictionary) -> String:
 	var L := _live(run)
-	return str(L.get("fight_ai", "")) if L.get("fight") == _fight_seed(B) else ""
+	return str(L.get("fight_ai", "")) if _id_text(L.get("fight", "")) == _fight_seed(B) else ""
 
 
 # The level of the battle about to be recorded. A run counts as Veteran only when every battle was.
