@@ -118,7 +118,7 @@ func _check_weapon_words() -> void:
 			if str(w["k"]) == "flak":
 				var pd_head := "Point defense: %d intercepts a round." % int(rules.PD_INTERCEPTS)
 				# rockets: range is to the protected ship and a failed roll spends nothing (rules.rocketDefense)
-				var pd_rocket := "Rockets and torpedoes fired at a friendly ship within %d hexes of this one: each intercept downs a shot %d%% of the time (normal chance); a miss spends nothing." % [
+				var pd_rocket := "Rockets fired at a friendly ship within %d hexes of this one: each intercept downs a shot %d%% of the time (normal chance). A miss spends nothing." % [
 					int(round(float(w["r"]))), int(round(float(rules.PD_INTERCEPT_CHANCE) * 100.0))]
 				# wings: range is to the attacking wing and the volley always spends an intercept
 				var pd_wing := "A wing within %d hexes of this ship that attacks a friendly ship: this gun fires at it, spending one intercept." % int(round(float(w["r"])))
@@ -480,6 +480,40 @@ func _check_screen() -> void:
 	check(orders >= 4, "the yard's orders are the kit's command buttons (got %d)" % orders)
 	check(leave == 1, "one Leave go button (got %d)" % leave)
 	check(destructive >= 1, "Decommission is built with its warning (got %d)" % destructive)
+	# Issue 5085 (F31A): Mark tooltip names "hull and shields" on shielded hulls, "hull" on shieldless hulls (Eclipse),
+	# and "carapace" for Chorus.
+	for tc in [
+		["vex", "sunward", "cathedral", "warden", "+20% hull and shields, +20% weapon damage", ""],
+		["sekhmar", "eclipse", "d_harvester", "d_scythe", "+20% hull, +20% weapon damage", "hull and shields"],
+		["matriarch", "chorus", "b_razor", "b_drone", "+20% carapace, +20% weapon damage", "hull and shields"],
+	]:
+		C.META["admirals"][tc[0]] = true
+		C.newRun(tc[0], tc[1])
+		var sh: Dictionary = C.newShip(tc[2])
+		sh["mk"] = 1
+		sh["mods"] = []
+		sh["cap"]["perks"] = []
+		C.RUN["fleet"] = [sh]
+		C.RUN["flagUid"] = sh["uid"]
+		C.RUN["aspect"] = null
+		C.RUN[C.hullKey()] = 900
+		C.modal_d = null
+		C.shipyardScreen({"id": "SY-MK-" + tc[1], "type": "shipyard", "stock": {"hulls": [tc[3]], "cap": [], "mods": [], "sold": []}})
+		ui.render()
+		for _f in 4:
+			await process_frame
+		var cur_yards := ui.find_children("*", "", true, false).filter(func(node): return node is Yard and not node.is_queued_for_deletion())
+		check(cur_yards.size() == 1, "%s shipyard mounts for Mark tooltip check" % tc[1])
+		if cur_yards.is_empty():
+			continue
+		var cur_yard: Yard = cur_yards[0]
+		var mk_btns := cur_yard._action_well.find_children("*", "Button", true, false).filter(func(btn): return btn.get_meta("press_act", "") == "upgradeMk")
+		check(mk_btns.size() == 1, "%s shipyard has one upgradeMk button" % tc[1])
+		if mk_btns.size() == 1:
+			var tip_txt: String = mk_btns[0].tooltip_text
+			check(tip_txt.contains(tc[4]), "%s Mark tooltip contains '%s' (got '%s')" % [tc[1], tc[4], _one_line(tip_txt)])
+			if not tc[5].is_empty():
+				check(not tip_txt.contains(tc[5]), "%s Mark tooltip omits '%s' (got '%s')" % [tc[1], tc[5], _one_line(tip_txt)])
 
 
 # ---------------------------------------------------------------- helpers

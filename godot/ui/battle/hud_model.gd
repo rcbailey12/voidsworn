@@ -565,7 +565,7 @@ static func gun_spec(R, src, w: Dictionary) -> Dictionary:
 		"range": int(w["r"]), "best": clampi(roundi(best), 1, int(w["r"])),
 		"cd": int(_z0(w.get("cd"))), "pierce": roundi(float(R._expected_pierce(src, w)) * 100.0),
 		"plate": roundi(float(R.gunPierce(src, w)) * 100.0), "ion": float(R.ionOf(src, w)),
-		"burn": _jt(w.get("ignite")), "acid": _jt(w.get("acid")), "stop": str(w.get("k", "")) == "torp" or _jt(w.get("rockets")),
+		"burn": _jt(w.get("ignite")), "acid": _jt(w.get("acid")), "stop": _jt(w.get("rockets")),
 		"guard": maxi(0, FLAK_GUARD - int(_z0(src.get("treeFlakDown")))) if str(w.get("k", "")) == "flak" else 0}
 
 

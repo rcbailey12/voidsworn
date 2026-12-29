@@ -1595,7 +1595,7 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 		var in_volley := bool(gun.get("in_volley", false))
 		var excluded := bool(gun.get("excluded", false))
 		if is_flak:
-			tip += "\nPoint defense: it fires on its own at incoming torpedoes and Wings in range. It never aims at a ship."
+			tip += "\nPoint defense: it fires on its own at incoming rockets and wings in range. It never aims at a ship."
 		elif mine and in_volley:
 			tip += "\nIn this volley. Click to remove from volley."
 		elif mine and excluded:
@@ -2430,7 +2430,7 @@ func _bar(r: Rect2, f: float, col: Color, track: Color) -> void:
 static func keyword_tip(line: String) -> String:
 	var out := PackedStringArray()
 	var keywords := {
-		"Braced": "Braced: the ship takes 40% less hull damage until its next turn. A braced ship does not turn or fire, except that a Juggernaut can still fire after its ram. A Sunward ship also covers one adjacent ally facing the same way.",
+		"Braced": "Braced: the ship takes 40% less hull damage at base (more with Brace upgrades, up to 85%) until its next turn. A braced ship does not turn or fire, except that a Juggernaut can still fire after its ram. A Sunward ship also covers one adjacent ally facing the same way.",
 		"focusing its fire": "Focus fire: the enemy fleet favors this ship when it picks targets.",
 		"Fired": "Firing ends movement. Glasswright ships alone can keep some movement after firing."}
 	for kw in keywords:

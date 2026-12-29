@@ -344,6 +344,12 @@ func _blocks() -> void:
 		for s in called["secs"]:
 			check(s["ok"] == R.calledOk(foe_r, s["id"]), "section %s callable as the rules say" % s["id"])
 	check(HudModel.called_info(R, {"isSq": true, "sec": {}}, "") == {} and HudModel.called_info(R, null, "") == {}, "strike craft and a missing target have no pick")
+	# Issue 5085 (F01C): ship flak intercepts rockets, never ordinary torpedoes.
+	var ord_torp: Dictionary = R.mkWeapon("torp", "F", {})
+	var rocket_salvo: Dictionary = R.mkWeapon("torp", "F", {})
+	rocket_salvo["rockets"] = 1
+	check(not HudModel.gun_spec(R, ru, ord_torp)["stop"], "ordinary torpedo has stop == false")
+	check(HudModel.gun_spec(R, ru, rocket_salvo)["stop"], "rockets have stop == true")
 	check(_state() == before, "no read model call changed the battle, the run or the random stream")
 
 
