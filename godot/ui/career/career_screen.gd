@@ -630,7 +630,7 @@ func _seal_mark(kind: String) -> Control:
 func _history() -> void:
 	var all_rows := _valid_history(); var matches: Array = []; var wins := 0; var filt := str(_hist["filter"])
 	for i in range(all_rows.size() - 1, -1, -1):
-		var r: Dictionary = all_rows[i]; var won := r.get("victory", false) == true and r.get("abandoned", false) != true
+		var r: Dictionary = all_rows[i]; var won: bool = r.get("victory", false) == true and r.get("abandoned", false) != true
 		if won: wins += 1
 		if filt == "all" or won: matches.append(i)
 	var cnt := lbl("", 17, BONE2, regular, false); cnt.size_flags_vertical = Control.SIZE_SHRINK_CENTER; cnt.visible = false; _hist.merge({"all": all_rows, "idx": matches, "openers": {}, "list": null, "more": null, "count": cnt}, true)
@@ -692,7 +692,7 @@ func _on_history_toggle(box: Control, opening: bool, orig_idx: int) -> void:
 	_wire_focus_neighbors()
 func _history_row(r: Dictionary, orig_idx: int) -> PanelContainer:
 	var p := _panel(true); p.name = "HistoryRow_%d" % orig_idx; p.set_meta("history_row_idx", orig_idx); var card := _box(0, 8); p.add_child(card); var cr = Crest.new(); cr.fac = str(r.get("fac", "")); cr.custom_minimum_size = Vector2(px(44), px(44)); cr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var won := r.get("victory", false) == true and r.get("abandoned", false) != true; var sector: String = ROMAN[clampi(int(r.get("sector", 1)), 0, 5)]; var tname := str(r.get("title_name", "")); var who: String = str(r.get("admiral_name", "")) if str(r.get("admiral_name", "")) != "" else (story.admiral_name(str(r.get("admiral", ""))) if story != null else str(r.get("admiral", "")))
+	var won: bool = r.get("victory", false) == true and r.get("abandoned", false) != true; var sector: String = ROMAN[clampi(int(r.get("sector", 1)), 0, 5)]; var tname := str(r.get("title_name", "")); var who: String = str(r.get("admiral_name", "")) if str(r.get("admiral_name", "")) != "" else (story.admiral_name(str(r.get("admiral", ""))) if story != null else str(r.get("admiral", "")))
 	var flag := str(r.get("flagship", "")); var lost_n := int(r.get("lost", 0)); var fl := "" if flag == "" else (". Flagship: " + (flag if (flag.begins_with("The ") or flag.begins_with("MDV ") or flag.begins_with("HNS ")) else ("the " + flag)))
 	var title_c: Control = _box(2, 10, [Kit.label((who + " " + tname).strip_edges(), 18, k, GILT, semi, true, 220.0), T3.icon_chip("check", "", "Victory", &"good", k)]) if won else lbl("%s %s: %s" % [who, tname, "Stood down in sector " + sector if r.get("abandoned", false) == true else "Fell in sector " + sector], 18, BONE, semi); var sub := lbl("%s. %d battles, %d kills, %d ship%s lost%s%s." % [Time.get_date_string_from_unix_time(int(r.get("t", 0))), int(r.get("battles", 0)), int(r.get("kills", 0)), lost_n, "" if lost_n == 1 else "s", fl, (", %d minutes" % int(r.get("mins", 0))) if int(r.get("mins", 0)) > 0 else ""], 17, BONE2)
 	if won: (title_c.get_child(0) as Control).size_flags_vertical = Control.SIZE_SHRINK_CENTER
