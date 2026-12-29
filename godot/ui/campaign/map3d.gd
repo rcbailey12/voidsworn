@@ -2658,7 +2658,7 @@ func _node_at(sp: Vector2) -> String:
 var _card_key := ""
 var _card_layout_dirty := true
 var _hot_by_key := false
-var _key_pick_until: int = 0
+var _key_suppress_hover := false
 var _words: Array = []        # where the map's words were drawn last frame: the tip card keeps off them when it can
 var _caption_hits := {}
 var _icon_hits := {}
@@ -2723,6 +2723,20 @@ func _set_hot(h: String) -> void:
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if next else Control.CURSOR_ARROW
 	if is_instance_valid(ui) and ui.has_method("map_hot_changed"): ui.map_hot_changed(h)   # the matching route row lights
 
+func _is_hovered_route_row(id: String) -> bool:
+	var vp_now := get_viewport()
+	if vp_now == null: return false
+	var hovered := vp_now.gui_get_hovered_control()
+	if not hovered is BaseButton: return false
+	var rows: Variant = ui.get("_rows") if ui != null else null
+	if rows is Array and not (rows as Array).is_empty():
+		for row: Variant in (rows as Array):
+			if row is Dictionary and str((row as Dictionary).get("id", "")) == id:
+				var btn: Variant = (row as Dictionary).get("btn")
+				return btn is Control and (hovered == btn or (btn as Control).is_ancestor_of(hovered))
+		return false
+	return true
+
 # Issue 4012: a route row on the rail is pointed at or focused: its stop, lane and ways on light on the map, as if the
 # pointer rested on the stop (no tip card: the row's own hover explains it). "" lets go, only of a row's own preview.
 func preview_route(id: String) -> void:
@@ -2730,12 +2744,15 @@ func preview_route(id: String) -> void:
 	if id == "":
 		if _hot_by_row: _set_hot("")
 		return
-	if _hot_by_key and has_focus() and Engine.get_process_frames() <= _key_pick_until:
-		var vp_now := get_viewport()
-		if vp_now != null and vp_now.gui_get_hovered_control() is BaseButton:
-			return
+	if _hot_by_key and _key_suppress_hover and has_focus() and _is_hovered_route_row(id):
+		if ui != null:
+			var row_tips: Variant = ui.get("_row_tips")
+			if is_instance_valid(row_tips): row_tips.dismiss()
+			if ui.has_method("map_hot_changed"): ui.map_hot_changed(_hot)
+		return
 	if not _nodes.has(id): return
 	_hot_by_key = false
+	_key_suppress_hover = false
 	_set_hot(id)
 	_hot_by_row = true
 
@@ -2749,7 +2766,7 @@ func _ghost_ids() -> Dictionary:
 	return out
 
 func clear_keyboard_preview() -> void:
-	_key_pick_until = 0
+	_key_suppress_hover = false
 	if not _hot_by_key: return
 	_hot_by_key = false
 	_set_hot("")
@@ -2812,17 +2829,14 @@ func _handle_map_key(e: InputEventKey) -> bool:
 				_kb = maxi(0, cur)
 			else:
 				_kb = (cur + (1 if code in [KEY_RIGHT, KEY_DOWN] else -1) + _kb_order.size()) % _kb_order.size()
-			_hot_by_key = true; _hot_by_row = false
+			var target: String = str(_kb_order[_kb])
+			_hot_by_key = true; _hot_by_row = false; _key_suppress_hover = true
 			if is_visible_in_tree() and not has_focus(): grab_focus()
 			if ui != null:
 				var row_tips: Variant = ui.get("_row_tips")
 				if is_instance_valid(row_tips): row_tips.dismiss()   # a route row's open card goes: only one box may show
-			_set_hot(str(_kb_order[_kb]))
-			if _avail().has(_hot) and ui != null and ui.has_method("pick_route"):
-				var prev_pick: Variant = ui.get("picked")
-				if str(prev_pick) != _hot:
-					_key_pick_until = Engine.get_process_frames() + 3
-				ui.pick_route(_hot)
+			_set_hot(target)
+			if _avail().has(target) and ui != null and ui.has_method("pick_route"): ui.pick_route(target)
 			return true
 	return false
 
@@ -2837,7 +2851,7 @@ func _gui_input(e: InputEvent) -> void:
 		if _drag:
 			var a = _ground(_drag_at); var b = _ground(e.position); _drag_at = e.position
 			pan_by(a - b); accept_event(); return
-		_hot_by_key = false; _hot_by_row = false; _set_hot(_node_at(e.position))
+		_hot_by_key = false; _hot_by_row = false; _key_suppress_hover = false; _set_hot(_node_at(e.position))
 	elif e is InputEventMouseButton:
 		if e.button_index in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 			_drag = e.pressed; _drag_at = e.position; accept_event()
@@ -2850,6 +2864,7 @@ func _gui_input(e: InputEvent) -> void:
 			if id != "" and _avail().has(id):
 				accept_event()
 				_hot_by_key = false
+				_key_suppress_hover = false
 				_set_hot(id)
 				Kit.play("ui_confirm" if e.double_click else "ui_click")
 				if ui.has_method("pick_route"): ui.pick_route(id)
@@ -2863,8 +2878,8 @@ func _gui_input(e: InputEvent) -> void:
 			if _hot_by_key and _hot != "" and not _avail().has(_hot): return
 			if not e.echo: ui._confirm_map_jump()
 func _input(e: InputEvent) -> void:
-	if e is InputEventMouseMotion:
-		_key_pick_until = 0
+	if e is InputEventMouseMotion or (e is InputEventMouseButton and (e as InputEventMouseButton).pressed):
+		_key_suppress_hover = false
 	if e is InputEventMouseButton and not (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 		_drag = false
 	if not is_visible_in_tree() or _controls_covered(): return

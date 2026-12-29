@@ -17,7 +17,7 @@ const Shipyard := preload("res://ui/campaign/shipyard.gd")
 const Tips := preload("res://ui/campaign/campaign_tips.gd")
 const Caches := preload("res://render/static_caches.gd")
 
-const EXPECTED_SECTIONS := 6
+const EXPECTED_SECTIONS := 7
 const SCRATCH_PREFS := "user://stage1d_focus_4k_check.json"
 
 
@@ -55,19 +55,29 @@ func _click_at(at: Vector2) -> void:
 		root.push_input(e)
 
 
-func _map_click(at: Vector2) -> void:
+func _map_hover(at: Vector2) -> void:
 	root.notify_mouse_entered()
 	var motion := InputEventMouseMotion.new()
 	motion.position = at
 	motion.global_position = at
 	Input.parse_input_event(motion)
 	Input.flush_buffered_events()
+
+
+func _map_click(at: Vector2) -> void:
+	_map_hover(at)
 	for down: bool in [true, false]:
 		var e := InputEventMouseButton.new()
 		e.button_index = MOUSE_BUTTON_LEFT
 		e.position = at
 		e.pressed = down
 		root.push_input(e, true)
+
+
+func _map_boxes(ui: CampaignUI, chart: Map3D) -> int:
+	var row_card: Control = ui.find_child("RowHoverCard", true, false) as Control
+	return int(chart.card.visible) + int(row_card != null and row_card.is_visible_in_tree()) + int(
+		chart.hunter_callout_rect.has_area() and chart.hunter_callout_rect != Rect2(chart.card.position, chart.card.size))
 
 
 func _tap_key(code: Key, ctrl: bool = false) -> void:
@@ -90,6 +100,7 @@ func _run() -> void:
 	await _test_plan_card_4k()
 	await _test_boss_focus_routing()
 	await _test_map3d_rail_focus_keys()
+	await _test_map3d_stationary_pointer_walk()
 	await _test_yard_offers_keypad()
 	Scale.set_player(1.0)
 	KeyBindings.reset_all()
@@ -529,6 +540,215 @@ func _test_map3d_rail_focus_keys() -> void:
 	ui.queue_free()
 	await _frames(4)
 	_item("MAP3D_KEYS", "map3d Home, =/- and arrows work after rail focus without duplicates or stealing from text/modals")
+
+
+# ---------------------------------------------------------------- 4B. Seeded stationary-pointer arrow walk + Hunter one-card proof
+
+func _pick_walk_seeds(probe: Campaign) -> Array[int]:
+	var hunter_seed: int = -1
+	var wide_seed: int = -1
+	var extra_seeds: Array[int] = []
+	for seed_value in range(1, 80):
+		probe.rng.rnd_seed(seed_value)
+		probe.newRun("vex", "sunward")
+		probe.ACT_enterNode(probe.availableNodes()[0])
+		var avail: Array = probe.availableNodes()
+		if avail.size() < 2:
+			continue
+		var sorted: Array = avail.duplicate()
+		sorted.sort_custom(func(a: Variant, b: Variant) -> bool:
+			var ya: float = float(probe.z0(probe.findNode(str(a)).get("y")))
+			var yb: float = float(probe.z0(probe.findNode(str(b)).get("y")))
+			return ya < yb if ya != yb else avail.find(a) < avail.find(b))
+		var second_node: Dictionary = probe.findNode(str(sorted[1]))
+		var second_fight: bool = str(second_node.get("type", "")) in ["battle", "elite"]
+		if hunter_seed < 0 and second_fight:
+			hunter_seed = seed_value
+		elif wide_seed < 0 and avail.size() >= 3:
+			wide_seed = seed_value
+		elif extra_seeds.size() < 3:
+			extra_seeds.append(seed_value)
+		if hunter_seed >= 0 and wide_seed >= 0 and extra_seeds.size() >= 1:
+			break
+	var out: Array[int] = []
+	if hunter_seed >= 0:
+		out.append(hunter_seed)
+	if wide_seed >= 0 and not out.has(wide_seed):
+		out.append(wide_seed)
+	for s: int in extra_seeds:
+		if out.size() >= 3:
+			break
+		if not out.has(s):
+			out.append(s)
+	return out
+
+
+func _test_map3d_stationary_pointer_walk() -> void:
+	root.size = Vector2i(1920, 1080)
+	Scale.set_player(1.0)
+	var probe := Campaign.new()
+	_check(probe.load_tables() == "", "campaign tables load for walk seeds")
+	probe.persist_on = false
+	probe.fixed_clock = true
+	probe.teaching_tips = false
+	var walk_seeds: Array[int] = _pick_walk_seeds(probe)
+	_check(walk_seeds.size() == 3, "found 3 distinct seeded maps for stationary-pointer walk (%s)" % [walk_seeds])
+	var hunter_checked := false
+	for seed_idx in walk_seeds.size():
+		var seed_value: int = walk_seeds[seed_idx]
+		var c := Campaign.new()
+		_check(c.load_tables() == "", "seed %d tables load" % seed_value)
+		c.persist_on = false
+		c.fixed_clock = true
+		c.teaching_tips = false
+		c.rng.rnd_seed(seed_value)
+		c.newRun("vex", "sunward")
+		c.ACT_enterNode(c.availableNodes()[0])
+		if seed_idx == 0:
+			var hunter_state: Dictionary = c.ensureHunter()
+			hunter_state["met"] = 0.0
+			hunter_state["dead"] = false
+			c.RUN["hunterClock"] = 1.0
+			c.RUN["hunterStrike"] = true
+		c.mapScreen()
+		var ui := CampaignUI.new()
+		root.add_child(ui)
+		ui.bind(c)
+		ui.teaching.disabled = true
+		var chart: Map3D = ui.map3d as Map3D
+		await _frames(4)
+		var deadline: int = Time.get_ticks_msec() + 30000
+		while chart.loading and Time.get_ticks_msec() < deadline:
+			await process_frame
+		if chart._arrival_tween != null:
+			chart._arrival_tween.kill()
+		chart._cam_focus = Vector3.ZERO
+		chart._cam_zoom = 1.0
+		chart._live_frame(0.5)
+		chart.set_process(true)
+		await _frames(4)
+		var avail: Array = c.availableNodes()
+		var n_order: int = chart._kb_order.size()
+		_check(not chart.loading and ui._routes.size() >= 2 and n_order > ui._routes.size(),
+			"seed %d live map ready (routes=%d, order=%d)" % [seed_value, ui._routes.size(), n_order])
+		var first_route: String = str(ui._routes[0]["id"])
+		var second_route: String = str(ui._routes[1]["id"])
+		var idx0: int = chart._kb_order.find(first_route)
+		_check(idx0 >= 0, "seed %d Route1 in _kb_order" % seed_value)
+
+		# 1. Click Route1 (changing pick from Route2), wait 10 frames, then press Left: first Left must not be lost.
+		ui.pick_route(second_route)
+		await _frames(4)
+		var r1: Button = ui._rail_host.find_child("Route1", true, false) as Button
+		_check(r1 != null, "seed %d Route1 present" % seed_value)
+		if r1 != null and idx0 >= 0:
+			_map_click(r1.get_global_rect().get_center())
+			await _frames(10)
+			var want_left0: String = str(chart._kb_order[(idx0 - 1 + n_order) % n_order])
+			_tap_key(KEY_LEFT)
+			await _frames(10)
+			_check(chart._hot == want_left0 and chart._hot_by_key and root.gui_get_focus_owner() == chart and ui.picked == first_route,
+				"seed %d first Left after pick-change click lands on %s (got hot=%s, pick=%s)" % [seed_value, want_left0, chart._hot, ui.picked])
+
+			# 2. Click Route1 again and leave pointer stationary on Route1. Walk Right past all next jumps onto further stops,
+			#    waiting 10 frames between presses, then walk Left all the way back.
+			var r1_again: Button = ui._rail_host.find_child("Route1", true, false) as Button
+			_map_click(r1_again.get_global_rect().get_center())
+			await _frames(6)
+			_check(chart._hot == first_route and ui.picked == first_route, "seed %d Route1 active before multi-step walk" % seed_value)
+			var max_avail_step: int = 0
+			for route_row: Variant in ui._routes:
+				var rid: String = str((route_row as Dictionary)["id"])
+				var r_idx: int = chart._kb_order.find(rid)
+				if r_idx >= 0:
+					max_avail_step = maxi(max_avail_step, (r_idx - idx0 + n_order) % n_order)
+			var steps_right: int = mini(max_avail_step + 2, n_order - 1)
+			var expected_pick: String = first_route
+			var reached_distant := false
+			for step in range(1, steps_right + 1):
+				_tap_key(KEY_RIGHT)
+				await _frames(10)
+				var want_id: String = str(chart._kb_order[(idx0 + step) % n_order])
+				if avail.has(want_id):
+					expected_pick = want_id
+				else:
+					reached_distant = true
+				var row_card: Control = ui.find_child("RowHoverCard", true, false) as Control
+				var row_open: bool = row_card != null and row_card.is_visible_in_tree()
+				_check(chart._hot == want_id and chart._hot_by_key and root.gui_get_focus_owner() == chart and ui.picked == expected_pick
+					and not row_open and _map_boxes(ui, chart) <= 1,
+					"seed %d Right step %d -> %s (got hot=%s, pick=%s, row_open=%s, boxes=%d)" % [
+						seed_value, step, want_id, chart._hot, ui.picked, row_open, _map_boxes(ui, chart)])
+			_check(reached_distant, "seed %d Right walk reached distant stops past all next jumps" % seed_value)
+			for back in range(1, steps_right + 1):
+				_tap_key(KEY_LEFT)
+				await _frames(10)
+				var want_back: String = str(chart._kb_order[(idx0 + steps_right - back) % n_order])
+				if avail.has(want_back):
+					expected_pick = want_back
+				var row_card_b: Control = ui.find_child("RowHoverCard", true, false) as Control
+				var row_open_b: bool = row_card_b != null and row_card_b.is_visible_in_tree()
+				_check(chart._hot == want_back and chart._hot_by_key and ui.picked == expected_pick and not row_open_b and _map_boxes(ui, chart) <= 1,
+					"seed %d Left back step %d -> %s (got hot=%s, pick=%s, boxes=%d)" % [
+						seed_value, back, want_back, chart._hot, ui.picked, _map_boxes(ui, chart)])
+
+			# 3. On seed 0 (Hunter on Route2): leave pointer stationary on Route1, arrow to Hunter Route2, advance tooltip clock
+			#    past hover delay (must show ONLY Hunter card), then move real pointer to Route2 (must switch to Route2 row card),
+			#    then confirm programmatic show_now still works (stop_card_check contract).
+			if seed_idx == 0:
+				_check(bool(chart._nodes[second_route].get("hunter", false)), "seed %d Route2 holds Hunter" % seed_value)
+				var r1_h: Button = ui._rail_host.find_child("Route1", true, false) as Button
+				ui.pick_route(second_route)
+				await _frames(4)
+				r1_h = ui._rail_host.find_child("Route1", true, false) as Button
+				_map_click(r1_h.get_global_rect().get_center())
+				await _frames(4)
+				var hunter_steps: int = (chart._kb_order.find(second_route) - idx0 + n_order) % n_order
+				for _hs in hunter_steps:
+					_tap_key(KEY_RIGHT)
+					await _frames(4)
+				if is_instance_valid(ui._row_tips):
+					ui._row_tips.advance(1.0)
+				await _frames(6)
+				if is_instance_valid(ui._row_tips):
+					ui._row_tips.advance(1.0)
+				await _frames(4)
+				var row_card_h: Control = ui.find_child("RowHoverCard", true, false) as Control
+				var row_open_h: bool = row_card_h != null and row_card_h.is_visible_in_tree()
+				_check(chart._hot == second_route and chart._hot_by_key and chart.card.visible and not row_open_h and _map_boxes(ui, chart) == 1,
+					"seed %d Hunter Route2 keeps single map card past hover delay (card=%s, row=%s, boxes=%d)" % [
+						seed_value, chart.card.visible, row_open_h, _map_boxes(ui, chart)])
+				var r2_live: Button = ui._rail_host.find_child("Route2", true, false) as Button
+				_check(r2_live != null, "seed %d live Route2 button exists for pointer takeover" % seed_value)
+				if r2_live != null:
+					_map_hover(r2_live.get_global_rect().get_center())
+					await _frames(4)
+					if is_instance_valid(ui._row_tips):
+						ui._row_tips.advance(1.0)
+					await _frames(4)
+					var row_card_m: Control = ui.find_child("RowHoverCard", true, false) as Control
+					var row_open_m: bool = row_card_m != null and row_card_m.is_visible_in_tree()
+					_check(not chart._hot_by_key and chart._hot == second_route and not chart.card.visible and row_open_m and _map_boxes(ui, chart) == 1,
+						"seed %d real pointer move to Route2 takes over with single row card (card=%s, row=%s, boxes=%d)" % [
+							seed_value, chart.card.visible, row_open_m, _map_boxes(ui, chart)])
+				# Programmatic show_now with pointer off rail still opens row card and hides map card (stop_card_check parity).
+				_map_hover(Vector2(1200.0, 540.0))
+				await _frames(2)
+				_tap_key(KEY_RIGHT)
+				await _frames(4)
+				_tap_key(KEY_RIGHT)
+				await _frames(4)
+				ui._row_tips.manual = true
+				ui._row_tips.show_now(ui._rows[0]["btn"])
+				await _frames(4)
+				_check(not chart.card.visible and _map_boxes(ui, chart) == 1,
+					"seed %d programmatic show_now opens row card cleanly after arrow walk (card=%s, boxes=%d)" % [
+						seed_value, chart.card.visible, _map_boxes(ui, chart)])
+				hunter_checked = true
+		ui.queue_free()
+		await _frames(4)
+	_check(hunter_checked, "Hunter one-card and pointer takeover proof ran")
+	_item("MAP3D_WALK", "seeded stationary-pointer arrow walks reach distant stops, keep one card on Hunter, and yield to real motion/show_now")
 
 
 # ---------------------------------------------------------------- 5. yard_offers keypad hotkeys KP_1..KP_9
