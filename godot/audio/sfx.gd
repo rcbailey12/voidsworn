@@ -890,7 +890,7 @@ var _last_play_admitted := false
 func play(name: String, o := {}) -> void:
 	_last_play_admitted = false
 	# The score follows the event, even when Effects are off or a voice cannot start.
-	if name == "dmg_breach_vent":
+	if name == "dmg_breach_vent" and float(o.get("gain", 1.0)) >= LIGHT_DAMAGE_GAIN:
 		battle_accent.emit("breach")
 	elif name == "shield_break":
 		battle_accent.emit("shield_break")

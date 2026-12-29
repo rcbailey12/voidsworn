@@ -26,6 +26,7 @@ const FADE_IN := 2.5
 const XFADE := 3.0           # seconds for a map or title change
 const YARD_XFADE := 2.0      # issue 3525: seconds for shipyard / dry dock crossfade
 const END_FADE_IN := 3.0     # issue 3525: seconds for run-end bed fade-in
+const TRANSITION_FADE_S := 0.4
 const BOSS_INTENSITY_FLOOR := 0.3
 const LO := 0.38             # intensity band where the calm layer hands over to the intense one
 const HI := 0.62
@@ -75,6 +76,7 @@ var _last_pair := {}                # faction/role key -> last played track IDs
 var _gain_overrides := {}
 var _accents := {}
 var _ending := false
+var _retreat_calm := false
 var _rng := RandomNumberGenerator.new()
 
 
@@ -476,6 +478,7 @@ func _play_single(id: String, mode: String, fade_dur := XFADE, start_pos := 0.0)
 		_stop_sting()
 	if id != "" and _single != null and _single.playing and _single.get_meta("id", "") == id:
 		_mode = mode
+		_retreat_calm = false
 		_single_target = 1.0
 		_battle_target = 0.0
 		return
@@ -483,6 +486,7 @@ func _play_single(id: String, mode: String, fade_dur := XFADE, start_pos := 0.0)
 	_fade_out_single(dur)
 	_battle_target = 0.0
 	_boss = false
+	_retreat_calm = false
 	_mode = mode
 	_single_fade_dur = dur
 	_single_pos = 0.0
@@ -512,6 +516,42 @@ func _fade_out_single(dur: float) -> void:
 		_single = null
 
 
+func _clear_old() -> void:
+	for o in _old:
+		var p: AudioStreamPlayer = o["p"]
+		if is_instance_valid(p):
+			p.stop()
+			p.stream = null
+			p.queue_free()
+	_old.clear()
+
+
+func _handoff_player(p: AudioStreamPlayer, dur: float, reconnect_sting := false) -> AudioStreamPlayer:
+	if p != null and p.playing and p.stream != null and p.volume_db > -79.0:
+		if p.finished.is_connected(_on_sting_done):
+			p.finished.disconnect(_on_sting_done)
+		if p.has_meta("kind"):
+			p.remove_meta("kind")
+		_old.append({"p": p, "from": p.volume_db, "t": 0.0, "dur": maxf(dur, 1e-4)})
+		var fresh := _player()
+		if reconnect_sting:
+			fresh.finished.connect(_on_sting_done)
+		return fresh
+	if p != null:
+		p.stop()
+		p.stream = null
+		p.volume_db = -80.0
+		if p.has_meta("kind"):
+			p.remove_meta("kind")
+	return p
+
+
+func _fade_out_battle(dur: float) -> void:
+	_calm = _handoff_player(_calm, dur)
+	_hot = _handoff_player(_hot, dur)
+	_bed = _handoff_player(_bed, dur)
+
+
 func _retire_old_same(id: String, s: AudioStream) -> void:
 	for i in range(_old.size() - 1, -1, -1):
 		var o: Dictionary = _old[i]
@@ -529,8 +569,10 @@ func play_battle(player_fac := "", enemy_fac := "", boss := false) -> void:
 	_stop_sting()
 	_clear_parked_map()
 	_fade_out_single(FADE_IN)
+	_fade_out_battle(TRANSITION_FADE_S)
 	_mode = "battle"
 	_boss = boss
+	_retreat_calm = false
 	intensity = _intensity_floor()
 	_ival = intensity
 	# 0.3 is below LO. Preserve the approved opening blend at 0.45 without inflating combat intensity.
@@ -564,9 +606,18 @@ func play_battle(player_fac := "", enemy_fac := "", boss := false) -> void:
 	# A matched pair is the whole score. Keep the legacy bed for the preview, boss and missing-pair fallback.
 	var bed_id := "" if _stem_pair else _pick(fl.get("bed"))
 	_bed_db = float(fl.get("bed_db", -14.0))
-	_start(_calm, calm_id)
-	_start(_hot, hot_id)
-	_start(_bed, bed_id)
+	var calm_st := _stream(calm_id, true)
+	var hot_st := _stream(hot_id, true)
+	var bed_st := _stream(bed_id, true)
+	_prep(_calm, calm_st)
+	_prep(_hot, hot_st)
+	_prep(_bed, bed_st)
+	if _calm.stream != null:
+		_calm.play(0.0)
+	if _hot.stream != null:
+		_hot.play(0.0)
+	if _bed.stream != null:
+		_bed.play(0.0)
 	_calm_db = _gain(calm_id)
 	_hot_db = _gain(hot_id)
 	_bed_db += _gain(bed_id)
@@ -582,16 +633,14 @@ func _flavour(fac: String) -> Dictionary:
 	return f if f is Dictionary else {}
 
 
-func _start(p: AudioStreamPlayer, id: String) -> void:
+func _prep(p: AudioStreamPlayer, st: AudioStream) -> void:
 	p.stop()
-	p.stream = _stream(id, true)
+	p.stream = st
 	p.volume_db = -80.0
-	if p.stream != null:
-		p.play()
 
 
 func _intensity_floor() -> float:
-	return BOSS_INTENSITY_FLOOR if _mode == "battle" and _boss else 0.0
+	return BOSS_INTENSITY_FLOOR if _mode == "battle" and _boss and not _retreat_calm else 0.0
 
 
 func set_intensity(x: float) -> void:
@@ -599,7 +648,7 @@ func set_intensity(x: float) -> void:
 
 
 func accent(kind: String) -> void:
-	if _mode == "battle" and ACCENTS.has(kind):
+	if _mode == "battle" and not _retreat_calm and ACCENTS.has(kind):
 		_accents[kind] = float(ACCENTS[kind][1])
 		if _ending:
 			intensity = maxf(intensity, float(ACCENTS[kind][0]))
@@ -614,8 +663,17 @@ func _intensity_target() -> float:
 
 func hold_intensity() -> void:
 	# The result can be known before the last shot or explosion has finished.
+	_retreat_calm = false
 	_ending = true
 	intensity = maxf(_ival, _intensity_target())
+
+
+func calm_retreat() -> void:
+	_retreat_calm = true
+	_ending = false
+	_min_hot_gain = 0.0
+	_accents.clear()
+	intensity = 0.0
 
 
 # One call per activation or round with whatever the battle knows; returns the intensity it set.
@@ -623,7 +681,7 @@ func hold_intensity() -> void:
 # flagship (your flagship hull left, 0..1), shots (hits this round), close (enemy ships within 3 hexes of yours), boss (bool),
 # urgency (0..1, objective_urgency below: a relay one tick from changing hands, a transport one move from escape)
 func feed(d: Dictionary) -> float:
-	if _ending:
+	if _ending or _retreat_calm:
 		return intensity
 	var x := 0.15
 	var close := float(d.get("close", 0))
@@ -697,6 +755,7 @@ func _sting_play(kind: String, slot := "") -> bool:
 	_stop_sting()
 	_battle_target = 0.0
 	_boss = false
+	_retreat_calm = false
 	_fade_out_single(1.2)
 	_mode = "sting"
 	# issue 4212: a muted master is silence too (the music bus is muted), so the sting reports finished now
@@ -720,20 +779,41 @@ func _on_sting_done() -> void:
 	sting_finished.emit(String(_sting.get_meta("kind", "")))
 
 
-func _stop_sting() -> void:
+func _stop_sting(fade := true) -> void:
 	_carry_sting = false
-	_sting.stop()
-	_sting.stream = null
-	if _sting.has_meta("kind"):
-		_sting.remove_meta("kind")
+	if fade:
+		_sting = _handoff_player(_sting, TRANSITION_FADE_S, true)
+	else:
+		_sting.stop()
+		_sting.stream = null
+		_sting.volume_db = -80.0
+		if _sting.has_meta("kind"):
+			_sting.remove_meta("kind")
 
 
 func stop(dur := 2.0) -> void:
-	_stop_sting()
+	_stop_sting(false)
+	_clear_old()
 	_clear_parked_map()
-	_fade_out_single(dur)
+	if dur <= 0.0:
+		if _single != null:
+			_single.stop()
+			_single.stream = null
+			_single.queue_free()
+			_single = null
+		for p in [_calm, _hot, _bed]:
+			p.stop()
+			p.stream = null
+			p.volume_db = -80.0
+		_battle_gain = 0.0
+		_min_hot_gain = 0.0
+	else:
+		_fade_out_single(dur)
 	_battle_target = 0.0
 	_boss = false
+	_retreat_calm = false
+	_ending = false
+	_accents.clear()
 	_mode = ""
 
 
@@ -741,20 +821,28 @@ func stop(dur := 2.0) -> void:
 # AudioStreamPlayback, so the title track was reported as a resource in use at exit.
 func release() -> void:
 	set_process(false)
+	_clear_old()
+	if _single != null:
+		_single.stop()
+		_single.stream = null
+		_single.queue_free()
+		_single = null
 	# every player child, including faded ones already queued for freeing
 	for p in get_children():
 		if p is AudioStreamPlayer:
 			p.stop()
 			p.stream = null
-	_old.clear()
 	_streams.clear()
 	_last_pair.clear()
 	_clear_parked_map()
-	_single = null
 	_single_pos = 0.0
 	_map_sector = 0
 	_yard_sector = 0
 	_boss = false
+	_retreat_calm = false
+	_min_hot_gain = 0.0
+	_ending = false
+	_accents.clear()
 	_mode = ""
 
 
@@ -771,12 +859,13 @@ func _process(dt: float) -> void:
 	var k := dt / (rise if target > _ival else SMOOTH * 2.5)
 	_ival += (target - _ival) * clampf(k, 0.0, 1.0)
 	_battle_gain = _approach(_battle_gain, _battle_target, dt / FADE_IN)
+	var battle_env := equal_power_in(_battle_gain)
 	var hot := maxf(_min_hot_gain, smoothstep(LO, HI, _ival))
 	# Paired mixes carry the same music (phase-locked linear blend). At full intensity, only the full mix is audible.
 	var calm := 1.0 - hot if _stem_pair else 1.0 - 0.85 * hot
-	_calm.volume_db = _db(calm * _battle_gain) + _calm_db
-	_hot.volume_db = _db(hot * _battle_gain) + _hot_db
-	_bed.volume_db = _db(_battle_gain * (1.0 - 0.4 * hot)) + _bed_db
+	_calm.volume_db = _db(calm * battle_env) + _calm_db
+	_hot.volume_db = _db(hot * battle_env) + _hot_db
+	_bed.volume_db = _db(battle_env * (1.0 - 0.4 * hot)) + _bed_db
 	if _battle_gain <= 0.0 and _battle_target <= 0.0:
 		for p in [_calm, _hot, _bed]:
 			if p.playing:
@@ -792,13 +881,17 @@ func _process(dt: float) -> void:
 				_single_pos = fposmod(_single_pos, slen)
 	for i in range(_old.size() - 1, -1, -1):
 		var o: Dictionary = _old[i]
+		var p: AudioStreamPlayer = o["p"]
+		if not is_instance_valid(p):
+			_old.remove_at(i)
+			continue
 		o["t"] = float(o["t"]) + dt
 		var p_out := clampf(float(o["t"]) / maxf(float(o["dur"]), 1e-4), 0.0, 1.0)
 		var g_out := equal_power_out(p_out)
-		var p: AudioStreamPlayer = o["p"]
 		p.volume_db = float(o["from"]) + _db(g_out)
 		if p_out >= 1.0:
 			p.stop()
+			p.stream = null
 			p.queue_free()
 			_old.remove_at(i)
 
