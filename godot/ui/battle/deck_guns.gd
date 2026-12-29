@@ -7,6 +7,7 @@ const HudModel := preload("res://ui/battle/hud_model.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const START := 128.0
 const ROOM := 166.0
+const COMPACT_LABELS := {"OUT OF RANGE": "NO RANGE", "OUT OF ARC": "NO ARC"}
 
 
 static func build(ledger, row_h: float, dial_r: float) -> void:
@@ -143,24 +144,23 @@ static func _labels(ledger, row: Rect2, w: Dictionary, state: Dictionary, toggle
 	var odds: bool = state.look == &"aim"
 	var font: Font = ledger.f_num if odds else ledger.f_med
 	var fs := 20 if odds else 17
-	var start := x + 302 * k
+	var start := x + 294 * k
 	if state.look == &"arc":
 		ledger.marks.append({"k": "arc_rim", "points": _rim(row.grow(-2.5 * k), k)})
 	if state.look == &"reload":
 		ledger._glyph("reload", Vector2(start, cy - ledger.px(20) * 0.5), 20, ledger.TEXT)
 		start += 23 * k
-	# A long status such as OUT OF RANGE can brush a four-digit plate after pixel rounding.
-	# Tighten the tracking of Barlow only where needed, keeping the full 17 px face.
-	var extra: float = ledger._width(state.word, font, fs) - (pill_x - start - 9 * k)
-	if extra > 0:
-		var spacing := -ceili(extra / (state.word.length() - 1))
-		font = ledger.GS._variant("ruler%d" % spacing, font, spacing)
-	ledger._text(start, cy - ledger._text_h(font, fs) * 0.5, state.word, font, fs,
+	# Keep full 17 px Barlow tracking; switch to a compact tactical label when a wide plate leaves no room.
+	var word: String = state.word
+	var extra: float = ledger._width(word, font, fs) - (pill_x - start - 6 * k)
+	if extra > 0.0 and COMPACT_LABELS.has(word):
+		word = COMPACT_LABELS[word]
+	ledger._text(start, cy - ledger._text_h(font, fs) * 0.5, word, font, fs,
 		ember if firing else (ledger.TEXT if odds or armed else ledger.TEXT2), "gun_state")
 	if spec.kind == "flak" and state.look == &"ready":
 		ledger._text(x + 379 * k, cy - ledger._text_h(ledger.f_med, 17) * 0.5, "FLAK", ledger.f_med, 17, ledger.TEXT, "gun_tag")
 	if toggle:
-		var slot := Rect2(x + 371 * k, cy - 9 * k, 34 * k, 18 * k)
+		var slot := Rect2(x + 361 * k, cy - 9 * k, 34 * k, 18 * k)
 		ledger.marks.append({"k": "part", "fn": DeckParts.switch_mark, "args": [slot, state.look != &"off", k]})
 	_pill(ledger, pill_x, cy, width, shots, 26, "gun_shots", spec.kind != "flak" and state.look in [&"aim", &"ready"])
 
