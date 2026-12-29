@@ -187,6 +187,9 @@ static func beam_hdr_ladder(kind: int, reduce_flashing := false) -> Dictionary:
 		return {"core": float(row["calm_core"]), "body": float(row["calm_body"]), "halo": float(row["calm_halo"])}
 	return {"core": float(row["core"]), "body": float(row["body"]), "halo": float(row["halo"])}
 const ORDNANCE_RUNGS := {"rockets": 0.67, "torp": 1.0, "star": 1.28}
+# Peaks stay below FLASH_LIGHT even on the star. Short reach stays below the Max SSIL gate.
+const ORDNANCE_LIGHT := {"hatch": 2.0, "ignite": 5.0, "hull": 5.4, "shield": 4.2, "crit": 4.0,
+	"hit_life": 0.30, "short_reach": 25.9}
 const ORDNANCE_FIRE_LIFE := 0.22
 # R303: only a brief distortion travels beyond the fireball. No visible disc stands off the hull.
 const HIT_DISTORT_REACH := 7.0
@@ -2942,6 +2945,7 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 			p["dead_at"] = lerpf(t0, float(p["t1"]), 0.62)
 			_pd_fire(fx, p, fx.ship(pd_ship) if pd_ship != "" else null, pd_cue and j == 0)
 		if j == 0 and TRANSIT_LOOKS.has(lk):   # a rack of rockets flies close together: one light for all four
+			p["lead_round"] = true
 			var look := _transit_size(fx, TRANSIT_LOOKS.get(lk))
 			fx.transit_shot(p, look[0], col, look[1], weapon_light_specular(lk, lk != "rockets"))
 		var list: Array = fx.dstate.get("proj", [])
@@ -5704,6 +5708,8 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		LI0.contact(fx, load("res://fx/fx_weapons.gd"), lk, w, Tg, tg, T, col, dir, matter_k)
 	part_us = fx.impact_part("impact:layer", part_us)
 	if crit:
+		# Stars and point hits share the light, but keep their own crit cards and random draws.
+		var ordnance_light := LI0 != null and ORDNANCE_RUNGS.has(lk)
 		if bio:
 			# Keep the critical beat without layering a generic hot impact over the wet splat.
 			fx.shake(T + CRIT_BEAT, CRIT_SHAKE, p)
@@ -5719,10 +5725,10 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 				_refresh_surface_contact(Tg, crit_contact)
 				var previous: Dictionary = fx.dstate.get("lw_force", {})
 				note_force(fx, force)
-				_crit(fx, Tg, crit_contact, at, k, col, w)
+				_crit(fx, Tg, crit_contact, at, k, col, w, true, ordnance_light)
 				fx.dstate["lw_force"] = previous)
 		else:
-			_crit(fx, Tg, tg, T + CRIT_BEAT, k, col, w)
+			_crit(fx, Tg, tg, T + CRIT_BEAT, k, col, w, true, ordnance_light)
 		fx.impact_part("impact:crit", part_us)
 
 
@@ -6633,9 +6639,12 @@ static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, sta
 		if Tg != null: width = minf(width, float(Tg.hull.L) * 0.24 / DEATH.STAGING_UNITS_PER_PIXEL)
 		blast_px = width * float(ORDNANCE_RUNGS[lk])
 	var light := func(booked: bool) -> void:
-		var peak := 1.8 * float(ORDNANCE_RUNGS[lk]) if layered else HULL_LIGHT
-		_molten_light(fx, fx.light(p if surface or layered else p + n * 0.9 * k, T, 0.12 if layered else 0.42, peak,
-			tint, 0, TORP_LIGHT_REACH * m * (0.45 if star_cap else 1.0), booked, false, weapon_light_specular(lk, not star_cap), star_cap), Tg)
+		var peak: float = ORDNANCE_LIGHT.hull * ORDNANCE_RUNGS[lk] if layered else HULL_LIGHT
+		var reach := TORP_LIGHT_REACH * m * (0.45 if star_cap else 1.0)
+		if layered and lk == "rockets":
+			reach = minf(reach, ORDNANCE_LIGHT.short_reach)
+		_molten_light(fx, fx.light(p if surface or layered else p + n * 0.9 * k, T, ORDNANCE_LIGHT.hit_life if layered else 0.42,
+			peak, tint, 0, reach, booked, false, weapon_light_specular(lk, not star_cap), star_cap), Tg)
 	_staged_hit(fx, Tg, p, T, true, m, n, 0.0, tint, star, 0.0, 0.0, false, hero_torp, light if hero_torp else Callable(),
 		tg if surface else {}, star_cap, blast_px)
 	_note(fx, "flash", "torp", Vector3.ZERO, n, 0.10 if layered else 0.16, blast_px if layered else ladder_px(lk, 3, tg))
@@ -6686,7 +6695,7 @@ static func _ordnance_feel(fx, lk: String, T: float, p: Vector3, dir: Vector3, h
 		fx.shake(T + RAM_FOLLOW[0], RAM_FOLLOW[1], p + dir * RAM_FOLLOW[2] * fx.unit)
 
 
-static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2, with_sparks := true) -> void:
+static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2, with_sparks := true, ordnance_light := false) -> void:
 	var p: Vector3 = tg["p"]; var n: Vector3 = tg["n"]
 	var response := _impact_response(Tg)
 	# This extra beat belongs to the opened target, not the incoming round. Non-metal crits only use the clean,
@@ -6716,7 +6725,8 @@ static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2
 	if with_sparks and response.debris != "drop":
 		_throw_sparks(fx, p, n, n, T, k * 1.2, _spark_faction(Tg), 10, 18.0, 0.8, "shell")
 	_throw_debris(fx, p, n, n, T, k, 3, 8.0, 0.2, 0.8, "shell", Tg.faction if Tg != null else "metal", false, Tg, frame)
-	fx.light(p if ordnance else p + n * 2.0 * k, T, 0.12 if ordnance else 0.3, 1.3 if ordnance else 7.5, glow, 0, 0.0, false, false, fx.LIGHT_SPEC_BLAST)
+	fx.light(p if ordnance else p + n * 2.0 * k, T, 0.30, ORDNANCE_LIGHT.crit if ordnance or ordnance_light else 7.5,
+		glow, 0, 0.0, false, false, fx.LIGHT_SPEC_BLAST)
 	fx.shake(T,CRIT_SHAKE,p); _hit_stop(fx, T, 2); fx.punch(T,0.006,p)
 
 

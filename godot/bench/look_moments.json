@@ -129,6 +129,36 @@
    "key": 4
   },
   {
+   "id": "w_torp_hege_hull",
+   "group": "weapon on hull",
+   "label": "Module torpedo (Meridian Directorate) on a hull",
+   "att": ["hegemony", "Destroyer"],
+   "tgt": ["deathless", "Cruiser"],
+   "do": "volley", "kind": "torp", "weapon": "torp", "slot": 2,
+   "on": "hull", "focus": "target",
+   "windows": [["impact", -0.07, 12]], "key": 4
+  },
+  {
+   "id": "w_torp_chor_hull",
+   "group": "weapon on hull",
+   "label": "Seed-pod torpedo (Chorus) on a hull",
+   "att": ["chorus", "Destroyer"],
+   "tgt": ["deathless", "Cruiser"],
+   "do": "volley", "kind": "torp", "weapon": "torp", "slot": 2,
+   "on": "hull", "focus": "target",
+   "windows": [["impact", -0.07, 12]], "key": 4
+  },
+  {
+   "id": "w_torp_deat_hull",
+   "group": "weapon on hull",
+   "label": "Shade torpedo (Eclipse) on a hull",
+   "att": ["deathless", "Destroyer"],
+   "tgt": ["deathless", "Cruiser"],
+   "do": "volley", "kind": "torp", "weapon": "torp", "slot": 1,
+   "on": "hull", "focus": "target",
+   "windows": [["impact", -0.07, 12]], "key": 4
+  },
+  {
    "id": "w_hturbo_hege_hull",
    "group": "weapon on hull",
    "label": "plasma (hegemony) on a hull",

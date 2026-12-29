@@ -372,6 +372,29 @@ func _check_event_counts_for_mode(mode_label: String, quality: String, calm: boo
 	world.queue_free()
 
 
+func _check_exhaust_requests(fx: FX) -> void:
+	var plume := "wpn_trail_exhaust_plume"
+	var path := COMBAT_VFX.atlas_path(plume, "color")
+	var enabled: bool = fx.quality != "low"
+	_check(COMBAT_VFX.wanted_assets(fx).has(plume) == enabled, fx.quality + " unknown roster")
+	for faction: String in ["meridian", "chorus", "eclipse", "sunward", "hullbreakers", "glasswrights"]:
+		var ship := FX.SHIP.new()
+		ship.faction = faction
+		var star := faction == "glasswrights"
+		var gun := "startorp" if star else ("htorp" if faction == "hullbreakers" else "torp")
+		for guns: Array in [[], [[faction, "torp", gun]], [[faction, "battery", "battery"]]]:
+			var want: bool = enabled and not star and (guns.is_empty() or guns[0][2] == gun)
+			var label := "%s %s %s" % [fx.quality, faction, str(guns)]
+			ship.set_meta("warm_weapons", guns)
+			fx.ships["one"] = ship
+			_check(COMBAT_VFX.warm_paths_for(fx).has(path) == want, label + " opening plume")
+			fx.ships["one"] = {"faction": "glasswrights" if want else "sunward"}
+			_check(COMBAT_VFX.warm_paths_for(fx, [faction], guns).has(path) == want, label + " arrival plume")
+	fx.ships.clear()
+	_check(COMBAT_VFX.wanted_assets(fx, [], [["glasswrights", "torp", "htorp"]]).has(plume) == enabled,
+		"resolved rockets use exhaust even without a powered faction hint")
+
+
 func _run() -> void:
 	_check_manifest_and_atlases()
 
@@ -388,6 +411,7 @@ func _run() -> void:
 	world.add_child(fx_low)
 	fx_low.manual = true
 	fx_low.setup({"camera": cam, "quality": "low", "shake": 0.0, "seed": 3563, "director": false})
+	_check_exhaust_requests(fx_low)
 	await fx_low.warmup(cam, 0)
 	var low_cache: Dictionary = fx_low.dstate.get("combat_vfx_textures", {})
 	_check(low_cache.is_empty(), "low-quality warmup caches 0 Stage 2 combat VFX textures (got %d)" % low_cache.size())
@@ -399,6 +423,7 @@ func _run() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"camera": cam, "quality": "high", "shake": 0.0, "seed": 3563, "director": false})
+	_check_exhaust_requests(fx)
 	await fx.warmup(cam, 0)
 	_check(HULL.late_watch and HULL.late_shader_count() == 0, "warmup primes Stage 2 combat VFX shaders with 0 late shaders")
 
