@@ -22,7 +22,7 @@ func _run_grid(factions: Array, levels: Array, count: int, seed_base: int, pilot
 	return super(factions, levels, count, seed_base, pilot, log_decisions, matrix)
 
 
-func _sample(pilot: String, logging: bool) -> PackedStringArray:
+func _sample(pilot: String, logging: bool, metrics := false) -> PackedStringArray:
 	cli_persona = ""
 	OS.unset_environment("SIM_PERSONA")
 	if pilot.is_empty():
@@ -30,6 +30,7 @@ func _sample(pilot: String, logging: bool) -> PackedStringArray:
 	else:
 		OS.set_environment("PERSONA", pilot)
 	OS.set_environment("DECISION_LOG", "1" if logging else "0")
+	OS.set_environment("SIM_METRICS", "1" if metrics else "0")
 	var capture := Capture.new()
 	OS.add_logger(capture)
 	_full_runs(1, "veteran", 0)
@@ -267,6 +268,150 @@ func _check_ryan_campaign_policies() -> bool:
 	return true
 
 
+func _check_sim_metrics_and_parity() -> bool:
+	# 1. Opt-in SIM_METRICS=1 independent of DECISION_LOG: default RUN bytes & both RNGs bit-identical in Alt and Classic.
+	OS.set_environment("PFACTION", "sunward")
+	OS.set_environment("SIM_ARM", "metrics_parity")
+	var met_log := PackedStringArray()
+	for alt_mode in [true, false]:
+		alternating = alt_mode
+		battle.campaign_alternating = alt_mode
+		var def_lines := _sample("", false, false)
+		var c_rng: int = campaign.rng.rng_s
+		var b_rng: int = battle.rng.rng_s
+		var met_only := _sample("", false, true)
+		if alt_mode: met_log = met_only
+		var c_rng_m: int = campaign.rng.rng_s
+		var b_rng_m: int = battle.rng.rng_s
+		var met_both := _sample("baseline", true, true)
+		var c_rng_b: int = campaign.rng.rng_s
+		var b_rng_b: int = battle.rng.rng_s
+		if failed or def_lines.size() != 2 or met_only.size() != 2 or met_both.size() != 2:
+			return false
+		if c_rng != c_rng_m or b_rng != b_rng_m or c_rng != c_rng_b or b_rng != b_rng_b:
+			return false
+		var r_def: Dictionary = JSON.parse_string(def_lines[0].substr(4))
+		var r_met: Dictionary = JSON.parse_string(met_only[0].substr(4))
+		var r_both: Dictionary = JSON.parse_string(met_both[0].substr(4))
+		if r_def.has("sim_metrics") or r_def.has("bot_lock_react_effective"):
+			return false
+		if not r_met.has("sim_metrics") or r_met.has("decisions") or r_met.has("pace") or r_met.get("bot_lock_react_effective") != false:
+			return false
+		var sm: Dictionary = r_met.sim_metrics
+		var br: Array = sm.battle_rounds
+		var r_sum := int(br.reduce(func(a, b): return int(a) + int(b), 0))
+		if br.size() != int(r_met.battles_fought) or int(r_both.pace.rounds) != r_sum or int(r_both.pace.idle_rounds) != int(sm.idle_rounds):
+			return false
+		if sm != r_both.sim_metrics or SimRun.Ledger.gap(r_met.economy) != 0.0:
+			return false
+		for k in ["sim_metrics", "bot_lock_react_effective"]:
+			r_met.erase(k)
+		if r_met != r_def:
+			return false
+	alternating = true
+	battle.campaign_alternating = true
+	OS.unset_environment("SIM_METRICS")
+	# 2. bot_lock_react_effective captured while persona is attached (novice forced off, minmax forced on, baseline inherits).
+	var drv := SimRun.new(campaign, battle, bot, true)
+	for req in [false, true]:
+		bot.lock_react = req
+		for spec in [["baseline", req], ["novice", false], ["minmax", true]]:
+			var row := drv.new_record("sunward", "veteran", "vex", 1, "eff_test", "fresh")
+			row.persona = str(spec[0])
+			drv.play(row, false, true)
+			if row.terminal_reason == "engine_error" or row.get("bot_lock_react_effective") != spec[1] or not row.has("sim_metrics") or SimRun.Ledger.gap(row.economy) != 0.0:
+				bot.lock_react = false
+				return false
+	bot.lock_react = false
+	# 3. player_hull() tracks persistent UIDs: escaped retains HP, destroyed=0, wings and temporary units excluded, entry max keeps fallen.
+	var sb := SimBattle.new()
+	if not sb.load_tables("res://rules/data/tables.json").is_empty():
+		return false
+	sb.B = {"units": [
+		{"side": "player", "isSq": false, "ship": {"uid": "s1"}, "hp": 100.0, "maxHp": 100.0, "dead": false},
+		{"side": "player", "isSq": false, "ship": {"uid": "s2"}, "hp": 100.0, "maxHp": 100.0, "dead": false},
+		{"side": "player", "isSq": true, "ship": null, "hp": 20.0, "maxHp": 20.0, "dead": false},
+		{"side": "player", "isSq": false, "ship": null, "reinf": true, "hp": 80.0, "maxHp": 80.0, "dead": false},
+	]}
+	var entry := sb.player_hull()
+	if entry.max != 200.0 or entry.hp != 200.0 or entry.ships != 2 or entry.uids.size() != 2:
+		return false
+	sb.B.units[0].dead = true
+	sb.B.units[0].exited = true
+	sb.B.units[0].hp = 45.0
+	sb.B.units[1].dead = true
+	sb.B.units[1].hp = 0.0
+	var after := sb.player_hull(entry.uids)
+	if after.hp != 45.0 or after.ships != 1:
+		return false
+	# 4. Comeback win requires dip (<35%) in strictly earlier battle; final-battle dip is not comeback; s3_boss_loss & held builds finalize from ledger.run.
+	var rc := Campaign.new()
+	if not rc.load_tables().is_empty():
+		return false
+	var rr := _stage_policy_run(rc, 5111)
+	var d2 := SimRun.new(rc, sb, Bot.new(sb), true)
+	d2.ledger = SimRun.Ledger.new(rc)
+	var r_cb := d2.new_record("sunward", "standard", "vex", 5111, "cb", "fresh")
+	d2.record = r_cb
+	d2._metrics = {"battle_rounds": [], "max_battle_rounds": 0, "idle_rounds": 0, "kited_rounds": 0, "hull_loss_delta": 0.0,
+		"min_fleet_hull_pct": 100.0, "min_fleet_ships": rr.fleet.size(), "sub35_dips": 0, "shop_visits": 1, "acquisition_battle": {}}
+	d2._first_dip = 0
+	sb.B = {"round": 4, "units": []}
+	sb.kited_rounds = 1
+	r_cb.battles_fought = 1
+	d2._record_fight_metrics({"hp": 200.0, "max": 200.0, "ships": 2, "uids": {"a": 100.0, "b": 100.0}}, {"hp": 60.0, "ships": 1}, "win")
+	rr.boons.append({"id": "d_jugg", "r": 0})
+	rr.keystone = "d_jugg"
+	rr.keystoneII = true
+	rr.relics.append("b_unfinished")
+	rr.fleet[0].mk = 3
+	d2._scan_run(rr, false)
+	# Same-battle win (battles_fought == 1, _first_dip == 1) is NOT a comeback_win.
+	r_cb.terminal_reason = "won"
+	d2._scan_run(rr, true, r_cb)
+	if r_cb.sim_metrics.comeback_win != false or int(r_cb.sim_metrics.sub35_dips) != 1 or r_cb.sim_metrics.min_fleet_hull_pct != 30.0:
+		return false
+	# Strictly later battle win IS a comeback_win, and cleared campaign.RUN still finalizes from ledger.run!
+	r_cb.battles_fought = 2
+	d2._record_fight_metrics({"hp": 200.0, "max": 200.0, "ships": 2, "uids": {"a": 100.0, "b": 100.0}}, {"hp": 180.0, "ships": 2}, "win")
+	rc.RUN = null
+	d2._scan_run(rr, true, r_cb)
+	if r_cb.sim_metrics.comeback_win != true or int(r_cb.sim_metrics.mk2_plus) < 1 or int(r_cb.sim_metrics.mk3_plus) < 1:
+		return false
+	if r_cb.sim_metrics.duos != ["d_jugg"] or r_cb.sim_metrics.boss_relics != ["b_unfinished"] or r_cb.sim_metrics.keystone != "d_jugg" or r_cb.sim_metrics.keystone_ii != true:
+		return false
+	if int(r_cb.sim_metrics.acquisition_battle.get("d_jugg", -1)) != 1 or int(r_cb.sim_metrics.acquisition_battle.get("b_unfinished", -1)) != 1:
+		return false
+	# s3_boss_loss splits pre-boss vs S3 boss.
+	r_cb.terminal_reason = "lost"
+	r_cb.sector = 3
+	d2.ledger.book.s3_boss = null
+	d2._scan_run(rr, true, r_cb)
+	if r_cb.sim_metrics.s3_boss_loss != false:
+		return false
+	d2.ledger.book.s3_boss = {"funds": 0, "ships": 1, "slots_filled": 0, "slots": 2}
+	d2._scan_run(rr, true, r_cb)
+	if r_cb.sim_metrics.s3_boss_loss != true:
+		return false
+	# 5. Live metrics-only (DECISION_LOG=0, SIM_METRICS=1) report runs cleanly in --markdown and --json.
+	var mpath := "user://sim_metrics_smoke.log"
+	var mf := FileAccess.open(mpath, FileAccess.WRITE)
+	if mf == null:
+		return false
+	mf.store_line("\n".join(met_log))
+	mf.close()
+	var md_out := []
+	var md_st := OS.execute("node", [ProjectSettings.globalize_path("res://rules/sim/persona_report.js"), "--markdown", ProjectSettings.globalize_path(mpath)], md_out, true)
+	var js_out := []
+	var js_st := OS.execute("node", [ProjectSettings.globalize_path("res://rules/sim/persona_report.js"), "--json", ProjectSettings.globalize_path(mpath)], js_out, true)
+	if DirAccess.remove_absolute(ProjectSettings.globalize_path(mpath)) != OK:
+		return false
+	var js_val: Variant = JSON.parse_string("".join(js_out))
+	if md_st != 0 or js_st != 0 or not "| Persona |" in "".join(md_out) or not (js_val is Dictionary) or not (js_val as Dictionary).has("outlier_flags"):
+		return false
+	return true
+
+
 func _check_choices() -> bool:
 	# Exercise choices that a fresh Veteran Vex profile cannot encounter.
 	var rules := Campaign.new()
@@ -370,5 +515,8 @@ func _initialize() -> void:
 	if not _check_ryan_campaign_policies():
 		_fail("RYAN_MATRIX campaign/shipyard policy, lateBuy cp guard, or multi-seed ledger check failed.")
 		return
-	print("PASS: baseline record and RNG, %d pilots named and %d flown, 7 RYAN_MATRIX policies, CLI precedence and Node report" % [Personas.IDS.size(), FLOWN.size()])
+	if not _check_sim_metrics_and_parity():
+		_fail("SIM_METRICS opt-in parity, effective lock_react, player_hull, comeback, or report check failed.")
+		return
+	print("PASS: baseline record and RNG, %d pilots named and %d flown, 7 RYAN_MATRIX policies, CLI precedence, SIM_METRICS and Node report" % [Personas.IDS.size(), FLOWN.size()])
 	quit()
