@@ -484,8 +484,11 @@ static func preview_ship(c, tpl: String, ripped := false, nth := 0) -> Dictionar
 func chooser(title: String) -> VBoxContainer:
 	head(title, Rect2(0, 0, middle_w, 60), 32, workspace)
 	link("Back", Rect2(0, 66, middle_w, 36), func(): mode(""), workspace, "Back (Esc)")
-	var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	at(sc, Rect2(0, 120, middle_w, height - 460), workspace)
+	var sc := ScrollContainer.new()
+	sc.name = "ChooserScroll"
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var sc_h := maxf(0.0, workspace.size.y / maxf(k, 0.001) - 130.0)
+	at(sc, Rect2(0, 120, middle_w, sc_h), workspace)
 	var v = VBoxContainer.new(); v.add_theme_constant_override("separation", ui.px(16)); v.size_flags_horizontal = SIZE_EXPAND_FILL; sc.add_child(v)
 	return v
 
