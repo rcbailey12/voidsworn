@@ -2658,6 +2658,7 @@ func _node_at(sp: Vector2) -> String:
 var _card_key := ""
 var _card_layout_dirty := true
 var _hot_by_key := false
+var _key_pick_lock := false
 var _words: Array = []        # where the map's words were drawn last frame: the tip card keeps off them when it can
 var _caption_hits := {}
 var _icon_hits := {}
@@ -2729,6 +2730,7 @@ func preview_route(id: String) -> void:
 	if id == "":
 		if _hot_by_row: _set_hot("")
 		return
+	if _hot_by_key and _key_pick_lock and has_focus(): return
 	if not _nodes.has(id): return
 	_hot_by_key = false
 	_set_hot(id)
@@ -2744,6 +2746,7 @@ func _ghost_ids() -> Dictionary:
 	return out
 
 func clear_keyboard_preview() -> void:
+	_key_pick_lock = false
 	if not _hot_by_key: return
 	_hot_by_key = false
 	_set_hot("")
@@ -2779,8 +2782,8 @@ func _clamp_pan() -> void:
 func _focus_blocks_keys() -> bool:
 	var vp_now := get_viewport()
 	if vp_now == null: return false
-	var owner := vp_now.gui_get_focus_owner()
-	return owner is LineEdit or owner is TextEdit or owner is CodeEdit
+	var focus_owner := vp_now.gui_get_focus_owner()
+	return focus_owner is LineEdit or focus_owner is TextEdit or focus_owner is CodeEdit
 
 func _handle_map_key(e: InputEventKey) -> bool:
 	if not e.pressed or e.ctrl_pressed or e.alt_pressed or e.meta_pressed or _focus_blocks_keys():
@@ -2800,14 +2803,17 @@ func _handle_map_key(e: InputEventKey) -> bool:
 			if _kb_order.is_empty(): return false
 			var cur := _kb_order.find(_hot) if _hot != "" else -1
 			if cur < 0:
-				var p0 := str(ui.picked) if ui != null and ui.get("picked") != null else ""
+				var picked_val: Variant = ui.get("picked") if ui != null else null
+				var p0: String = str(picked_val) if picked_val != null else ""
 				cur = _kb_order.find(p0)
 				_kb = maxi(0, cur)
 			else:
 				_kb = (cur + (1 if code in [KEY_RIGHT, KEY_DOWN] else -1) + _kb_order.size()) % _kb_order.size()
+			_hot_by_key = true; _hot_by_row = false; _key_pick_lock = true
 			if is_visible_in_tree() and not has_focus(): grab_focus()
-			_hot_by_key = true; _hot_by_row = false
-			if ui != null and is_instance_valid(ui.get("_row_tips")): ui._row_tips.dismiss()   # a route row's open card goes: only one box may show
+			if ui != null:
+				var row_tips: Variant = ui.get("_row_tips")
+				if is_instance_valid(row_tips): row_tips.dismiss()   # a route row's open card goes: only one box may show
 			_set_hot(str(_kb_order[_kb]))
 			if _avail().has(_hot) and ui != null and ui.has_method("pick_route"): ui.pick_route(_hot)
 			return true
@@ -2850,6 +2856,8 @@ func _gui_input(e: InputEvent) -> void:
 			if _hot_by_key and _hot != "" and not _avail().has(_hot): return
 			if not e.echo: ui._confirm_map_jump()
 func _input(e: InputEvent) -> void:
+	if e is InputEventMouseMotion:
+		_key_pick_lock = false
 	if e is InputEventMouseButton and not (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 		_drag = false
 	if not is_visible_in_tree() or _controls_covered(): return

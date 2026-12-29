@@ -23,7 +23,7 @@ var ships := {}
 var k := 1.0
 var hot := false
 var full_height := 0.0
-var _full_design_height := 0.0
+var _full_bounds := Vector2.ZERO
 var _tight := false
 
 func setup(R, picked_id: String, scale_k := 1.0) -> void:
@@ -49,10 +49,10 @@ func setup_spec(p: Dictionary, scale_k := 1.0) -> void:
 	k = scale_k
 	_tight = false
 	layout = seats(spec)
-	_full_design_height = float(layout.bounds.size.y) if visible else 0.0
-	custom_minimum_size = layout.bounds.size * k if visible else Vector2.ZERO
+	_full_bounds = layout.bounds.size if not layout.is_empty() else Vector2.ZERO
+	custom_minimum_size = _full_bounds * k if visible else Vector2.ZERO
 	size = custom_minimum_size
-	full_height = size.y
+	full_height = (_full_bounds * k).y
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	if not mouse_exited.is_connected(_cool): mouse_exited.connect(_cool)
 	queue_redraw()
@@ -140,7 +140,7 @@ static func min_scale(scale_k: float) -> float:
 # Never trim a unique threat. Reflow by dropping an empty or repeated strip before scaling down, never below the readable floor.
 func fit_above_deck(room: float, scale_k: float, can_trim: bool) -> void:
 	if spec.is_empty(): return
-	full_height = _full_design_height * scale_k
+	full_height = (_full_bounds * scale_k).y
 	var tight := can_trim and room < full_height
 	var fit := clampf(room / TIGHT_HEIGHT, min_scale(scale_k), scale_k) if tight else scale_k
 	if _tight == tight and is_equal_approx(k, fit): return

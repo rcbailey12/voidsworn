@@ -60,6 +60,21 @@ func _click_at(at: Vector2) -> void:
 		root.push_input(e)
 
 
+func _map_click(at: Vector2) -> void:
+	root.notify_mouse_entered()
+	var motion := InputEventMouseMotion.new()
+	motion.position = at
+	motion.global_position = at
+	Input.parse_input_event(motion)
+	Input.flush_buffered_events()
+	for down: bool in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.position = at
+		e.pressed = down
+		root.push_input(e, true)
+
+
 func _tap_key(code: Key, ctrl: bool = false) -> void:
 	for down: bool in [true, false]:
 		var e := InputEventKey.new()
@@ -67,7 +82,7 @@ func _tap_key(code: Key, ctrl: bool = false) -> void:
 		e.physical_keycode = code
 		e.ctrl_pressed = ctrl
 		e.pressed = down
-		root.push_input(e)
+		root.push_input(e, true)
 
 
 func _run() -> void:
@@ -196,15 +211,23 @@ func _test_plan_card_4k() -> void:
 	await _frames(2)
 	_check(card.draw_count > 0 and card.faults.is_empty() and card.min_fs >= Scale.px(17, 2.0),
 		"4K@1.0 full draw stays >= 34 px with no clip (min=%d, faults=%s)" % [card.min_fs, card.faults.slice(0, 2)])
-	# 1080p 1.3x preserves existing 1.0 compact floor contract.
+	# 1080p 1.3x preserves existing 1.0 compact floor contract, and 1280x1024 keeps size.y >= full_height bit-exact.
 	root.size = Vector2i(1920, 1080)
 	Scale.set_player(1.3)
 	var k1080_13: float = Scale.k_for(Vector2(1920.0, 1080.0))
 	card.setup_spec(spec, k1080_13)
 	card.fit_above_deck(240.0, k1080_13, true)
 	_check(card._tight and is_equal_approx(card.k, 240.0 / BattlePlanCard.TIGHT_HEIGHT), "1080p@1.3 preserves existing compact fit")
+	for sc_1024: float in [1.0, 1.3]:
+		root.size = Vector2i(1280, 1024)
+		Scale.set_player(sc_1024)
+		var k1024: float = Scale.k_for(Vector2(1280.0, 1024.0))
+		card.setup_spec(spec, k1024)
+		card.fit_above_deck(600.0, k1024, true)
+		_check(not card._tight and card.size.y >= card.full_height, "1280x1024@%.1f whole plan keeps size.y >= full_height" % sc_1024)
 	card.free()
 	_close(b)
+	root.size = Vector2i(1920, 1080)
 	Scale.set_player(1.0)
 	_item("PLAN4K", "battle_plan_card protects 4K readable floor, preserves unique threat, keeps 1080p contract")
 
@@ -401,6 +424,7 @@ func _test_map3d_rail_focus_keys() -> void:
 	var ui := CampaignUI.new()
 	root.add_child(ui)
 	ui.bind(c)
+	ui.teaching.disabled = true
 	var chart: Map3D = ui.map3d as Map3D
 	await _frames(4)
 	var deadline: int = Time.get_ticks_msec() + 30000
@@ -413,16 +437,21 @@ func _test_map3d_rail_focus_keys() -> void:
 	chart._cam_zoom = 1.0
 	chart._live_frame(0.5)
 	chart.set_process(false)
-	await _frames(3)
+	await _frames(4)
 
-	# Click Route1 on the left rail so focus lives on the rail.
+	# Click Route1 on the left rail (picking it from Route2) so focus lives on the rail and Route1 previews on map3d.
+	var first_route: String = str(ui._routes[0]["id"])
+	var second_route: String = str(ui._routes[1]["id"])
+	ui.pick_route(second_route)
+	await _frames(4)
 	var r1: Button = ui._rail_host.find_child("Route1", true, false) as Button
 	_check(r1 != null, "Route1 exists on left rail")
 	if r1 != null:
-		_click_at(r1.get_global_rect().get_center())
+		_map_click(r1.get_global_rect().get_center())
 		await _frames(4)
 		var cur_r1: Button = ui._rail_host.find_child("Route1", true, false) as Button
-		_check(cur_r1 != null and root.gui_get_focus_owner() == cur_r1, "clicking Route1 leaves focus on left rail")
+		_check(ui.picked == first_route and cur_r1 != null and root.gui_get_focus_owner() == cur_r1,
+			"clicking Route1 leaves focus on left rail (picked=%s, focus=%s)" % [ui.picked, root.gui_get_focus_owner()])
 		var z0: float = chart._uz_t
 		_tap_key(KEY_EQUAL)
 		await _frames(2)
@@ -438,7 +467,7 @@ func _test_map3d_rail_focus_keys() -> void:
 		_check(is_equal_approx(chart._uz_t, 1.0) and chart._pan_t == Vector3.ZERO, "Home resets zoom and pan after rail focus")
 		# Arrow stop-walking from focused left-rail route advances exactly one stop without duplicate moves.
 		var idx0: int = chart._kb_order.find(chart._hot)
-		_check(idx0 >= 0, "Route1 previewed on map before arrow walk (%s)" % chart._hot)
+		_check(idx0 >= 0 and chart._hot == first_route, "Route1 previewed on map before arrow walk (%s, want %s)" % [chart._hot, first_route])
 		if idx0 >= 0:
 			var want_next: String = str(chart._kb_order[(idx0 + 1) % chart._kb_order.size()])
 			_tap_key(KEY_RIGHT)
