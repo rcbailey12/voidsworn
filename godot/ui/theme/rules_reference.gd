@@ -274,8 +274,8 @@ static func sections(r: RefCounted = null) -> Array:
 			srows.append([str(t["n"]), str(tb.CLS_NAME.get(str(t["cls"]), str(t["cls"]))), ship_detail(r, str(id))])
 		ship_groups.append({"title": name, "rows": srows})
 	out.append({"title": "Faction rules", "lead": "", "rows": [], "groups": fac_groups})
-	out.append({"title": "Weapons", "lead": "Shots x damage per shot, at Mark I with no modules.", "rows": [], "groups": weapon_groups})
-	out.append({"title": "Ships", "lead": "Each faction's line at Mark I with no modules or perks.", "rows": [], "groups": ship_groups})
+	out.append({"title": "Weapons", "lead": "Shots x damage per shot, at Mark I with no refits.", "rows": [], "groups": weapon_groups})
+	out.append({"title": "Ships", "lead": "Each faction's line at Mark I with no refits or perks.", "rows": [], "groups": ship_groups})
 	return out
 
 

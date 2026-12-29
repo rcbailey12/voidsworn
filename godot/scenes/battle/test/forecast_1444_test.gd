@@ -54,14 +54,16 @@ func _check(ok: bool, msg: String) -> void:
 		printerr("FAIL: ", msg)
 
 
-func _battle(api) -> TestBattle:
+func _battle(api, full_hud := false) -> TestBattle:
 	var b := TestBattle.new()
 	b.api = api
 	b.board = TestBoard.new()
 	b.add_child(b.board)
 	b.hud = TestHud.new()
-	b.hud.log_text = RichTextLabel.new()
-	b.hud.add_child(b.hud.log_text)
+	if full_hud: b.add_child(b.hud)
+	else:
+		b.hud.log_text = RichTextLabel.new()
+		b.hud.add_child(b.hud.log_text)
 	b.sfx = Sfx.new()
 	b.arrow = MeshInstance3D.new()
 	b.path_line = MeshInstance3D.new()
@@ -284,6 +286,52 @@ func _nova() -> void:
 	_done(b)
 
 
+func _daybreak() -> void:
+	var api := API.new()
+	api.load_rules()
+	api.new_battle_scenario({"seed": 5067, "admiral": "vex", "fleet": ["penitent"], "fac": "sunward", "enemies": ["ascendant"],
+		"kind": "boss", "sector": 1, "obj": "rout", "shape": "open", "map": "open", "dep": "line"})
+	var b := _battle(api, true)
+	var tb: TestBoard = b.board
+	var center := {"q": 10, "r": 6}
+	api.R.B.locked_blast = {"center": center, "shooter": api.R.caps("enemy")[0].id, "due_round": 2}
+	api.R.B.terrain.clear()
+	api.R.B.well = null
+	_sync(b)
+	b._overlay()
+	var keys := {}
+	for h in b.V.hexes:
+		if api.R.hdist(h, center) <= 1: keys[tb.key(h.q, h.r)] = true
+	_check(keys.size() == 7 and keys.keys().all(func(k): return tb.last_fills.get(k) == Battle.Board.LS.col("blast_fill") and tb.last_rings.get(k) == Battle.Board.LS.col("blast")), "Daybreak marks the rules blast outside player targeting mode")
+	var ship: Dictionary = api.R.caps("player")[0].duplicate()
+	ship.merge({"cls": "Dreadnought", "weapons": [], "hexMoved": 0}, true)
+	for q in [7, 8, 10]:
+		var st := {"q": q, "r": 6, "f": 0, "move_hexes": 1}
+		var ex := {"now": 0, "was": 1, "lethal": false}
+		var chips := Battle.movement_chips(api.R, ship, st, ex, b.V.locked_blast)
+		_check(chips.has("Safe") == (q == 7), "neither a marked bow nor a direct hit is Safe")
+		api.R.B.well = center
+		_check(q == 7 or not Battle.movement_chips(api.R, ship, st, ex, b.V.locked_blast).has("No enemy can fire"), "the rim gives no false reassurance")
+		api.R.B.well = null
+	api.R.B.cmdENext = 2
+	var watch := b._watch_info(true)
+	var plan := b._plan_info(true)
+	b.hud.set_watch(watch)
+	b.hud.set_plan(plan)
+	b.hud._toggle_plan()
+	_check(b.hud.threat_pill.spec.segments.size() == 4 and b.hud.plan_card.layout.tips.has("kill"), "Wrath and the cannon share the pill and open plan")
+	b.busy = true
+	api.R.B.erase("locked_blast")
+	b._overlay()
+	_check(tb.last_fills.size() == 7, "playback holds the displayed blast until the view catches up")
+	b._retire_blast()
+	_check(watch.has("cannon") and plan.threat.has("cannon"), "retiring the shot leaves both previous warnings intact")
+	_check(b.hud.threat_pill.spec.segments.size() == 3 and b.hud.threat_pill.info.kind == &"command", "only Wrath remains on the pill")
+	_check(b.hud.plan_card.visible and not b.hud.plan_card.layout.tips.has("kill"), "the open plan drops the cannon during playback")
+	_check(tb.last_fills.is_empty(), "playback clears the mark before the next view")
+	_done(b)
+
+
 func _well() -> void:
 	var api := API.new()
 	api.load_rules()
@@ -382,6 +430,7 @@ func _relay() -> void:
 func _run() -> void:
 	_ram()
 	_nova()
+	_daybreak()
 	_well()
 	_wing()
 	_relay()

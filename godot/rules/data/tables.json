@@ -1,5 +1,5 @@
 {
-  "sha256": "2ee9f36056c60782a24eb7fd170ec6e7f690170b41a498bc631eef99cd35de1d",
+  "sha256": "f3e76fdab021df162cd12a05c3adff9193c5bc8ed9cd43f0f169bb8482716314",
   "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","CORE_EAT_HULL","CORE_EAT_FX","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MK_TRAITS","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","HUNTER_ADAPT","HUNTER_ADAPT_FAC","HUNTER_BEAT_COUNTER","HUNTER_BEAT_WORD","HUNTER_FAC","HUNTER_LINES","HUNTER_PERSONA","HUNTER_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS","MAP_ARCHETYPES"],
   "tables": {
     "CMD_RIDERS": {
@@ -300,7 +300,13 @@
       "ram": {"n":"Iron Ram Charter","d":"Rams deal +50% damage (cap 50% target hull) and inflict zero recoil on the ramming ship.","fl":"Heavy prows were forged for one argument and nothing else.","run":{"ramCharter":"#d:3fe0000000000000"},"src":["hullbreakers"],"fit":["ram"]},
       "mirror": {"n":"Feedback Lattice Core","d":"First hull-damaging attack volley each ship takes per battle returns 50% of its hull damage to the attacker (10% boss cap).","fl":"Half the blow rides straight back down the firing line.","run":{"mirror":"#d:3fe0000000000000"},"src":["eclipse","glasswrights"],"fit":["ram","wide"]},
       "beacon": {"n":"Jump-Slip Beacon","d":"On round 1, every ship gains +2 movement and +1 turn allowance.","fl":"Drop hot off the drift vector and take the lane before they form up.","run":{"beacon":2},"src":["eclipse"],"fit":["ram","torp"]},
-      "quiet": {"n":"Cold-Hull Dampener","d":"During round 1, enemies cannot target your ships from 6 or more hexes away (area blasts still hit).","fl":"Cut the radiators, coast dark, and let them shoot at empty space.","run":{"quiet":6},"src":["chorus","eclipse"],"fit":["ram","torp"]}
+      "quiet": {"n":"Cold-Hull Dampener","d":"During round 1, enemies cannot target your ships from 6 or more hexes away (area blasts still hit).","fl":"Cut the radiators, coast dark, and let them shoot at empty space.","run":{"quiet":6},"src":["chorus","eclipse"],"fit":["ram","torp"]},
+      "b_daybreak": {"n":"Daybreak Ignition Core","d":"In round 1, every ship deals +25% damage. Your first Command each battle gains +1 Power, up to Power 3.","fl":"Pulled hot from Daybreak's main bus while the firing rails still hummed.","run":{"bossVolley":"#d:3fd0000000000000","bossCmd":1},"src":["sunward"],"fit":["wide","broad"],"boss":1},
+      "b_mandate": {"n":"Mandate Registry Relay","d":"+2 fleet command points, and all ships gain +10 aim.","fl":"Registry Order 41 left one clean line on the manifest: field more steel.","fx":{"aim":10},"run":{"bossCp":2},"src":["meridian"],"fit":["wide","still"],"boss":1},
+      "b_claim": {"n":"First Claim Trophy Prow","d":"All ships gain +1 speed. Destroying an enemy ship grants +2 movement, even after firing, and cuts ability cooldown by 1.","fl":"Bolted off the First Claim with scorch marks still fresh across the jaws.","fx":{"speed":1},"run":{"claimSurge":2},"src":["hullbreakers"],"fit":["ram","torp"],"boss":1},
+      "b_maw": {"n":"Ninefold Maw Brood-Heart","d":"Every ship repairs 5% hull each turn, and destroying an enemy ship repairs 10% hull on the killer.","fl":"Even severed from the Ninefold Maw, the vat-heart keeps feeding any hull it touches.","fx":{"hullRegenPct":"#d:3fa999999999999a"},"run":{"mawFeed":"#d:3fb999999999999a"},"src":["chorus"],"fit":["carrier","wide"],"boss":1},
+      "b_unfinished": {"n":"Unfinished Prism Core","d":"All fleet weapons ignore 35% more enemy armor, and every ship gains +15% critical chance.","fl":"The Unfinished gave up one uncut facet, and it bends every beam past heavy plate.","fx":{"crit":15},"run":{"prismPierce":"#d:3fd6666666666666"},"src":["glasswrights"],"fit":["shields","lance"],"boss":1},
+      "b_unsetting": {"n":"Unsetting Fold Anchor","d":"In round 1, each ship dodges 1 weapon attack. Active ability cooldowns are 1 round shorter.","fl":"The Unsetting kept one fold-frame running to skip the opening salvo.","fx":{"cdMod":1},"run":{"foldOpen":1},"src":["eclipse"],"fit":["active","ram","wide"],"boss":1}
     },
     "ADMIRALS": {
       "vex": {"n":"Admiral Roderic Vex","doc":"Broadside line","d":"Port and starboard flank weapons deal +15% damage.","fx":{"broadPct":"#d:3fc3333333333333"},"start":["penitent","harrow","warden"],"cost":0,"fac":"sunward","cmd":{"id":"barrage","n":"Fire for effect","d":"Every ship fires a free volley at the best target its guns can reach, right now."}},
@@ -1376,7 +1382,7 @@
       "cp": 130,
       "cpMax": 2,
       "core": "#d:3fc3333333333333",
-      "skip": ["ledger","logbook","salvage","ledger2"]
+      "skip": ["ledger","logbook","salvage","ledger2","b_daybreak","b_mandate","b_claim","b_maw","b_unfinished","b_unsetting"]
     },
     "CULLET": {
       "Frigate": 25,

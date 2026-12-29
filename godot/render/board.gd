@@ -2581,6 +2581,14 @@ func add_wreck(id: String, q: int, r: int, hull := false, fac := "") -> void:
 		_rebuild_edges()
 
 
+func add_wreck_pair(id: String, stern: Vector2i, bow: Vector2i, fac: String) -> void:
+	# Place both cells before testing freshness so a new stern never skips the bow.
+	var stern_fresh := _put_wreck(id, stern.x, stern.y, false, fac)
+	var bow_fresh := _put_wreck(id + ":bow", bow.x, bow.y, false, fac)
+	if stern_fresh or bow_fresh:
+		_rebuild_edges()
+
+
 func _put_wreck(id: String, q: int, r: int, hull: bool, fac: String) -> bool:
 	var k := key(q, r)
 	if not index.has(k):

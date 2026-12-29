@@ -835,7 +835,7 @@ def bake(obj, kind, margin, extend=False):
         # sampled by a small UV graph. Rivets, wear and decals stay procedural.
         restore, temporary_nodes, temporary_images, height_links = [], [], [], []
         materials = {slot.material for slot in obj.material_slots if slot.material}
-        old_clear = rb.use_clear
+        old_clear, directory, rows, completed = rb.use_clear, None, [], False
         try:
             for mat in sorted(materials, key=lambda m: m.name):
                 nt = mat.node_tree
@@ -866,7 +866,7 @@ def bake(obj, kind, margin, extend=False):
                     nt.links.new(proxy.outputs[0], surface)
                     restore[index] = (mat, surface, sources, proxy, target, atlas, count)
                 heavy = [item for item in restore if item[0].get('ps_height_bake', False) and item[-1] > 800]
-                import tempfile
+                import os, shutil, tempfile
                 from pathlib import Path
                 directory = Path(tempfile.mkdtemp(prefix='voidsworn_normal_height_'))
                 dummy = bpy.data.images.new('ps_height_inactive', 1, 1, alpha=False)
@@ -924,6 +924,7 @@ def bake(obj, kind, margin, extend=False):
                     target.image = atlas; mat.node_tree.links.new(proxy.outputs[0], surface)
             rb.use_clear = old_clear
             bpy.ops.object.bake(type='NORMAL', normal_space='TANGENT')
+            completed = True
         finally:
             rb.use_clear = old_clear
             for nt, source, destination in height_links: nt.links.new(source, destination)
@@ -933,6 +934,9 @@ def bake(obj, kind, margin, extend=False):
                 for source in sources: mat.node_tree.links.new(source, surface)
             for nt, temporary in reversed(temporary_nodes): nt.nodes.remove(temporary)
             for temporary in temporary_images: bpy.data.images.remove(temporary)
+            if directory is not None and (not completed or os.environ.get('VOIDSWORN_CLEAN_NORMAL_TMP') == '1'):
+                shutil.rmtree(directory, ignore_errors=True)
+                for row in rows: row.pop('path', None)
     elif kind == 'COMBINED':
         bpy.ops.object.bake(type=kind, pass_filter={'DIRECT', 'INDIRECT', 'DIFFUSE', 'EMIT'})
     else: bpy.ops.object.bake(type=kind)

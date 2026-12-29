@@ -42,12 +42,14 @@ const CAM_DIR := Vector3(0.0, 0.79, 0.62)
 const TOKEN_OFF := Vector3(0.0, 1.8, 3.0)   # where the fleet holds over a stop (above it, toward the camera)
 
 const GS = preload("res://ui/theme/glass_shell.gd")
+const UiScale := preload("res://ui/ui_scale.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")   # issue 1448: the map's clicks use the same ui cues as the buttons   # Lime Tactical pieces for the map words (issue #344)
 const ModalFocus = preload("res://ui/theme/modal_focus.gd")
 const Frames = preload("res://ui/campaign/map_frames.gd")   # issue 3809: ivory markers and the Hunter's diamond
 const View = preload("res://campaign/campaign_view.gd")   # the stop's words and the Hunter, read only
 const StopCard = preload("res://ui/campaign/stop_card.gd")   # issue 4781: what the one hover card shows
 const COL_W := 540.0          # the briefing column over the left of the chart (campaign_ui.gd)
+const VEIL_W := COL_W + 286.0 # design px: matches 1920 * 0.43 on 16:9 without over-darkening 21:9 ultrawide
 const NO_REPAIR := "No repair before boss"   # issue 4012: the hurt-fleet warning's words, with the kit's warning shape
 const BACKDROP_K := 0.7       # the backdrop's strength (issue 4030: lifted from 0.5 so the nebula and stars read; the core stays black)
 const LAYER_AHEAD := 2        # render layer of the stops further on (lit by the Hollow Sun at TIER_LIGHT[1])
@@ -96,7 +98,8 @@ var sheet_veil: TextureRect
 var overlay: Control
 var card: PanelContainer      # the hover tip: the only box on the map
 var card_box: VBoxContainer
-var quality := "high"         # "high" or "low" (ui.map_quality)
+var quality := "high"         # "max", "high" or "low" (ui.map_quality)
+var _ui_quality := ""         # tracks ui.map_quality so explicit set_quality("max") is not clobbered
 var backdrop := false:        # true: drawn behind another page (no labels, no hover, no input)
 	set(value):
 		backdrop = value
@@ -233,7 +236,9 @@ func _ready() -> void:
 	_rim.light_color = Color(0.86, 0.9, 1.0); _rim.light_energy = MINI_RIM; _rim.light_cull_mask = MINI_MASK; vp.add_child(_rim)
 	cam = Camera3D.new(); cam.fov = 36.0; cam.near = 0.5; cam.far = 4000.0; vp.add_child(cam)
 	sheet_veil = TextureRect.new(); sheet_veil.texture = GS.sheet_veil(); sheet_veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	sheet_veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); sheet_veil.anchor_right = 0.43; sheet_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(sheet_veil)
+	sheet_veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); sheet_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(sheet_veil)
+	if not resized.is_connected(_sync_sheet_veil): resized.connect(_sync_sheet_veil)
+	_sync_sheet_veil()
 	overlay = Control.new(); overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE; overlay.draw.connect(_draw_overlay); add_child(overlay)
 	card = PanelContainer.new(); card.visible = false; card.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(card)
 	card_box = VBoxContainer.new(); card_box.add_theme_constant_override("separation", 0); card_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -243,12 +248,47 @@ func _ready() -> void:
 		if not _hot_by_key and not _flying and intel != null: _set_hot(""))
 
 func _C(): return ui.C if is_instance_valid(ui) else null
+const MINI_SHADOW_DIST_MIN := 420.0   # covers full sector framing + ZOOM_MAX across sectors 1..3
+
+
+func _effective_quality() -> String:
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility" or quality == "low": return "low"
+	if quality == "max": return "max"
+	if quality == "high":
+		var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
+		if shell != null and "settings" in shell and shell.settings is Dictionary and str(shell.settings.get("quality", "")).to_lower() == "max":
+			return "max"
+	return quality
+
+func _sync_mini_shadow_distance() -> void:
+	if not is_instance_valid(_mini_key) or not _mini_key.shadow_enabled: return
+	var need := MINI_SHADOW_DIST_MIN
+	if is_instance_valid(cam):
+		var cam_pos: Vector3 = cam.global_position if cam.is_inside_tree() else cam.position
+		var zoom_cam: Vector3 = _fit_target + CAM_DIR * (_fit_dist * ZOOM_MAX) if _fit_dist > 0.0 else cam_pos
+		for id in _nodes:
+			var p: Vector3 = _nodes[id]["pos"]
+			need = maxf(need, maxf(cam_pos.distance_to(p), zoom_cam.distance_to(p)) + 80.0)
+	_mini_key.directional_shadow_max_distance = need
+
 func _apply_quality() -> void:
-	var hi = quality != "low" and RenderingServer.get_current_rendering_method() != "gl_compatibility"
+	var eff := _effective_quality()
+	var hi := eff != "low"
+	var is_max := eff == "max"
 	vp.msaa_3d = Viewport.MSAA_4X if hi else Viewport.MSAA_2X
-	vp.positional_shadow_atlas_size = 4096 if hi else 0   # High: the Hollow Sun's light casts soft shadows
+	vp.positional_shadow_atlas_size = 4096 if hi else 0   # High/Max: the Hollow Sun's light casts soft shadows
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	env.set_glow_level(4, hi)
+	env.ssao_enabled = is_max
+	if is_max:
+		env.ssao_radius = 1.2; env.ssao_intensity = 1.0; env.ssao_detail = 0.5
+	if is_instance_valid(_mini_key):
+		_mini_key.shadow_enabled = is_max
+		if is_max:
+			_mini_key.shadow_bias = float(Look.v2_of("bias")); _mini_key.shadow_normal_bias = float(Look.v2_of("normal_bias"))
+			_mini_key.shadow_blur = float(Look.v2_of("shadow_blur")); _mini_key.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+			_mini_key.directional_shadow_split_2 = 0.22; _mini_key.directional_shadow_split_3 = 0.50; _mini_key.directional_shadow_fade_start = 0.92
+			_sync_mini_shadow_distance()
 func _reduce_motion() -> bool:
 	var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
 	if shell != null and "settings" in shell and shell.settings is Dictionary:
@@ -301,8 +341,12 @@ func restore_after_battle() -> void:
 func released_for_battle() -> bool:
 	return not _battle_released.is_empty()
 func set_quality(qv: String) -> void:
+	if is_instance_valid(ui) and ui.get("map_quality") != null:
+		_ui_quality = str(ui.map_quality)
 	if qv == quality: return
 	quality = qv; _sig = ""   # rebuild with the new detail
+	if vp != null and env != null and _battle_released.is_empty():
+		_apply_quality()
 	if visible: sync()
 # Presentation coordinates only. The route graph, node records and random streams stay in the campaign.
 func _polar(n: Dictionary) -> Vector2:
@@ -317,18 +361,39 @@ func _entry_pos() -> Vector3:
 	var next = _pos({"col": 1, "y": 0.5})
 	return first - (next - first).normalized() * 16.0
 
+func _sync_sheet_veil() -> void:
+	if not is_instance_valid(sheet_veil): return
+	var vs: Vector2 = get_viewport().get_visible_rect().size if is_inside_tree() else size
+	if vs.x <= 0.0: vs = size if size.x > 0.0 else Vector2(1920.0, 1080.0)
+	var vw: float = size.x if size.x > 0.0 else vs.x
+	var cap: float = minf(vw, float(UiScale.px(VEIL_W, UiScale.k_for(vs))))
+	if vw > vs.y * 2.0 and vw * 0.43 > cap:
+		sheet_veil.anchor_right = 0.0; sheet_veil.offset_right = cap
+	else:
+		sheet_veil.anchor_right = 0.43; sheet_veil.offset_right = 0.0
+
 # ---------------- building the sector ----------------
 func sync() -> void:
 	sheet_veil.visible = not backdrop
+	_sync_sheet_veil()
 	if _controls_covered(): _drag = false
 	var C = _C()
 	if C == null or C.RUN == null: return
 	if intel == null or intel.C != C: intel = Intel.new(C)
 	intel.ai_level = ui.ai_level
-	if ui.get("map_quality") != null and str(ui.map_quality) != quality:
-		quality = str(ui.map_quality); _sig = ""
+	if ui.get("map_quality") != null:
+		var ui_q := str(ui.map_quality)
+		if ui_q != _ui_quality:
+			_ui_quality = ui_q
+			if ui_q != quality:
+				quality = ui_q; _sig = ""
 	var sig := _sector_sig()
 	if sig != _sig:
+		if released_for_battle() and _sig != "": return
+		var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
+		if shell != null and shell.has_method("_pause_open") and bool(shell._pause_open()):
+			if shell.has_method("_defer_campaign_map_sync"): shell._defer_campaign_map_sync()
+			return
 		if not loading: _load_sector(sig)
 		return
 	if _building: return   # the load refreshes the whole sector once it is built
@@ -339,7 +404,7 @@ func sync() -> void:
 
 func _sector_sig() -> String:
 	var C = _C(); var m = C.RUN["map"]
-	return str(C.RUN["sector"]) + "|" + FactionIds.stem(m.get("fac")) + "|" + str(m["edges"].hash()) + "|" + str(m.get("region")) + "|" + quality
+	return str(C.RUN["sector"]) + "|" + FactionIds.stem(m.get("fac")) + "|" + str(m["edges"].hash()) + "|" + str(m.get("region")) + "|" + _effective_quality()
 
 func _load_sector(sig: String) -> void:
 	_resume = not is_inside_tree()
@@ -646,8 +711,9 @@ func _build(sig: String) -> void:
 	props = Props.new(sys)
 	if gen != 0: _aim_wide(m)
 	sector_world = World.new(); root3.add_child(sector_world)
+	var eff_q := _effective_quality()
 	var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
-	var bake_quality := str(shell.settings.get("quality", "max")) if shell != null and "settings" in shell and shell.settings is Dictionary else ("low" if quality == "low" else "max")
+	var bake_quality := str(shell.settings.get("quality", "max")) if shell != null and "settings" in shell and shell.settings is Dictionary else ("low" if eff_q == "low" else "max")
 	var r_motion := _reduce_motion()
 	var r_flashing := _reduce_flashing()
 	sys.set_cloud_accessibility(r_flashing)
@@ -656,7 +722,8 @@ func _build(sig: String) -> void:
 	# stage 1/2/3), scaled to the map lens and dimmed by BACKDROP_K so routes, stops and words stay crisp.
 	sector_world.build_campaign_map_sky(env, C.RUN, {
 		"bake_quality": bake_quality,
-		"quality": quality,
+		"quality": eff_q,
+		"radiance_parity": true,
 		"region": sys.region,
 		"layout_seed": hash(base_sig),
 		"fov": cam.fov,
@@ -674,7 +741,7 @@ func _build(sig: String) -> void:
 	sys.sector_world = sector_world
 	if not await _breath(gen): return
 	var hs = sys.hollow_sun(root3, SUN_R, {
-		"quality": quality,
+		"quality": eff_q,
 		"stage": int(C.RUN["sector"]),
 		"reduce_motion": r_motion,
 		"reduce_flashing": r_flashing,
@@ -2127,7 +2194,7 @@ func _live_frame(delta: float) -> void:   # everything the map animates, only wh
 	var fr = _free_rect(); var fk0 = str(size) + "|" + _sig + "|" + str(fr.position.round()) + str(fr.size.round()); var fk = fk0 + "|" + str(_C().RUN.get("pos") == null)
 	if fk != _fit_key:
 		var snap = not _fit_key.begins_with(fk0)   # a new sector or window: no easing
-		_fit_key = fk; _fit(fr)
+		_fit_key = fk; _fit(fr); _sync_sheet_veil()
 		if snap or _fit_dist_now <= 0.0: _fit_target_now = _fit_target; _fit_dist_now = _fit_dist
 	var fe = 1.0 if rm else 1.0 - exp(-delta * 2.5)
 	_fit_target_now = _fit_target_now.lerp(_fit_target, fe); _fit_dist_now = lerpf(_fit_dist_now, _fit_dist, fe)
@@ -2416,6 +2483,7 @@ func _fit(fr: Rect2) -> void:
 		tgt += Vector3(off.x, 0, off.z); dist *= clamp(lerp(1.0, k, 0.8), 0.6, 1.6)
 	_fit_target = tgt; _fit_dist = dist
 	cam.position = tgt + CAM_DIR * dist; cam.look_at(tgt, Vector3.UP)
+	_sync_mini_shadow_distance()
 
 # Called once per sector build from the initial framing camera; live motion never dirties the sky radiance cubemap.
 func _sync_sky_direction() -> void:

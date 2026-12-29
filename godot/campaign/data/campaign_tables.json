@@ -1,5 +1,5 @@
 {
-  "sha256": "c30ef3f4196b0fe1a17493bb2dc3d7aa6a5931f7118a1d35f34374c7be81a761",
+  "sha256": "019010d8407044c3eab43d3ef3adf56c012be1f485ce0f0e18a66dc0a8dd30f7",
   "source": "repo root",
   "tables": {
     "WIN_TITLE": {
@@ -247,7 +247,13 @@
       "ram": {"icon":"ram","fig":"+50% ram damage","fig2":"No recoil","short":""},
       "mirror": {"icon":"reflect","fig":"50% returned","short":"Reflects each ship's first hull hit."},
       "beacon": {"icon":"surge","fig":"+2 movement","fig2":"+1 turn","short":"Round 1 only"},
-      "quiet": {"icon":"cloak","fig":"Hidden at 6+ hexes","short":"Round 1 only"}
+      "quiet": {"icon":"cloak","fig":"Hidden at 6+ hexes","short":"Round 1 only"},
+      "b_daybreak": {"icon":"nova","fig":"+25% damage","fig2":"+1 Command Power","short":"The damage lasts the opening round."},
+      "b_mandate": {"icon":"formation","fig":"+2 fleet CP","fig2":"+10 aim","short":"All ships"},
+      "b_claim": {"icon":"breach","fig":"+1 speed","fig2":"+2 move on kill","short":"Kills also cut ability cooldown."},
+      "b_maw": {"icon":"swarm","fig":"+5% hull a turn","fig2":"+10% hull on kill","short":"All ships"},
+      "b_unfinished": {"icon":"pierce","fig":"35% armor pierce","fig2":"+15% critical","short":"All ships"},
+      "b_unsetting": {"icon":"phase","fig":"1 dodged attack","fig2":"-1 cooldown","short":"The dodge lasts the opening round."}
     },
     "REWARD_FACE": {
       "boon:i_broad": {"icon":"flank","fig":{"k":"broadPct","as":"pct+","u":"flank damage"},"short":""},

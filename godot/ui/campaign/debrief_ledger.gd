@@ -53,7 +53,7 @@ var _right_w := 1920.0
 var _left_w := 1920.0
 var _mid_w := 1920.0
 # Issue 4049 Package 2A: no heir pick; every benched admiral of the faction takes the same share (campaign.gd BENCH_SHARE)
-const BENCH_RULE := "Every benched admiral of this faction earns 25% of the mastery XP the flown admiral earns."
+const BENCH_RULE := "Each benched admiral in this faction earns 25% of the run's mastery XP before the Threat bonus, up to their cap."
 
 func setup(host, data: Dictionary) -> void:
 	ui = host; C = ui.C; d = data; R = d["run"]; receipt = R["carry"]["inheritance"]
@@ -1110,7 +1110,9 @@ func _build_renown(parent: VBoxContainer) -> void:
 	vault_num.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	var vault_cap := _words_in(right_pair, "Renown in the vault", 17, TXT2, null, false)
 	vault_cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	var breakdown: String = "What this " + ("victory" if d["victory"] else "death") + " bought:\n" + C.numstr(float(R["stats"]["battles"]) * 2) + " from battles, " + C.numstr(float(R["stats"]["elites"]) * 4) + " from elites, " + C.numstr(float(R["stats"]["bosses"]) * 15) + " from flagships, " + C.numstr(floor(float(R["stats"]["kills"]) / 4)) + " from kills, " + C.numstr((float(R["sector"]) - 1) * 5) + " for sectors reached.\n"
+	var outcome := "victory" if d["victory"] else ("run" if d["abandoned"] else "death")
+	var breakdown := "What this %s bought:\n" % outcome
+	breakdown += C.numstr(float(R["stats"]["battles"]) * 2) + " from battles, " + C.numstr(float(R["stats"]["elites"]) * 4) + " from elites, " + C.numstr(float(R["stats"]["bosses"]) * 15) + " from flagships, " + C.numstr(floor(float(R["stats"]["kills"]) / 4)) + " from kills, " + C.numstr((float(R["sector"]) - 1) * 5) + " for sectors reached.\n"
 	# issue 3786: endRun pays round(base x Threat) first, then lifts a settled combat loss to 8. Show both steps in that
 	# order so the hover sums to the headline; the figures are worked the same way endRun works them.
 	var hl := float(C.z0(cy.get("hl")))
@@ -1119,6 +1121,9 @@ func _build_renown(parent: VBoxContainer) -> void:
 		var threat_add := float(C.jsround(base * (1.0 + 0.1 * hl))) - base
 		if threat_add != 0: breakdown += "%s%s for Threat %s (x%s, rounded).\n" % ["+" if threat_add > 0 else "", C.numstr(threat_add), C.numstr(hl), C.numstr(1 + 0.1 * hl)]
 	if float(C.z0(cy.get("participation"))) > 0: breakdown += "+%s Renown for combat participation.\n" % C.numstr(cy["participation"])
+	var reward: Dictionary = C.VICTORY_REWARDS.get(cy.get("victoryReward", ""), {})
+	var finale_ren := int(reward.get("ren", 0))
+	if finale_ren > 0: breakdown += "+%s Renown from the victory payoff.\n" % C.numstr(finale_ren)
 	breakdown += "Full receipt B."
 	hover(earned, breakdown)
 	var aff: Array = ui._end_afford(R); var target: Dictionary = aff[0]; var next: Dictionary = aff[3]; var affordable_now: Array = aff[4]

@@ -61,7 +61,7 @@ static func groups_of(C) -> Array:
 		out.append({"name": "BuildProtocols", "words": "Protocols", "items": protocols})
 	var salvage := []
 	for r in C.RUN["relics"]:
-		salvage.append({"kind": C.relicIcon(r), "col": T3.colour(&"text"), "tip": "%s\n%s" % [C.relicName(r), RewardCard.tip_lines(str(C.relicDesc(r)), TIP)]})
+		salvage.append({"kind": C.relicIcon(r), "col": T3.colour(&"text"), "gilded": C.jt(C.RELICS[r].get("boss")), "tip": "%s\n%s" % [C.relicName(r), RewardCard.tip_lines(str(C.relicDesc(r)), TIP)]})
 	if not salvage.is_empty():
 		out.append({"name": "BuildSalvage", "words": "Salvage", "items": salvage})
 	return out

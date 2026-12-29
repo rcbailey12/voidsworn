@@ -6,7 +6,7 @@ const Kit := preload("res://ui/theme/orders_kit.gd")
 # Short name, keel icon, one perk, fx key, and the figure's shape in the mono face.
 # The mask sizes the row without a campaign. Only the sign and unit affect the value.
 const TRAITS := {
-	"vex": ["Vex", "flank", "Broadsides", "broadPct", "+##%"],
+	"vex": ["Vex", "flank", "Flank guns", "broadPct", "+##%"],
 	"malek": ["Hark", "rear", "Rear hits", "rearPct", "+##%"],
 	"ashgrove": ["Ashgrove", "wings", "Wing damage", "sqPct", "+##%"],
 	"thale": ["Thale", "hull", "Hull & shields", "hpPct", "+##%"],

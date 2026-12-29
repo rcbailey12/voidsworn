@@ -728,6 +728,8 @@ static func material(kind: String, look: Dictionary) -> ShaderMaterial:
 	if look.has("rim_pos"):
 		m.set_shader_parameter("rim_pos", look["rim_pos"])
 		m.set_shader_parameter("rim_k", 1.6)
+		if look.get("rim_col") is Vector3:
+			m.set_shader_parameter("rim_col", look["rim_col"])
 	return m
 
 

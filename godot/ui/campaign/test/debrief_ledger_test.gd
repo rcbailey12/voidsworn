@@ -209,6 +209,91 @@ func all_tips(n: Node) -> String:
 	for child in n.get_children(): t += all_tips(child)
 	return t
 
+func _check_earned_hover(outcome: String, finale := false) -> void:
+	var carry: Dictionary = C.page.data.run.carry
+	var tip := ""
+	for label in ui.debrief.find_children("*", "Label", true, false):
+		if label.tooltip_text.begins_with("What this "):
+			check(label.mouse_filter == Control.MOUSE_FILTER_PASS and label.text == C.numstr(carry.ren),
+				outcome + ": earned figure accepts hover and matches the receipt")
+			tip = label.tooltip_text.get_slice("\nFull receipt B.", 0)
+	check(tip.begins_with("What this %s bought:\n" % outcome), outcome + ": earned hover heading")
+	# Only the leading amounts in each component count, never the Threat level, multiplier or unlock prices.
+	var amounts := RegEx.new()
+	amounts.compile("(?:\\n|, )\\+?(\\d+) ")
+	var total := 0
+	for part in amounts.search_all(tip):
+		total += int(part.get_string(1))
+	check(total == carry.ren, "%s: hover sums to %d of %s Renown\n%s" % [outcome, total, carry.ren, tip])
+	var payoff := "Renown from the victory payoff."
+	check(tip.count(payoff) == (1 if finale else 0), outcome + ": only a known finale pays once")
+	if finale:
+		var reward: Dictionary = C.VICTORY_REWARDS[C.VICTORY_REWARD_ID]
+		check(tip.ends_with("+%s " % C.numstr(reward.ren) + payoff), "the finale pays last")
+		check(tip.contains("for Threat ") == (carry.hl > 0), "Threat appears only when paid")
+
+func _check_bench_hover(compact: bool, carry: Dictionary) -> void:
+	var tag := "compact=%s Threat=%s" % [compact, carry.hl]
+	check(ui.debrief._compact == compact, tag + ": selected layout")
+	var rule := ""
+	for label in ui.debrief.find_children("*", "Label", true, false):
+		if label.text == "BENCHED ADMIRALS" and label.mouse_filter == Control.MOUSE_FILTER_PASS:
+			rule = label.tooltip_text
+	check(rule.contains("25% of the run's mastery XP before the Threat bonus") and rule.contains("up to their cap"),
+		tag + ": the heading explains the bench share and cap")
+	for row in carry.shadow:
+		var card: Control = ui.debrief.find_child("Bench_" + str(row.id), true, false)
+		var gain: String = "+%s XP" % C.numstr(snappedf(float(row.xp), 0.1))
+		check(card != null and card.tooltip_text.contains(gain + " this run while benched"), tag + ": paid share for " + str(row.id))
+		if compact: check(card is Label and card.text.contains(gain), tag + ": compact receipt for " + str(row.id))
+
+func _finale_hovers() -> void:
+	UiScale.set_player(1.0)
+	var bench: Array = C.benchAdmirals("sunward", "vex")
+	check(bench.size() > 1, "need capped and uncapped bench admirals")
+	if bench.size() < 2: return
+	var capped: String = bench[0]
+	for threat in [false, true]:
+		C.META = C.migrateMeta(C.defaultMeta())
+		C.META.opts.playtestAll = false
+		C.META.stats.wins = 1
+		C.META.mastery[capped] = C.masteryXPCap(capped) - 1.0
+		C.newRun("vex", "sunward", {"heat": ["h_coffers"] if threat else []})
+		C.RUN.sector = 3
+		C.RUN.map = C.genSector(3)
+		var boss: Dictionary = C.RUN.map.cols.back()[0]
+		C.RUN.pos = boss.id
+		C.RUN.curNode = boss.id
+		C.rewardFlow({"cfg": {"kind": "boss", "node": boss.id}, "kills": 0, "rounds": 4, "lost": [], "xp": []})
+		C.act("rewardNext", C.VICTORY_REWARD_ID)
+		await frames()
+		check(C.page.kind == "end", "claiming the finale opens the debrief")
+		if C.page.kind != "end": return
+		var carry: Dictionary = C.page.data.run.carry
+		check(carry.get("victoryReward") == C.VICTORY_REWARD_ID and (carry.hl > 0) == threat, "finale receipt and Threat")
+		_check_earned_hover("victory", true)
+		var mastery := 5 + 10 + int(C.VICTORY_REWARDS[C.VICTORY_REWARD_ID].flown) # Boss, win and finale
+		check(carry.mxGain == mastery + 2 * carry.hl, "only the flown admiral gets the Threat bonus")
+		check(carry.shadow.size() == bench.size(), "one receipt per benched admiral")
+		for row in carry.shadow:
+			check(row.xp == (1.0 if row.id == capped else mastery * C.BENCH_SHARE), "bench shares finale XP up to the cap")
+		_check_bench_hover(false, carry)
+		root.size = Vector2i(800, 1000)
+		await frames()
+		_check_bench_hover(true, carry)
+		root.size = Vector2i(1920, 1080)
+		await frames()
+	# A pre-payoff victory has no reward ID. Retired choices must not grant the current payoff either.
+	fixture("win")
+	await frames()
+	check(not C.page.data.run.carry.has("victoryReward"), "legacy victory has no reward ID")
+	_check_earned_hover("victory")
+	var retired: Dictionary = C.page.data.duplicate(true)
+	retired.run.carry.victoryReward = C.RETIRED_VICTORY_PICKS[0]
+	C.show_page("end", retired, C.page.acts)
+	await frames()
+	_check_earned_hover("victory")
+
 func key(code: int) -> void:
 	var e = InputEventKey.new(); e.keycode = code; e.pressed = true
 	ui._unhandled_input(e)
@@ -534,6 +619,7 @@ func run() -> void:
 	C.persist_on = false; C.fixed_clock = true; C.teaching_tips = false
 	ui = UI.new(); root.add_child(ui); ui.bind(C)
 	await frames()
+	if shots == "": await _finale_hovers()
 	await _progression_guidance()
 	_salvage_promotions()
 	fixture("lossless")
@@ -560,6 +646,10 @@ func run() -> void:
 		check(C.save_text() == before, state + ": drawing does not write run, profile or log")
 		check(ui.debrief.timeline.size() == (0 if state == "zero" else 6), state + ": actual battle history, never invented")
 		if state == "win": await _check_timeline(state)
+		if state == "abandoned":
+			check(all_text(ui.debrief).contains("RUN ABANDONED"), "abandon keeps its own headline")
+			_check_earned_hover("run")
+		if state == "loss": _check_earned_hover("death")
 		readability(state)
 		# Neon on PR 3931 (issue 3894): the whole DB1 page, flagship slot and exits included, fits one 1080 screen
 		var sc_max: float = ui.debrief.sheet_scroll.get_v_scroll_bar().max_value if ui.debrief.sheet_scroll != null else 0.0

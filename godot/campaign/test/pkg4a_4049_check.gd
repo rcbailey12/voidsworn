@@ -96,7 +96,7 @@ func _offers() -> void:
 	var hint := View.core_hint(c, rw)
 	var card := View.stop(c, stop)
 	var notes := View.sector_notes(c)
-	check("Duo live: " in hint and card.get("core_hint") == hint and notes.cores.any(func(p): return p.hint == hint), "map card and key show the same live Duo")
+	check("Linked protocol live: " in hint and card.get("core_hint") == hint and notes.cores.any(func(p): return p.hint == hint), "map card and key show the same live Linked protocol")
 	check(before == var_to_bytes([c.RUN, c.SAVED_RUN, c.META]) and stream == c.rng.rng_s, "lane hints leave run, save, profile and random stream untouched")
 	check("1 more" in hint and c.PATRONS.iron.short in hint and c.BOONS.d_bastion.n in hint and stream == c.rng.rng_s, "actual duo and legendary progress without a random draw")
 	check(c.legendaryFor("iron", 1) == null and View.core_hint(c, {"k": "mod"}) == "", "no premature legendary or unrelated hint")
@@ -122,7 +122,7 @@ func _offers() -> void:
 	var last_card: String = c.boonOfferPool("iron")[0]
 	var short := c.rollBoonOffer("iron", 0)
 	check(short.size() == 2 and short[0].id == last_card and c.boonOfferDuos("iron").has(short[1].id), "a Duo follows the last ordinary card")
-	check("Duo live: " in View.core_hint(c, rw), "the last Duo is visible on the map")
+	check("Linked protocol live: " in View.core_hint(c, rw), "the last Linked protocol is visible on the map")
 	c.RUN.boons.append(short[0])
 	for id in c.boonOfferDuos("iron"): c.RUN.boons.append({"id": id, "r": 0})
 	check(c.boonOfferCan("iron", 1) == ["L_iron"] and "Legendary live: " in View.core_hint(c, rw), "map and reroll agree when only the legendary remains")

@@ -7,6 +7,9 @@ extends SceneTree
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access")
 const API = preload("res://rules/battle_api.gd")
 const Campaign = preload("res://campaign/campaign.gd")
+const Career = preload("res://story/career.gd")
+const PlayerSettings = preload("res://main/player_settings.gd")
+const CampaignUI = preload("res://ui/campaign/campaign_ui.gd")
 const DIR := "user://campaign_saves_1556_test"
 var fails := 0
 
@@ -329,11 +332,151 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 
+func _write_text(path: String, text: String) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	assert(f != null, "could not write " + path)
+	f.store_string(text)
+	f.close()
+
+func _case_save_hardening_5071() -> void:
+	# 1. Quarantine unreadable saves to .corrupt[.N].json before Discard / overwrite.
+	var q_path := DIR.path_join("quarantine.json")
+	var q_corrupt := DIR.path_join("quarantine.corrupt.json")
+	var q_corrupt1 := DIR.path_join("quarantine.corrupt.1.json")
+	_write_text(q_path, "{ broken")
+	var cq = _fresh(q_path)
+	cq.persist_load(); cq.titleScreen(); cq.act("continueRun")
+	_check(cq.modal_d is Dictionary and cq.modal_d.get("kind") == "brokenRun"
+		and FileAccess.file_exists(q_corrupt) and FileAccess.get_file_as_string(q_corrupt) == "{ broken",
+		"(6) unreadable campaign save is quarantined to .corrupt.json on load and opens recovery")
+	cq.act("discardBrokenRun")
+	_check(cq.last_save_ok and FileAccess.get_file_as_string(q_corrupt) == "{ broken" and not FileAccess.file_exists(q_corrupt1),
+		"(6) Discard keeps exact quarantined bytes and dedupes identical corrupt copies")
+	_write_text(q_path, '{"broken": 2')
+	cq.persist_load()
+	_check(FileAccess.file_exists(q_corrupt1) and FileAccess.get_file_as_string(q_corrupt1) == '{"broken": 2'
+		and FileAccess.get_file_as_string(q_corrupt) == "{ broken",
+		"(6) distinct corrupt save bytes rotate to .corrupt.1.json without clobbering .corrupt.json")
+
+	# 2. Foreign non-empty dicts flag brokenRun instead of silently resetting profile.
+	var f_path := DIR.path_join("foreign.json")
+	_write_text(f_path, '{"foo": 1}')
+	var cf = _fresh(f_path)
+	var foreign_has_run: bool = Campaign.has_saved_run(f_path)
+	cf.persist_load(); cf.titleScreen(); cf.act("continueRun")
+	var cf_mem = _fresh(f_path); cf_mem.persist_on = false
+	cf_mem.load_save_text('{"foo": 1}')
+	_check(foreign_has_run and cf._needs_run_recovery() and cf.modal_d is Dictionary and cf.modal_d.get("kind") == "brokenRun"
+		and cf_mem._needs_run_recovery(),
+		"(6) foreign non-empty dict flags brokenRun on disk and in load_save_text")
+
+	# 3. _commit_save fails closed when .bak refresh fails; _write_atomic cleans .tmp on rename failure.
+	var b_path := DIR.path_join("bak_fail.json")
+	var cb = _fresh(b_path); cb.META["renown"] = 77; cb.persist_save(true)
+	var bak_tmp_dir := ProjectSettings.globalize_path(b_path + ".bak.tmp")
+	DirAccess.make_dir_recursive_absolute(bak_tmp_dir)
+	cb.META["renown"] = 99; cb.persist_save(true)
+	var still = JSON.parse_string(FileAccess.get_file_as_string(b_path))
+	DirAccess.remove_absolute(bak_tmp_dir)
+	_check(not cb.last_save_ok and still is Dictionary and int(still["meta"]["renown"]) == 77
+		and not FileAccess.file_exists(b_path + ".tmp"),
+		"(6) _commit_save fails closed when .bak refresh fails and preserves primary")
+	var r_path := DIR.path_join("rename_dir.json")
+	var r_dir := ProjectSettings.globalize_path(r_path)
+	DirAccess.make_dir_recursive_absolute(r_dir)
+	var rename_ok: bool = Campaign._write_atomic(r_path, '{"ok": true}')
+	var tmp_left: bool = FileAccess.file_exists(r_path + ".tmp")
+	DirAccess.remove_absolute(r_dir)
+	_check(not rename_ok and not tmp_left, "(6) _write_atomic deletes .tmp when rename fails")
+
+	# 4. JSON int/float string normalization in campaign.gd and career.gd.
+	var fin_i := {"sector": 3, "t0": 4477, "fac": "sunward", "admiral": "vex", "reward": {"kind": "boss", "stage": "finale"}}
+	var fin_f := {"sector": 3.0, "t0": 4477.0, "fac": "sunward", "admiral": "vex", "reward": {"kind": "boss", "stage": "finale"}}
+	_check(Campaign._run_identity(fin_f) == "4477.0|voidsworn|vex"
+		and Campaign._norm_identity(Campaign._run_identity(fin_i)) == Campaign._norm_identity(Campaign._run_identity(fin_f))
+		and Campaign._same_save({"run": fin_i}, {"run": fin_f}) and Campaign._same_save({"run": fin_f}, {"run": fin_i})
+		and Campaign._finale_paid(fin_i, {"lastVictoryReward": "4477|voidsworn|vex"})
+		and Campaign._finale_paid(fin_f, {"lastVictoryReward": "4477|voidsworn|vex"})
+		and Campaign._finale_paid(fin_i, {"lastVictoryReward": "4477.0|voidsworn|vex"})
+		and Campaign._finale_paid(fin_f, {"lastVictoryReward": "4477.0|voidsworn|vex"}),
+		"(6) _same_save and _finale_paid normalize int/float t0 while keeping _run_identity format")
+	var ci = _fresh(DIR.path_join("t0_int.json")); ci.persist_on = false
+	ci.rng.rnd_seed(5071); ci.newRun("vex", "sunward", {}); ci.RUN["t0"] = 0; ci.mapScreen()
+	var st0: Dictionary = ci.RUN["map"]["cols"][0][0]
+	ci.RUN["pos"] = st0["id"]; ci.RUN["curNode"] = st0["id"]; ci.saveRun()
+	ci.battleScreen({"kind": "battle", "fac": "meridian", "col": 0, "node": st0["id"]})
+	for u in ci.B["units"]:
+		if u["side"] == "enemy": u["dead"] = true; u["killCause"] = "blast"
+	ci.B["round"] = 2; ci.B["usage"] = {"kind": {}, "ion": 0, "ram": 0, "fire": {}}; ci.B["over"] = "win"; ci.B["campaign"] = true
+	var b_saved: bool = ci.save_battle_round({})
+	var raw_t0: Dictionary = JSON.parse_string(ci.save_text())
+	var ci2 = _fresh(DIR.path_join("t0_int.json")); ci2.persist_on = false
+	ci2.load_save_text(JSON.stringify(raw_t0)); ci2.titleScreen(); ci2.act("continueRun")
+	raw_t0["battle"]["t0"] = "0.0"
+	var ci3 = _fresh(DIR.path_join("t0_int.json")); ci3.persist_on = false
+	ci3.load_save_text(JSON.stringify(raw_t0)); ci3.titleScreen(); ci3.act("continueRun")
+	_check(b_saved and ci2.RUN is Dictionary and int(ci2.RUN["stats"].get("battles", 0)) == 1
+		and ci3.RUN is Dictionary and int(ci3.RUN["stats"].get("battles", 0)) == 1,
+		"(6) _resume_saved_battle accepts int->float t0 roundtrip and legacy 0.0 battle.t0")
+
+	var car := Career.new()
+	var run_i := {"t0": 0, "admiral": "vex", "fac": "sunward", "sector": 3, "fleet": [], "heat": ["h_coffers"]}
+	var run_f := {"t0": 0.0, "admiral": "vex", "fac": "sunward", "sector": 3, "fleet": [], "heat": ["h_coffers"]}
+	var fight_i := {"cfg": {"kind": "boss", "seed": 12345}, "round": 1, "units": []}
+	var fight_f := {"cfg": {"kind": "boss", "seed": 12345.0}, "round": 2, "units": []}
+	car.note_fight(run_i, fight_i, "veteran")
+	var lvl_f: String = car.fight_level(run_f, fight_f)
+	car.note_level(run_f, lvl_f)
+	car.record_battle(run_f, fight_f, "win")
+	var kept_battles: int = int(car.P["live"].get("battles", 0))
+	car.record_run_end(run_f, true, "Admiral Vex")
+	var car_path := DIR.path_join("career_legacy_float.json")
+	var leg_car := Career.default_profile()
+	leg_car["live"] = {"key": "0.0:vex", "fac": "sunward", "admiral": "vex", "sector": 2, "sector_lost": 0, "sector_battles": 1,
+		"battles": 2, "kills": 5, "lost": 0, "unscarred": 2, "kind": {}, "fire": {}, "aim": 0, "ram": 0, "ord": {}, "ab": {}, "cmd": 0,
+		"fight": "12345.0", "fight_ai": "veteran", "difficulty": "veteran"}
+	_write_text(car_path, JSON.stringify(leg_car))
+	var car2 := Career.new(); car2.save_path = car_path; car2.load_profile()
+	_check(Career.run_key(run_i) == Career.run_key(run_f) and lvl_f == "veteran" and kept_battles == 1
+		and car.best_threat("facs", "sunward", "veteran") >= 1
+		and car2.P["live"].get("key") == "0:vex" and int(car2.P["live"].get("battles", 0)) == 2
+		and car2.fight_level(run_i, fight_i) == "veteran",
+		"(6) career run_key and fight_level preserve live run and Veteran seal across int/float and legacy .0")
+
+	# 5. PlayerSettings.read_saved salvages settings.json.bak when primary is truncated/0-byte.
+	var s_path := DIR.path_join("settings.json")
+	_write_text(s_path, "")
+	_write_text(s_path + ".bak", '{"reduce_flashing": true, "volume": 999.0}')
+	var salv0: Dictionary = PlayerSettings.read_saved(s_path)
+	_write_text(s_path, "{")
+	var salv1: Dictionary = PlayerSettings.read_saved(s_path)
+	_check(salv0.get("reduce_flashing") == true and not salv0.has("volume")
+		and salv1.get("reduce_flashing") == true and PlayerSettings._valid("fps_cap", 60),
+		"(6) PlayerSettings.read_saved salvages .bak on 0-byte or truncated primary and accepts int choice")
+
+	# 6. CampaignUI.write_map_prefs writes atomically and preserves prior file on .tmp failure.
+	var old_prefs: String = CampaignUI.prefs_path
+	var mp_path := DIR.path_join("campaign_map.json")
+	CampaignUI.prefs_path = mp_path
+	CampaignUI.write_map_prefs({"quality": "low"})
+	CampaignUI.write_map_prefs({"fleet_hidden": true})
+	var mp_ok: bool = CampaignUI.read_map_prefs().get("quality") == "low" \
+		and CampaignUI.read_map_prefs().get("fleet_hidden") == true and not FileAccess.file_exists(mp_path + ".tmp")
+	var mp_tmp := ProjectSettings.globalize_path(mp_path + ".tmp")
+	DirAccess.make_dir_recursive_absolute(mp_tmp)
+	CampaignUI.write_map_prefs({"quality": "high"})
+	var mp_kept: bool = CampaignUI.read_map_prefs().get("quality") == "low" \
+		and CampaignUI.read_map_prefs().get("fleet_hidden") == true
+	DirAccess.remove_absolute(mp_tmp)
+	CampaignUI.prefs_path = old_prefs
+	_check(mp_ok and mp_kept, "(6) CampaignUI.write_map_prefs writes atomically and preserves prior prefs on failure")
+
 func _run() -> void:
 	_rmdir(DIR); DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
 	_case_yard(); _case_map_refit(); _case_hull(); _case_event(); _case_guards()
 	_case_yard_promotion()
 	await _case_active_playtime()
+	_case_save_hardening_5071()
 	_rmdir(DIR)
 	print("Issue 1556 campaign save tests: ", "PASS" if fails == 0 else "FAIL (%d)" % fails)
 	quit(1 if fails > 0 else 0)

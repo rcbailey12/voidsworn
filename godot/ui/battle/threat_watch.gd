@@ -7,7 +7,7 @@
 #   unit, name    the ship's id, and the Command's or the cannon's name
 #   icon, fact    a keel_icons id, and the few words beside it
 #   raw           the cannon's damage before shields and armor, 0 for a Command
-#   when, rounds  &"in" n rounds or &"now" for a Command, &"ready_in" n rounds or &"ready" for the cannon
+#   when, rounds  &"in" or &"now" for a Command, &"ready_in", &"ready", &"seeking" or &"locked" for the cannon
 #   counter, counter_icon, cut   what to do, and the percent of hull damage Brace stops (0 when the answer is not Brace)
 #   say, when_tip the hover: what it does, and when to Brace ("" when Brace is not the answer or this ship cannot do it now)
 #
@@ -50,8 +50,10 @@ static func read(R, picked_id: String, alternating: bool) -> Dictionary:
 	return command
 
 
-# Both displays report availability, never the AI's choice of shot or victim.
+# Both displays use the announced shot ahead of the ordinary availability clock.
 static func timing(t: Dictionary) -> Array:
+	if t.when == &"locked": return ["BOSS'S", "NEXT TURN"]
+	if t.when == &"seeking": return ["NO TARGET", "YET"]
 	if t.when == &"ready": return ["CAN FIRE", "ON ACTIVATION"]
 	if t.when == &"now": return ["FIRES", "THIS ROUND"]
 	return ["READY IN" if t.kind == &"cannon" else "FIRES IN", "%d ROUND%s" % [t.rounds, "" if t.rounds == 1 else "S"]]
@@ -59,6 +61,35 @@ static func timing(t: Dictionary) -> Array:
 
 static func cannon_tip(cannon: Dictionary) -> String:
 	return "%s   %s\n%s" % [cannon.name, " ".join(timing(cannon)), LANE.to_lower()]
+
+
+# The displayed lock survives a skipped activation. Neither the cooldown nor a possible firing lane is a lock.
+static func valid_blast(shot: Dictionary) -> bool:
+	if not shot.get("shooter") is String or shot.shooter.is_empty() or not shot.get("due_round") is int or shot.due_round < 1: return false
+	if not shot.get("center") is Dictionary: return false
+	for axis in ["q", "r"]:
+		var n = shot.center.get(axis)
+		if not (n is int or n is float) or not is_finite(n) or floorf(n) != n: return false
+	return true
+
+
+static func blast_zone(R, projected: Dictionary, shot: Dictionary) -> String:
+	if not valid_blast(shot): return ""
+	var d: float = R.hdist(projected, shot.center)   # nearest occupied hex, even when the bow swings over the center
+	return "DIRECT" if d == 0 else ("SPLASH" if d == 1 else "")
+
+
+# Same ceiling as the gun arcs: current armor, shields potentially spent. One shell for the whole footprint.
+static func blast_exposure(R, ship: Dictionary, st: Dictionary, shot: Dictionary, shooter: Dictionary, guns: float, cut: float) -> Dictionary:
+	if shot.is_empty() or shooter.get("id") != shot.get("shooter") or shooter.get("dead", false): return {}
+	var projected: Dictionary = R.posView(ship, st.q, st.r, st.f)
+	projected["isSq"] = ship.get("isSq")
+	var zone := blast_zone(R, projected, shot)
+	if zone.is_empty(): return {}
+	# If the view arrived before its damage inputs, the mark still rules out a clearance message.
+	if not shooter.has("dmg"): return {"zone": zone, "lethal": false}
+	var shell: float = R.novaDamage(shooter, projected, shot.center)
+	return {"zone": zone, "lethal": ship.hp > 0 and (shell + guns) * cut >= ship.hp}
 
 
 static func plan(R, picked_id: String) -> Dictionary:
@@ -160,9 +191,18 @@ static func _cannon(R, foe: Dictionary, ship, alternating: bool) -> Dictionary:
 	var rounds := maxi(0, ceili(float(foe["abCd"])) - (1 if ticks_first else 0))
 	if rounds == 0 and not ticks_first and not R.canAbility(foe): rounds = 1   # it braced, or it rose this round
 	var raw := roundi(_shell(R, foe, ship))
-	return {"kind": &"cannon", "unit": str(foe["id"]), "name": str(R.ABILITIES["nova"]["n"]), "icon": "nova", "fact": "%d DMG" % raw, "raw": raw,
+	var out := {"kind": &"cannon", "unit": str(foe["id"]), "name": str(R.ABILITIES["nova"]["n"]), "icon": "nova", "fact": "%d DMG" % raw, "raw": raw,
 		"when": &"ready_in" if rounds > 0 else &"ready", "rounds": rounds, "counter": "FLANK REAR", "cut": 0, "counter_icon": "rear",
 		"say": CANNON_SAY, "when_tip": ""}
+	var shot: Dictionary = R.B.get("locked_blast", {})
+	if shot.get("shooter") == foe.id:
+		out.when = &"locked"
+		out.rounds = maxi(0, int(shot.due_round) - int(R.B.round))
+		out.counter = "MOVE CLEAR"
+		out.counter_icon = "move"
+	elif rounds == 0 and R.daybreakBoss(foe) and (int(R.B.round) == 1 or foe.get("noNovaTarget", false)):
+		out.when = &"seeking"
+	return out
 
 
 static func _shell(R, foe: Dictionary, ship) -> float:   # a direct hit on that ship

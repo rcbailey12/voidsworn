@@ -371,7 +371,7 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 	var falloff: float = float(w.get("fall", 0.0))
 	var crit_pct: int = int(round(float(w.get("crit", 0)) + float(derived.get("crit", 0))))
 	var pierce_pct: int = int(round(float(C.z0(w.get("pierce"))) * 100.0))
-	var armor_pierce_pct: int = int(round(float(C.z0(w.get("armorPierce"))) * 100.0))
+	var armor_pierce_pct: int = roundi(float(R.armorPierceOf(w, float(C.z0(C.runFx().get("prismPierce"))))) * 100.0)   # issue 4942: with the run's Prism Core
 	var ion_mult: float = float(C.z0(w.get("ion")))
 	var vs_sq: float = float(C.z0(w.get("vsSq")))
 	var vs_cap: float = float(C.z0(w.get("vsCap")))
@@ -396,9 +396,9 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 		parts.append(dmg_str)
 	if pierce_pct > 0:
 		parts.append("%d%% shield pierce" % pierce_pct)
-	elif armor_pierce_pct > 0:
+	if armor_pierce_pct > 0:
 		parts.append("%d%% armor pierce" % armor_pierce_pct)
-	elif ion_mult > 1.0:
+	if ion_mult > 1.0:
 		parts.append("%sx vs shields" % C.numstr(snappedf(ion_mult, 0.1)))
 	if opt_range < max_range and pierce_pct == 0 and armor_pierce_pct == 0 and ion_mult <= 1.0:
 		parts.append("Range %d (nominal %d)" % [max_range, opt_range])
@@ -466,7 +466,7 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 		# Artoo on PR 3873: the two point-defence uses measure range from different things (rules.gd rocketDefense and the
 		# wing intercept in the attack path), and only the wing volley always spends an intercept.
 		tip_lines.append("Point defense: %d intercepts a round." % int(RS.PD_INTERCEPTS))
-		tip_lines.append("  Rockets and torpedoes fired at a friendly ship within %d hexes of this one: each intercept downs a shot %d%% of the time (normal chance); a miss spends nothing." % [
+		tip_lines.append("  Rockets fired at a friendly ship within %d hexes of this one: each intercept downs a shot %d%% of the time (normal chance). A miss spends nothing." % [
 			max_range, int(round(float(RS.PD_INTERCEPT_CHANCE) * 100.0))])
 		tip_lines.append("  A wing within %d hexes of this ship that attacks a friendly ship: this gun fires at it, spending one intercept." % max_range)
 	if vs_cap > 0.0 and vs_cap < 1.0:
@@ -501,6 +501,7 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 		"crit": crit_pct,
 		"pierce_pct": pierce_pct,
 		"armor_pierce_pct": armor_pierce_pct,
+		"plate": armor_pierce_pct,
 		"ion_mult": ion_mult,
 		"vs_sq": vs_sq,
 		"reload": reload_cd,

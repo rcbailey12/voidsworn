@@ -57,12 +57,28 @@ var _paths: Array[PackedVector3Array] = []   # per craft: PATH_POINTS of its loo
 var _path_k := 0
 var _path_ready := false
 var _spare_rows: Array = []   # retired trail samples, written again instead of a new one per sample
+var _trail_meshes: Array[ImmediateMesh] = []
+var _trail_mats: Array[ShaderMaterial] = []
+var _trail_hists: Array[Array] = []
+var _trail_flags: PackedByteArray = PackedByteArray()   # bit 0 = built, bit 1 = has_surface, bit 2 = told
+var _draw_idx := -1
 var sample_t := 0.0
 var trail_mat: ShaderMaterial
 var _trail_col := Color.WHITE   # the faction's engine colour, read once at setup
 const TRAIL_LIFE := 0.65
 const TRAIL_LIFE_CHORUS := 0.2
 var trail_life := TRAIL_LIFE
+const P_CLOCK := &"clock_now"
+const P_HEAD := &"head_world"
+const P_NEWEST := &"newest_birth"
+const P_OLDEST := &"oldest_birth"
+const P_READY := &"anchor_ready"
+const P_TRAIL_LEN := &"trail_len"
+const _TRAIL_BUILT := 1
+const _TRAIL_HAS_SURFACE := 2
+const _TRAIL_TOLD := 4
+const _TRAIL_DRAINED_MASK := _TRAIL_BUILT | _TRAIL_HAS_SURFACE | _TRAIL_TOLD
+const _TRAIL_DRAINED_IDLE := _TRAIL_BUILT | _TRAIL_TOLD
 var _model_scene: PackedScene
 var _stern := Vector3(-0.47, 0.0, 0.0)
 # Issue 2042 item 4 / 3081 / 4101: unified strike craft trail shader backed by a pre-authored .gdshader + .tres
@@ -86,7 +102,7 @@ func setup(fac: String, kind: String, size: float, count := 4, seed_value := 0.0
 	trail_mat.render_priority = 1
 	if ResourceLoader.exists(FLOW_TEX_PATH):
 		trail_mat.set_shader_parameter("kit_flow", ResourceLoader.load(FLOW_TEX_PATH))
-	trail_mat.set_shader_parameter("trail_len", size)
+	trail_mat.set_shader_parameter(P_TRAIL_LEN, size)
 	# Ryan (Nov 20 2026, issue 1373): the long wide Chorus wake made each spore read as a tadpole ("comes off looking like
 	# sperm"); a spore now leaves only a short faint shimmer that is gone within a craft length or two
 	trail_life = TRAIL_LIFE_CHORUS if fac == "chorus" else TRAIL_LIFE
@@ -111,7 +127,8 @@ func setup(fac: String, kind: String, size: float, count := 4, seed_value := 0.0
 		var ribbon := MeshInstance3D.new()
 		ribbon.name = "fx_craft_trail_%d" % i
 		ribbon.top_level = true
-		ribbon.mesh = ImmediateMesh.new()
+		var mesh := ImmediateMesh.new()
+		ribbon.mesh = mesh
 		var mat := trail_mat.duplicate() as ShaderMaterial
 		ribbon.material_override = mat
 		ribbon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -119,7 +136,12 @@ func setup(fac: String, kind: String, size: float, count := 4, seed_value := 0.0
 		add_child(ribbon)
 		if ribbon.is_inside_tree():
 			ribbon.global_transform = Transform3D.IDENTITY
-		trails.append({"node": ribbon, "mat": mat, "hist": []})
+		var hist: Array = []
+		trails.append({"node": ribbon, "mat": mat, "hist": hist})
+		_trail_meshes.append(mesh)
+		_trail_mats.append(mat)
+		_trail_hists.append(hist)
+		_trail_flags.append(0)
 	stage_us["wing_copies"] = Time.get_ticks_usec() - t_copies
 	fit_formation()
 	fit_span()
@@ -128,18 +150,22 @@ func setup(fac: String, kind: String, size: float, count := 4, seed_value := 0.0
 
 
 func clear_trails() -> void:
-	for tr: Dictionary in trails:
-		var hist: Array = tr["hist"]
+	for i in trails.size():
+		var hist: Array = _trail_hists[i]
 		while not hist.is_empty(): _spare_rows.append(hist.pop_back())
-		tr.erase("told")
-		var mat: ShaderMaterial = tr.get("mat") as ShaderMaterial
+		var flags: int = _trail_flags[i] & (0xFF ^ _TRAIL_TOLD)
+		var mat: ShaderMaterial = _trail_mats[i]
 		if mat != null:
-			mat.set_shader_parameter(&"clock_now", clock); mat.set_shader_parameter(&"anchor_ready", 0.0)
-			mat.set_shader_parameter(&"newest_birth", 0.0); mat.set_shader_parameter(&"oldest_birth", 0.0)
-		var rn = tr.get("node", null)
+			mat.set_shader_parameter(P_CLOCK, clock); mat.set_shader_parameter(P_READY, 0.0)
+			mat.set_shader_parameter(P_NEWEST, 0.0); mat.set_shader_parameter(P_OLDEST, 0.0)
+		var rn = trails[i].get("node", null)
 		if is_instance_valid(rn):
 			if (rn as Node3D).is_inside_tree(): (rn as Node3D).global_transform = Transform3D.IDENTITY
-			_draw_trail(tr)
+			var mesh: ImmediateMesh = _trail_meshes[i]
+			if (flags & _TRAIL_HAS_SURFACE) != 0 or mesh.get_surface_count() > 0:
+				mesh.clear_surfaces()
+			flags = (flags | _TRAIL_BUILT) & (0xFF ^ _TRAIL_HAS_SURFACE)
+		_trail_flags[i] = flags
 
 const _GUN_CLEAR_KEYS := ["jam", "level_at", "level_from", "kicks", "busy"]
 
@@ -166,15 +192,15 @@ func rearm(size: float, seed_value := 0.0) -> void:
 	var resized := not is_equal_approx(length, size)
 	length = size
 	if trail_mat != null:
-		trail_mat.set_shader_parameter(&"trail_len", size); trail_mat.set_shader_parameter(&"clock_now", 0.0)
+		trail_mat.set_shader_parameter(P_TRAIL_LEN, size)
 	for i in craft.size():
 		var n := craft[i] as Node3D
 		if is_instance_valid(n):
 			n.visible = true
 			n.transform = Transform3D(Basis.from_scale(Vector3.ONE * size * (0.83 if faction == "chorus" and i % 2 else 1.0)), Vector3.ZERO)
-		if i < trails.size():
-			var mat: ShaderMaterial = trails[i].get("mat") as ShaderMaterial
-			if mat != null: mat.set_shader_parameter(&"trail_len", size)
+		if i < _trail_mats.size():
+			var mat: ShaderMaterial = _trail_mats[i]
+			if mat != null: mat.set_shader_parameter(P_TRAIL_LEN, size)
 			if is_instance_valid(trails[i].get("node", null)): (trails[i]["node"] as Node3D).visible = true
 	clear_trails(); _reset_gun_mount()
 	if craft.size() == 1: rests = [Vector3.ZERO]
@@ -361,10 +387,12 @@ func fit_span() -> void:
 	if max_span <= 0.0 or span <= max_span:
 		return
 	length *= max_span / span
-	trail_mat.set_shader_parameter("trail_len", length)
+	trail_mat.set_shader_parameter(P_TRAIL_LEN, length)
 	for i in craft.size():
 		craft[i].scale = Vector3.ONE * length * (0.83 if faction == "chorus" and i % 2 else 1.0)
-		(trails[i]["mat"] as ShaderMaterial).set_shader_parameter("trail_len", length)
+		var mat: ShaderMaterial = _trail_mats[i]
+		if mat != null:
+			mat.set_shader_parameter(P_TRAIL_LEN, length)
 	fit_formation()
 
 
@@ -525,28 +553,47 @@ func _process(dt: float) -> void:
 func step(dt: float) -> void:
 	clock += dt
 	sample_t += dt
-	# Issue 1467: cap the pose correction on a slow frame. Weave and trail age keep the full effect time.
-	var pose_dt := minf(dt, 1.0 / 30.0)
 	var sample := sample_t >= 1.0 / 30.0
 	if sample: sample_t = 0.0
-	trail_mat.set_shader_parameter(&"clock_now", clock)
+	var craft_count := craft.size()
+	if not active:
+		var all_drained := true
+		for i in craft_count:
+			if not _trail_hists[i].is_empty() or (_trail_flags[i] & _TRAIL_DRAINED_MASK) != _TRAIL_DRAINED_IDLE:
+				all_drained = false
+				break
+		if all_drained:
+			for i in craft_count:
+				var dmat: ShaderMaterial = _trail_mats[i]
+				if dmat != null:
+					dmat.set_shader_parameter(P_CLOCK, clock)
+			return
+	# Issue 1467: cap the pose correction on a slow frame. Weave and trail age keep the full effect time.
+	var pose_dt := minf(dt, 1.0 / 30.0)
 	var gain := 0.0
 	if active and _patrol_span > 0.0:
 		_patrol_blend = maxf(patrol_target, _patrol_blend - 2.0 * dt)
 		gain = smoothstep(0.0, 1.0, _patrol_blend)
 	var chorus := faction == "chorus"
-	var ease := 1.0 - exp(-24.0 * pose_dt)
+	var ease := 1.0 - exp(-24.0 * pose_dt) if gain > 0.0 and pose_dt > 0.0 else 0.0
 	var path_w := 0.0
 	if gain == 1.0:
 		var at := clock / PATH_STEP
 		var first := floori(at) - PATH_TURN - 1
 		path_w = at - floorf(at)
-		if not _path_ready or first != _path_k or _paths.size() != craft.size():
+		if not _path_ready or first != _path_k or _paths.size() != craft_count:
 			_follow_paths(first)
 	var far := length * 8.0
 	var placed := is_inside_tree()
 	var home := global_transform if placed else Transform3D.IDENTITY
-	for i in craft.size():
+	for i in craft_count:
+		var hist: Array = _trail_hists[i]
+		var flags: int = _trail_flags[i]
+		if not active and hist.is_empty() and (flags & _TRAIL_DRAINED_MASK) == _TRAIL_DRAINED_IDLE:
+			var dmat: ShaderMaterial = _trail_mats[i]
+			if dmat != null:
+				dmat.set_shader_parameter(P_CLOCK, clock)
+			continue
 		var n: Node3D = craft[i]
 		var pose: Transform3D
 		if active:
@@ -602,21 +649,21 @@ func step(dt: float) -> void:
 			n.transform = pose
 		else:
 			pose = n.transform
-		var tr: Dictionary = trails[i]
-		var hist: Array = tr.hist
 		var stern := home * (pose * _stern) if placed else Vector3.ZERO
 		var changed := false
 		if not hist.is_empty() and stern.distance_to(hist[0][0]) > far:
-			hist.clear()
+			while not hist.is_empty(): _spare_rows.append(hist.pop_back())
 			changed = true
 		if active and sample:
 			var wake := -(home.basis * pose.basis.x).normalized()
+			var row: Array
 			if _spare_rows.is_empty():
-				_spare_rows.append([stern, clock, wake])
-			var row: Array = _spare_rows.pop_back()
-			row[0] = stern
-			row[1] = clock
-			row[2] = wake
+				row = [stern, clock, wake]
+			else:
+				row = _spare_rows.pop_back()
+				row[0] = stern
+				row[1] = clock
+				row[2] = wake
 			hist.push_front(row)
 			changed = true
 		# issue 1558 item 9: drop old samples on the same 30 Hz step that adds one, so the mesh is rebuilt once per sample,
@@ -625,29 +672,57 @@ func step(dt: float) -> void:
 			while not hist.is_empty() and (clock - float(hist[-1][1]) > trail_life or hist.size() > 20):
 				_spare_rows.append(hist.pop_back())
 				changed = true
-		var mat: ShaderMaterial = tr.get("mat") as ShaderMaterial
+		var mat: ShaderMaterial = _trail_mats[i]
 		if mat != null:
-			mat.set_shader_parameter(&"clock_now", clock)
-			mat.set_shader_parameter(&"head_world", stern)
+			mat.set_shader_parameter(P_CLOCK, clock)
+			mat.set_shader_parameter(P_HEAD, stern)
 			# These follow the sample endpoints, so they only move when the samples do.
-			if changed or tr.get("told") != mat:
-				tr["told"] = mat
+			if changed or (flags & _TRAIL_TOLD) == 0:
+				flags |= _TRAIL_TOLD
+				_trail_flags[i] = flags
 				if not hist.is_empty():
-					mat.set_shader_parameter(&"newest_birth", float(hist[0][1]))
-					mat.set_shader_parameter(&"oldest_birth", float(hist[-1][1]))
-				mat.set_shader_parameter(&"anchor_ready", 0.0 if hist.is_empty() else 1.0)
+					mat.set_shader_parameter(P_NEWEST, float(hist[0][1]))
+					mat.set_shader_parameter(P_OLDEST, float(hist[-1][1]))
+					mat.set_shader_parameter(P_READY, 1.0)
+				else:
+					mat.set_shader_parameter(P_READY, 0.0)
 		# issue 221: the shader ages the ribbon; the mesh only changes with its samples
-		if changed or not tr.get("built", false):
-			_draw_trail(tr)
+		if changed or (flags & _TRAIL_BUILT) == 0:
+			_draw_trail_at(i)
+
+
+func _draw_trail_at(i: int) -> void:
+	var flags: int = _trail_flags[i]
+	if _trail_hists[i].size() < 2:
+		if (flags & _TRAIL_HAS_SURFACE) != 0:
+			_trail_meshes[i].clear_surfaces()
+		_trail_flags[i] = (flags | _TRAIL_BUILT) & (0xFF ^ _TRAIL_HAS_SURFACE)
+		return
+	_draw_idx = i
+	_draw_trail(trails[i])
+	_draw_idx = -1
+
 
 # Each sample is a pair of vertices: the stern point, its wake direction and birth time; the vertex shader drifts, widens
 # and fades them. A surface setting holds until it is set again, so vertices that share one set it once (issue 4312).
 func _draw_trail(tr: Dictionary) -> void:
-	tr["built"] = true
-	var mesh: ImmediateMesh = tr.node.mesh
-	mesh.clear_surfaces()
-	var hist: Array = tr.hist
-	if hist.size() < 2: return
+	var idx := _draw_idx
+	var mesh: ImmediateMesh
+	var hist: Array
+	if idx >= 0:
+		mesh = _trail_meshes[idx]
+		hist = _trail_hists[idx]
+		var flags: int = _trail_flags[idx]
+		if (flags & _TRAIL_HAS_SURFACE) != 0:
+			mesh.clear_surfaces()
+		_trail_flags[idx] = flags | _TRAIL_BUILT | _TRAIL_HAS_SURFACE
+	else:
+		tr["built"] = true
+		mesh = (tr["node"] as MeshInstance3D).mesh as ImmediateMesh
+		hist = tr["hist"]
+		mesh.clear_surfaces()
+		if hist.size() < 2:
+			return
 	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 	mesh.surface_set_color(_trail_col)
 	for row: Array in hist:

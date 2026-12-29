@@ -184,7 +184,7 @@ func _run() -> void:
 	var by_relay: String = b._relay_line(3, -1)
 	check(on_relay.contains("Relay") and on_relay.contains("you 1/3, them 2/3") and on_relay.contains(Battle.RELAY_RULE), "C23 the relay hex hover names it, both scores and the rule")
 	check(by_relay.contains("Next to the relay") and by_relay.contains(Battle.RELAY_RULE), "C23 a hex next to the relay says it counts")
-	check(b._relay_line(4, -1) == "" and Battle.RELAY_RULE.count(".") == 1, "C23 two hexes off says nothing, and the rule is one sentence")
+	check(b._relay_line(4, -1) == "" and Battle.RELAY_RULE.count(".") == 2 and not Battle.RELAY_RULE.contains(";"), "C23 two hexes off says nothing, and the rule is two clean sentences")
 	b.V.obj = {"type": "rout"}
 	check(b._relay_hex() == null and b._relay_line(2, -1) == "", "C23 no relay hover outside a Hold battle")
 	var log = b.plog.summary("win", 2, {})

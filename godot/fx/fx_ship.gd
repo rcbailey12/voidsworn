@@ -2117,12 +2117,13 @@ func _break_aim(quad: int, hit_lp: Vector3) -> Vector3:
 
 # A fitted shield need not be convex. Keep the shot's contact when one is
 # available, since the radial ray can hit another part of the same skin.
-func _break_contact(qd: Vector3, reach: float, hit_lp: Vector3) -> Dictionary:
+func _break_contact(fx, qd: Vector3, reach: float, hit_lp: Vector3) -> Dictionary:
 	var contact := shield_point(to_world(hull.shield_centre() + qd * reach))
 	if hit_lp.is_finite() and hit_lp.length() > 1e-4:
 		contact["local"] = hit_lp
 		contact["lp"] = hit_lp + hull.shield_centre()
 		WEAP._refresh_surface_contact(self, contact)
+	fx.space_shove(contact.p, contact.p, maxf(8.0, 12.0 * scale_k()))
 	return contact
 
 
@@ -2174,7 +2175,7 @@ func shield_break(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	_shield_until = maxf(_shield_until, T + 1.45)
 	_shield_mat.set_shader_parameter("brk_win", 1.6)
 	var rad = hull.shield_radii()
-	var contact := _break_contact(qd, rad.length() * 2.0, hit_lp)
+	var contact := _break_contact(fx, qd, rad.length() * 2.0, hit_lp)
 	var lp: Vector3 = contact["local"]
 	var wp: Vector3 = contact["p"]
 	var wn: Vector3 = contact["n"]
@@ -2234,7 +2235,7 @@ func _break_shear(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	_brk_until = maxf(_brk_until, T + SHEAR_FRONT + 0.4)
 	var rad = hull.shield_radii()
 	var reach: float = rad.length() * 2.0
-	var contact := _break_contact(qd, reach, hit_lp)
+	var contact := _break_contact(fx, qd, reach, hit_lp)
 	var lp: Vector3 = contact["local"]
 	var wp: Vector3 = contact["p"]
 	var wn: Vector3 = contact["n"]
@@ -2303,7 +2304,7 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	_shield_until = maxf(_shield_until, T + (close + 0.4 if _cage else maxf(1.45, close + 0.75)))
 	_brk_until = maxf(_brk_until, T + close + COLLAPSE_TAIL)
 	var rad = hull.shield_radii()
-	var contact := _break_contact(qd, rad.length() * 2.0, hit_lp)
+	var contact := _break_contact(fx, qd, rad.length() * 2.0, hit_lp)
 	var lp: Vector3 = contact["local"]
 	if hit_lp.is_finite() and hit_lp.length() > 1e-4:
 		# the knot and its sparks sit where the shot struck, not where the radial ray met the skin (a fitted skin is not
@@ -5073,6 +5074,7 @@ func section_break(fx, i: int) -> void:
 	var n := dir_world(a.n).normalized()
 	var k := scale_k()
 	var plume: bool = WEAP.COMBAT_VFX.breach_plume(fx, self, p, n, fx.now, k * 1.1, WEAP._impact_response(self), true)
+	fx.space_shove(p, p, maxf(8.0, 10.0 * k))
 	hit_react(fx, SECTION_BREAK_IMPULSE, lp, -(a.n as Vector3), "section")
 	hit_power(fx, true, 0.62, 0.55)
 	_break_stop(fx, fx.now, fx.now)

@@ -270,8 +270,10 @@ func _bars_and_tags() -> void:
 				var reload: Array = [[["reload"], ["CD", str(int(w.cd))]]] if int(w.get("cd", 0)) > 0 else []
 				var battle := _tags(Card.layout(Model.gun_spec(R, u, u.weapons[i]), 1.0, false, 312.0).items)
 				_check(got == battle + reload and _bright(_card(gun)) == _bright(Card.layout(Model.gun_spec(R, u, u.weapons[i]), 1.0, false, 312.0).items) and battle == _facts(w.id, str(u.get("fac", ""))), "%s: the yard's tags are %s, the battle's %s, the tables' %s" % [what, got, battle, _facts(w.id, str(u.get("fac", "")))])
-				if w.k == "torp" or w.get("rockets") != null:
+				if w.get("rockets") != null:
 					_check([["torp_intercept"], []] in got and _said(_card(gun), "stopped") == DOWNED, "%s: a crossed missile with no word, and its line: %s" % [what, got])
+				elif w.k == "torp":
+					_check(not ([["torp_intercept"], []] in got) and _said(_card(gun), "stopped") == "", "%s: ordinary torpedoes are not flagged for ship flak: %s" % [what, got])
 				if w.k == "flak":
 					_check(got == [[["flak"], ["FLAK", "2"]]] and int(u.intercepts) == 2, "%s: %s" % [what, got])
 				for tag: Array in got:

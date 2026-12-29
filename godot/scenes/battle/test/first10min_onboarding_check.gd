@@ -100,9 +100,13 @@ static func sentences(text: String) -> int:
 	return re.search_all(text.strip_edges()).size()
 
 
-func _fac_gates() -> Dictionary:
+func _tables() -> Dictionary:
 	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
-	return doc["tables"]["FAC_GATES"] if doc is Dictionary else {}
+	return doc["tables"] if doc is Dictionary else {}
+
+
+func _fac_gates() -> Dictionary:
+	return _tables().get("FAC_GATES", {})
 
 
 func _battle(fac: String) -> Quiet:
@@ -148,6 +152,20 @@ func _check_tips() -> void:
 	var gbody: String = glass._tip_body(select)
 	check(gbody == Battle.TIP_SELECT_NO_BRACE and not gbody.contains("Brace"), "1: a Glasswright run never reads about Brace")
 	_free(glass)
+	var tbl := _tables()
+	var base_evade := int(tbl.get("MOVE_BASE", {}).get("evadeAt", 3))
+	var move_rules: Dictionary = tbl.get("MOVE_RULES", {})
+	check(move_rules.size() == 6, "1: MOVE_RULES covers all 6 factions")
+	for fac in move_rules.keys():
+		var mr: Dictionary = move_rules[fac]
+		var want := int(mr.get("evadeAt", base_evade))
+		var fb := _battle(str(fac))
+		var fbody: String = fb._tip_body(select)
+		check(fbody.contains("Moving %d or more hexes" % want), "1: %s move card matches MOVE_RULES dodge distance (%d): %s" % [fac, want, fbody])
+		_free(fb)
+	var obj_cards: Array = Battle.TIPS.filter(func(t): return str(t[0]) == "objective")
+	check(obj_cards.size() == 1 and not str(obj_cards[0][2]).to_lower().contains("round counter") and str(obj_cards[0][2]).contains("YOUR TURN"),
+		"1: the objective card names YOUR TURN and rejects 'round counter'")
 	var other := _battle("glasswrights")
 	check(other._tip_body(Battle.TIPS[1]) == Battle.TIPS[1][2], "1: other cards are not rewritten by faction")
 	_free(other)
@@ -235,7 +253,8 @@ func _check_rout() -> void:
 	b.V["endCause"] = "rout"
 	check(b._end_cause_line() == "Their fleet broke and fled.", "3: a plain rout fight keeps its one line")
 	_free(b)
-	check(Battle.RELAY_RULE.contains("or break their fleet") and Battle.RELAY_RULE.count(".") == 1, "3: the relay rule says 'or break their fleet' in one sentence")
+	check(Battle.RELAY_RULE.contains("or break their fleet") and Battle.RELAY_RULE.contains("Wings do not count") and not Battle.RELAY_RULE.contains("fighters") and sentences(Battle.RELAY_RULE) <= 2,
+		"3: the relay rule names Wings and 'or break their fleet' in at most two sentences")
 	var rt = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
 	var enc: Dictionary = rt["tables"]["ENCOUNTERS"]
 	check(str(enc["hold"]["d"]).contains("break their fleet") and str(enc["break"]["d"]).contains("break their fleet"), "3: the Relay and Breakthrough briefings mention breaking their fleet")

@@ -550,7 +550,7 @@ static func core_hint(C, rw: Dictionary) -> String:
 		else: hints.append("Legendary at a rare signal")
 	var duos: Array = C.boonOfferDuos(core, kit)
 	if not duos.is_empty():
-		hints.append("Duo live: " + " / ".join(PackedStringArray(duos.map(func(id): return C.BOONS[id]["n"]))))
+		hints.append("Linked protocol live: " + " / ".join(PackedStringArray(duos.map(func(id): return C.BOONS[id]["n"]))))
 	return " · ".join(hints)
 
 

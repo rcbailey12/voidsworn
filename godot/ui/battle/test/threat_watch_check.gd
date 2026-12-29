@@ -314,18 +314,62 @@ func c_brace() -> void:
 
 # ---------------------------------------------------------------- 5. edges
 
+func check_blast(foe: Dictionary) -> void:
+	var shot: Dictionary = api.view().locked_blast
+	var before := state()
+	var ship: Dictionary = K.P[0].duplicate()
+	var pose := {"q": 12, "r": 8, "f": 0}
+	# Independent oracle: enumerate both occupied hexes and compare the ceiling with one real shell.
+	for cls in ["Frigate", "Dreadnought"]:
+		ship.cls = cls
+		for facing in 6:
+			for q in range(9, 16):
+				pose.merge({"q": q, "f": facing}, true)
+				var projected: Dictionary = R.stateView(ship, pose)
+				var d := 99.0
+				for h in R.footOf(projected): d = minf(d, R.hdist(h, shot.center))
+				var zone := "DIRECT" if d == 0 else ("SPLASH" if d == 1 else "")
+				var raw: float = R.novaDamage(foe, projected, shot.center)
+				for extra in [0, 1]:
+					ship.hp = raw * 0.75 + extra
+					for guns in [0.0, 2.0]:
+						var hit := Watch.blast_exposure(R, ship, pose, shot, foe, guns, 0.75)
+						check(hit.get("zone", "") == zone and hit.get("lethal", false) == (d <= 1 and (extra == 0 or guns > 0)),
+							"one shell, armor and gun ceiling at %s facing %d, %s" % [cls, facing, pose])
+	pose.q = 12
+	for invalid in [{}, {"shooter": foe.id, "center": shot.center}, {"shooter": foe.id, "center": {}, "due_round": 1}]:
+		check(Watch.blast_exposure(R, ship, pose, invalid, foe, 0, 1).is_empty(), "no substitute for an announced shot")
+	check(state() == before, "reading the lock leaves the battle, run, RNG, events and API version alone")
+
+
 func c_edges() -> void:
 	for alt in [true, false]:
 		deal("sunward", "sunward", 3, {"alt": alt})
+		var opening := facts("read")
+		check(Watch.timing(opening.get("cannon", opening)) == ["NO TARGET", "YET"], "a loaded Daybreak cannot fire an opening shell")
 		warn()
 		var foe: Dictionary = K.boss()
 		foe.abCd = 1
 		var both := facts("read")
 		check(both.rounds == 1 and both.cannon.rounds == int(alt), "only Classic ticks before the next activation")
+		R.B.locked_blast = {"shooter": foe.id, "center": {"q": 12, "r": 8}, "due_round": 4}
+		var locked := facts("read")
+		check(Watch.timing(locked) == Watch.timing(both) and locked.counter == both.counter, "the Command keeps its own clock and counter")
+		check(" ".join(Watch.timing(locked.cannon)) == "BOSS'S NEXT TURN" and locked.cannon.counter == "MOVE CLEAR", "the marked shell has its own clock even before ready")
+		check(facts("plan").threat == locked, "the plan and pill agree on both threats")
+		check_blast(foe)
+		R.B.erase("locked_blast")
 		foe.abCd = 0
-		foe.braced = true
+		R.giveOrder(foe, "brace")
 		R.B.side = "enemy"
 		check(facts("read").cannon.rounds == 1 and facts("read").when == &"in", "Brace delays only the cannon")
+		if alt:
+			foe.braced = false
+			R.B.tree = [{"k": "firstThroat", "key": "matriarch:C:0:0"}]
+			K.P[0].activated = true
+		R.aiUnit(foe)
+		R.startSideTurn("enemy")
+		check(R.canAbility(foe) and Watch.timing(facts("read").cannon) == ["NO TARGET", "YET"], "after a skip or Brace a loaded Daybreak has no announced shot")
 		foe.dead = true
 		check(facts("read").is_empty(), "death clears both clocks")
 	K.deal({"seed": 3, "admiral": admiral_of("sunward"), "fleet": FLEETS["sunward"], "fac": "meridian", "enemies": FLEETS["meridian"]}); uncrown()

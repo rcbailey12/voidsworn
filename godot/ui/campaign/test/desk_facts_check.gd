@@ -10,7 +10,7 @@ const UiScale := preload("res://ui/ui_scale.gd")
 
 # The choice of perk and the copy are fixed. A balance change can move any figure.
 const PERKS := {
-	"vex": ["Vex", "flank", "Broadsides", "broadPct"],
+	"vex": ["Vex", "flank", "Flank guns", "broadPct"],
 	"malek": ["Hark", "rear", "Rear hits", "rearPct"],
 	"ashgrove": ["Ashgrove", "wings", "Wing damage", "sqPct"],
 	"thale": ["Thale", "hull", "Hull & shields", "hpPct"],

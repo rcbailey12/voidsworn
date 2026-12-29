@@ -96,6 +96,7 @@ var _map_focus_key := ""
 var _sector_detail_run
 var _sector_detail_number := 0
 var _sector_extra := PackedStringArray()
+const FLAGSHIPS := {"sunward": "Sunward", "meridian": "Meridian", "hullbreakers": "Hullbreaker", "chorus": "Chorus", "glasswrights": "Glasswright", "eclipse": "Eclipse"}   # issue 4942: whose flagship a trophy came off
 const ROUTE_TEACHING := "Cut through to the command fleet holding the jump gate. Stops carrying a Lattice core signal award run-long system protocols."
 
 
@@ -118,6 +119,7 @@ func _ready() -> void:
 	Kit.watch_sound(self)   # issue 1448: every button and choice on every campaign screen and dialog plays the ui cues
 
 const MAP_PREFS := "user://campaign_map.json"
+const PlayerSettings := preload("res://main/player_settings.gd")
 static var prefs_path := MAP_PREFS   # checks point this at a scratch file before they build a UI
 # One read and one merge-write for the map's remembered choices (detail, fleet folded), so saving one never drops another.
 static func read_map_prefs() -> Dictionary:
@@ -128,12 +130,12 @@ static func read_map_prefs() -> Dictionary:
 static func write_map_prefs(patch: Dictionary) -> void:
 	var data := read_map_prefs()
 	data.merge(patch, true)
-	var f = FileAccess.open(prefs_path, FileAccess.WRITE)
-	if f != null: f.store_string(JSON.stringify(data))
+	if not PlayerSettings._replace_file(JSON.stringify(data), prefs_path):
+		push_warning("campaign_ui: could not write map prefs " + prefs_path)
 func _load_map_quality() -> String:   # the map's own toggle wins; otherwise the game's Graphics setting (Low -> low)
 	var pq = read_map_prefs().get("quality")
 	if pq in ["high", "low"]: return pq
-	var saved := preload("res://main/player_settings.gd").read_saved()
+	var saved := PlayerSettings.read_saved()
 	return "low" if saved.get("quality") == "low" else "high"
 
 
@@ -1698,7 +1700,8 @@ var _col_entered_key := ""
 func _fleet_hidden_pref() -> bool:
 	if not _fleet_pref_read:
 		_fleet_pref_read = true
-		fleet_hidden = bool(read_map_prefs().get("fleet_hidden", false))
+		var raw: Variant = read_map_prefs().get("fleet_hidden", false)
+		fleet_hidden = raw if raw is bool else false
 	return fleet_hidden
 func _store_fleet_hidden(on: bool) -> void:   # the choice itself: saved at once, whatever the column does next
 	fleet_hidden = on; _fleet_pref_read = true
@@ -2836,13 +2839,13 @@ const HELP := [
 	["", "Forward hexes cost 1 movement, and turning 60 degrees costs 1 movement and 1 turn charge. Press {turn_left} or {turn_right} to turn the ghost before you commit."],
 	["", "Sideslipping diagonally or reversing 1 hex without turning costs 2 movement, and crossing asteroids, wrecks, or enemy hulls costs +1 movement. These are base costs, and each faction bends a flight rule (check the flight readout)."],
 	["", "Click an enemy beyond range to plan a burn into range. Click the aimed enemy again with its card open, choose Burn and Fire, or press {confirm} to play the plan."],
-	["", "Stationary ships give enemies +10 aim, while moving 3+ hexes gives -5 to be hit. Flank batteries deal 10% more damage after moving 2+ hexes (45% for Sunward Crusade)."],
-	["Firing arcs", "Fore guns cover a 120 degree front cone, flank mounts cover 120 degrees to each side, and turrets track 360 degrees. Amber overlays mark fore reach and teal overlays mark flanks."],
+	["", "Stationary ships give enemies +10 aim, while moving 3+ hexes gives -5 to be hit. Flank weapons deal 10% more damage after moving 2+ hexes (45% for Sunward Crusade)."],
+	["Firing arcs", "Fore guns cover a 120 degree front cone, flank mounts cover 120 degrees to each side, and turrets track 360 degrees. Your ship's overview outlines show the gun type: red-orange for lances, ion and Corona arcs, amber for torpedoes and rockets, green for Null spears, orange for the rest."],
 	["", "Click a target to aim every gun in arc from your ghost, or press {weapons} first to aim 1 gun alone. Nothing fires until you commit."],
 	["Priority sections", "Guns target the whole hull by default. Pick PROW, MID, or ENG on the target card to focus hull damage and crits there, or click it again to clear."],
 	["", "The card shows the hit and crit trade. Veteran enemies call Engines on fast runners and Weapons on your heaviest hitter."],
 	["Shields and flanking", "All 4 quadrants share 1 shield pool with fixed directional coverage: strongest at the bow and weakest at the stern. Shields recharge at turn start, and drop on all sides when empty."],
-	["", "Stern hits halve armor and raise crit odds. Lances and bombers pierce shields, ion cannons strip pools fast, and null cannons bypass shields and armor."],
+	["", "Stern hits halve armor and raise critical odds. Lances and bombers pierce shields, ion cannons strip pools fast, and Null weapons pierce 60% of shields and half of armor."],
 	["Different fights", "Engagement and Ambush end when 1 fleet breaks. Hold the station defends through round 6, Hunt kills a fleeing flagship before round 6 ends, and Intercept stops escaping transports."],
 	["", "Breakthrough moves half your fleet to the far jump edge, Relay holds the center beacon for 3 rounds, and Decapitation breaks the foe by killing its flagship. Reinforcements and solar flares always give 1 full round of warning."],
 	["Losing and the Hunter", "Losing the station, the relay or a Breakthrough forces a retreat. Your fleet lives. The run ends only when your last ship falls."],
@@ -2853,7 +2856,7 @@ const HELP := [
 	["Brace, abilities and Command", "Brace skips firing to cut incoming hull damage by 40% until your next turn while point defense stays active. Ramming needs a clear straight line ahead and hits harder with longer run-ups."],
 	["", "Carriers start with wings launched, replace 1 lost wing per round from spares, and order wings to Strike or Guard. Your admiral's Command fires once per battle, reaching full power in round 3 or earlier if a ship falls."],
 	["Cores, protocols and your flagship", "4 of the 6 Lattice cores are in range each run, offering 1 of 3 run-long protocols (Common, Rare, or Epic) after signal battles. Combining protocols from 2 cores opens Linked protocols, and each run starts with a flagship loadout pick."],
-	["Between battles", "Hull damage persists between fights. Visit shipyards to repair, buy hulls, fit modules, or upgrade Marks."],
+	["Between battles", "Hull damage persists between fights. Visit shipyards to repair, buy hulls, fit refits, or upgrade Marks."],
 	["", "Captains earn XP and pick perks on promotion. Salvage grants fleet-wide bonuses for the rest of the run."],
 	["Keys", "Click a blue hex to plan a move, {turn_left}/{turn_right} to turn, or an enemy to aim, then click again to commit. Esc cancels the plan and closes the card, empty space hides the card while keeping aim, clicking the aimed enemy will reopen its card, and {confirm} plays the whole plan even with the card closed."],
 	["", "With nothing planned, {end_ship} ends the ship (the turn in Classic), {next_ship} picks the next ship, and {weapons} arm 1 gun. {brace} braces, {firing_arcs} shows arcs, {command} opens Command, {ability} uses an ability, {ram} arms a ram, and {undo} undoes the last step or unspent move."],
@@ -3655,7 +3658,9 @@ func _modal(md: Dictionary) -> void:
 				mark.tooltip_text = RewardCard.tip_lines(C.BOON_D[key][0] + tier)
 				v.add_child(mark)
 			for r in d["opts"]:
-				add(v, reward_card("takeRelic", r, acts, RewardCard.dress(RewardCard.relic(C, r), k, HULL).merged({"name": C.relicName(r)})))
+				var prize := RewardCard.dress(RewardCard.relic(C, r), k, HULL).merged({"name": C.relicName(r)})
+				if C.jt(C.RELICS[r].get("boss")): prize.merge({"tag": "Legendary: %s Flagship" % FLAGSHIPS[C.RELICS[r]["src"][0]], "tag_col": RewardCard.GOLD}, true)
+				add(v, reward_card("takeRelic", r, acts, prize))
 			v.add_child(foot([]))
 		"promote":
 			var s = d["ship"]; h2.call("Promotion")

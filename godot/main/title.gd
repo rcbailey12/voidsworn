@@ -97,9 +97,10 @@ func _build() -> void:
 	shade.color = Color(GS.HALO, SHADE_SHOWN)
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(shade)
-	# the veil: near black under the column, clear by about 60% of the window
+	# the veil: near black under the column, capped in design px on ultrawide so the showcase battle stays bright
 	var vw := vs.x
-	var veil_w := clampf(vw * 0.62, float(s(900)), vw)
+	var veil_max := minf(vw, float(s(1200))) if vw > vs.y * 2.0 else vw
+	var veil_w := clampf(vw * 0.62, minf(veil_max, float(s(900))), veil_max)
 	_veil = TextureRect.new()
 	_veil.texture = GS.sheet_veil()
 	_veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE

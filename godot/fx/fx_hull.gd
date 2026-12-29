@@ -2172,10 +2172,13 @@ func analyse(root: Node3D, meshes: Array, seed_v: int, build := {}) -> void:
 	mounts = (samples["mounts"] as Dictionary).duplicate(true)
 	nozzles = (geo["nozzles"] as Array).duplicate(true)
 	_kit_nozzles(root)
-	# These two installed hulls have legacy seats behind their bells. Seat the drive at the
-	# first surface down the same bore, keeping its centreline and the authored plume direction.
+	# Legacy pre-3140 H10_23 / C14s_23 exports lacked authored open-bell recess and placed seats behind
+	# their bells. Keep the bore raycast only for those legacy nozzles; modern/Stage-2 exports with
+	# authored recess already sit on the stern exit plane and apply recess once in fx_ship.gd.
 	if code in ["H10_23", "C14s_23"]:
 		for nozzle: Dictionary in nozzles:
+			if bool(nozzle.get("recess_authored", false)):
+				continue
 			var p: Vector3 = nozzle["p"]
 			var d: Vector3 = nozzle["d"]
 			var hit := ray(p + d * 0.01 * L, -d)
@@ -3034,16 +3037,19 @@ func _kit_nozzles(root: Node3D) -> void:
 		var aspect: float = _nozzle_float(ex, n3, "aspect", 0.0)
 		if not is_finite(aspect) or aspect <= 0.0 or aspect > 1e30:
 			aspect = width / maxf(height, 1e-4)
-		var recess: float = _nozzle_float(ex, n3, "recess", -1.0) * k
+		var recess_raw: float = _nozzle_float(ex, n3, "recess", -1.0)
+		var recess_authored: bool = is_finite(recess_raw) and recess_raw >= 0.0 and recess_raw <= 1e30
+		var recess: float = recess_raw * k if recess_authored else -1.0
 		if not is_finite(recess) or recess < 0.0 or recess > 1e30:
 			recess = r * (0.25 if (shape == "optic" or shape == "vent") else 0.44)
+			recess_authored = false
 		var inner_r: float = _nozzle_float(ex, n3, "inner_r", 0.0) * k
 		if not is_finite(inner_r) or inner_r <= 0.0 or inner_r > 1e30:
 			inner_r = minf(width, height) * 0.45 if shape == "rect" else r * 0.50
 		var entry: Dictionary = {
 			"p": xf.origin, "r": r, "d": d, "shape": shape,
 			"width": width, "height": height, "aspect": aspect,
-			"recess": recess, "inner_r": inner_r,
+			"recess": recess, "recess_authored": recess_authored, "inner_r": inner_r,
 		}
 		if ap_w > 0.0 and ap_h > 0.0:
 			entry["aperture"] = Vector2(ap_w, ap_h)
@@ -3264,6 +3270,7 @@ const HP_RE := {
 	"breach": "^hp_breach_(\\d+)$",
 	"core": "^hp_core$",
 	"rcs": "^hp_rcs_(\\d+)$",
+	"board": "^hp_board_(\\d+)$",
 }
 
 
@@ -3580,6 +3587,7 @@ func guns(slot: int, weapon: String, target_local: Vector3, n: int, bow_first :=
 	var pts := _gun_points(slot, weapon, target_local, d)
 	var out: Array = []
 	var had_mounts := not pts.is_empty()
+	var had_fitted := pts.any(func(item: Dictionary) -> bool: return int(item.get("tur", -1)) >= 0 and bool(turrets[int(item["tur"])].get("fitted_weapon", false)))
 	pts = _unjammed_points(pts)
 	if not pts.is_empty():
 		var key := "%d|%s" % [slot, weapon]
@@ -3601,7 +3609,9 @@ func guns(slot: int, weapon: String, target_local: Vector3, n: int, bow_first :=
 			_took("gun", "hp")
 		_gun_turn[key] = off + 1
 		return out
-	if not flank_sacs.is_empty() or uses_fitted_weapon(slot, weapon):
+	var flex_blocked := (not flank_sacs.is_empty() and (_uses_flank_sac(weapon) or not _has_fixed_weapon(weapon))) \
+		or uses_fitted_weapon(slot, weapon) or had_fitted
+	if flex_blocked:
 		# A missing or jammed flexing muzzle must not turn into a gun on the skin.
 		_attach_note("gun", "skip", "hp_w on %s: no authored flex-skin muzzle bears; no surface ray" % _who())
 		for i in n:
@@ -3647,6 +3657,33 @@ func uses_fitted_weapon(slot: int, weapon: String) -> bool:
 	return false
 
 
+func _uses_flank_sac(weapon: String) -> bool:
+	if weapon.is_empty():
+		return false
+	for pt in points.get("gun", []):
+		if int(pt.get("tur", -1)) in flank_sacs and str(pt["weapon"]) == weapon:
+			return true
+	return false
+
+
+func _has_fixed_weapon(weapon: String) -> bool:
+	if weapon.is_empty():
+		return false
+	for pt in points.get("gun", []):
+		if int(pt.get("tur", -1)) not in flank_sacs and str(pt["weapon"]) == weapon:
+			return true
+	return false
+
+
+func _has_slot_fixed_weapon(slot: int, weapon: String) -> bool:
+	if slot < 0 or weapon.is_empty():
+		return false
+	for pt in points.get("gun", []):
+		if int(pt["slot"]) == slot and int(pt.get("tur", -1)) not in flank_sacs and str(pt["weapon"]) == weapon:
+			return true
+	return false
+
+
 static func _weapon_family(weapon: String) -> String:
 	match weapon:
 		"battery", "hbattery", "autocannon", "scatter":
@@ -3676,8 +3713,10 @@ func _gun_points(slot: int, weapon: String, target_local: Vector3, d: Vector3) -
 	var by_weapon: Array = []
 	var by_slot: Array = []
 	var by_family: Array = []
+	var by_flex: Array = []
 	var want_family := _weapon_family(weapon)
 	var fitted := uses_fitted_weapon(slot, weapon)
+	var slot_has_fixed := _has_slot_fixed_weapon(slot, weapon)
 	for pt in points.get("gun", []):
 		var pt_weapon := str(pt["weapon"])
 		var ws: bool = weapon != "" and pt_weapon == weapon
@@ -3690,6 +3729,13 @@ func _gun_points(slot: int, weapon: String, target_local: Vector3, d: Vector3) -
 		# A fixed iris, flank sac or fitted socket belongs only to its authored weapon.
 		if weapon_skin or k in flank_sacs or pt.has("iris"):
 			if not ws or (slot >= 0 and not matches_slot):
+				# Lowest-priority fallback for shared variants whose slot shifted (i_song_w slot 1
+				# turret T -> I15_11 slot 2 turret_0) or widened a fixed same-weapon slot (b_razor_s
+				# slot 1 tendril T -> B21_11 slot 0 flank sacs). Never overrides by_slot/by_family
+				# or jammed fitted mounts on their own slot.
+				if ws and slot >= 0 and not matches_slot and _bears(pt, target_local, d):
+					if (weapon_skin and not fitted and k in flex_mounts) or (k in flank_sacs and slot_has_fixed):
+						by_flex.append(pt)
 				continue
 		if not flank_sacs.is_empty() and pt_weapon == "tendril" and k not in flank_sacs:
 			# Only the forward slot owns the fixed bow throat. Ignore obsolete deck points.
@@ -3710,7 +3756,9 @@ func _gun_points(slot: int, weapon: String, target_local: Vector3, d: Vector3) -
 		return by_weapon
 	if not by_slot.is_empty():
 		return by_slot
-	return by_family
+	if not by_family.is_empty():
+		return by_family
+	return by_flex
 
 
 func _bears(pt: Dictionary, target_local: Vector3, d: Vector3) -> bool:

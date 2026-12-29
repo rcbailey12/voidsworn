@@ -518,8 +518,27 @@ func _tactical_reads(b: Battle, source: Dictionary) -> void:
 	ex.lethal = false
 	var rim: PackedStringArray = Battle.movement_chips(rules, probe, pose, {"now": 0, "was": 0, "lethal": false})
 	check(rim[0] == "DEAD STAR -7" and not rim.has("Safe"), "a spot on the dead star's rim is never called Safe")
+	var shot := {"shooter": "boss", "due_round": 3, "center": bow}
+	var quiet := {"now": 0, "was": 2, "lethal": false}
+	check(Battle.movement_chips(rules, probe, pose, quiet, shot) == PackedStringArray(["DEAD STAR -7", "DIRECT"]),
+		"the bow on center beats splash, benefits and No enemy can fire")
+	ex.lethal = true
+	check(Battle.movement_chips(rules, probe, pose, ex, shot) == PackedStringArray(["DEAD STAR -7", "1 enemy can fire", "DIRECT"]),
+		"dead star, lethal guns and cannon fit ahead of benefits")
+	ex.lethal = false
 	board.terrain.clear()
 	board.well = null
+	shot.center = {"q": 6, "r": 6}
+	check(Battle.movement_chips(rules, probe, pose, quiet, shot) == PackedStringArray(["SPLASH", "FLANK +45%"]), "splash before benefits")
+	var bare := probe.duplicate()
+	bare.weapons = []
+	pose.move_hexes = 1
+	for zone in ["DIRECT", "SPLASH"]:
+		quiet.blast = {"zone": zone, "lethal": true}
+		check(Battle.movement_chips(rules, bare, pose, quiet) == PackedStringArray([zone]), "a lethal shell with zero guns never says Safe")
+	quiet.erase("blast")
+	check(Battle.movement_chips(rules, bare, pose, quiet) == PackedStringArray(["Safe"]), "no lock gives no cannon cue")
+	pose.move_hexes = 2
 	probe.fac = "glasswrights"
 	check(Battle.movement_chips(rules, probe, pose, ex).has("EVASIVE -18%"), "Glasswright second hex")
 	probe.fac = "meridian"

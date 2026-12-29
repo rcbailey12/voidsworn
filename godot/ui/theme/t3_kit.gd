@@ -316,6 +316,21 @@ static func reduce_motion_for(node: Node, rm = null) -> bool:
 	return main != null and "settings" in main and bool(main.settings.get("reduce_motion", false))
 
 
+# The player's setting (Settings > Reduce flashing, main.settings["reduce_flashing"]). rf: true or false forces it
+# (tests, previews); null reads the setting through the node's tree.
+static var force_reduce_flashing = null   # tests set this; null in the game
+
+static func reduce_flashing_for(node: Node, rf = null) -> bool:
+	if rf != null:
+		return bool(rf)
+	if force_reduce_flashing != null:
+		return bool(force_reduce_flashing)
+	if node == null or not node.is_inside_tree():
+		return false
+	var main := node.get_node_or_null("/root/Main")
+	return main != null and "settings" in main and bool(main.settings.get("reduce_flashing", false))
+
+
 static func _kill(node: Node, key: String) -> void:
 	if node.has_meta(key):
 		var tw = node.get_meta(key)
@@ -375,6 +390,7 @@ static func clear_static() -> void:
 	_shared.clear()
 	_scales.clear()
 	force_reduce_motion = null
+	force_reduce_flashing = null
 
 
 static func _image(name: String) -> Image:
@@ -784,7 +800,7 @@ static func enter_offset(node: Control, k := 1.0, rm = null, with_scan := true) 
 		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tw.tween_property(node, "offset_transform_position", Vector2.ZERO, ENTER_SETTLE) \
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	if with_scan:
+	if scan != null:
 		tw.tween_interval(maxf(0.0, SCAN_TIME - ENTER_LOCK - ENTER_SETTLE))
 	tw.tween_callback(func() -> void:
 		reset_offset_transform(node)
@@ -820,28 +836,31 @@ static func enter(node: Control, k := 1.0, rm = null) -> Tween:
 	node.set_meta("t3_home", home)
 	node.set_meta("t3_state", &"entering")
 	node.position = home - Vector2(0, px(ENTER_DROP, k))
-	var scan := _make_scan(node, k)
+	var scan: Node2D = _make_scan(node, k)
 	var tw := node.create_tween()
 	node.set_meta("t3_motion", tw)
 	tw.tween_property(node, "position", home + Vector2(0, px(ENTER_OVERSHOOT, k)), ENTER_LOCK) \
 		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tw.tween_property(node, "position", home, ENTER_SETTLE).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	tw.tween_interval(maxf(0.0, SCAN_TIME - ENTER_LOCK - ENTER_SETTLE))
+	if scan != null:
+		tw.tween_interval(maxf(0.0, SCAN_TIME - ENTER_LOCK - ENTER_SETTLE))
 	tw.tween_callback(func() -> void:
 		node.position = home
 		node.remove_meta("t3_home")
 		_clear_scan(node)
 		node.set_meta("t3_state", &"entered")
 		node.remove_meta("t3_motion"))
-	# the scan starts with the drop: a separate tween so it crosses the node in one sweep
-	var stw := scan.create_tween()
-	scan.set_meta("t3_scan_tween", stw)
-	scan.position.y = 0.0
-	stw.tween_method(func(y: float) -> void:
-		if not is_instance_valid(scan):
-			return
-		scan.position.y = y
-		scan.queue_redraw(), 0.0, node.size.y, SCAN_TIME).set_trans(Tween.TRANS_LINEAR)
+	if scan != null:
+		# the scan starts with the drop: a separate tween so it crosses the node in one sweep
+		var stw := scan.create_tween()
+		scan.set_meta("t3_scan_tween", stw)
+		scan.position.y = 0.0
+		var step_scan := func(y: float) -> void:
+			if not is_instance_valid(scan):
+				return
+			scan.position.y = y
+			scan.queue_redraw()
+		stw.tween_method(step_scan, 0.0, node.size.y, SCAN_TIME).set_trans(Tween.TRANS_LINEAR)
 	return tw
 
 
@@ -879,6 +898,8 @@ static func _halt(node: Control) -> void:
 # The scan rule is a Node2D, not a Control, so a container parent never re-fits it; it draws over the node's children.
 # It spans only the frame's face at its current height: inside the groove and clear of the 60-degree chamfers.
 static func _make_scan(node: Control, k: float) -> Node2D:
+	if reduce_flashing_for(node):
+		return null
 	var scan := Node2D.new()
 	scan.name = "T3Scan"
 	var core := float(maxi(1, px(SCAN_LINE, k)))
@@ -1128,6 +1149,10 @@ static func refuse(node: Control, rm = null) -> void:
 static func _refuse_mark(node: Control, k: float) -> void:
 	_kill(node, "t3_refuse")
 	var mark := node.get_node_or_null("T3Refused") as Node2D
+	if reduce_flashing_for(node):
+		if mark != null:
+			mark.hide()
+		return
 	if mark == null:
 		mark = Node2D.new()
 		mark.name = "T3Refused"

@@ -101,6 +101,12 @@ func _run() -> void:
 		sv = spawn(row[0], row[1], row[2])
 		check(sv.code == row[2], "explicit code override still wins")
 		sv.free()
+	var sv_code_only := SV.new()
+	root.add_child(sv_code_only)
+	sv_code_only.setup({"id": "d_jackal_h-code-only", "fac": "eclipse", "cls": "Destroyer", "code": "d_jackal_h", "facing": 0}, Vector3.ZERO)
+	check(sv_code_only.code == "d_jackal_h" and is_equal_approx(sv_code_only.hull_lift, 5.15),
+		"d_jackal_h keeps its 5.15 board clearance when spawned by code without tpl")
+	sv_code_only.free()
 	if not real_assets:
 		# R229 / issue 726: A17's approved claw-tip length survives the real ShipView fit.
 		man["ships"]["C15s_23"] = fixture("C15s_23")

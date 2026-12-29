@@ -42,6 +42,18 @@ const FIRE_COST := "Firing ends this ship's movement and can't be undone."
 var fails := 0
 
 
+class PreviewHUD extends HUD:
+	var walls := []
+	var icons := []
+
+	func wave_tag_avoid() -> Array:
+		return super() + walls
+
+	func _draw_blast_icon(ci: CanvasItem, center: Vector2, zone: String, col: Color) -> void:
+		super(ci, center, zone, col)
+		icons.append([zone, col, Rect2(center, Vector2.ZERO).grow(s(BLAST_ICON) * 0.5)])
+
+
 func _init() -> void:
 	_run.call_deferred()
 
@@ -76,7 +88,7 @@ func _run() -> void:
 	await _check_kit_draws()
 	_check_forecast_math()
 	_check_exposure_math()
-	var h := HUD.new()
+	var h := PreviewHUD.new()
 	root.add_child(h)
 	await _frames(2)
 	await _check_card(h)
@@ -746,6 +758,7 @@ func _check_grid(h, tag: String) -> void:
 # ---------------------------------------------------------------- 5. the world marks layer
 
 func _check_world_layer(h) -> void:
+	h.set_phase("player", "")
 	check(h._wave_layer != null and h._wave_layer.get_index() < h.plates_root.get_index() and h._wave_layer.mouse_filter == Control.MOUSE_FILTER_IGNORE,
 		"world: the marks layer sits under the ship plates and never takes the pointer")
 	h.set_wave_marks({"ghost": Vector2(900, 620), "tag": Battle.exposure_text(2, 1), "lethal": true,
@@ -756,6 +769,37 @@ func _check_world_layer(h) -> void:
 	check(r.has_area() and Rect2(Vector2.ZERO, Vector2(root.size)).encloses(r) and r.end.y < 620.0,
 		"world: the exposure tag draws above its spot, inside the screen (%s)" % str(r))
 	check(h.s(17) >= 17 and _contrast(GS.TEXT, GS.INK) >= 4.5, "world: the tag's words are 17 px and 4.5:1 on their ink")
+	var g := Vector2(900, 620)
+	var marks := {}
+	for zone in ["DIRECT", "SPLASH"]:
+		for lethal in [false, true]:
+			marks = {"ghost": g, "tag": zone, "blast": zone, "lethal": lethal}
+			h.icons.clear()
+			h.set_wave_marks(marks)
+			await _frames(2)
+			var ink := Kit.colour(&"danger" if lethal else &"warn")
+			var box: Rect2 = h.wave_tag_rect
+			check(not h.icons.is_empty() and h.icons[-1][0] == zone and h.icons[-1][1] == ink and box.encloses(h.icons[-1][2])
+				and h.icons[-1][2].size.x >= h.s(17) and _contrast(ink, GS.INK) >= 4.5, "world: scaled, contrasting glyph for %s lethal %s" % [zone, lethal])
+			check(box.size == h._wave_tag_size(zone, lethal, true) and not box.intersects(h.wave_ghost_box()), "world: both glyphs fit clear of the hull")
+	var half: float = h._wave_tag_size("", true, true).x * 0.5 + h.s(5)
+	h.walls = [Rect2(0, 0, g.x - half, root.size.y), Rect2(g.x + half, 0, root.size.x, root.size.y)]
+	h.place_wave_tag()
+	check(h._visible_tag.is_empty() and h.wave_tag_rect.has_area() and not _hits_any(h.wave_tag_rect, h.walls), "world: only the lethal pair fits")
+	h.walls = [Rect2(Vector2.ZERO, Vector2(root.size))]
+	h.place_wave_tag()
+	check(not h.wave_tag_rect.has_area() and h._visible_tag.is_empty() and h.wave_marks().blast == "SPLASH", "world: no seat omits the tag without a clearance message")
+	h.walls = []
+	h.hide()
+	check(h.wave_marks().is_empty(), "world: hiding the HUD drops the preview immediately")
+	h.show()
+	h.set_wave_marks(marks)
+	h.set_phase("enemy", "Enemy turn")
+	check(not h.wave_tag_rect.has_area() and h.wave_marks().is_empty(), "world: changing phase clears the blast")
+	h.set_phase("player", "")
+	h.set_wave_marks(marks)
+	h.reset_encounter()
+	check(h.wave_marks().is_empty() and not h.wave_tag_rect.has_area(), "world: no warning survives encounter reset")
 	h.set_wave_marks({})
 	await _frames(2)
 	check(not h.wave_tag_rect.has_area(), "world: clearing the marks clears the tag")
@@ -1042,8 +1086,43 @@ func _check_live_battle() -> void:
 	b._overlay()
 	b._wave_marks(vs)
 	check(not b._ghost_threat.is_empty() and not str(b.hud.wave_marks().get("tag", "")).contains("can fire"), "live: movement survives unavailable threat data without inventing exposure")
+	# Inject the public view only. No rules lock exists, and the gun map is still stale.
+	b.V.locked_blast = {"shooter": foe_id, "center": {"q": st.q, "r": st.r}, "due_round": 2}
+	b._index_view()
+	b._overlay()
+	b._wave_marks(vs)
+	var announced: Dictionary = b.hud.wave_marks()
+	check(announced.get("blast") == "DIRECT" and announced.arcs.is_empty() and not announced.tag.contains("Safe"), "live: only the public lock drives the warning")
+	var mesh := b._blast_rim.mesh as ArrayMesh
+	var outside := 0
+	for rim_hex: Vector2i in b._rim_hexes:
+		if rim_hex != b._rim_hexes[0]:
+			for d: Vector2i in Battle._HEX_DIRS:
+				if rim_hex + d not in b._rim_hexes: outside += 1
+	check(mesh.surface_get_array_len(0) == 6 * (6 + 4 + outside * 2), "live: inner hex, four ticks and paired dashes on exposed edges only")
+	var motion: bool = b.reduce_motion
+	var flashing: bool = b.reduce_flashing
+	for calm in [[true, false], [false, true], [true, true]]:
+		b.reduce_motion = calm[0]
+		b.reduce_flashing = calm[1]
+		b._overlay()
+		b._wave_marks(vs)
+		check(b._blast_rim.mesh == mesh and b.hud.wave_marks() == announced, "live: static blast under comfort switches %s" % [calm])
+	b.reduce_motion = motion
+	b.reduce_flashing = flashing
+	b._ghost_threat.ver -= 1
+	b._wave_marks(vs)
+	check(not b.hud.wave_marks().has("tag"), "live: a stale version clears the tag")
+	b._overlay()
+	b.VU[foe_id].dead = true
+	b._wave_marks(vs)
+	check(not b.hud.wave_marks().has("blast"), "live: shooter death drops the warning immediately")
+	b.VU[foe_id].dead = false
+	b.V.locked_blast = {}
+	b._index_view()
 	b._threat_version = tv
 	b._overlay()
+	check(not b._blast_rim.visible, "live: no stale outline after the lock is gone")
 
 	# 3. plan the move, then the single-weapon hover
 	b._on_click()
@@ -1148,10 +1227,19 @@ func _check_live_battle() -> void:
 	b.cine_saved = {}
 	b.hud.set_phase("player", "", -1.0, {})
 
-	b.hover = Vector2i(99999, 99999)
+	b.hover = Vector2i(int(st.q), int(st.r))
+	b.V.locked_blast = {"shooter": foe_id, "center": {"q": st.q, "r": st.r}, "due_round": 2}
+	b._index_view()
+	b._overlay()
+	b._wave_marks(vs)
+	check(b.hud.wave_marks().get("blast") == "DIRECT", "live: the planned move carries its warning")
 	b._cancel("esc")
+	check(not b.hud.wave_marks().has("tag"), "live: cancel clears the cannon cue before another frame")
 	b._wave_marks(vs)
 	check(b._ghost_threat.is_empty() and not b.hud.wave_marks().has("tag"), "live: cancelling clears movement chips immediately")
+	b.V.locked_blast = {}
+	b._index_view()
+	b._overlay()
 
 	# 9.9: hovering, pinning, planning and the forecasts never touch the rules
 	var view_same: bool = JSON.stringify(b.api.view()) == view_before
