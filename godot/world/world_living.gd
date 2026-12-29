@@ -86,6 +86,8 @@ var _corona_mmi: MultiMeshInstance3D = null
 var _corona_mm: MultiMesh = null
 var _corona_mat: ShaderMaterial = null
 var _corona_arcs: Array = []        # active brief 0.35 s St. Elmo's fire hull corona arcs on storm_drained
+var _well_mat: ShaderMaterial = null
+var _infall_mat: ShaderMaterial = null
 var _gas_k := 1.0
 var clock := 0.0
 var _external_combat_lights: Array = [] # optional explicit lights [{pos, col, energy, range}] for tests/captures
@@ -716,9 +718,15 @@ void fragment() {
 const WELL_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+global uniform float scene_t;
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap, repeat_disable;
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 uniform vec3 well = vec3(0.0);
+uniform vec3 lens_c = vec3(0.0);
+uniform float lens_r = 0.0;
+uniform float time_rate = 1.0;
+uniform float time_phase = 0.0;
+uniform float flash_k = 1.0;
 uniform float r_in = 60.0;
 uniform float r_out = 120.0;
 uniform float k = 1.0;
@@ -737,22 +745,30 @@ bool foreground(vec2 uv, mat4 inv_projection, mat4 inv_view) {
 	return depth > 0.000001 && world.y > -20.0;
 }
 void fragment() {
+	float arch_mask = 1.0;
+	if (lens_r > 0.0 && length(vW - CAMERA_POSITION_WORLD) > 0.0001) {
+		vec3 ray = normalize(vW - CAMERA_POSITION_WORLD);
+		vec3 v = lens_c - CAMERA_POSITION_WORLD;
+		if (dot(v, ray) > 0.0) { arch_mask = smoothstep(1.70, 1.95, length(cross(v, ray)) / lens_r); }
+	}
+	if (arch_mask <= 0.0) { discard; }
+	float t = time_phase + scene_t * time_rate;
 	float d = distance(vW.xz, well.xz);
 	float w = smoothstep(r_in, r_in + 22.0, d) * (1.0 - smoothstep(r_out - 34.0, r_out, d));
-	float rim = 1.0 - smoothstep(0.25, 0.65, abs(d - r_in - 2.0));
-	float age = mod(TIME, 3.5);
+	float rim = 0.0;
+	float age = mod(t, 3.5);
 	float travel = clamp(age / 2.0, 0.0, 1.0);
-	float ripple = (1.0 - smoothstep(0.4, 1.15, abs(d - mix(r_out, r_in, travel)))) * (1.0 - travel);
+	float ripple = (1.0 - smoothstep(0.4, 1.15, abs(d - mix(r_out, r_in, travel)))) * (1.0 - travel) * flash_k;
 	vec2 radial = vW.xz - well.xz;
-	float angle = atan(radial.y, radial.x) - TIME * 0.13962634; // 45 s per turn
+	float angle = atan(radial.y, radial.x) - t * 0.13962634; // 45 s per turn
 	float acc = smoothstep(22.0, 28.0, d) * (1.0 - smoothstep(54.0, r_in, d));
 	acc *= 0.55 + 0.45 * sin(angle * 3.0 + d * 0.16);
 	if (max(w, max(rim, max(ripple, acc))) <= 0.001 || foreground(SCREEN_UV, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX)) { discard; }
-	vec2 cs = vWell.xy / vWell.w * 0.5 + 0.5;
-	vec2 dv = SCREEN_UV - cs;
+	vec2 cs = vWell.w > 0.0001 ? vWell.xy / vWell.w * 0.5 + 0.5 : SCREEN_UV;
+	vec2 dv = vWell.w > 0.0001 ? SCREEN_UV - cs : vec2(0.0);
 	// pushed outward like a lens, and dragged slowly round
 	float s = 0.075 * w * (r_in + 22.0) / max(d, 1.0);
-	float an = 0.06 * w + 0.04 * w * sin(TIME * 0.20943951); // 30 s slow twist
+	float an = 0.06 * w + 0.04 * w * sin(t * 0.20943951); // 30 s slow twist
 	mat2 R = mat2(vec2(cos(an), sin(an)), vec2(-sin(an), cos(an)));
 	vec2 suv = clamp(cs + R * dv * (1.0 - s), vec2(0.001), vec2(0.999));
 	float fr = VIEWPORT_SIZE.y / 1080.0;
@@ -768,7 +784,7 @@ void fragment() {
 	c += vec3(0.18, 0.085, 0.045) * ripple * 0.12;
 	c += vec3(0.32, 0.40, 0.48) * rim;
 	ALBEDO = c;
-	ALPHA = max(w, max(rim * 0.35, max(ripple * 0.12, acc * 0.15))) * k;
+	ALPHA = max(w, max(rim * 0.35, max(ripple * 0.12, acc * 0.15))) * k * arch_mask;
 }
 """
 
@@ -776,8 +792,13 @@ const INFALL_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 // Issue 2048: motion-stretched tidal embers spiralling into the Dead Star accretion disc (core + ember tail + tidal heat).
+global uniform float scene_t;
+uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 uniform vec3 well = vec3(0.0);
 uniform float r_out = 87.0;
+uniform float time_rate = 1.0;
+uniform float time_phase = 0.0;
+uniform float flash_k = 1.0;
 varying vec2 vQ;
 varying float fade;
 varying float vHeat;
@@ -785,15 +806,16 @@ varying float vSeed;
 void vertex() {
 	float inner = 20.0;
 	float cycle = r_out * 0.5 * log((3.0 * r_out - 2.0 * inner) / r_out);
-	float phase = fract(TIME / cycle + INSTANCE_CUSTOM.y);
+	float t = time_phase + scene_t * time_rate;
+	float phase = fract(t / cycle + INSTANCE_CUSTOM.y);
 	float radius = r_out * 1.5 - r_out * 0.5 * exp(2.0 * phase * cycle / r_out);
 	// dr/dt = -(3 - 2r/R); the tangential speed is one fifth of the inward speed.
 	float angle = INSTANCE_CUSTOM.z * 6.2831853 + 0.2 * log(r_out / radius);
 	vec2 rad_dir = vec2(cos(angle), sin(angle));
 	vec2 tan_dir = vec2(-rad_dir.y, rad_dir.x);
-	vec3 p = well + vec3(rad_dir.x * radius, 9.0 + INSTANCE_CUSTOM.w * 3.0, rad_dir.y * radius);
+	vec3 p = vec3(well.x + rad_dir.x * radius, -1.20 + 0.40 * INSTANCE_CUSTOM.w, well.z + rad_dir.y * radius);
 	// Analytical inward-spiral velocity projected into view space to stretch each ember along its plunge.
-	vec3 vel_w = vec3(-rad_dir.x + 0.2 * tan_dir.x, -0.06, -rad_dir.y + 0.2 * tan_dir.y);
+	vec3 vel_w = vec3(-rad_dir.x + 0.2 * tan_dir.x, 0.0, -rad_dir.y + 0.2 * tan_dir.y);
 	vec2 sv = (VIEW_MATRIX * vec4(vel_w, 0.0)).xy;
 	float sl = length(sv);
 	vec2 ax = sl > 0.0001 ? sv / sl : vec2(1.0, 0.0);
@@ -812,6 +834,11 @@ void vertex() {
 void fragment() {
 	// vQ.x runs -1 (trailing tail) to +1 (leading plunge head); vQ.y is transverse.
 	if (abs(vQ.x) > 1.0 || abs(vQ.y) > 1.0) { discard; }
+	float depth = texture(depth_tex, SCREEN_UV).r;
+	if (depth > 0.000001) {
+		vec4 pv = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
+		if ((INV_VIEW_MATRIX * vec4(pv.xyz / pv.w, 1.0)).y > -20.0) { discard; }
+	}
 	float head_d = length(vec2((vQ.x - 0.32) * 1.45, vQ.y * 1.55));
 	float core = exp(-head_d * head_d * 3.2);
 	// Tapered ember tail behind the leading head.
@@ -819,7 +846,8 @@ void fragment() {
 	float tail_w = mix(0.18, 0.78, along) * (1.0 - smoothstep(0.72, 1.0, along));
 	float td = abs(vQ.y) / max(tail_w, 0.08);
 	float sheath = exp(-td * td * 2.6) * smoothstep(0.0, 0.35, along) * (1.0 - smoothstep(0.78, 1.0, along));
-	float twinkle = 0.80 + 0.20 * sin(TIME * (2.6 + fract(vSeed * 17.3) * 2.0) + vSeed * 41.0);
+	float t = time_phase + scene_t * time_rate;
+	float twinkle = 0.80 + 0.20 * flash_k * sin(t * (2.6 + fract(vSeed * 17.3) * 2.0) + vSeed * 41.0);
 	vec3 outer_c = vec3(0.38, 0.20, 0.13);
 	vec3 hot_c = vec3(0.95, 0.54, 0.22);
 	vec3 ember_c = mix(outer_c, hot_c, smoothstep(0.15, 0.92, vHeat));
@@ -890,7 +918,7 @@ func build(world) -> void:
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
 		W.begin_world_slice()
 	if W._well != Vector3.INF:
-		_well(W._well)
+		_well(W.well_position())
 
 
 func set_gas_k(k: float) -> void:
@@ -2918,14 +2946,39 @@ static func _load_wreck_kit(directory: String) -> Array:
 
 # ---------------------------------------------------------------- the gravity well
 
+func set_well_draw(center: Vector3, radius: float) -> void:
+	if _well_mat == null or not is_instance_valid(_well_mat): return
+	var ok := center.is_finite() and is_finite(radius) and radius > 0.0
+	_well_mat.set_shader_parameter("lens_c", center if ok else Vector3.ZERO)
+	_well_mat.set_shader_parameter("lens_r", radius if ok else 0.0)
+
+
+func set_well_accessibility(motion: bool, flashing: bool, scene_time := 0.0) -> void:
+	var new_rate := 0.0 if motion else 1.0
+	var fk := 0.0 if flashing else 1.0
+	for mat in [_well_mat, _infall_mat]:
+		if not (mat is ShaderMaterial) or not is_instance_valid(mat): continue
+		var sm := mat as ShaderMaterial
+		var raw_r: Variant = sm.get_shader_parameter("time_rate")
+		var old_rate := 1.0 if raw_r == null else float(raw_r)
+		if not is_equal_approx(old_rate, new_rate):
+			var raw_p: Variant = sm.get_shader_parameter("time_phase")
+			sm.set_shader_parameter("time_phase", (0.0 if raw_p == null else float(raw_p)) + scene_time * (old_rate - new_rate))
+			sm.set_shader_parameter("time_rate", new_rate)
+		sm.set_shader_parameter("flash_k", fk)
+
+
 func _well(c: Vector3) -> void:
 	var mi := MeshInstance3D.new()
+	mi.name = "WellRipple"
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(250, 250)
 	mi.mesh = pm
 	var m := ShaderMaterial.new()
 	m.shader = SHADER_CACHE.for_code(WELL_SHADER)
 	m.set_shader_parameter("well", c)
+	m.set_shader_parameter("lens_c", c)
+	m.set_shader_parameter("lens_r", 0.0)
 	# the pull reaches five hexes (about 87 units); the dead star's own lens and disc fill the middle
 	m.set_shader_parameter("r_in", 58.0)
 	m.set_shader_parameter("r_out", 118.0)
@@ -2935,6 +2988,7 @@ func _well(c: Vector3) -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.position = Vector3(c.x, -1.5, c.z)
 	add_child(mi)
+	_well_mat = m
 	# Low keeps the same rim, warm hint and ripples. Reduce independent dust first.
 	var count := 91 * (1 if W.quality == "low" else 2)
 	var mm := _quad_mm(count)
@@ -2952,6 +3006,11 @@ func _well(c: Vector3) -> void:
 	dust.custom_aabb = AABB(Vector3(c.x - 90, -4, c.z - 90), Vector3(180, 12, 180))
 	dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(dust)
+	_infall_mat = dm
+	for sm: ShaderMaterial in [m, dm]:
+		sm.set_shader_parameter("time_rate", 1.0)
+		sm.set_shader_parameter("time_phase", 0.0)
+		sm.set_shader_parameter("flash_k", 1.0)
 	W.notes.append("well: background-only lens, 3.5 s inward ripples, cold inner rim, 45 s warm hint, %d infall motes" % count)
 
 
