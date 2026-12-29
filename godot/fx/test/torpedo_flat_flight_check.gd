@@ -19,17 +19,28 @@ func check(ok: bool, message: String) -> void:
 
 func _run() -> void:
 	var old := OS.get_environment("VS_LAYER_SPLIT")
-	for mode in ["off", "all"]:
-		OS.set_environment("VS_LAYER_SPLIT", mode)
+	for arm in [["off", "off"], ["", "default"], ["all", "all"]]:
+		OS.set_environment("VS_LAYER_SPLIT", str(arm[0]))
 		LAYERS.reset()
-		await _check_mode(mode)
+		await _check_mode(str(arm[1]))
 	OS.set_environment("VS_LAYER_SPLIT", old)
 	LAYERS.reset()
 	FX.clear_static()
 	quit(1 if failures else 0)
 
+func _check_layer_set(mode: String) -> void:
+	var got: Array = LAYERS.resolved()
+	if mode == "off":
+		check(got.is_empty(), "mode %s: expected no active layers (got %s)" % [mode, got])
+	elif mode == "default":
+		check(got == LAYERS.DEFAULT, "mode %s: expected FxLayers.DEFAULT %s (got %s)" % [mode, LAYERS.DEFAULT, got])
+	else:
+		var want: Array = LAYERS.LAYERS.filter(func(l): return not (l in LAYERS.NEVER_ALL))
+		check(got == want, "mode %s: expected all non-scorch layers %s (got %s)" % [mode, want, got])
+
 func _check_mode(mode: String) -> void:
 	var before := failures
+	_check_layer_set(mode)
 	var world := Node3D.new()
 	root.add_child(world)
 	var fx = FX.new()
@@ -89,15 +100,19 @@ func _check_mode(mode: String) -> void:
 					check(is_equal_approx(float(p["k"]) / base, want), "%s trail and ignition scale %.3f should match the drawn round %.3f" % [c[0], float(p["k"]) / base, want])
 					check(is_equal_approx(drawn_pulse, want),
 						"%s drawn size %.3f should be %.3f (size product %.3f, torpedo cap %.2f)" % [c[0], drawn_pulse, want, pulse, FXW.TORP_PULSE_CAP])
-					var want_baked: bool = (mode == "all") and uses_baked_wake
+					var want_baked: bool = (mode != "off") and uses_baked_wake
 					check(p.has("baked_wake") == want_baked, "%s (%s) uses the wake for layer mode %s" % [c[0], launch_fac, mode])
 					if want_baked:
 						check(is_equal_approx(float(p.get("layer_pulse", 0.0)), want),
 							"%s baked flight layers use the same capped or uncapped pulse %.3f" % [c[0], want])
+					if c[0] == "star":
+						check(round_node.has_meta("baked_body") == want_baked and round_node.has_meta("baked_star_tail") == want_baked,
+							"%s (%s) star baked body/tail matches layer mode %s" % [c[0], launch_fac, mode])
 					round_node.queue_free()
 				else:
 					check(false, "%s launches without a drawn round" % c[0])
 	check(accented.has("torp") and accented.has("rockets") and accented.has("star"), "size check exercises the accent for all three torpedo looks")
+	check(not fx.dstate.has("lw_missing"), "mode %s: missing weapon layer atlases %s" % [mode, fx.dstate.get("lw_missing", {})])
 	fx.dstate["proj"] = []
 	print("TORPEDO_FLAT_FLIGHT mode=%s failures=%d rounds=%d" % [mode, failures - before, checked])
 	fx.queue_free()

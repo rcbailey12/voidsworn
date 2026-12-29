@@ -24,18 +24,29 @@ func check(ok: bool, message: String) -> void:
 
 func _run() -> void:
 	var old := OS.get_environment("VS_LAYER_SPLIT")
-	for mode in ["off", "all"]:
-		OS.set_environment("VS_LAYER_SPLIT", mode)
+	for arm in [["off", "off"], ["", "default"], ["all", "all"]]:
+		OS.set_environment("VS_LAYER_SPLIT", str(arm[0]))
 		LAYERS.reset()
-		await _check_mode(mode)
+		await _check_mode(str(arm[1]))
 	OS.set_environment("VS_LAYER_SPLIT", old)
 	LAYERS.reset()
 	FX.clear_static()
 	quit(1 if failures else 0)
 
+func _check_layer_set(mode: String) -> void:
+	var got: Array = LAYERS.resolved()
+	if mode == "off":
+		check(got.is_empty(), "mode %s: expected no active layers (got %s)" % [mode, got])
+	elif mode == "default":
+		check(got == LAYERS.DEFAULT, "mode %s: expected FxLayers.DEFAULT %s (got %s)" % [mode, LAYERS.DEFAULT, got])
+	else:
+		var want: Array = LAYERS.LAYERS.filter(func(l): return not (l in LAYERS.NEVER_ALL))
+		check(got == want, "mode %s: expected all non-scorch layers %s (got %s)" % [mode, want, got])
+
 func _check_mode(mode: String) -> void:
 	var before := failures
 	var traced := 0
+	_check_layer_set(mode)
 	var cases := [
 		# kind, tube normal, target, flight speed (the battle's _shot speeds), label
 		["torp", Vector3(1, 0, 0), Vector3(60, 2, 10), 62.0, "bow tube, long"],
@@ -63,6 +74,15 @@ func _check_mode(mode: String) -> void:
 		FXW._launch(fx, lk, from, c[1], to, tf, ti, Color.WHITE, {"engine": Color(1.0, 0.6, 0.3)}, 1.0, 0, false, null, rhythm, 1.0, "meridian")
 		var rounds: Array = (fx.dstate["proj"] as Array).duplicate()
 		check(not rounds.is_empty(), "%s %s: nothing launched" % [lk, c[4]])
+		var want_layers := mode != "off"
+		for p in rounds:
+			check(p.has("baked_wake") == want_layers, "%s %s (%s): baked_wake=%s (want %s)" % [lk, c[4], mode, p.has("baked_wake"), want_layers])
+			if want_layers:
+				check(float(p.get("layer_pulse", 0.0)) > 0.0, "%s %s (%s): layer_pulse missing on layered round" % [lk, c[4], mode])
+			if lk == "star":
+				var mesh := p.get("mesh") as Node3D
+				check(mesh != null and mesh.has_meta("baked_body") == want_layers and mesh.has_meta("baked_star_tail") == want_layers,
+					"%s %s (%s): star baked body/tail matches layer mode" % [lk, c[4], mode])
 		var tracks := []
 		for p in rounds:
 			tracks.append([])
@@ -75,6 +95,7 @@ func _check_mode(mode: String) -> void:
 				var p: Dictionary = rounds[r]
 				if p.has("pos") and fx.now >= float(p["lt"]) and fx.now < float(p["t1"]) and is_instance_valid(p.get("mesh")):
 					(tracks[r] as Array).append([fx.now, p["pos"]])
+		check(not fx.dstate.has("lw_missing"), "%s %s (%s): missing weapon layer atlases %s" % [lk, c[4], mode, fx.dstate.get("lw_missing", {})])
 		for r in rounds.size():
 			var p: Dictionary = rounds[r]
 			var track: Array = tracks[r]
