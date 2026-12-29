@@ -21,6 +21,9 @@ signal sting_finished(kind: String)
 const MANIFEST := "res://music/music.json"
 const STEM_MANIFEST := "res://music/stem_pairs.json"
 const BUS := "music"
+# Issue 5048 (Card 2A): raises music +4.5 dB when active (paired with -1.5 dB EFFECTS_LIFT_DB = 6.0 LU shift -> ~4.7 LU
+# Effects-over-Music, dead center of the 3 to 6 LU combat window). Never applied when muted or at zero.
+const MUSIC_LIFT_DB := 4.5
 const SMOOTH := 1.6          # seconds, time constant of the intensity follower
 const FADE_IN := 2.5
 const XFADE := 3.0           # seconds for a map or title change
@@ -150,9 +153,11 @@ func _apply_bus() -> void:
 	var i := AudioServer.get_bus_index(BUS)
 	if i < 0:
 		return
-	var g := pow(vol, 1.6) * pow(master, 1.6) if on else 0.0
-	AudioServer.set_bus_volume_db(i, linear_to_db(maxf(g, 1e-5)))
-	AudioServer.set_bus_mute(i, not on or vol <= 0.001 or master <= 0.001)
+	var muted := not on or vol <= 0.001 or master <= 0.001
+	var g := 0.0 if muted else pow(vol, 1.6) * pow(master, 1.6)
+	var db := linear_to_db(maxf(g, 1e-5)) + (MUSIC_LIFT_DB if on and g > 0.0 else 0.0)
+	AudioServer.set_bus_volume_db(i, db)
+	AudioServer.set_bus_mute(i, muted)
 
 
 # ---------- tracks ----------

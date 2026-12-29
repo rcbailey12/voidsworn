@@ -1336,10 +1336,13 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 	var net_death := _net_bus_db("death")
 	_check(is_equal_approx(net_weapons, net_impacts) and net_weapons >= net_engines,
 		"weapons and impacts match and sit at or above engines (w=%.2f i=%.2f e=%.2f dB)" % [net_weapons, net_impacts, net_engines])
-	_check(net_weapons - net_music >= 6.0, "weapons bus sits well above music bus at defaults (%.2f vs %.2f dB)" % [net_weapons, net_music])
-	_check(net_impacts - net_music >= 6.0, "impacts bus sits well above music bus at defaults (%.2f vs %.2f dB)" % [net_impacts, net_music])
-	# Issue 5048: calibrated sfx (-3.10 dB) + EFFECTS_LIFT_DB (+2.0 dB) places engines at -3.04 dB (+5.02 dB over -8.06 dB music).
-	_check(net_engines - net_music >= 4.5, "engines bus sits well above music bus at defaults (%.2f vs %.2f dB)" % [net_engines, net_music])
+	# Issue 5048 (Card 2A): calibrated sfx (-3.10 dB) + EFFECTS_LIFT_DB (+0.5 dB) puts weapons/impacts at -2.60 dB
+	# (+0.96 dB over -3.56 dB music with MUSIC_LIFT_DB +4.5 dB) and engines at -4.54 dB (-0.98 dB vs music bus gain)
+	# so live combat effects land ~4.7 LU over music (center of the 3 to 6 LU window).
+	_check(net_weapons - net_music >= 0.9, "weapons bus sits above music bus at Card 2A defaults (%.2f vs %.2f dB)" % [net_weapons, net_music])
+	_check(net_impacts - net_music >= 0.9, "impacts bus sits above music bus at Card 2A defaults (%.2f vs %.2f dB)" % [net_impacts, net_music])
+	_check(net_engines - net_music >= -1.1 and is_equal_approx(net_engines, net_weapons + linear_to_db(float(Sfx.BUSES["engines"]))),
+		"engines bus holds calibrated Card 2A balance beside music at defaults (%.2f vs %.2f dB)" % [net_engines, net_music])
 	_check(net_weapons - net_ambient >= 10.0, "weapons and engines clear ambient bed by >= 10 dB (%.2f vs %.2f dB)" % [net_weapons, net_ambient])
 	_check(net_death >= net_weapons, "death bus sits at or above weapons bus (%.2f vs %.2f dB)" % [net_death, net_weapons])
 	# The same master change must reach each path exactly once, including music during a handoff.
