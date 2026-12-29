@@ -6,6 +6,7 @@ const Words = preload("res://rules/terrain_words.gd")
 const Guard = preload("res://tools/ci/check_guard.gd")
 const Campaign = preload("res://campaign/campaign.gd")
 const View = preload("res://campaign/campaign_view.gd")
+const Briefing = preload("res://ui/campaign/sector_briefing.gd")
 const FIT = {
 	"break": ["02", "01", "04", "06", "09", "11"],
 	"hold": ["03", "01", "05", "07", "08"],
@@ -225,9 +226,9 @@ func _check_finale_well(r: Rules, label: String, expect_map: String, pre_swarm_v
 	check_opening(r, label)
 
 
-func _start_well_deploy(api, adm: String, fac_p: String, fleet: Array, lineage: Dictionary, finale_well: bool) -> void:
+func _start_well_deploy(api, adm: String, fac_p: String, fleet: Array, lineage: Dictionary, finale_well: bool, seed_n: int = 6) -> void:
 	var r: Rules = api.R
-	r.UID = 1; r.rng.rnd_seed(6); r.AI_LEVEL = "veteran"
+	r.UID = 1; r.rng.rnd_seed(seed_n); r.AI_LEVEL = "veteran"
 	var run: Dictionary = {"admiral": adm, "fac": fac_p, "credits": 0, "cpCap": 40, "sector": 3,
 		"relics": [], "inventory": [], "fleet": [], "boons": [], "patrons": [],
 		"stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0}, "fallen": [],
@@ -235,11 +236,25 @@ func _start_well_deploy(api, adm: String, fac_p: String, fleet: Array, lineage: 
 	r.RUN = run
 	for tpl_v: Variant in fleet: (run["fleet"] as Array).append(r.newShip(str(tpl_v), false))
 	run["flagUid"] = str((run["fleet"][0] as Dictionary)["uid"])
-	var cfg: Dictionary = {"kind": "boss", "fac": "meridian", "col": 3, "seed": 6, "obj": "rout",
+	var cfg: Dictionary = {"kind": "boss", "fac": "meridian", "col": 3, "seed": seed_n, "obj": "rout",
 		"shape": "deadstar", "map": "graveyard", "arena": "round", "dep": "line",
 		"enemies": [{"tpl": "h_boss"}, {"tpl": "h_picket"}]}
 	if finale_well: cfg["finaleWell"] = true
 	api.new_battle(run, cfg)
+
+
+func _capitals_safe_on_well(r: Rules) -> bool:
+	if r.B == null or not (r.B.get("well") is Dictionary): return false
+	if not MapGen.separated(r) or not MapGen.capital_routes(r): return false
+	var occ: Dictionary = r.occMap()
+	for u_val: Variant in r.caps("player") + r.caps("enemy"):
+		var u: Dictionary = u_val
+		if not r.footFits(u, u["q"], u["r"], u["facing"], occ): return false
+		if r.hdist(u, r.B["well"]) <= r.WELL_PULL: return false
+		for h_val: Variant in r.footOf(u):
+			var h: Dictionary = h_val
+			if not r._deploy_pad_clear(int(h["q"]), int(h["r"])): return false
+	return true
 
 
 func exercise_finale_well(api) -> void:
@@ -457,7 +472,7 @@ func exercise_finale_well(api) -> void:
 	for hu_val: Variant in (v6u["hexes"] as Array):
 		var hu: Dictionary = hu_val
 		if int(hu["q"]) == 5 and int(hu["r"]) == 8: ctrl_open = bool(hu["open"])
-	check(ctrl_open and api.pick_skill_hex(5, 8) and api.phase == "player" and (int(ascu["q"]) != 3 or int(ascu["r"]) != 11) and int(ascu["facing"]) == 1 and r6u.hdist(ascu, r6u.B["well"]) <= r6u.WELL_PULL, "seed6 unflagged control preserves legal move to (5,8)")
+	check(ctrl_open and api.pick_skill_hex(5, 8) and api.phase == "player" and int(ascu["q"]) == 6 and int(ascu["r"]) == 8 and int(ascu["facing"]) == 1 and r6u.hdist(ascu, r6u.B["well"]) <= r6u.WELL_PULL, "seed6 unflagged control preserves legal move to (5,8)")
 	# Skip path on Seed 6 finale
 	_start_well_deploy(api, "vex", "sunward", ["ascendant"], vex_lin, true)
 	check(api.phase == "deployment" and api.pick_skill_target("") and api.phase == "player" and MapGen.validate(api.R), "seed6 finale skip validated")
@@ -488,7 +503,43 @@ func exercise_finale_well(api) -> void:
 	check(rsu._deploy_well() == null and api.pick_skill_target(str(bigu["id"])), "unflagged well swap pick 2-hex first")
 	var sw_targetsu: Array = api.view()["skill_target"]["targets"]
 	check(sw_targetsu.any(func(t: Dictionary) -> bool: return str(t["id"]) == str(w1u["id"])), "unflagged well swap keeps non-finale target visible")
-	check(api.pick_skill_target(str(w1u["id"])) and api.phase == "player" and int(w1u["q"]) == 3 and int(w1u["r"]) == 11 and (int(bigu["q"]) != 3 or int(bigu["r"]) != 11) and rsu.hdist(bigu, w0u) <= rsu.WELL_PULL, "unflagged well swap preserves non-finale parity")
+	check(api.pick_skill_target(str(w1u["id"])) and api.phase == "player" and int(w1u["q"]) == 3 and int(w1u["r"]) == 11 and int(bigu["q"]) == w_cellu.x - 5 and int(bigu["r"]) == w_cellu.y and rsu.hdist(bigu, w0u) <= rsu.WELL_PULL, "unflagged well swap preserves non-finale parity")
+	# 6. Seed-10 crowded carrier finale (wings exempt from well core): Skip + every offered swap succeed with B intact.
+	var aelith_lin: Dictionary = {"id": "aelith", "picks": ["aelith:B:0:1"], "capstone": null}
+	var c10_fleet: Array = ["i_carrier", "i_carrier", "i_carrier", "i_wisp"]
+	_start_well_deploy(api, "aelith", "glasswrights", c10_fleet, aelith_lin, true, 10)
+	check(api.phase == "deployment" and api.pick_skill_target("") and api.halted == "" and api.R.B != null and api.phase == "player" and _capitals_safe_on_well(api.R), "seed10 carrier finale skip succeeds with wings near core")
+	_start_well_deploy(api, "aelith", "glasswrights", c10_fleet, aelith_lin, true, 10)
+	var first_ids: Array[String] = []
+	for t_val: Variant in (api.view()["skill_target"]["targets"] as Array):
+		first_ids.append(str((t_val as Dictionary)["id"]))
+	check(first_ids.size() == 4, "seed10 carrier finale offers all 4 ships as first swap pick")
+	var swaps_tested: int = 0
+	for fid: String in first_ids:
+		_start_well_deploy(api, "aelith", "glasswrights", c10_fleet, aelith_lin, true, 10)
+		check(api.pick_skill_target(fid), "seed10 carrier pick first " + fid)
+		var sec_ids: Array[String] = []
+		for t2_val: Variant in (api.view()["skill_target"]["targets"] as Array):
+			sec_ids.append(str((t2_val as Dictionary)["id"]))
+		for sid: String in sec_ids:
+			_start_well_deploy(api, "aelith", "glasswrights", c10_fleet, aelith_lin, true, 10)
+			check(api.pick_skill_target(fid) and api.pick_skill_target(sid) and api.halted == "" and api.R.B != null and api.phase == "player" and _capitals_safe_on_well(api.R), "seed10 carrier swap %s/%s succeeds" % [fid, sid])
+			swaps_tested += 1
+	check(swaps_tested >= 6, "seed10 carrier finale tested offered swaps (%d)" % swaps_tested)
+	# 7. Sector 3 briefing gate_field names Hollow Sun across all 5 regions while Sectors 1-2 stay unchanged.
+	c.META = c.migrateMeta(c.defaultMeta()); c.rng.rnd_seed(51042); c.newRun("vex", "sunward", {}, false)
+	for sec_b: int in [1, 2, 3]:
+		c.RUN["sector"] = sec_b
+		check(Briefing.gate_field(c, "") == "", "S%d briefing empty region returns empty" % sec_b)
+		for reg_v: Variant in c.REGIONS.keys():
+			var reg: String = str(reg_v)
+			var leg: String = str(c.regionMap(reg, Briefing.JUMPS - 1, Briefing.JUMPS))
+			var got_gf: String = Briefing.gate_field(c, reg)
+			if sec_b < 3:
+				check(got_gf == "Gate battlefield: %s. " % c.MAP_NAME[leg], "S%d briefing %s keeps %s" % [sec_b, reg, leg])
+			else:
+				var exp_s3: String = "Gate battlefield: Hollow Sun, ion storm. " if reg == "nebula" else "Gate battlefield: Hollow Sun. "
+				check(got_gf == exp_s3, "S3 briefing %s names finale (%s)" % [reg, got_gf])
 	api.interactive_deployment = false
 
 

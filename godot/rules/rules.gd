@@ -1181,12 +1181,7 @@ func _finishBattleSetup(enemy_count: int) -> void:
 		B = null
 		return
 	deployWings()
-	if not B.map.has("rims"):
-		if not MapGen.finish(self):
-			not_ported = "No valid map for seed %d" % int(B.seed)
-			B = null
-			return
-	elif jt(_deploy_well()) and not MapGen.validate(self):
+	if not B.map.has("rims") and not MapGen.finish(self):
 		not_ported = "No valid map for seed %d" % int(B.seed)
 		B = null
 		return
@@ -6645,6 +6640,30 @@ func _deploy_foot_ok(who: Dictionary, q: int, r: int, f: int, occ: Dictionary) -
 			if hdist(h, e_val) < MapGen.MIN_GAP: return false
 	return true
 
+func _deploy_caps_ok(moves: Array) -> bool:
+	var W: Variant = _deploy_well()
+	if not jt(W) or not (B.get("map") is Dictionary and (B["map"] as Dictionary).has("rims")): return true
+	var saved: Array = []
+	for mv_val: Variant in moves:
+		var mv: Array = mv_val; var u: Dictionary = mv[0]
+		saved.append([u, u["q"], u["r"], u["facing"]])
+		u["q"] = float(mv[1]); u["r"] = float(mv[2])
+	var ok: bool = MapGen.separated(self)
+	var occ: Dictionary = {}
+	for u_val: Variant in caps("player") + caps("enemy"):
+		if not ok: break
+		var u: Dictionary = u_val
+		if hdist(u, W) <= WELL_PULL: ok = false; break
+		for h_val: Variant in footOf(u):
+			var h: Dictionary = h_val; var k: String = hkey(h["q"], h["r"])
+			if not onBoard(h["q"], h["r"]) or blocks(terr(h["q"], h["r"])) or occ.has(k): ok = false; break
+			occ[k] = u
+	if ok: ok = MapGen.capital_routes(self)
+	for sv_val: Variant in saved:
+		var sv: Array = sv_val; var u: Dictionary = sv[0]
+		u["q"] = sv[1]; u["r"] = sv[2]; u["facing"] = sv[3]
+	return ok
+
 func _deploy_swap_safe(first: Dictionary, second: Dictionary) -> bool:
 	var occ: Dictionary = occMap()
 	for h_val: Variant in footOf(first): occ.erase(hkey((h_val as Dictionary)["q"], (h_val as Dictionary)["r"]))
@@ -6655,7 +6674,7 @@ func _deploy_swap_safe(first: Dictionary, second: Dictionary) -> bool:
 	for h_val: Variant in (footAt(q2, r2, f1) if _fp2(first) else [{"q": float(q2), "r": float(r2)}]):
 		var h: Dictionary = h_val
 		occ[hkey(h["q"], h["r"])] = first
-	return _deploy_foot_ok(second, q1, r1, f2, occ)
+	return _deploy_foot_ok(second, q1, r1, f2, occ) and _deploy_caps_ok([[first, q2, r2], [second, q1, r1]])
 
 func _auto_deploy_swap_pair(ships: Array) -> Array:
 	if not jt(_deploy_well()): return [ships[0], ships[1]]
@@ -6675,6 +6694,7 @@ func _deploy_choices(who: Dictionary = {}) -> Array:
 		elif open and jt(W):
 			if not who.is_empty(): open = _deploy_foot_ok(who, q, r, int(who["facing"]), occ)
 			elif hdist({"q": float(q), "r": float(r)}, W) <= WELL_PULL or not _deploy_pad_clear(q, r): open = false
+		if open and jt(W) and not who.is_empty(): open = _deploy_caps_ok([[who, q, r]])
 		choices.append({"q": q, "r": r, "open": open})
 	return choices
 
