@@ -63,6 +63,35 @@ static func cannon_tip(cannon: Dictionary) -> String:
 	return "%s   %s\n%s" % [cannon.name, " ".join(timing(cannon)), LANE.to_lower()]
 
 
+# The displayed lock survives a skipped activation. Neither the cooldown nor a possible firing lane is a lock.
+static func valid_blast(shot: Dictionary) -> bool:
+	if not shot.get("shooter") is String or shot.shooter.is_empty() or not shot.get("due_round") is int or shot.due_round < 1: return false
+	if not shot.get("center") is Dictionary: return false
+	for axis in ["q", "r"]:
+		var n = shot.center.get(axis)
+		if not (n is int or n is float) or not is_finite(n) or floorf(n) != n: return false
+	return true
+
+
+static func blast_zone(R, projected: Dictionary, shot: Dictionary) -> String:
+	if not valid_blast(shot): return ""
+	var d: float = R.hdist(projected, shot.center)   # nearest occupied hex, even when the bow swings over the center
+	return "DIRECT" if d == 0 else ("SPLASH" if d == 1 else "")
+
+
+# Same ceiling as the gun arcs: current armor, shields potentially spent. One shell for the whole footprint.
+static func blast_exposure(R, ship: Dictionary, st: Dictionary, shot: Dictionary, shooter: Dictionary, guns: float, cut: float) -> Dictionary:
+	if shot.is_empty() or shooter.get("id") != shot.get("shooter") or shooter.get("dead", false): return {}
+	var projected: Dictionary = R.posView(ship, st.q, st.r, st.f)
+	projected["isSq"] = ship.get("isSq")
+	var zone := blast_zone(R, projected, shot)
+	if zone.is_empty(): return {}
+	# If the view arrived before its damage inputs, the mark still rules out a clearance message.
+	if not shooter.has("dmg"): return {"zone": zone, "lethal": false}
+	var shell: float = R.novaDamage(shooter, projected, shot.center)
+	return {"zone": zone, "lethal": ship.hp > 0 and (shell + guns) * cut >= ship.hp}
+
+
 static func plan(R, picked_id: String) -> Dictionary:
 	var foe = _foe(R)
 	if foe == null: return {}
