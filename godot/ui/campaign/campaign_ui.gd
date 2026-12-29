@@ -2710,7 +2710,8 @@ func hunter_portrait() -> Texture2D:
 	var own = []
 	for k in ["eye", "cyber", "carapace", "porcelain", "machine"]:
 		if sc.get(k, []).has(FactionIds.stem(N["fac"])): own.append(k)
-	var causes = N.get("scarKinds") if N.get("scarKinds") is Array else []
+	var raw_causes = N.get("scarKinds")
+	var causes: Array = (raw_causes as Array).duplicate() if raw_causes is Array else []
 	if causes.is_empty():
 		for i in range(int(C.z0(N.get("scars")))): causes.append("blast")
 	var scars = []; var j = 0
