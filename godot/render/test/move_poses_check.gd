@@ -2,6 +2,7 @@ extends SceneTree
 # Refs #5042. Measure the drawn keel independently of the flight and recoil clocks.
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const SV := preload("res://render/ship_view.gd")
+const FX := preload("res://fx/fx.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
 const FLEETS := ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]
 const UNIT := 0.56
@@ -29,6 +30,7 @@ func _view(faction: String) -> SV:
 	sv.tp = SV.THRUST.of(faction)
 	sv.idle_sway = false
 	sv.hull_pivot = Node3D.new()
+	sv.hull_pivot.name = "hull_pivot"
 	sv.add_child(sv.hull_pivot)
 	sv.hull = Node3D.new()
 	sv.hull_pivot.add_child(sv.hull)
@@ -131,6 +133,9 @@ func _peaks(faction: String, mass: float) -> Vector3:
 	ship._react_step(clock, 0.0)
 	sv._step_motion(0.0)
 	_check(absf(_read(sv).x - 0.01) < EPS, faction + " hit and brace leave 1% for carry")
+	sv.hull_pivot.position.x = sv.L * 0.05
+	sv._step_motion(0.0)
+	_check(_read(sv).x == 0.0, faction + " excess hit cannot reverse carry")
 	sv.hull_pivot.position.x = -kick
 	sv._step_motion(0.0)
 	_check(absf(_read(sv).x - carry) < 0.003 and sv._jet_hull_pose().origin.x < 0.0, faction + " opposing kick")
@@ -155,8 +160,30 @@ func _peaks(faction: String, mass: float) -> Vector3:
 	return Vector3(gather, carry, settle)
 
 
+func _chain(sv: SV, steps: Array, opts: Dictionary, tag: String) -> void:
+	var before := sv.hull.global_transform
+	var drawn := _read(sv)
+	sv.play_glide(steps, UNIT, opts)
+	_check(sv.hull.global_transform == before, tag + " no snap at booking")
+	sv._step_motion(0.0)
+	_check(sv.hull.global_transform.is_equal_approx(before), tag + " same position and yaw on first sample")
+	sv._step_motion(1.0 / 120.0)
+	var change := (_read(sv) - drawn).abs()
+	_check(change.x < 0.001 and change.y < 0.02, tag + " continuous first frame")
+
+
 func _interruptions() -> void:
 	var sv := _view("sunward")
+	sv.play_glide([{"kind": "turn", "yaw": PI / 3.0, "w": 0.65}], UNIT)
+	sv._step_motion(sv.path_dur)
+	_check(_read(sv).y > 1.0, "first turn at peak swing")
+	_chain(sv, [{"kind": "turn", "yaw": 2.0 * PI / 3.0, "w": 0.65}], {}, "turn to turn")
+	sv._step_motion(0.18)
+	_check(absf(_read(sv).y) < EPS, "old swing eases out")
+	sv._step_motion(sv.path_dur)
+	_check(_read(sv).y > 1.0, "second turn has its own swing")
+	sv.snap_to(Vector3.ZERO, 0.0)
+	_check(_read(sv) == Vector2.ZERO, "snap clears chained swing")
 	var ahead := [{"kind": "move", "p": Vector3.RIGHT * 18.0, "w": 1.0}]
 	sv.play_glide(ahead, UNIT)
 	sv._step_motion(sv.gl_tm0 * UNIT)
@@ -170,13 +197,81 @@ func _interruptions() -> void:
 	sv._step_motion(sv.path_dur)
 	_check(_read(sv).x < -0.02, "back-off carries astern")
 	var gap := func() -> float: return 1.25
-	sv.play_glide(ahead, UNIT, {"charge": true, "ram_gap": gap})
+	_chain(sv, ahead, {"charge": true, "ram_gap": gap}, "move to ram")
 	sv._step_motion(sv.path_dur)
 	_check(sv.hull.position == Vector3.RIGHT * 1.25, "ram replaces carry and keeps full contact reach")
 	sv.ram_hit()
 	sv._step_motion(SV.RAM_RETURN + 0.01)
 	_check(_read(sv) == Vector2.ZERO, "ram return stays independent")
 	sv.free()
+
+
+func _gunship(fx: FX, id: String, x: float) -> SV:
+	var sv := _view("sunward")
+	sv.position.x = x
+	sv.L = 26.0
+	var mesh := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(sv.L, 3.0, 6.0)
+	mesh.mesh = box
+	sv.hull.add_child(mesh)
+	var socket := Node3D.new()
+	socket.name = "hp_w0_hbattery_F_0"
+	socket.position = Vector3(sv.L * 0.5, 1.0, 0.0)
+	socket.rotation.y = -PI / 2.0
+	sv.hull.add_child(socket)
+	fx.add_ship(id, sv, {"meshes": [mesh], "shielded": false, "cls": "Cruiser", "faction": sv.fac})
+	return sv
+
+
+func _play_to(fx: FX, sv: SV, t: float) -> void:
+	for frame in 300:
+		var left: float = t - fx.now
+		if left < 1e-7:
+			break
+		var dt := minf(left, 1.0 / 60.0)
+		fx.step(dt)
+		sv._process(dt)
+	_check(absf(fx.now - t) < 1e-6, "reached effect time %.4f" % t)
+
+
+func _move_then_fire() -> void:
+	var fx := FX.new()
+	root.add_child(fx)
+	fx.manual = true
+	fx.defer_initial_cuts = true
+	fx.setup({"quality": "high"})
+	fx.rng.seed = 5042
+	var sv := _gunship(fx, "A", 0.0)
+	var target := _gunship(fx, "T", 120.0)
+	var socket := sv.hull.get_node("hp_w0_hbattery_F_0") as Node3D
+	sv.idle_sway = true
+	sv.play_glide([{"kind": "move", "p": Vector3.RIGHT * 30.0, "w": 1.0}], UNIT)
+	_play_to(fx, sv, fx.now + sv.path_dur + 1e-6)
+	var start: float = fx.now
+	var carry := sv.hull.position.x
+	_check(carry > 0.6 and not sv.burning(), "book at peak carry without waiting")
+	var result := fx.volley("A", "battery", "T", {"weapon_id": "hbattery", "slot": 0, "shots": [true, true, true, true]})
+	var fires: Array = result.fires
+	var order: Array = range(fires.size())
+	order.sort_custom(func(a: int, b: int) -> bool: return float(fires[a]) < float(fires[b]))
+	_check(order.size() == 4 and fires.max() > fires.min(), "staggered shots")
+	for i: int in order:
+		_play_to(fx, sv, start + float(fires[i]))
+		var mount: Dictionary = result.muzzles[i]
+		_check(not mount.has("fallback") and socket.global_position.distance_to(mount.p) <= 0.05, "booked muzzle %d" % i)
+		_check(not sv.busy() and absf(sv.hull.position.x - carry) < EPS, "carry through shot %d" % i)
+	_play_to(fx, sv, fx.now + 1.0 / 120.0)
+	_check(absf(sv.hull.position.x - carry) < 0.01, "no jump on release")
+	sv.idle_sway = false
+	_play_to(fx, sv, fx.now + 0.2)
+	_check(sv.hull.position.x > 0.0 and sv.hull.position.x < carry, "carry resumes after last shot")
+	_play_to(fx, sv, fx.now + 1.0)
+	_check(_read(sv) == Vector2.ZERO and not sv.busy(), "volley returns fully to rest")
+	fx.free()
+	sv.free()
+	target.free()
+	FX.clear_static()
 
 
 func _run() -> void:
@@ -193,6 +288,8 @@ func _run() -> void:
 		_check(light.z < heavy.z, faction + " heavier hull settles later")
 		styles[heavy] = true
 	_check(styles.size() == 6, "distinct fleet poses")
+	_move_then_fire()
+	await process_frame
 	_check(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT) == orphans, "no new orphan nodes")
 	print("move_poses_check: 6 factions, 4 frame rates, failures=", failures)
 	quit(1 if failures else 0)
