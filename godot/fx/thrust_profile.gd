@@ -20,6 +20,16 @@ const FLOOK := preload("res://fx/faction_look.gd")
 const DEFAULT := {"style": "gas", "tint": Color(0.85, 0.88, 0.95), "ign": 1.0, "size": 1.0, "life": 1.0, "spread": 5.0,
 	"speed": 1.0, "sparks": 0, "jitter": 0.0, "drive_pulse": 0.0}
 
+# Drawn hull motion: lean distance, recovery duration and fraction of the stroke past rest.
+const POSE := {
+	"sunward": {"lean": 1.15, "settle": 1.25, "overshoot": 0.10},
+	"meridian": {"lean": 0.80, "settle": 0.80, "overshoot": 0.0},
+	"hullbreakers": {"lean": 1.25, "settle": 0.90, "overshoot": 0.25},
+	"glasswrights": {"lean": 0.85, "settle": 1.20, "overshoot": 0.0},
+	"chorus": {"lean": 1.15, "settle": 1.15, "overshoot": 0.15},
+	"eclipse": {"lean": 0.70, "settle": 0.60, "overshoot": 0.0},
+}
+
 const TABLE := {
 	# Sunward Crusade: heavy industrial inertia, clear spool-up lag, compact twin-bore compressed-gas puffs, radiator pulse
 	"sunward": {"style": "gas", "tint": Color(0.96, 0.92, 0.86), "ign": 1.6, "size": 0.72, "life": 0.72, "spread": 3.4,

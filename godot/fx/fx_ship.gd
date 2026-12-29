@@ -20,6 +20,7 @@ const IDLE := preload("res://fx/fx_idle.gd")
 const STATUS_TICK := preload("res://fx/fx_status_tick.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const SHIP_VIEW := preload("res://render/ship_view.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")
 const HT := preload("res://render/hull_table.gd")
 const SURFACE := preload("res://render/look_hull_surface.gd")   # issue 4355
 const WEAP := preload("res://fx/fx_weapons.gd")
@@ -2437,6 +2438,133 @@ func hit_react(fx, impulse: float, lp: Vector3, ldir: Vector3, source := "hull",
 	_brk_at = fx.now + REACT_ONSET[wi] + 0.05
 
 
+# Issue 4951: one absolute-clock stroke. World-space muzzles were booked in the
+# starting pose, so finish the lean before ignition and stay there through the salvo.
+class FireBrace:
+	var start: float
+	var lock_at: float
+	var last: float
+	var peak: float
+	var release: float
+	var settle: float
+	var overshoot: float
+	var initial := Transform3D.IDENTITY
+	var lean := Transform3D.IDENTITY
+	var kick := Transform3D.IDENTITY
+	var returning := false
+
+	# Absolute session times can make smoothstep treat both endpoints as equal.
+	func _ramp(a: float, b: float, t: float) -> float:
+		return smoothstep(0.0, 1.0, clampf((t - a) / (b - a), 0.0, 1.0)) if b > a else 0.0
+
+	func at(t: float) -> Transform3D:
+		if t < lock_at:
+			if returning:
+				return lean.interpolate_with(initial, _ramp(start, lock_at, t))
+			var apex := lerpf(start, lock_at, 0.74)
+			var amount := _ramp(start, apex, t) * (1.0 - _ramp(apex, lock_at, t))
+			return initial.interpolate_with(lean, amount)
+		if t <= last:
+			return initial
+		if t < peak:
+			return initial.interpolate_with(kick, _ramp(last, peak, t))
+		if t <= release:
+			return kick
+		var u := (t - release) / settle
+		var stroke: float
+		if overshoot == 0.0:
+			# Ease the remaining fraction down to zero over the full settle time.
+			stroke = smoothstep(0.0, 1.0, 1.0 - u)
+		else:
+			stroke = lerpf(1.0, -overshoot, _ramp(0.0, 0.74, u)) + overshoot * _ramp(0.74, 1.0, u)
+		return Transform3D(Basis.IDENTITY, kick.origin * stroke)
+
+
+var _brace: FireBrace
+
+
+# A follow-up can be booked even before the first gun finishes leaning.
+# Project fixed shots onto the shared firing pose without moving the pivot.
+func lock_muzzles(t: float, mounts: Array) -> void:
+	if _brace == null or t >= _brace.lock_at or not is_instance_valid(hull_pivot):
+		return
+	var pose := _brace.at(t)
+	if pose.is_equal_approx(_brace.initial):
+		return
+	var angles := hull_pivot.rotation - pose.basis.get_euler() + _brace.initial.basis.get_euler()
+	var locked := Transform3D(Basis.from_euler(angles) * Basis.from_scale(hull_pivot.scale),
+			hull_pivot.position - pose.origin + _brace.initial.origin)
+	var delta := root.global_transform * locked * hull_pivot.global_transform.affine_inverse()
+	for mount: Dictionary in mounts:
+		mount.p = delta * (mount.p as Vector3)
+		if (mount.get("aim_from", Vector3.INF) as Vector3).is_finite():
+			mount.aim_from = delta * (mount.aim_from as Vector3)
+		for key: String in ["n", "f", "mouth_forward"]:
+			if mount.has(key):
+				mount[key] = (delta.basis * (mount[key] as Vector3)).normalized()
+
+
+func brace_volley(fx, line: Vector3, first: float, last: float, beam_end: float, guided: bool, light: bool, kick_scale: float) -> void:
+	if not is_instance_valid(hull_pivot) or dead or gone or fx.reduce_motion or _reduce_motion() or kick_scale <= 0.0:
+		return
+	var dir := root.global_basis.inverse() * line
+	dir.y = 0.0
+	if dir.is_zero_approx():
+		return
+	dir = dir.normalized()
+	var profile: Dictionary = SHIP_VIEW.THRUST.POSE.get(FactionIds.canon(faction), SHIP_VIEW.THRUST.POSE.sunward)
+	var two_hex := HT.two_hex(hull.fx_class)
+	var capital: bool = weight >= 3 or two_hex or death_tier == "capital"
+	var stroke := 0.006 if light else (0.015 if two_hex else 0.025)
+	var b := FireBrace.new()
+	b.start = fx.now
+	b.initial = _brace.at(b.start) if _brace != null else Transform3D.IDENTITY
+	b.lean = b.initial
+	if not light:
+		var heel := clampf(1.25 * float(profile.lean), 1.0, 1.2 if capital else 1.5)
+		b.lean = Transform3D(Basis(Vector3.UP.cross(dir), deg_to_rad(heel)), dir * hull.L * 0.01 * float(profile.lean))
+	b.kick.origin = -dir * hull.L * stroke * kick_scale
+	# Leave a clear frame for the shell flash. Beam charge follows the live muzzle.
+	b.lock_at = maxf(b.start, first - (0.0 if beam_end > 0.0 else 0.021))
+	b.last = last
+	var rise := 0.09 if guided else 1.0 / 15.0
+	# The kick starts strictly after the last shot. A paced follow-up through
+	# that instant shares the original muzzle lock and the largest stroke.
+	if _brace != null and b.start <= _brace.last:
+		b.lock_at = minf(b.lock_at, _brace.lock_at)
+		b.last = maxf(b.last, _brace.last)
+		beam_end = maxf(beam_end, _brace.release)
+		if _brace.kick.origin.length_squared() >= b.kick.origin.length_squared():
+			b.lean = _brace.lean
+			b.kick = _brace.kick
+			rise = _brace.peak - _brace.last
+		if b.start < _brace.lock_at and (b.start > _brace.start or _brace.returning):
+			# Ease out of an interrupted lean without winding up a second time.
+			b.returning = true
+			b.lean = b.initial
+			b.initial = _brace.initial
+	b.peak = b.last + rise
+	b.release = maxf(b.peak, beam_end)
+	var duration := 0.4 if weight <= 1 else (0.65 if weight == 2 else 0.9)
+	b.settle = clampf(duration * float(profile.settle), 0.4, 0.9)
+	b.overshoot = float(profile.overshoot)
+	_brace = b
+
+
+func _apply_pivot(fx, angles: Vector3) -> void:
+	var offset := _pd + _rift_offset
+	if _brace != null:
+		if dead or fx.reduce_motion or _reduce_motion() or fx.now >= _brace.release + _brace.settle:
+			_brace = null
+		else:
+			var pose := _brace.at(fx.now)
+			angles += pose.basis.get_euler()
+			offset += pose.origin
+	hull_pivot.rotation = angles + Vector3(_list, 0.0, 0.0)
+	hull_pivot.position = offset
+	_pose_at = 0
+
+
 static func _brake(v: float, b: float, h: float) -> float:
 	if absf(v) <= b * h:
 		return 0.0
@@ -2445,6 +2573,8 @@ static func _brake(v: float, b: float, h: float) -> float:
 
 func _react_step(fx, dt: float) -> void:
 	if not _reacting:
+		if _brace != null:
+			_apply_pivot(fx, Vector3.ZERO)
 		return
 	var wi := clampi(weight, 0, 4)
 	# Issue 1467: integrate the whole frame in steps of at most 1/30 s, each on its own clock, so a slow frame keeps
@@ -2516,8 +2646,7 @@ func _react_apply(fx, wi: int) -> void:
 		_reacting = false
 		_show_rcs = false
 	if hull_pivot != null:
-		hull_pivot.rotation = angles + Vector3(_list, 0.0, 0.0)
-		hull_pivot.position = _pd + _rift_offset
+		_apply_pivot(fx, angles)
 	else:
 		# Bare hulls use the root. Subtract the applied yaw to keep their drift in the base heading.
 		var base_yaw := root.rotation.y - _app_yaw

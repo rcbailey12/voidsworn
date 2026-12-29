@@ -14,6 +14,7 @@
 # setup (gpu): - | env:<NAME> (NAME is set to the output folder) | envpng:<NAME> (NAME is set to <output folder>\shot.png)
 #   | scene:<res path> (run that scene instead of --script) | compat (gl_compatibility renderer); several split by commas
 # args: what goes after "--"; {out} is the output folder (gpu), {repo} the clone root, {fixture} the fixture file; - for none
+headless|fx/test/fire_brace_check.gd|-|-|issue 4951: volley muzzle lock, recoil, beam hold and recovery on the effect clock for every faction and weight
 headless|fx/test/battle_frame_2336_check.gd|-|-|R466: cached fire aim, exact hero rays, projectile reuse, sliced wounds, interior shadows and wreck LODs
 headless|fx/test/battle_rebuild_2336_check.gd|-|-|issue 2336: replace four battles with death cuts still running, cancel and reap them, then install worker LODs in main-thread slices
 headless|fx/test/battle_deaths_2336_check.gd|-|-|issue 2336: three sliced battle starts with real wrecks and teardown, each watched from another process with a 30 s limit
