@@ -23,7 +23,7 @@ static func score(view: Dictionary, current_focus_id: String, tie_order: Array) 
 # are borrowed read-only. Even helpers with memoization only write to this receiver.
 class ScoringRead extends Rules:
 	const TABLE_NAMES := [
-		"DIRS", "BLOCKING", "MOVE_BASE", "MOVE_RULES", "SEC_OF_QUAD",
+		"DIRS", "BLOCKING", "MOVE_BASE", "MOVE_RULES", "SEC_OF_QUAD", "HULLS",
 		"CMD_POW", "BOSS_CMD", "FACTION_AI", "RELICS", "LINEAGE_TREES", "TREE_FX",
 		"RAM_FAC", "WELL_RIM", "WELL_PULL", "ENC_ROUNDS",
 	]
@@ -232,18 +232,20 @@ class ScoringRead extends Rules:
 			total += best
 		return total
 
-	func _incoming(u: Dictionary, reach_ahead: bool) -> float:
+	func _incoming(u: Dictionary, reach_ahead: bool, positioning := false) -> float:
 		var total := 0.0
+		var alt := jt(B.get("alt"))
 		for p in foes:
 			var distance := hdist(p, u)
 			if distance > (13 if reach_ahead else 9):
 				continue
-			if jt(B.get("alt")) and (jt(p.get("activated")) or jt(p.get("braced"))):
+			var pos_weight := _ai_position_weight(p) if positioning else 1.0
+			if pos_weight == 1.0 and alt and (jt(p.get("activated")) or braceBlocksFire(p)):
 				continue
 			for w in p["weapons"]:
 				if w["k"] == "flak" or gt(w.get("cdLeft"), 1) or gt(w.get("off"), 1):
 					continue
-				if jt(B.get("alt")) and (jt(w.get("fired")) or gt(w.get("cdLeft"), 0)):
+				if pos_weight == 1.0 and alt and (jt(w.get("fired")) or gt(w.get("cdLeft"), 0)):
 					continue
 				var arc := inArc(p, u, w["arc"]) or (reach_ahead and chaserArc(p, w, u))
 				var weight := 1.0
@@ -254,10 +256,8 @@ class ScoringRead extends Rules:
 						continue
 					weight = 0.8
 				var e := _expectedVs_raw(p, w, u)
-				total += (e.hull + e.shield * 0.2) * weight
-		if not jt(u.get("isSq")) and float(z0(u.get("shMax"))) > 0.0 and terr(u["q"], u["r"]) == "storm":
-			total += minf(10.0, float(z0(u.get("shp")))) * 0.2
-		return total
+				total += (e.hull + e.shield * 0.2) * weight * pos_weight
+		return total + aiStormCost(u)
 
 	func _turn_reaches(p: Dictionary, u: Dictionary, w: Dictionary) -> bool:
 		if not gt(p.get("turns"), 0):
@@ -270,7 +270,7 @@ class ScoringRead extends Rules:
 		return false
 
 	func _unit_targets(u: Dictionary, hull_focus) -> Array:
-		if jt(u.get("dead")) or jt(u.get("treeOff")) or jt(u.get("braced")) or foes.is_empty():
+		if jt(u.get("dead")) or jt(u.get("treeOff")) or braceBlocksFire(u) or foes.is_empty():
 			return []
 		var ready: Array = readyList(u).filter(func(w): return w["k"] != "flak")
 		if ready.is_empty():
@@ -311,12 +311,17 @@ class ScoringRead extends Rules:
 		for ally in escorts:
 			if hdist(ally, flag) <= 3:
 				close_escorts += 1
+		var may_ram := not _ai_runner(u) and not _ai_on_relay(u)
+		var ram_budget := float(aiRamLeft(u, ready, u["mp"])) if may_ram else 0.0
+		var score_ram := ram_budget >= 2.0 and _mind(u, hulls, 99) <= float(u["mp"]) + 1.0 + (1.0 if _fp2(u) else 0.0)
+		var ram_weight := float(prof.get("rs", 0.1))
+		var ram_occ: Variant = unitMap() if score_ram else null
 		var best := u
 		var value := -INF
 		for state in computeReach(u, true)["states"]:
 			var pose := stateView(u, state)
 			var offense := _offense(pose, ready, aim)
-			var threat := _incoming(pose, vet)
+			var threat := _incoming(pose, vet, true)
 			var candidate := offense - threat * weight
 			if vet and threat >= u["hp"]:
 				candidate -= cliff
@@ -324,10 +329,9 @@ class ScoringRead extends Rules:
 			if jt(prof.get("range")):
 				var preferred: float = prof["range"]
 				candidate -= maxf(0.0, preferred - distance if preferred > 0.0 else distance + preferred) * prof["rw"]
-			if jt(RAM_FAC.get(u["fac"])) and canFade(u):
-				var fade: float = float(z0(g(u.get("fx"), "fade")))
-				var left: float = floor((u["mp"] - state["cost"]) * (fade if fade > 0.0 else 0.5))
-				candidate += ramSetup(pose, u, minf(left, _speed(u) - z0(u["st"].get("engine")))) * prof["rs"]
+			var mp_left := float(u["mp"]) - float(state["cost"])
+			if score_ram and mp_left >= 2.0 and not _ai_on_relay(pose):
+				candidate += ramSetup(pose, u, minf(ram_budget, mp_left), ram_occ) * ram_weight
 			if jt(prof.get("rear")):
 				candidate += _rear_opportunity(pose, ready, hulls) * prof["rear"]
 			if flag != null:

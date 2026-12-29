@@ -538,7 +538,7 @@ func attack_plan(id: String, target_id: String, weapons = null) -> Variant:
 	var r = _i_attack_plan(id, target_id, weapons); _leave(false); return r
 func _i_attack_plan(id: String, target_id: String, weapons = null) -> Variant:
 	var s = unit(id); var t = unit(target_id)
-	if s == null or t == null or R.jt(s.get("isSq")) or R.jt(s.get("braced")) or R.jt(t.get("dead")): return null
+	if s == null or t == null or R.jt(s.get("isSq")) or R.braceBlocksFire(s) or R.unitDisarmed(s) or R.jt(t.get("dead")): return null
 	var idx = []
 	for i in (weapons if weapons != null else range(s["weapons"].size())):
 		var w = s["weapons"][int(i)]
@@ -833,7 +833,7 @@ func _ui_info_raw(id: String) -> Dictionary:
 		for t in foes:
 			var d = R.hdist(u, t)
 			var shot := _preview_damage(u, w, t)
-			shot.merge({"id": t["id"], "can": R.canFire(u, w, t), "range": d, "inRange": d >= 1 and d <= w["r"], "inArc": R.inArc(u, t, w["arc"]), "los": R.los(u, t)})
+			shot.merge({"id": t["id"], "can": R.canFire(u, w, t), "range": d, "inRange": d >= 1 and d <= w["r"], "inArc": R.inArc(u, t, w["arc"]) or R.chaserArc(u, w, t), "los": R.los(u, t)})
 			ts.append(shot)
 		ws.append({"i": i, "ready": R.weaponReady(w), "targets": ts})
 	o["weapons"] = ws
@@ -867,9 +867,9 @@ func _i_threat_both(only_id = null) -> Dictionary:
 # planned hex): hit %, expected shield and hull damage, the facing hit, and whether the gun bears from there. Read-only.
 # Issue 4093: also this gun's planned-shot geometry, so the battle scene never redoes the rules' targeting maths: range
 # (hexes from the planned hex), inRange, inArc (its own arc or a chaser arc), blocked (the sight line crosses a blocker,
-# the outline line_blockers draws) and reject, the first of "range", "arc" or "blocked" that fails ("" when all pass).
-# quad and rear stay the shield side struck and whether that is its rear arc (forecast_at gives them without a gun).
-# Never changes the battle and never draws a random number.
+# the outline line_blockers draws) and reject, the first of "range", "arc", "blocked", "stealth" or "quiet" that fails
+# ("" when all pass). quad and rear stay the shield side struck and whether that is its rear arc (forecast_at gives them
+# without a gun). Never changes the battle and never draws a random number.
 func preview_fire_at(id: String, wi: int, target_id: String, state: Dictionary) -> Dictionary:
 	_enter()
 	var r = _i_preview_fire_at(id, wi, target_id, state); _leave(false); return r
@@ -882,8 +882,10 @@ func _i_preview_fire_at(id: String, wi: int, target_id: String, state: Dictionar
 	var in_range: bool = d >= 1 and d <= w["r"]
 	var in_arc: bool = R.inArc(v, t, w["arc"]) or R.chaserArc(v, w, t)
 	var blocked: bool = not line_blockers(v, t).is_empty()
-	var reject := "range" if not in_range else ("arc" if not in_arc else ("blocked" if blocked else ""))
-	shot.merge({"bears": R.inReach(v, w, t) and R.weaponReady(w),
+	var stealth: bool = R.treeDeepBlocks(v, t)
+	var quiet: bool = R.quietBlocks(v, t)
+	var reject := "range" if not in_range else ("arc" if not in_arc else ("blocked" if blocked else ("stealth" if stealth else ("quiet" if quiet else ""))))
+	shot.merge({"bears": R.inReach(v, w, t) and R.weaponReady(w) and not R.unitDisarmed(u) and not R.braceBlocksFire(u),
 		"range": d, "inRange": in_range, "inArc": in_arc, "blocked": blocked, "reject": reject})
 	return shot
 # forecast_at(id, target_id, state) -> {range, quad, rear, blockers}: issue 4093, the planned shot's geometry whichever gun
