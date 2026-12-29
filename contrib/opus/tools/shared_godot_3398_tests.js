@@ -985,13 +985,14 @@ foreach ($name in 'hit.png', 'made.png') {
   $text = $text.Replace($digest, $digest.ToLowerInvariant())
 }
 $fullKey = (ConvertFrom-Json $text).compat
+$smallAge = @{ a = -32; b = -31; c = -30 }
 $small = @(foreach ($letter in 'a', 'b', 'c') {
   $folder = $original.Replace($cold.Pin, $letter * 40)
   Copy-Item -LiteralPath $original -Destination $folder -Recurse
   $copy = $text.Replace($cold.Pin, $letter * 40)
   if ($letter -eq 'c') { $copy = $copy.Replace($fullKey, ($fullKey.Substring(0,16) + ('0' * 48))) }
   [IO.File]::WriteAllText((Join-Path $folder 'ready.json'), $copy)
-  [IO.Directory]::SetLastWriteTimeUtc($folder, [DateTime]::UtcNow.AddHours(-30))
+  [IO.Directory]::SetLastWriteTimeUtc($folder, [DateTime]::UtcNow.AddHours($smallAge[$letter]))
   [IO.Path]::GetFileName($folder)
 })
 [IO.Directory]::SetLastWriteTimeUtc($original, [DateTime]::UtcNow.AddHours(-96))
@@ -1308,6 +1309,15 @@ try {
     '  }',
     '  return ($rows -join "`n")',
     '}',
+    'function Set-TreeLastWriteTimeUtc($dir, [DateTime]$utc) {',
+    '  $dirs = @()',
+    '  foreach ($it in @(Get-ChildItem -LiteralPath $dir -Recurse -Force)) {',
+    '    if ($it -is [IO.DirectoryInfo]) { $dirs += $it.FullName }',
+    '    else { [IO.File]::SetLastWriteTimeUtc($it.FullName, $utc) }',
+    '  }',
+    '  foreach ($d in @($dirs | Sort-Object Length -Descending)) { [IO.Directory]::SetLastWriteTimeUtc($d, $utc) }',
+    '  [IO.Directory]::SetLastWriteTimeUtc($dir, $utc)',
+    '}',
     '$pt = New-ExeAttempt $pcRoot "playtest_export" "out_20261218_120000_1" "new"',
     'Assert-Throws { Assert-SharedImportScratch $pt.Project $plainTemp } "2-arg call must reject playtest_export"',
     'Assert-SharedImportScratch $pt.Project $plainTemp $pcRoot',
@@ -1324,11 +1334,18 @@ try {
     '$ptCtexSha = (Get-FileHash -LiteralPath $ptDonorCtex -Algorithm SHA256).Hash.ToLowerInvariant()',
     '$ptReady = Join-Path $ptDonor "ready.json"',
     '[IO.File]::WriteAllText($ptReady, (@{ assets = @(@{ path = "hit.png.import"; source = (Get-FileHash $ptFile).Hash; options = (Get-FileHash "$ptFile.import").Hash; files = @("$ptStem.ctex"); file_hashes = @{ "$ptStem.ctex" = $ptCtexSha }; stamp = "YQ==" }) } | ConvertTo-Json -Depth 6))',
-    '$oldUtc = [DateTime]::SpecifyKind([DateTime]"2026-11-01T00:00:00", [DateTimeKind]::Utc)',
-    'foreach ($it in @(Get-ChildItem -LiteralPath $ptPool -Recurse -Force)) {',
-    '  if ($it -is [IO.DirectoryInfo]) { [IO.Directory]::SetLastWriteTimeUtc($it.FullName, $oldUtc) }',
-    '  else { [IO.File]::SetLastWriteTimeUtc($it.FullName, $oldUtc) }',
+    '$ptOlderDonor = Join-Path $ptPool ("import-" + $pt.Pin + "-" + $expected.Substring(0, 16))',
+    'if (-not [IO.Directory]::Exists($ptOlderDonor)) {',
+    '  $null = [IO.Directory]::CreateDirectory((Join-Path $ptOlderDonor "imported"))',
+    '  [IO.File]::WriteAllText((Join-Path $ptOlderDonor "imported/$ptStem.ctex"), "linked")',
+    '  $ptOlderSha = (Get-FileHash -LiteralPath (Join-Path $ptOlderDonor "imported/$ptStem.ctex") -Algorithm SHA256).Hash.ToLowerInvariant()',
+    '  [IO.File]::WriteAllText((Join-Path $ptOlderDonor "ready.json"), (@{ pin = $pt.Pin; compat = $expected; assets = @(@{ path = "hit.png.import"; source = (Get-FileHash $ptFile).Hash; options = (Get-FileHash "$ptFile.import").Hash; files = @("$ptStem.ctex"); file_hashes = @{ "$ptStem.ctex" = $ptOlderSha }; stamp = "YQ==" }) } | ConvertTo-Json -Depth 6))',
     '}',
+    '$oldUtc = [DateTime]::SpecifyKind([DateTime]"2026-11-01T00:00:00", [DateTimeKind]::Utc)',
+    '$ptDonorUtc = [DateTime]::SpecifyKind([DateTime]"2026-11-01T00:01:00", [DateTimeKind]::Utc)',
+    'Set-TreeLastWriteTimeUtc $ptPool $oldUtc',
+    'if ($pt.Pin -cne $exe.Pin) { Set-TreeLastWriteTimeUtc $ptOlderDonor $oldUtc.AddSeconds(30) }',
+    'Set-TreeLastWriteTimeUtc $ptDonor $ptDonorUtc',
     '[IO.Directory]::SetLastWriteTimeUtc($ptPool, $oldUtc)',
     '$donorFilesBefore = Get-PoolSnapshot $ptPool',
     '$seedRes = Invoke-SharedExportImportSeed $pcRoot $pt.Project $engine $variant',
@@ -1423,9 +1440,11 @@ try {
     '  @{ path = "good.png.import"; source = $goodSrcHash; options = $goodOptHash; files = @("$goodStem.ctex"); file_hashes = @{ "$goodStem.ctex" = $goodCtexSha }; stamp = "YQ==" },',
     '  @{ path = "hit.png.import"; source = $hitSrcHash; options = $hitOptHash; files = @("$ptStem.ctex"); file_hashes = @{ "$ptStem.ctex" = $ptCtexSha }; stamp = "YQ==" }',
     ') } | ConvertTo-Json -Depth 6))',
-    'foreach ($it in @(Get-ChildItem -LiteralPath $badPool -Recurse -Force)) {',
-    '  if ($it -is [IO.DirectoryInfo]) { [IO.Directory]::SetLastWriteTimeUtc($it.FullName, $oldUtc) }',
-    '  else { [IO.File]::SetLastWriteTimeUtc($it.FullName, $oldUtc) }',
+    'Set-TreeLastWriteTimeUtc $badPool $oldUtc',
+    '$badMinute = 1',
+    'foreach ($badDir in @($badJsonDir, $badFileDir, $badTraversalDir, $badLegacyDir, $badTruncDir, $badFlipDir)) {',
+    '  Set-TreeLastWriteTimeUtc $badDir $oldUtc.AddMinutes($badMinute)',
+    '  $badMinute++',
     '}',
     '[IO.Directory]::SetLastWriteTimeUtc($badPool, $oldUtc)',
     '$badBefore = Get-PoolSnapshot $badPool',
