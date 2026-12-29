@@ -235,6 +235,9 @@ static func text_issue(value: String, screen: String, role: String, font: Font, 
 const SMOOTH_FOLDS := ["Shipyard list", "Career"]   # the text roles whose blocks glide (issue 4721)
 
 static func disclosure(parent: Control, title: String, screen: String, k: float) -> VBoxContainer:
+	return disclosure_lazy(parent, title, screen, k, Callable())
+
+static func disclosure_lazy(parent: Control, title: String, screen: String, k: float, build: Callable, on_toggle := Callable()) -> VBoxContainer:
 	var b := link(title, k)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -254,12 +257,24 @@ static func disclosure(parent: Control, title: String, screen: String, k: float)
 	box.add_theme_constant_override("separation", px(4, k))
 	box.hide()
 	box.set_meta("opener", b)
+	box.set_meta("lazy_built", not build.is_valid())
 	if screen in SMOOTH_FOLDS: T3.fold(parent, box)
 	else: parent.add_child(box)
+	var fill := func() -> void:
+		if not bool(box.get_meta("lazy_built", true)):
+			box.set_meta("lazy_built", true)
+			if build.is_valid(): build.call(box)
 	b.draw.connect(func(): _draw_disclosure_marker(b, box.visible, k))
-	box.visibility_changed.connect(b.queue_redraw)
+	box.visibility_changed.connect(func():
+		if box.visible: fill.call()
+		b.set_pressed_no_signal(box.visible)
+		b.queue_redraw())
 	# The text stays stable when the button gets toggled by a mouse or by a key.
-	b.pressed.connect(func(): T3.set_fold(box, not box.visible))
+	b.pressed.connect(func():
+		var opening := not box.visible
+		if opening: fill.call()
+		T3.set_fold(box, opening)
+		if on_toggle.is_valid(): on_toggle.call(box, opening))
 	return box
 
 
