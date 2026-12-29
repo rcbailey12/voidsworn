@@ -175,11 +175,13 @@ func pick_relic(ids: Array) -> String:
 				"minmax": bonus = 85 if relic.get("boss") else (35 if (id == "ram" and campaign.fleetKit().has("ram")) or (id == "spotter" and campaign.fleetKit().has("sq")) or id in ["lattice", "gunnery", "flankmark"] else 0)
 		return bonus + _fx_score(relic.get("fx")) + _fx_score(relic.get("run")))
 func _target_patrons() -> Array:
-	var run: Dictionary = campaign.RUN; var c := {}
+	var run: Dictionary = campaign.RUN; var eaten: Variant = run.get("eatenCore"); var c := {}
+	var live: Array = (run.get("patrons") if run.get("patrons") is Array else []).filter(func(p): return p is String and not p.is_empty() and p != eaten)
 	for b in run.get("boons", []):
-		var p: Variant = campaign.BOONS[b.id].get("p"); if p is String and not p.is_empty(): c[p] = int(c.get(p, 0)) + 1
+		var p: Variant = campaign.BOONS[b.id].get("p"); if p is String and not p.is_empty() and p != eaten and (live.is_empty() or p in live): c[p] = int(c.get(p, 0)) + 1
 	var out: Array = c.keys(); out.sort_custom(func(a, b): return int(c[a]) > int(c[b]) or (int(c[a]) == int(c[b]) and str(a) < str(b)))
-	for p in {"sunward": ["iron", "ember"], "meridian": ["storm", "star"], "hullbreakers": ["rook", "iron"], "chorus": ["hunger", "rook"], "glasswrights": ["star", "storm"], "eclipse": ["storm", "ember"]}.get(run.get("fac", ""), ["iron", "storm"]):
+	var pref: Array = {"sunward": ["iron", "ember"], "meridian": ["storm", "star"], "hullbreakers": ["rook", "iron"], "chorus": ["hunger", "rook"], "glasswrights": ["star", "storm"], "eclipse": ["storm", "ember"]}.get(run.get("fac", ""), ["iron", "storm"])
+	for p in (pref.filter(func(q): return q in live) + live if not live.is_empty() else pref):
 		if out.size() < 2 and p not in out: out.append(p)
 	return out.slice(0, 2)
 func _minmax_fx_score(effect) -> float:
@@ -395,8 +397,15 @@ func _persona_shop(node: Dictionary, buy: Callable) -> void:
 				act.call(action)
 				return
 			"sellShip":
+				var ship_ref: Variant = campaign._ship(arg)
+				var swap := _swap_hull(ship_ref, node.stock) if persona.id == "minmax" and ship_ref is Dictionary else ""
 				act.call(action, arg)
 				act.call("sellConfirm", arg)
+				if not swap.is_empty():
+					var post_opts := _yard_options()
+					if post_opts.any(func(a): return a[0] == "buyHull" and a[1] == swap):
+						persona.pick("shipyard", post_opts.map(func(a): return YARD_KINDS[a[0]]), YARD_KINDS["buyHull"])
+						buy.call("buyHull", swap, "hull")
 			"equip":
 				act.call(action, arg)
 			_:
@@ -407,6 +416,14 @@ func _persona_shop(node: Dictionary, buy: Callable) -> void:
 	act.call("leaveYard")
 
 
+func _swap_hull(ship: Dictionary, stock: Dictionary) -> String:
+	var room: float = campaign.commandCap() - campaign.fleetCP(); var budget: float = campaign.hullFunds() + campaign.sellValue(ship); var best_tpl := ""; var best_s := -INF
+	for tpl in stock.hulls:
+		var hull: Dictionary = campaign.HULLS[tpl]
+		if hull.cp < 3 or hull.cp <= room or hull.cp > room + campaign.HULLS[ship.tpl].cp: continue
+		if campaign.jt(hull.get("unique")) and campaign.RUN.fleet.any(func(s): return s.tpl == tpl): continue
+		if budget >= maxf(0.0, campaign.jsround(float(hull.cost) * campaign.priceMult()) - campaign.hullDiscount()) and _hull_score(hull) > best_s: best_s = _hull_score(hull); best_tpl = str(tpl)
+	return best_tpl
 func _late_cp_ok() -> bool: return campaign.lateShopOffers().any(func(o): return o.id == "cp" and o.get("ok") and str(o.get("warning", "")).is_empty())
 func _yard_score(action: String, arg: String, stock: Dictionary, initial: Array) -> float:
 	var run: Dictionary = campaign.RUN
@@ -437,12 +454,13 @@ func _yard_score(action: String, arg: String, stock: Dictionary, initial: Array)
 				return -1
 			if style == "shark" and ship.hp < campaign.derive(ship).maxHp * 0.45:
 				return 280
+			if style == "minmax": return 190 if not _swap_hull(ship, stock).is_empty() else -1
 			var room: float = campaign.commandCap() - campaign.fleetCP()
 			for tpl in stock.hulls:
 				var hull: Dictionary = campaign.HULLS[tpl]
 				if hull.cp >= 3 and hull.cp > room and hull.cp <= room + campaign.HULLS[ship.tpl].cp \
 						and campaign.hullFunds() + campaign.sellValue(ship) >= ceilf(hull.cost * campaign.priceMult()):
-					return 190 if style == "minmax" else 115
+					return 115
 		"buyHull":
 			return _hull_score(campaign.HULLS[arg])
 		"upgradeMk":

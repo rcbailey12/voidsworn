@@ -40,11 +40,12 @@ func _active_lock() -> Dictionary: return _lock() if _lock_react_active() else {
 func _fx(ship: Dictionary) -> Dictionary: return ship.fx if ship.get("fx") is Dictionary else {}
 func _is_ram_ship(ship: Dictionary) -> bool: return ship.fac in ["hullbreakers", "chorus"] or rules.rfx("ramCharter") > 0.0 or ["ramPct", "ramGuard", "ramHeal", "ramArc", "juggBrace"].any(func(k): return rules.jt(_fx(ship).get(k)))
 func _max_range(ship: Dictionary) -> float: return 8.0 if ship.get("ab") == "launch" else float(ship.weapons.reduce(func(m, w): return maxf(m, 0.0 if w.k == "flak" else float(w.r)), 0.0))
+func _foe_pending(e: Dictionary) -> bool: return not rules.jt(rules.B.get("alt")) or not rules.jt(e.get("activated"))
 func _act_score(u: Dictionary, players: Array, foes: Array) -> float:
 	if _is("aggro"): return (200.0 if rules.ramInfo(u) != null else 0.0) + float(u.get("speed", 0)) * 5.0 - _nearest(u, foes)
 	if _is("kite"): return rules.evalThreat(u, foes) + _max_range(u) * 2.0
-	var alt := rules.jt(rules.B.get("alt")); var unact: Array = foes.filter(func(e): return not e.isSq and not rules.jt(e.get("activated")))
-	var ion: bool = ((rules.canAbility(u) and u.get("ab") == "ionpulse") or u.weapons.any(func(w): return rules.weaponReady(w) and float(rules.z0(w.get("ion"))) > 1.0 and foes.any(func(e): return not e.isSq and float(rules.z0(e.get("shp"))) > 0.0 and rules.canFire(u, w, e)))) and players.any(func(a): return not is_same(a, u) and a.weapons.any(func(w): return rules.weaponReady(w) and w.id in ["hbattery", "doom", "nlance", "torp", "lance"]))
+	var alt := rules.jt(rules.B.get("alt")); var unact: Array = foes.filter(func(e): return not e.isSq and _foe_pending(e))
+	var ion: bool = ((rules.canAbility(u) and u.get("ab") == "ionpulse") or u.weapons.any(func(w): return rules.weaponReady(w) and rules.ionOf(u, w) > 1.0 and foes.any(func(e): return not e.isSq and float(rules.z0(e.get("shp"))) > 0.0 and rules.canFire(u, w, e)))) and players.any(func(a): return not is_same(a, u) and a.weapons.any(func(w): return rules.weaponReady(w) and w.id in ["hbattery", "doom", "nlance", "torp", "lance"]))
 	return (35.0 if ion else 0.0) + ((45.0 if alt else 25.0) if unact.any(func(e): return _can_kill_unit(u, e.id)) else 0.0) + (25.0 if alt and float(u.hp) < float(u.maxHp) * 0.45 and rules.evalThreat(u, unact) >= float(u.hp) * 0.35 else 0.0) + (15.0 if rules.canAbility(u) and u.get("ab") in ["focus", "frenzy", "launch"] else 0.0)
 func _order_activation(players: Array) -> Dictionary:
 	var foes := rules.alive("enemy") if players.size() > 1 and (_is("minmax") or _is("aggro") or _is("kite")) else []
@@ -303,7 +304,7 @@ func _position_score(view: Dictionary, foes: Array, distance: float, threat: flo
 			return minf(distance, maxf(6.0, _m_mr)) * 4.2 + (-24.0 if _m_mr >= 6.0 and distance <= 3.0 else 0.0) + float(rules._cover_penalty(view)) * 1.4 + (12.0 if _edge(view) else 0.0) - threat * 0.85 - (2.0 * float(state.cost) if offense > 0.0 and rules.canFade(view) else 0.0) + rules.aiWellScore(_m_ship, view) - rules.aiStormCost(view) * 2.5
 		"minmax":
 			var fx := _fx(_m_ship); var rem: float = float(_m_ship.mp) - float(state.cost)
-			var sc := rules.aiRearScore(view, _m_ready, foes) * 1.4 + rules.aiWellScore(_m_ship, view) + ((8.0 if rules._foot_has_terrain(view, "storm") else 0.0) if rules.jt(fx.get("stormWard")) else -rules.aiStormCost(view) * 2.5) + (-10.0 if foes.any(func(f): return not f.isSq and not rules.jt(f.get("activated")) and rules.shieldQuad(view, f) == 2 and rules.hdist(view, f) <= 7.0) else 0.0) + (-5.0 if not focus.is_empty() and rules.shieldQuad(view, focus) == 2 else 0.0)
+			var sc := rules.aiRearScore(view, _m_ready, foes) * 1.4 + rules.aiWellScore(_m_ship, view) + ((8.0 if rules._foot_has_terrain(view, "storm") else 0.0) if rules.jt(fx.get("stormWard")) else -rules.aiStormCost(view) * 2.5) + (-10.0 if foes.any(func(f): return not f.isSq and _foe_pending(f) and rules.shieldQuad(view, f) == 2 and rules.hdist(view, f) <= 7.0) else 0.0) + (-5.0 if not focus.is_empty() and rules.shieldQuad(view, focus) == 2 else 0.0)
 			return sc + (6.0 if (float(rules.z0(fx.get("lineGuard"))) > 0.0 or rules.jt(fx.get("bastion")) or float(rules.z0(fx.get("relayCover"))) > 0.0) and _m_allies.any(func(a): return not is_same(a, _m_ship) and rules.hdist(view, a) <= 1.0) else 0.0) + (rules.ramSetup(view, _m_ship, rules.aiRamLeft(_m_ship, _m_ready, rem), _m_occ) * 1.1 if not _m_occ.is_empty() and rem >= 2.0 else 0.0) + (threat * 0.15 if rules.B.round == 1 and rules.jt(_m_ship.get("fold")) else 0.0)
 		"brawler": return -distance * 5 + threat * 0.18
 		"kiter":
@@ -379,7 +380,7 @@ func _fire(ship: Dictionary, focus_id = null) -> void:
 					value *= 1.65
 				if _is("novice"): value += (-20.0 if hit.hull >= target.hp else 0.0) + (-8.0 if is_same(target, last_target) and rules.alive("enemy").any(func(o): return not is_same(o, target) and rules.canFire(ship, weapon, o)) else 0.0)
 				elif _is("aggro"): value += maxf(0.0, 10.0 - rules.hdist(ship, target)) + (12.0 if float(target.hp) < float(target.maxHp) * 0.5 else 0.0)
-				elif _is("minmax") and hit.hull >= target.hp: value += (28.0 if not rules.jt(target.get("activated")) else 0.0) + (15.0 if rules.rfx("claimSurge") > 0.0 or rules.rfx("mawFeed") > 0.0 else 0.0)
+				elif _is("minmax") and hit.hull >= target.hp: value += (28.0 if _foe_pending(target) else 0.0) + (15.0 if rules.rfx("claimSurge") > 0.0 or rules.rfx("mawFeed") > 0.0 else 0.0)
 				value += persona.mistake()
 			if value > best_value:
 				best = target
@@ -407,7 +408,7 @@ func _persona_shot(ship: Dictionary, index: int, target: Dictionary) -> void:
 				var gun: Dictionary = ship.weapons[index]
 				called = (sections.has("eng") and rules.hitChance(ship, gun, target) >= 65.0) if persona.id == "kite" else (rules.hitChance(ship, gun, target) >= (72.0 if persona.id == "minmax" else 70.0) and rules.expectedVs(ship, gun, target).hull < target.hp)
 		if called:
-			opts.called = "eng" if persona.id in ["kiter", "kite"] and sections.has("eng") else ("wpn" if persona.id == "minmax" and sections.has("wpn") else ("eng" if persona.id == "minmax" and sections.has("eng") else sections[0]))
+			opts.called = "eng" if persona.id in ["kiter", "kite"] and sections.has("eng") else ("prow" if persona.id == "minmax" and sections.has("prow") else ("eng" if persona.id == "minmax" and sections.has("eng") else sections[0]))
 		persona.count("combat", "called-shot", called)
 	last_target = target
 	firing_rounds[rules.B.round] = true

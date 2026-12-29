@@ -138,6 +138,61 @@ func _check_ryan_campaign_policies() -> bool:
 		return false
 	if pol_m.pick_relic(["compass", "b_unfinished"]) != "b_unfinished":
 		return false
+	# 2b. minmax duo targets live RUN.patrons when preferred patron ("iron") is absent, and excludes eatenCore.
+	run_m.patrons = ["ember", "star", "storm", "rook"]
+	run_m.eatenCore = null
+	run_m.boons = [{"id": "e_war", "r": 0}]
+	var tp_live: Array = pol_m._target_patrons()
+	if tp_live.size() != 2 or "iron" in tp_live or "ember" not in tp_live or not tp_live.all(func(p): return p in run_m.patrons):
+		return false
+	run_m.eatenCore = "star"
+	var tp_eaten: Array = pol_m._target_patrons()
+	if tp_eaten.size() != 2 or "star" in tp_eaten or "iron" in tp_eaten or not tp_eaten.all(func(p): return p in run_m.patrons):
+		return false
+	run_m.eatenCore = null
+	run_m.boons = []
+	# 2c. minmax capital-swap reservation: selling harrow buys reserved penitent before flagship Mk upgrade.
+	var r_sw := Campaign.new()
+	if not r_sw.load_tables().is_empty(): return false
+	var run_sw := _stage_policy_run(r_sw, 5097)
+	run_sw.map.erase("cond")
+	run_sw.fleet.append(r_sw.newShip("penitent", false))
+	run_sw.credits = 120.0
+	run_sw.cpCap = 10.0
+	for sh in run_sw.fleet:
+		sh.mk = 1
+		sh.hp = r_sw.derive(sh).maxHp
+	var sw_node := {"id": "swap_test", "type": "shipyard", "stock": {"hulls": ["penitent"], "mods": ["auspex", "drive", "gyro"], "sold": [], "cap": []}}
+	r_sw.shipyardScreen(sw_node)
+	var led_sw := SimRun.Ledger.new(r_sw)
+	var pol_sw := SimRun.Policy.new(r_sw); pol_sw.persona = Personas.new("minmax", 5097, false); pol_sw.act = led_sw.act
+	pol_sw.shop(sw_node, func(a, arg, _k): led_sw.act(a, arg))
+	led_sw.close()
+	var pen_count: int = run_sw.fleet.filter(func(s): return s.tpl == "penitent").size()
+	if pen_count != 3 or int(r_sw.flagshipOf().mk) != 1 or r_sw.fleetCP() != 10.0 or SimRun.Ledger.gap(led_sw.book) != 0.0:
+		return false
+	# 2d. Classic round-2 minmax kill priority when enemies still carry round-1 activated=true.
+	var s_cls := SimBattle.new()
+	if not s_cls.load_tables("res://rules/data/tables.json").is_empty(): return false
+	s_cls.AI_LEVEL = "standard"; s_cls.rng.rnd_seed(5097)
+	var sh0 := s_cls.newShip("penitent", false); var sh1 := s_cls.newShip("penitent", false)
+	s_cls.RUN = {"admiral": "vex", "fac": "sunward", "credits": 0, "cpCap": 40, "sector": 1, "relics": [],
+		"inventory": [], "fleet": [sh0, sh1], "flagUid": sh0.uid, "boons": [], "patrons": [], "fallen": [],
+		"stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0}}
+	s_cls.startBattle({"seed": 5097, "kind": "battle", "fac": "sunward", "col": 2, "obj": "rout",
+		"dep": "line", "shape": "open", "map": "open", "enemies": [{"tpl": "warden"}]})
+	s_cls.B.terrain.clear()
+	s_cls.B.alt = false
+	s_cls.B.round = 2
+	var ps_cls := s_cls.caps("player")
+	var e_cls: Dictionary = s_cls.caps("enemy")[0]
+	ps_cls[0].merge({"q": 1, "r": 1, "facing": 0, "abCd": 2}, true)
+	ps_cls[1].merge({"q": 8, "r": 6, "facing": 3, "abCd": 2}, true)
+	e_cls.merge({"q": 5, "r": 6, "facing": 0, "hp": 1, "shp": 0, "sh": [0, 0, 0, 0], "activated": true}, true)
+	var bot_cls := Bot.new(s_cls)
+	bot_cls.persona = Personas.new("minmax", 5097, false)
+	if not bot_cls._foe_pending(e_cls) or not is_same(bot_cls.pick_activation(ps_cls), ps_cls[1]):
+		return false
 	# 3. Trap 4: offer.warning non-empty guards lateBuy: cp on last shipyard.
 	var r_cp := Campaign.new()
 	if not r_cp.load_tables().is_empty(): return false

@@ -47,10 +47,13 @@ class RetreatBot extends SimBot:
 
 class FireOrderSim extends "res://rules/sim/sim_battle.gd":
 	var fired_ids: Array[String] = []
+	var called_secs: Array[String] = []
 
 	func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 		if u.side == "player" and not jt(u.get("isSq")) and not jt(opts.get("intercept")):
 			fired_ids.append(str(u.weapons[wi].id))
+			var cs: String = str(opts.get("called", ""))
+			if not cs.is_empty(): called_secs.append(cs)
 		return super.fireWeapon(u, wi, t, opts)
 
 
@@ -481,6 +484,7 @@ func _check_persona_tactics() -> bool:
 	var ord_cfg := {"seed": 5097, "kind": "battle", "fac": "sunward", "col": 3, "obj": "rout",
 		"dep": "line", "shape": "open", "map": "open", "enemies": [{"tpl": "cathedral"}]}
 	var first_fired := {}
+	var mm_called_prow := false
 	for style in ["baseline", "minmax"]:
 		var fo := FireOrderSim.new()
 		if not fo.load_tables(TABLES).is_empty(): return false
@@ -496,7 +500,29 @@ func _check_persona_tactics() -> bool:
 		if style == "minmax": b_fo.persona = Personas.new("minmax", 5097, false)
 		fo._run_player_ship(b_fo, pf, false)
 		first_fired[style] = fo.fired_ids[0] if not fo.fired_ids.is_empty() else ""
-	var gun_order_ok: bool = first_fired.get("baseline") == "turbo" and first_fired.get("minmax") == "ion"
+		if style == "minmax": mm_called_prow = fo.called_secs.has("prow")
+	var gun_order_ok: bool = first_fired.get("baseline") == "turbo" and first_fired.get("minmax") == "ion" and mm_called_prow
+
+	# T5b: d_ionlance lance gets ion opener priority via rules.ionOf(u, w) with ready torp ally and shielded target.
+	var s_ion := SimBattle.new()
+	if not s_ion.load_tables(TABLES).is_empty(): return false
+	s_ion.AI_LEVEL = "standard"; s_ion.rng.rnd_seed(5097)
+	var run_ion := _make_run(s_ion, "vex", "sunward", ["harrow", "penitent"])
+	run_ion.boons = [{"id": "d_ionlance", "r": 0}]
+	s_ion.RUN = run_ion
+	s_ion.startBattle(ord_cfg)
+	s_ion.B.terrain.clear()
+	s_ion.B.alt = true
+	var ps_ion := s_ion.caps("player")
+	var e_ion: Dictionary = s_ion.caps("enemy")[0]
+	ps_ion[0].merge({"q": 1, "r": 1, "facing": 0, "abCd": 2}, true)
+	ps_ion[1].merge({"q": 8, "r": 6, "facing": 3, "abCd": 2}, true)
+	e_ion.merge({"q": 4, "r": 6, "facing": 0, "hp": 220, "shp": 80, "sh": [80, 80, 80, 80], "activated": false}, true)
+	var lance_w: Dictionary = ps_ion[1].weapons.filter(func(w): return w.k == "lance")[0]
+	var bot_ion := SimBot.new(s_ion)
+	bot_ion.persona = Personas.new("minmax", 5097, false)
+	var ionlance_ok: bool = float(s_ion.z0(lance_w.get("ion"))) == 0.0 and s_ion.ionOf(ps_ion[1], lance_w) > 1.0 \
+		and is_same(bot_ion.pick_activation(ps_ion), ps_ion[1])
 
 	var s_cl := SimBattle.new()
 	if not s_cl.load_tables(TABLES).is_empty(): return false
@@ -532,10 +558,10 @@ func _check_persona_tactics() -> bool:
 	bot_act.persona = Personas.new("minmax", 5097, false)
 	var unact_prio_ok: bool = is_same(bot_act.pick_activation(ps_act), ps_act[1])
 
-	var ok := nov_ok and mm_dodge_ok and mg_ok and aggro_ram_ok and kite_well_ok and kite_brace_ok and gun_order_ok and claim_slip_ok and unact_prio_ok
+	var ok := nov_ok and mm_dodge_ok and mg_ok and aggro_ram_ok and kite_well_ok and kite_brace_ok and gun_order_ok and ionlance_ok and claim_slip_ok and unact_prio_ok
 	print("PASS " if ok else "FAIL ", "persona_tactics nov=", nov_ok, " mm_dodge=", mm_dodge_ok, " multi_gun=", mg_ok,
 		" aggro_ram=", aggro_ram_ok, " well=", kite_well_ok, " kite_brace=", kite_brace_ok, " gun_ord=", gun_order_ok,
-		" b_claim=", claim_slip_ok, " unact_prio=", unact_prio_ok)
+		" ionlance=", ionlance_ok, " b_claim=", claim_slip_ok, " unact_prio=", unact_prio_ok)
 	return ok
 
 
