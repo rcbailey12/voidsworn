@@ -64,6 +64,7 @@ var dead := false:
 	set(value):
 		dead = value
 		if dead:
+			_move_age = INF
 			restore_wing_craft()
 			clear_rcs_puffs()
 			_clear_silhouette()
@@ -2141,6 +2142,7 @@ var _tans: Array = []
 
 # Movement: brisk (and strike craft): the earlier motion, eased along the whole path with the facing eased between keys
 func play_path(keys: Array, yaws: Array, alts: Array, S: float, dur: float, opts := {}) -> void:
+	_handoff_move_pose()
 	rest_yaw = 0.0   # issue 2471: the old hex's rest pose ends with the move
 	rest_shift = Vector3.ZERO
 	rest_scale = 1.0
@@ -2360,6 +2362,7 @@ var _thrust_spark_sink := Callable()
 # segments: [{"kind": "turn", "a0", "a1", "w"} | {"kind": "run", "pts": [Vector3 incl. height], "yaw", "w"}]; dur is the
 # whole move's time (the B2 pace), shared out by weight
 func play_moves(segments: Array, dur: float, opts := {}) -> void:
+	_handoff_move_pose()
 	rest_yaw = 0.0   # issue 2471: the old hex's rest pose ends with the move
 	rest_shift = Vector3.ZERO
 	rest_scale = 1.0
@@ -2838,6 +2841,21 @@ var _ram_contact := Vector3.ZERO
 var _ram_hit_at := INF
 var _ram_jobs: Array[TriangleMesh] = []
 const RAM_RETURN := 0.420
+const MOVE_BLEND := 0.18   # seconds to ease out a previous glide or rejoin live trim after firing
+var _move_age := INF   # negative seconds left in flight, then seconds since arrival
+var _move_unit := 0.0
+var _move_push := 0.0
+var _move_exit := 0.0
+var _move_base := Transform3D.IDENTITY
+var _move_frame := Transform3D.IDENTITY
+var _move_drawn := Vector2.ZERO   # travel in world units, yaw in radians
+var _move_from := Vector2.ZERO
+var _move_blend := 0.0
+var _move_fade_only := false
+var _move_hold_until := -INF
+var _move_lock_age := 0.0
+var _move_locked_base := Transform3D.IDENTITY
+var _move_locked_frame := Transform3D.IDENTITY
 var gl_final_yaw := 0.0
 var gl_motion_time := 0.0
 var gl_ds: PackedFloat32Array = PackedFloat32Array()   # distance along the curve on an even time grid (motion time)
@@ -2898,6 +2916,8 @@ var elev_target := 0.0
 var calm := false:
 	set(value):
 		calm = value
+		if calm:
+			_cancel_move_pose()
 		if _silhouette != null:
 			_silhouette.set_reduce_motion(calm)
 var _ign_t := -1.0            # issue 1581: seconds since this move's ignition beat began (-1 before it), a timed flash
@@ -2936,6 +2956,7 @@ const JET_K := 10.0           # how fast a jet level follows its push (1/s): sho
 
 
 func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
+	_handoff_move_pose()
 	cinematic = true
 	glide = true
 	segs = []
@@ -2949,6 +2970,24 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 	var seconds := gl_T * unit_s if gl_clear_clock.is_empty() else gl_clear_clock[-1]
 	path_dur = float(opts.get("duration", clampf(seconds, 0.05, float(opts.get("cap", 7.0)))))
 	path_dur *= float(opts.get("time_scale", 1.0))
+	if _move_age != INF:
+		# Retire the old carry by the top of the next gather or ram coil.
+		_move_blend = minf(MOVE_BLEND, path_dur * 0.4)
+		if gl_ign_u > 0.0:
+			_move_blend = minf(_move_blend, gl_ign_u * path_dur / (gl_T + 2.0 * gl_clear_lead))
+	if not (calm or _ram_run or campaign_map) and squad_kind.is_empty() and is_instance_valid(hull):
+		if _move_age == INF:
+			_move_base = hull.transform
+		_move_fade_only = false
+		_move_age = -path_dur
+		_move_unit = path_dur / (gl_T + 2.0 * gl_clear_lead)
+		_move_exit = 1.0
+		if gl_motion_time > 0.0 and (gl_thr_only or _gl_powered[-1] == 0 or gl_ign_u == 0.0):
+			# A back-off carries astern. A slide carries only its forward component.
+			var pts: Array = _gl_run["pts"]
+			var leg: Vector3 = pts[-1] - pts[-2]
+			leg.y = 0.0
+			_move_exit = leg.normalized().dot(Basis(Vector3.UP, gl_final_yaw).x)
 	_prev_pos = position
 	_vel = Vector3.ZERO
 	_acc = Vector3.ZERO
@@ -3759,6 +3798,10 @@ func _gl_follow(yaw: float, dist: float, tm: float) -> float:
 	if Vector2(tg.x, tg.z).length_squared() < 1e-8:
 		return yaw
 	var a := angle_difference(yaw, atan2(-tg.z, tg.x))
+	# A powered leg can retrace its own hexes. Arc speed stays positive even
+	# when the tangent points astern. Fade steering from one facing off to
+	# abeam so only the timed spin turns the nose while backing up.
+	w *= 1.0 - smoothstep(PI / 3.0, PI / 2.0, absf(a))
 	return yaw + (a - clampf(a, -deg_to_rad(2.0), deg_to_rad(2.0))) * w
 
 
@@ -4102,6 +4145,7 @@ func _glide_thrusters(d: Array, dts: float) -> void:
 	var a: Vector3 = fo[1]
 	var ak := 1.0 / maxf(gl_apk, 1e-4)
 	var fwd := a.dot(bow) * ak
+	_move_push = clampf(fwd, -1.0, 1.0)
 	var lat := a.dot(stb) * ak
 	var v_fwd := v.dot(bow) / maxf(gl_vpk, 1e-4)
 	var backing := v_fwd < -0.05
@@ -4199,6 +4243,7 @@ func _emit_jet(kind: String, f: Callable) -> void:
 
 
 func snap_to(p: Vector3, yaw: float) -> void:
+	_cancel_move_pose()
 	_ram_run = false
 	_ram_gap = Callable()
 	_ram_hit_at = INF
@@ -4930,6 +4975,117 @@ static func _ram_tick(ref: WeakRef, ship) -> void:
 		sv.ram_death_rebound(ship)
 
 
+# Preserve the actual (possibly capped) pose across a change of flight plan.
+# A ram or legacy path only fades the old pose, never adds a second gather.
+func _handoff_move_pose() -> void:
+	_move_from = _move_drawn if _move_age != INF else Vector2.ZERO
+	_move_drawn = _move_from
+	_move_hold_until = -INF
+	_move_fade_only = true
+	_move_blend = MOVE_BLEND
+	_move_age = INF if _move_from == Vector2.ZERO else 0.0
+
+
+func hold_move_pose(last: float) -> void:
+	if _move_age == INF or glide or _move_fade_only:
+		return
+	# Freeze trim and station drift with the carry. FireBrace still owns the pivot.
+	_move_locked_base = _move_base
+	_move_locked_frame = _move_frame
+	_move_lock_age = _move_age
+	_move_hold_until = maxf(last, _move_hold_until)
+
+
+func _cancel_move_pose() -> void:
+	if _move_age == INF:
+		return
+	_move_age = INF
+	_move_hold_until = -INF
+	_move_drawn = Vector2.ZERO
+	if is_instance_valid(hull):
+		hull.transform = _move_base
+		_sync_rest_followers()
+
+
+# Sample the ignition, brake and turn windows on the glide clock. Keep the unused
+# part of the arrival frame so a slow frame cannot delay the return to rest.
+func _apply_move_pose(dt: float, bob: Vector3) -> void:
+	var release := 1.0
+	if _move_hold_until != -INF:
+		# Substeps share the same FX timestamp. Count only time past the last shot.
+		var elapsed := maxf(0.0, _bob_time - _move_hold_until)
+		_move_age = _move_lock_age + elapsed
+		release = smoothstep(0.0, MOVE_BLEND, elapsed)
+	elif _move_fade_only:
+		_move_age += dt / maxf(speed_k, 0.05)
+		if _move_age >= _move_blend or path_dur <= 0.0:
+			_move_age = INF
+			_move_drawn = Vector2.ZERO
+			return
+	elif glide:
+		_move_age = (gl_p - 1.0) * path_dur
+	elif _move_age < 0.0:
+		_move_age = maxf(0.0, dt + _move_age * maxf(speed_k, 0.05))
+	else:
+		_move_age += dt
+	var profile: Dictionary = THRUST.POSE.get(FactionIds.canon(fac), THRUST.POSE.sunward)
+	var settle := clampf(lerpf(0.4, 0.9, mass / MASS_MAX) * float(profile.move_settle), 0.35, 0.9)
+	if _move_age >= settle and release == 1.0:
+		_move_age = INF
+		_move_hold_until = -INF
+		_move_drawn = Vector2.ZERO
+		return
+	_move_base = hull.transform
+	_move_frame = _rest_xf().translated_local(bob)
+	if release < 1.0:
+		_move_base = _move_locked_base if release == 0.0 else _move_locked_base.interpolate_with(_move_base, release)
+		_move_frame = _move_locked_frame if release == 0.0 else _move_locked_frame.interpolate_with(_move_frame, release)
+	var next := Vector2.ZERO if _move_fade_only else _sample_move_pose(profile, settle)
+	if _move_from != Vector2.ZERO:
+		var age := _move_age if _move_fade_only else (gl_p * path_dur if glide else _move_blend)
+		if age >= _move_blend:
+			_move_from = Vector2.ZERO
+		else:
+			next = _move_from.lerp(next, smoothstep(0.0, _move_blend, age))
+	_move_drawn = next
+	var pose := _move_base
+	if next.y != 0.0:
+		var yaw := Basis(Vector3.UP, next.y)
+		var centre := _move_frame * (Vector3.UP * (hull_lift + band_y))
+		pose.origin = centre + yaw * (pose.origin - centre)
+		pose.basis = yaw * pose.basis
+	# FireBrace and hits live on the parent. Spend only the remaining travel
+	# along the keel and undo the parent's heel so the slide stays level.
+	if next.x != 0.0:
+		var pivot := hull_pivot.transform if is_instance_valid(hull_pivot) else Transform3D.IDENTITY
+		var axis := _move_frame.basis.x.normalized()
+		var room := maxf(0.0, 0.04 * L - signf(next.x) * pivot.origin.dot(axis))
+		_move_drawn.x = signf(next.x) * minf(absf(next.x), minf(0.025 * L, room))
+		pose.origin += pivot.basis.inverse() * (axis * _move_drawn.x)
+	hull.transform = pose
+
+
+func _sample_move_pose(profile: Dictionary, settle: float) -> Vector2:
+	var tm := _gl_base_time(gl_p) if glide else gl_T
+	var after := maxf(0.0, _move_age)
+	var slide := 0.0
+	if gl_motion_time > 0.0:
+		var start := tm - gl_tm0
+		var stop := (start - gl_motion_time) * _move_unit + after
+		var ramp := minf(0.28, 0.4 * gl_motion_time * _move_unit)
+		var gather := smoothstep(-gl_ign_u, 0.0, start) if gl_ign_u > 0.0 else 0.0
+		var lag := lerpf(gather, 0.2 * _move_push, smoothstep(0.0, ramp, start * _move_unit))
+		slide = lerpf(-lag * float(profile.gather), _move_exit * float(profile.carry), smoothstep(-ramp, 0.0, stop))
+		slide *= smoothstep(0.0, settle, settle - stop)
+	var swing := 0.0
+	for spin: Dictionary in gl_turns:
+		var age := (tm - float(spin.t1)) * _move_unit + after
+		var rise := minf(0.20, (float(spin.t1) - float(spin.t0)) * _move_unit * gl_ta)
+		if rise > 0.0 and age > -rise and age < settle:
+			swing += signf(float(spin.d)) * smoothstep(-rise, 0.0, age) * smoothstep(0.0, settle, settle - age)
+	return Vector2(slide * L, deg_to_rad(float(profile.yaw)) * clampf(swing, -1.0, 1.0))
+
+
 func _step_motion(dt: float) -> void:
 	var warship := squad_kind.is_empty()
 	if dead:
@@ -5049,6 +5205,8 @@ func _step_motion(dt: float) -> void:
 			else:
 				# issue 2471: the rest pose turns the drawn hull about its own centre (hull_base centres it) and slides it
 				hull.transform = _rest_xf() * Transform3D(hull_basis, hull_base + bob + _guard_local_offset)
+			if _move_age != INF:
+				_apply_move_pose(dt, bob)
 			if _ram_run or _ram_hit_at != INF:
 				_ram_offset = _ram_pose()
 				hull.position += _ram_offset

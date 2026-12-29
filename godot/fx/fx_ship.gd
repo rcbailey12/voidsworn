@@ -2568,7 +2568,11 @@ func lock_muzzles(t: float, mounts: Array) -> void:
 
 
 func brace_volley(fx, line: Vector3, first: float, last: float, beam_end: float, guided: bool, light: bool, kick_scale: float) -> void:
-	if not is_instance_valid(hull_pivot) or dead or gone or fx.reduce_motion or _reduce_motion() or kick_scale <= 0.0:
+	if not is_instance_valid(hull_pivot) or dead or gone or fx.reduce_motion or _reduce_motion():
+		return
+	if is_instance_valid(_view):
+		_view.hold_move_pose(last)
+	if kick_scale <= 0.0:
 		return
 	var dir := root.global_basis.inverse() * line
 	dir.y = 0.0
