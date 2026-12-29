@@ -270,6 +270,14 @@ func _check_fleet_manifest_ultrawide() -> void:
 		check(view_rect.encloses(fm.manifest_scroll.get_global_rect()) and view_rect.encloses(fm.workspace.get_global_rect())
 			and view_rect.encloses(fm.detail.get_global_rect()) and view_rect.encloses(fm.primary.get_global_rect()),
 			"%s: all columns and DONE button stay inside viewport" % tag)
+		var scroll_x: float = fm.manifest_scroll.get_global_rect().position.x
+		check(absf(scroll_x - (fm.page_x - 22.0) * fm.k) <= 1.5,
+			"%s: ship list scroll left edge %.1f matches (page_x-22)*k %.1f" % [tag, scroll_x, (fm.page_x - 22.0) * fm.k])
+		var list_box: Node = fm.manifest_scroll.get_child(0) if fm.manifest_scroll.get_child_count() > 0 else null
+		var first_head: Node = list_box.get_child(0) if list_box != null and list_box.get_child_count() > 0 else null
+		var head_lbl: Label = first_head.get_child(0) as Label if first_head != null and first_head.get_child_count() > 0 else null
+		check(head_lbl != null and absf(head_lbl.get_global_rect().position.x - fm.page_x * fm.k) <= 1.5,
+			"%s: ship list drawn left edge %.1f matches page_x*k %.1f" % [tag, head_lbl.get_global_rect().position.x if head_lbl != null else -1.0, fm.page_x * fm.k])
 
 
 func _sample_loss_record() -> Dictionary:
@@ -302,6 +310,7 @@ func _check_killmail_clearance() -> void:
 	var record := _sample_loss_record()
 
 	var cases: Array = [
+		[Vector2i(1920, 1080), 0.9, "legacy"],
 		[Vector2i(1920, 1080), 1.0, "legacy"],
 		[Vector2i(2560, 1440), 1.0, "legacy"],
 		[Vector2i(3840, 2160), 1.0, "legacy"],

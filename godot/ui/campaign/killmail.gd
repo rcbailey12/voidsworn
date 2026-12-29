@@ -122,7 +122,7 @@ func _place_beside() -> void:
 	var gap := float(UiScale.px(CLEAR_GAP, _k))
 	var card_w: float = maxf(float(UiScale.px(CARD_MIN_W, _k)), _card.get_combined_minimum_size().x if is_instance_valid(_card) else 0.0)
 	var clear_left := report_right + gap
-	if clear_left + card_w + gap <= vw:
+	if vw > frame.y * 2.0 and clear_left + card_w + gap <= vw:
 		_center.anchor_right = 0.0; _center.offset_left = clear_left
 		_center.offset_right = minf(vw - gap, clear_left + card_w + float(UiScale.px(32.0, _k)))
 	elif vw <= frame.y * 2.0 and vw >= float(UiScale.px(1100, _k)):
