@@ -222,8 +222,6 @@ func _trim_ahead_for_battle(keep_paths: Array = []) -> void:
 	for p in _ahead_kept.keys():
 		if not keep.has(str(p)): _ahead_kept.erase(p)
 func _on_battle_cover_dropped(_pipes: int, _drop_us: int) -> void: _trim_ahead_for_battle()
-
-
 func _process(_dt: float) -> void:
 	_reap_retired_prefetches()
 	_step_campaign_read()

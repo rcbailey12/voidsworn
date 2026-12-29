@@ -17,6 +17,10 @@ const DEBRIS_MOD := preload("res://fx/layers/debris.gd")
 const PILOT_MOD := preload("res://fx/layers/pilot.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
 
+class StrStageNode extends Node:
+	var stage_mode := "yes"
+	var gfx: Node = null
+
 var failures := 0
 var checks := 0
 
@@ -797,6 +801,62 @@ func _test_eviction_seeded_differential() -> void:
 	STATIC_CACHES.clear_all()
 
 
+func _test_park_while_live_releases_on_reset(world: Node3D, cam: Camera3D) -> void:
+	STATIC_CACHES.clear_all()
+	var fake_stage := StrStageNode.new()
+	root.add_child(fake_stage)
+	var fx = _new_fx(world, cam, 0)
+	ATLAS_STOCK.register_fx(fx)
+	var chorus_paths: Array[String] = []
+	for asset: String in ["death_chorus_rupture", "death_chorus_ichor"]:
+		for ch: String in ["color", "flow", "thickness", "normal"]:
+			chorus_paths.append(DEATH_VFX.tex_path(asset, ch))
+	var h := Node3D.new()
+	world.add_child(h)
+	_add_box_ship(h, fx, "pk_cho", "chorus", Vector3(-30.0, 0.0, 0.0), [["bio", "bioplasma"]], false)
+	_add_box_ship(h, fx, "pk_sun", "sunward", Vector3(-10.0, 0.0, 0.0), [["battery", "battery"]], true)
+	_add_box_ship(h, fx, "pk_mer", "meridian", Vector3(10.0, 0.0, 0.0), [["lance", "lance"]], false)
+	_add_box_ship(h, fx, "pk_ecl", "eclipse", Vector3(30.0, 0.0, 0.0), [["gauss", "gauss"]], false)
+	await fx.warmup(cam, 0)
+	await process_frame
+	ATLAS_STOCK.touch_factions(["sunward", "meridian", "eclipse"])
+	var res4: Array = ATLAS_STOCK.resident_factions()
+	var weaks: Array[WeakRef] = _weak_stock_refs(chorus_paths)
+	_check(res4.size() == 4 and str(res4[0]) == "chorus" and weaks.size() == 8 and weaks[0] != null and weaks[0].get_ref() != null,
+		"4 protected factions stay resident with chorus oldest in LRU (%s)" % str(res4))
+	# Emit live Chorus cards and park BEFORE reset_encounter(), triggering eviction while cards are live.
+	var live_r := DEATH_VFX.emit_chorus_rupture(fx, null, Vector3.ZERO, Vector3.UP, fx.now, 10.0)
+	var live_i := DEATH_VFX.emit_chorus_ichor(fx, null, Vector3.ZERO, Vector3.RIGHT, fx.now, 10.0)
+	var lr_v: Variant = live_r.get_meta("pic_live", false) if is_instance_valid(live_r) else false
+	var li_v: Variant = live_i.get_meta("pic_live", false) if is_instance_valid(live_i) else false
+	var cards_live: bool = (lr_v is bool and lr_v) and (li_v is bool and li_v)
+	live_r = null
+	live_i = null
+	fx.park_encounter()
+	var evicted_on_park: bool = ATLAS_STOCK.bucket_vram_bytes("chorus") == 0 and not ATLAS_STOCK.has_cached(chorus_paths[0])
+	for n in fx.encounter_nodes():
+		if is_instance_valid(n):
+			(n as Node).free()
+	fx.reset_encounter()
+	h.free()
+	await process_frame
+	var dv_post: Dictionary = fx.dstate.get("death_vfx_atlases", {})
+	var still_dstate := 0
+	var still_weak := 0
+	for i in chorus_paths.size():
+		if dv_post.has(chorus_paths[i]):
+			still_dstate += 1
+		if weaks[i] != null and weaks[i].get_ref() != null:
+			still_weak += 1
+	_check(cards_live and evicted_on_park and still_dstate == 0 and still_weak == 0,
+		"park while live evicts oldest of 4 factions and reset_encounter releases returned card WeakRefs (live=%s evicted=%s dstate=%d weak=%d)" % [
+			str(cards_live), str(evicted_on_park), still_dstate, still_weak])
+	fake_stage.free()
+	fx.release(false)
+	fx.free()
+	STATIC_CACHES.clear_all()
+
+
 func _run() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -811,6 +871,7 @@ func _run() -> void:
 	_test_lru_eviction_and_budget()
 	_test_vram_format_accounting_and_defaults()
 	await _test_stage_reuse_eviction_releases_textures(world, cam)
+	await _test_park_while_live_releases_on_reset(world, cam)
 	_test_eviction_seeded_differential()
 	_test_dictionary_ship_entries(world, cam)
 	_test_encounter_state_reset_and_shutdown(world, cam)

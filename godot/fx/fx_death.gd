@@ -965,6 +965,7 @@ static func park_debris(fx) -> void:
 		if is_instance_valid(b): _park_plate(fx, b)
 	st.erase("body_plate_materials")
 	st["debris_awake"] = {}
+	if ResourceLoader.has_cached("res://fx/fx_atlas_stock.gd"): load("res://fx/fx_atlas_stock.gd").prune_fx_evicted(fx)
 
 
 static func _park_plate(fx, rb: RigidBody3D) -> void:
