@@ -4542,6 +4542,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 					var nova_fac := str(VU.get(id, {}).get("fac", ""))
 					sfx.play("boom_l", {"pos": p, "gain": 0.9, "variant": nova_fac})
 					sfx.play("bass_drop", {"pos": p, "gain": 0.75, "variant": nova_fac})
+				if V.get("locked_blast", {}).get("shooter") == id:
+					_retire_blast()
 			else:
 				# Launch has its own event when the wing actually leaves the carrier.
 				if sfx != null:
@@ -4625,7 +4627,12 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 					_set_rest_band(VU.get(e["unit"], {}), rammer)
 					if not reduce_motion:
 						rammer.elev += old_band - rammer.band_y
+		"blast_cancel":
+			_retire_blast()
 		"command_warning":
+			if not batch_view.get("locked_blast", {}).is_empty():
+				V["locked_blast"] = batch_view.locked_blast
+				_overlay()
 			var C = _command(str(e["id"]), _event_unit(e))
 			_log("%s is preparing %s. It strikes next round." % [_name(e["unit"]), str(C.get("n", e["id"]))], "e")
 			hud.set_watch(_watch_info(true))   # issue 4799: the pill comes with the sound and stays until the Command strikes
@@ -7772,6 +7779,26 @@ func _clear_overlay() -> void:
 		ghost.visible = false
 
 
+# Do not read ahead to a new aim or Command while this activation still plays.
+func _retire_blast() -> void:
+	V["locked_blast"] = {}
+	_overlay()
+	if _watch_last.get("kind") == &"cannon": _watch_last = {}
+	else: _watch_last.erase("cannon")
+	hud.set_watch(_watch_last)
+	if _plan_last.has("threat"):
+		_plan_last.threat = _watch_last
+		hud.set_plan(_plan_last)
+
+
+func _mark_blast(hexes: Array, fills: Dictionary, rings: Dictionary, styles := {}) -> void:
+	for h in hexes:
+		var key: String = board.key(h.x, h.y)
+		fills[key] = Board.LS.ROLE["blast_fill"]
+		rings[key] = Board.LS.ROLE["blast"]
+		styles.erase(key)
+
+
 func _overlay() -> void:
 	if quitting or board == null or not is_instance_valid(board):
 		return
@@ -7787,6 +7814,8 @@ func _overlay() -> void:
 		board.set_danger(_danger_bands())
 	if _threat_busy and _worker_owns_rules():
 		return   # issue 1433: keep the last drawing; the publish redraws it (no blank reach area while the map computes)
+	var shot: Dictionary = V.get("locked_blast", {})
+	var marked := _blast_hexes(int(shot.center.q), int(shot.center.r)) if not shot.is_empty() else []
 	if not _can_act():
 		_clear_overlay()
 		var fire_rings := {}
@@ -7803,8 +7832,10 @@ func _overlay() -> void:
 			if not au.is_empty() and not bool(au.get("dead", false)) and (au.has("foot") or (au.has("q") and au.has("r"))):
 				for h in au.get("foot", [au]):
 					fire_rings[board.key(int(h["q"]), int(h["r"]))] = EMBER_3D
-		if threat_on or not fire_rings.is_empty():
-			board.set_overlay(_threat_fills() if threat_on else {}, fire_rings)
+		if threat_on or not fire_rings.is_empty() or not marked.is_empty():
+			var fire_fills := _threat_fills() if threat_on else {}
+			_mark_blast(marked, fire_fills, fire_rings)
+			board.set_overlay(fire_fills, fire_rings)
 		return
 	var fills := {}
 	var rings := {}
@@ -7854,10 +7885,7 @@ func _overlay() -> void:
 					rings[board.key(h.q, h.r)] = Board.LS.ROLE["danger"]
 	if mode == "nova" and not u.is_empty():
 		var blast := _nova_blast(hover.x, hover.y)
-		for h in blast["hexes"]:
-			var bk: String = board.key(h.x, h.y)
-			fills[bk] = Board.LS.ROLE["blast_fill"]
-			rings[bk] = Board.LS.ROLE["blast"]
+		_mark_blast(blast.hexes, fills, rings)
 		for f in blast["friends"]:
 			for h in f.get("foot", [f]):
 				rings[board.key(h.q, h.r)] = Board.LS.ROLE["danger"]
@@ -7942,6 +7970,7 @@ func _overlay() -> void:
 			if float(_threat_one[k]) > 0.0:
 				reach[k] = true
 	board.set_reach(reach)   # an outline round the area, not a fill (PC pictures, Nov 22)
+	_mark_blast(marked, fills, rings, styles)
 	board.set_overlay(fills, rings, styles)
 	board.set_focus(_pos(sel) if sel != "" and views.has(sel) else cam.t)
 	_sync_target_silhouette()
@@ -8423,21 +8452,22 @@ func _ghost_threat_for(u: Dictionary, st) -> Dictionary:
 	ex["world"] = world / float(maxi(1, foot.size()))
 	ex["cells"] = cells
 	ex["keys"] = gkeys
-	ex["chips"] = movement_chips(_R(), ru, st, ex)
+	ex["chips"] = movement_chips(_R(), ru, st, ex, V.get("locked_blast", {}))
 	ex["text"] = " · ".join(ex.chips)
 	ex["ver"] = int(api.version)
 	ex["unit"] = str(u["id"])
 	return ex
 
 
-static func movement_chips(rules, ru, st, exposure: Dictionary) -> PackedStringArray:
+static func movement_chips(rules, ru, st, exposure: Dictionary, shot := {}) -> PackedStringArray:
 	var chips := PackedStringArray()
 	if ru == null or rules.moveHexCount(st) <= 0: return chips
 	var projected: Dictionary = rules.stateView(ru, st)
+	var marked: bool = not shot.is_empty() and rules.hdist(projected, shot.center) <= 1
 	var well = rules.B.get("well")
 	if well != null and not rules.jt(ru.get("isSq")) and rules.hdist(projected, well) <= rules.WELL_RIM:
 		chips.append("DEAD STAR -%d" % rules.WELL_DMG)
-	if exposure.lethal: chips.append(exposure_text(exposure.now, exposure.now))
+	if exposure.lethal and exposure.now > 0: chips.append(exposure_text(exposure.now, exposure.now))
 	var limit := 3 if exposure.lethal else 2
 	for w in projected.weapons:
 		var rake := roundi(100.0 * rules.rakeBonus(projected, w))
@@ -8448,7 +8478,7 @@ static func movement_chips(rules, ru, st, exposure: Dictionary) -> PackedStringA
 	if cover > 0 and chips.size() < limit: chips.append("COVER -%d%%" % cover)
 	var evade := roundi(rules.motionHit(projected))
 	if evade < 0 and chips.size() < limit: chips.append("EVASIVE %d%%" % evade)
-	if not exposure.lethal and chips.size() < limit and (exposure.now > 0 or exposure.was > 0):
+	if not exposure.lethal and chips.size() < limit and (exposure.now > 0 or (exposure.was > 0 and not marked)):
 		# "Safe" is about enemy guns, so a spot on the dead star's rim never says it beside the pull's own damage.
 		var rim := not chips.is_empty() and chips[0].begins_with("DEAD STAR")
 		chips.append("No enemy can fire" if rim and exposure.now == 0 else exposure_text(exposure.now, exposure.was))
@@ -8866,13 +8896,7 @@ func _nova_blast(q: int, r: int) -> Dictionary:
 			break
 	if not ok:
 		return out
-	var on := {}
-	for h in V.get("hexes", []):
-		on[Vector2i(int(h["q"]), int(h["r"]))] = true
-	var c := Vector2i(q, r)
-	for hv in [c] + _HEX_DIRS.map(func(d): return c + d):
-		if on.is_empty() or on.has(hv):
-			out["hexes"].append(hv)
+	out["hexes"] = _blast_hexes(q, r)
 	for x in V.get("units", []):
 		if x["dead"] or hex_distance(x, {"q": q, "r": r}) > 1:
 			continue
@@ -8880,6 +8904,16 @@ func _nova_blast(q: int, r: int) -> Dictionary:
 		if x["side"] == "player":
 			out["friends"].append(x)
 	return out
+
+
+func _blast_hexes(q: int, r: int) -> Array:
+	var c := Vector2i(q, r)
+	var board_hexes: Array = V.get("hexes", [])
+	if board_hexes.is_empty(): return [c] + _HEX_DIRS.map(func(d): return c + d)
+	var hexes := []
+	for h in board_hexes:
+		if _hex_d(q, r, int(h.q), int(h.r)) <= 1: hexes.append(Vector2i(int(h.q), int(h.r)))
+	return hexes
 
 
 func _nova_tip(q: int, r: int) -> String:

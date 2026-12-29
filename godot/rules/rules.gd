@@ -2773,7 +2773,7 @@ func fadeRoute(u) -> Variant:   # the way to safer ground after firing, or null 
 	var best = null; var bv = here
 	eval_begin()
 	var reach := computeReach(u, true, true)
-	for st in reach.states:
+	for st in _blast_safe_states(u, reach.states):
 		if st.q == u["q"] and st.r == u["r"]: continue
 		var v = stateView(u, st); var th = evalThreat(v, foes, true)
 		if th < bv:
@@ -4959,6 +4959,7 @@ func _ai_ram_worthwhile(u, target, hit: Dictionary) -> bool:
 	return hit.dmg >= target["hp"] * (0.3 if jt(RAM_FAC.get(u["fac"])) else 0.45)
 
 func _ai_would_ram(u, info) -> bool:
+	if info != null and not info.path.is_empty() and _ally_blast(u, info.path.back()): return false
 	return info != null and info.path.size() >= 2 and _ai_ram_worthwhile(u, info.t, ramRunEstimate(u, info))
 func tacticRam(u) -> bool:
 	if _ai_would_ram(u, ramInfo(u)):
@@ -5026,6 +5027,7 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 			t["killedBy"] = (pu if pu != null else by)["name"]
 		else: t["killedBy"] = by["name"]
 	t["dead"] = true; t["hp"] = 0
+	if B.has("locked_blast") and B.locked_blast.shooter == t.id: _cancel_blast("death")
 	CombatRecords.kill(B, RUN, t, fatal)
 	if by != null and by["side"] == "player" and t["side"] == "enemy":   # Razormaw T2b, Matriarch capstone 2: the kill is recorded
 		if not jt(by.get("isSq")) and treeSkill("scentDark") != null and cmdActive("player", "surge"): by["treeScent"] = {"r": B["round"], "from": t["id"]}
@@ -5540,6 +5542,7 @@ func _has_reserve(side) -> bool:
 	return false
 
 func _set_battle_end(outcome: String, cause: String) -> void:
+	if B.has("locked_blast"): _cancel_blast("battle_end")
 	B["over"] = outcome
 	end_cause = cause
 
@@ -8129,7 +8132,8 @@ func sqPlan(s):
 		if sqWants(s, t) or (ord != null and ord.kind == "strike" and is_same(ord.t, t)): foes.append(t)
 	if foes.size() == 0: return null
 	var reach := computeReach(s, true, true)
-	var ready = readyList(s); var states = reach.states; var here = {"q": s["q"], "r": s["r"], "f": s["facing"], "cost": 0, "stay": true}
+	var ready = readyList(s); var states := _blast_safe_states(s, reach.states)
+	var here = {"q": s["q"], "r": s["r"], "f": s["facing"], "cost": 0, "stay": true}
 	var leash := sqLeash(s, ord)
 	var carrier = leash.carrier; var stc = leash.stance; var guard = leash.guard
 	var lim = leash.limit; var leashOK = leash.allows
@@ -8142,7 +8146,8 @@ func sqPlan(s):
 	for w in ready:
 		if w["arc"] != "T": can_share_facings = false
 	var costs_by_hex := {}
-	for st in [here] + states:
+	var escaping := _ally_blast(s, here) and not states.is_empty() and not _ally_blast(s, states[0])
+	for st in (states if escaping else [here] + states):
 		if not leashOK.call(st): continue
 		if can_share_facings:
 			# Same shots at this hex, and increasing cost can only lower their scores.
@@ -8166,6 +8171,10 @@ func sqPlan(s):
 	if best != null:
 		if not best.st.get("stay", false): resolveReachRoute(reach, best.st)
 		return best
+	if escaping:
+		for st in states:
+			if leashOK.call(st): return {"st": resolveReachRoute(reach, st), "t": null, "attack": false}
+		return {"st": resolveReachRoute(reach, states[0]), "t": null, "attack": false}
 	if guard != null:
 		var hm = null; var hd = hdist(s, guard)
 		for st in states:
@@ -8301,6 +8310,7 @@ func autoBlink(u):
 	var hurt: bool = u["hp"] < u["maxHp"] * 0.35; var best = null; var bv = -1e9
 	eval_begin()
 	for h in hs:
+		if _ally_blast(u, h): continue
 		var v = -1e9
 		for f in range(6):
 			var st = stateView(u, {"q": h.q, "r": h.r, "f": f}); var o = evalOffense(st, readyList(u), foes); var th = evalThreat(st, foes, true)
@@ -8355,6 +8365,8 @@ func launchHexes(u) -> Array:   # R497: a two-hex carrier launches beside either
 				if seen.has(k2): continue
 				seen[k2] = 1
 				if onBoard(h2.q, h2.r) and not blocks(terr(h2.q, h2.r)) and not occ.has(k2): o.append(h2)
+	if B.has("locked_blast") and u.side == "enemy":
+		return o.filter(func(h): return hdist(h, B.locked_blast.center) > 1)
 	return o
 func _blinkOk(u, h) -> bool:
 	if not (h is Dictionary) or h.get("q") == null or h.get("r") == null: return false
@@ -9467,6 +9479,42 @@ func _ai_nova_hex(u) -> Variant:
 			best = h
 	return best if best_value >= AI_NOVA_MIN else null
 
+# Daybreak calls one shot at the end of its turn. A skipped activation never consumes it.
+func daybreakBoss(u) -> bool:
+	if u.get("tpl") != "ascendant" or u.side != "enemy" or u.fac != "sunward" or not jt(u.get("boss")): return false
+	var cfg: Dictionary = B.get("cfg", {})
+	return cfg.get("kind") == "boss" or str(cfg.get("fightGrade", "")) == "boss"
+
+func _ally_blast(u, st) -> bool:
+	return B.has("locked_blast") and u.side == "enemy" and hdist(posView(u, st.q, st.r, st.get("f")), B.locked_blast.center) <= 1
+
+# Filter destinations only. Routes may cross the mark and trapped ships can still fight.
+func _blast_safe_states(u, states: Array) -> Array:
+	if not B.has("locked_blast") or u.side != "enemy": return states
+	var safe := states.filter(func(st): return not _ally_blast(u, st))
+	return states if safe.is_empty() else safe
+
+func _cancel_blast(reason: String) -> void:
+	var shot: Dictionary = B.locked_blast
+	B.erase("locked_blast")
+	shot.merge({"reason": reason, "round": B.round})
+	B.get_or_add("blast_cancellations", []).append(shot)
+	emit({"t": "blast_cancel", "unit": shot.shooter, "reason": reason})
+
+func _fire_locked_blast(u) -> void:
+	var shot: Dictionary = B.get("locked_blast", {})
+	if shot.get("shooter") != u.id: return
+	var arg := {"hex": shot.center}
+	if u.get("ab") != "nova" or not canAbility(u) or not _novaHexOk(u, arg):
+		_cancel_blast("invalid_aim")
+		return
+	for ally in alive("enemy"):
+		if hdist(ally, shot.center) <= 1:
+			_cancel_blast("wing" if jt(ally.get("isSq")) else "escort")
+			return
+	B.erase("locked_blast")
+	useAbility(u, arg)   # Even an empty hex spends the shell.
+
 func aiAbilities(u, live: Callable, mode) -> bool:
 	var foes = alive("player")
 	if foes.size() == 0 or jt(u.get("dead")): return live.call()
@@ -9690,6 +9738,10 @@ func aiUnit(u) -> void:
 	B["aiActive"] = u
 	_burn = null
 	if not live.call(): return
+	var daybreak := daybreakBoss(u)
+	if daybreak:
+		_fire_locked_blast(u)
+		if not live.call() or jt(B.get("over")): return
 	var foes = alive("player")
 	if foes.size() == 0: return
 	if not aiAbilities(u, live, "pre"): return
@@ -9700,7 +9752,7 @@ func aiUnit(u) -> void:
 	var ready = readyList(u)
 	eval_begin()   # to eval_end below nothing moves, fires or draws a die
 	var reach := _ai_move_reach(u)
-	var states: Array = reach.states
+	var states := _blast_safe_states(u, reach.states)
 	var minR = INF
 	for w in ready:
 		if w["k"] != "flak": minR = min(minR, w["opt"])
@@ -9879,7 +9931,7 @@ func aiUnit(u) -> void:
 		B["aiActive"] = null; u["activated"] = true; return
 	var fired = vctx.result
 	if not vctx.started:
-		if u.get("ab") == "nova" and abilityUseful(u):
+		if not daybreak and u.get("ab") == "nova" and abilityUseful(u):
 			var bh = _ai_nova_hex(u)
 			if bh != null:
 				useAbility(u, {"hex": bh})
@@ -9892,4 +9944,9 @@ func aiUnit(u) -> void:
 	if fired == null or not live.call() or jt(B.get("over")): return
 	if not aiAfterFire(u, live, runner): return
 	if not jt(fired) and aiShouldBrace(u, true): giveOrder(u, "brace")
+	if daybreak and live.call() and not jt(B.get("over")) and not jt(u.get("braced")) and u.get("ab") == "nova" and u.abCd <= 1:
+		var center = _ai_nova_hex(u)
+		u["noNovaTarget"] = center == null
+		if center != null:
+			B["locked_blast"] = {"center": center, "shooter": u.id, "due_round": int(B.round) + 1}
 	B["aiActive"] = null; u["activated"] = true

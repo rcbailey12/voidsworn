@@ -347,7 +347,7 @@ func _i_view() -> Dictionary:
 		return {"phase": phase, "halt": halted, "round": 0, "side": "", "over": null, "units": [],
 			"ask": null, "skill_target": {}, "terrain": {}, "map": {}, "obj": null, "focus": null,
 			"arena": "", "cut": [], "hexes": [], "zones": {}, "enemy_cp": 0, "enemy_start_cp": 0,
-			"no_rout": false, "endCause": ""}
+			"no_rout": false, "endCause": "", "locked_blast": {}}
 	var B = R.B; var us := []
 	for u in B["units"]:
 		if R.jt(u.get("treeOff")): continue   # issue #305: a reserve held off the field is not drawn or listed until it arrives
@@ -375,6 +375,7 @@ func _i_view() -> Dictionary:
 		"obj": B["obj"].duplicate(true) if B.get("obj") != null else null, "units": us, "focus": B["aiFocus"]["id"] if B.get("aiFocus") != null else null, "arena": B["arena"], "cut": R.CUT.keys() if R.CUT != null else [], "hexes": _hexes, "zones": _zones(), "halt": halted if halted != "" else null,
 		"enemy_cp": R.sideCP("enemy") + R.riserCP("enemy"), "enemy_start_cp": R.z0(R.g(B.get("cp0"), "enemy")),
 		"no_rout": R.jt(B.get("hunterNoRout")),
+		"locked_blast": B.get("locked_blast", {}).duplicate(true),   # {} or {shooter: id, center: {q, r}, due_round}
 		"endCause": R.end_cause if R.jt(B.get("over")) else ""}
 func _zones() -> Dictionary: # battle.js objZone: "exit" (breakthrough: jump clear here), "texit" (intercept: transports escape here), "guard" (defend: the ring 2 hexes out)
 	var o := {}
@@ -1552,6 +1553,10 @@ func _round_snapshot_has_shape(s: Variant) -> bool:
 	if not (b.get("units") is Array and b.get("terrain") is Dictionary and b.get("cfg") is Dictionary): return false
 	if not (b.get("round") is int and b["round"] >= 1 and b.get("side") in ["player", "enemy"]): return false
 	if not _finite_number(b.get("emptyRounds", 0)): return false   # the handoff counts on from it
+	if b.has("locked_blast"):
+		var shot = b.locked_blast
+		if not (shot is Dictionary and shot.get("shooter") is String and shot.get("due_round") is int): return false
+		if not (shot.get("center") is Dictionary and _finite_number(shot.center.get("q")) and _finite_number(shot.center.get("r"))): return false
 	for u in b["units"]:
 		if not u is Dictionary: return false
 		if R.jt(u.get("dead")) or R.jt(u.get("treeOff")): continue

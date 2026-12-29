@@ -284,6 +284,42 @@ func _nova() -> void:
 	_done(b)
 
 
+func _daybreak() -> void:
+	var api := API.new()
+	api.load_rules()
+	api.new_battle_scenario("s1")
+	var b := _battle(api)
+	var tb: TestBoard = b.board
+	var center := {"q": 10, "r": 6}
+	api.R.B.locked_blast = {"center": center, "shooter": api.R.caps("enemy")[0].id, "due_round": 2}
+	api.R.B.terrain.clear()
+	api.R.B.well = null
+	_sync(b)
+	b._overlay()
+	var keys := {}
+	for h in b.V.hexes:
+		if api.R.hdist(h, center) <= 1: keys[tb.key(h.q, h.r)] = true
+	_check(keys.size() == 7 and keys.keys().all(func(k): return tb.last_fills.get(k) == Battle.Board.LS.col("blast_fill") and tb.last_rings.get(k) == Battle.Board.LS.col("blast")), "Daybreak marks the rules blast outside player targeting mode")
+	var ship: Dictionary = api.R.caps("player")[0].duplicate()
+	ship.merge({"cls": "Dreadnought", "weapons": [], "hexMoved": 0}, true)
+	for q in [7, 8, 10]:
+		var st := {"q": q, "r": 6, "f": 0, "move_hexes": 1}
+		var ex := {"now": 0, "was": 1, "lethal": false}
+		var chips := Battle.movement_chips(api.R, ship, st, ex, b.V.locked_blast)
+		_check(chips.has("Safe") == (q == 7), "neither a marked bow nor a direct hit is Safe")
+		api.R.B.well = center
+		_check(q == 7 or not Battle.movement_chips(api.R, ship, st, ex, b.V.locked_blast).has("No enemy can fire"), "the rim gives no false reassurance")
+		api.R.B.well = null
+	b.busy = true
+	api.R.B.erase("locked_blast")
+	b._overlay()
+	_check(tb.last_fills.size() == 7, "playback holds the displayed blast until the view catches up")
+	_sync(b)
+	b._overlay()
+	_check(tb.last_fills.is_empty(), "the next view clears the mark")
+	_done(b)
+
+
 func _well() -> void:
 	var api := API.new()
 	api.load_rules()
@@ -382,6 +418,7 @@ func _relay() -> void:
 func _run() -> void:
 	_ram()
 	_nova()
+	_daybreak()
 	_well()
 	_wing()
 	_relay()
