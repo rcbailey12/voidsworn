@@ -7,9 +7,9 @@ const ModalFocus = preload("res://ui/theme/modal_focus.gd")
 const Portraits = preload("res://portraits/portraits.gd")
 const Report = preload("res://ui/campaign/after_action_report.gd")
 const UiScale = preload("res://ui/ui_scale.gd")
-const REPORT_OUTER_W := 1096.0   # centered victory/defeat report outer width (1040 content + 56 frame/lane, design px)
+const REPORT_OUTER_W := 1084.0   # centered victory/defeat report outer width (1040 content + 44 T3 frame pad, design px)
 const CARD_MIN_W := 420.0        # 396 scroll + tooltip frame horizontal padding (design px)
-const CLEAR_GAP := 20.0          # clearance between report modal, card, and viewport edge (design px)
+const CLEAR_GAP := 10.0          # clearance between report modal, card, and viewport edge (design px)
 
 var _beside_report := false
 var _center: CenterContainer = null; var _card: PanelContainer = null; var _k := 1.0
@@ -125,7 +125,7 @@ func _place_beside() -> void:
 	if clear_left + card_w + gap <= vw:
 		_center.anchor_right = 0.0; _center.offset_left = clear_left
 		_center.offset_right = minf(vw - gap, clear_left + card_w + float(UiScale.px(32.0, _k)))
-	elif vw >= float(UiScale.px(1100, _k)):
+	elif vw <= frame.y * 2.0 and vw >= float(UiScale.px(1100, _k)):
 		_center.anchor_left = 0.34; _center.anchor_top = 0.12
 
 

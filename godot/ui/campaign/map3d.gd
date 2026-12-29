@@ -367,7 +367,7 @@ func _sync_sheet_veil() -> void:
 	if vs.x <= 0.0: vs = size if size.x > 0.0 else Vector2(1920.0, 1080.0)
 	var vw: float = size.x if size.x > 0.0 else vs.x
 	var cap: float = minf(vw, float(UiScale.px(VEIL_W, UiScale.k_for(vs))))
-	if vw * 0.43 > cap:
+	if vw > vs.y * 2.0 and vw * 0.43 > cap:
 		sheet_veil.anchor_right = 0.0; sheet_veil.offset_right = cap
 	else:
 		sheet_veil.anchor_right = 0.43; sheet_veil.offset_right = 0.0

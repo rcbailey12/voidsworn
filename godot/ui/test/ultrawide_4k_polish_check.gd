@@ -129,6 +129,7 @@ func _check_map3d_veil() -> void:
 	await _frames(3)
 
 	var cases: Array = [
+		[Vector2i(1920, 1080), 0.9, false],
 		[Vector2i(1920, 1080), 1.0, false],
 		[Vector2i(2560, 1440), 1.0, false],
 		[Vector2i(3840, 2160), 1.0, false],
@@ -150,20 +151,21 @@ func _check_map3d_veil() -> void:
 		var k: float = UiScale.k_for(Vector2(sz))
 		var vw: float = float(sz.x)
 		var cap: float = minf(vw, float(UiScale.px(Map3D.VEIL_W, k)))
-		var expect_w: float = minf(vw * 0.43, cap)
+		var capped: bool = vw > float(sz.y) * 2.0 and vw * 0.43 > cap
+		var expect_w: float = cap if capped else vw * 0.43
 		var tag := "UW-01 map3d %dx%d@%.1fx" % [sz.x, sz.y, sc]
-		if vw * 0.43 > cap:
+		if capped:
 			check(is_zero_approx(chart.sheet_veil.anchor_right) and is_equal_approx(chart.sheet_veil.offset_right, cap),
 				"%s: ultrawide sheet_veil caps at design width %.1f (got anchor=%.2f offset=%.1f)" % [tag, cap, chart.sheet_veil.anchor_right, chart.sheet_veil.offset_right])
 		else:
 			check(is_equal_approx(chart.sheet_veil.anchor_right, 0.43) and is_zero_approx(chart.sheet_veil.offset_right),
-				"%s: 16:9 sheet_veil keeps 0.43 anchor (got anchor=%.2f offset=%.1f)" % [tag, chart.sheet_veil.anchor_right, chart.sheet_veil.offset_right])
+				"%s: non-ultrawide sheet_veil keeps 0.43 anchor (got anchor=%.2f offset=%.1f)" % [tag, chart.sheet_veil.anchor_right, chart.sheet_veil.offset_right])
 		check(absf(chart.sheet_veil.size.x - expect_w) <= 1.5 and chart.sheet_veil.size.x <= vw + 0.5,
 			"%s: sheet_veil rendered width %.1f matches %.1f within viewport" % [tag, chart.sheet_veil.size.x, expect_w])
 		if wide:
 			check(chart.sheet_veil.size.x < vw * 0.43 - 300.0,
 				"%s: ultrawide veil %.1f avoids 43%% over-darkening (old %.1f)" % [tag, chart.sheet_veil.size.x, vw * 0.43])
-		elif sz.x * 9 == sz.y * 16 and is_equal_approx(sc, 1.0):
+		elif sz.x * 9 == sz.y * 16:
 			check(absf(chart.sheet_veil.size.x - vw * 0.43) <= 1.5,
 				"%s: 16:9 veil %.1f matches legacy 43%% (%.1f)" % [tag, chart.sheet_veil.size.x, vw * 0.43])
 
@@ -173,6 +175,7 @@ func _check_map3d_veil() -> void:
 
 func _check_title_veil() -> void:
 	var cases: Array = [
+		[Vector2i(1920, 1080), 0.9, false],
 		[Vector2i(1920, 1080), 1.0, false],
 		[Vector2i(2560, 1440), 1.0, false],
 		[Vector2i(3840, 2160), 1.0, false],
@@ -196,7 +199,7 @@ func _check_title_veil() -> void:
 		await _frames(4)
 		var tag := "UW-02 title %dx%d@%.1fx" % [sz.x, sz.y, sc]
 		var vw: float = float(sz.x)
-		var cap: float = minf(vw, float(t.s(1200)))
+		var cap: float = minf(vw, float(t.s(1200))) if vw > float(sz.y) * 2.0 else vw
 		var expect_w: float = clampf(vw * 0.62, minf(cap, float(t.s(900))), cap)
 		check(is_instance_valid(t._veil) and is_equal_approx(t._veil.offset_right, expect_w),
 			"%s: veil_w %.1f matches expected %.1f" % [tag, t._veil.offset_right if is_instance_valid(t._veil) else -1.0, expect_w])
@@ -204,7 +207,7 @@ func _check_title_veil() -> void:
 			if wide:
 				check(t._veil.offset_right <= float(t.s(1200)) + 0.5 and t._veil.offset_right < vw * 0.62 - 500.0,
 					"%s: ultrawide veil capped at 1200 design px (got %.1f vs old %.1f)" % [tag, t._veil.offset_right, vw * 0.62])
-			elif sz.x * 9 == sz.y * 16 and is_equal_approx(sc, 1.0):
+			elif sz.x * 9 == sz.y * 16:
 				check(is_equal_approx(t._veil.offset_right, vw * 0.62),
 					"%s: 16:9 veil stays identical at 62%% (%.1f)" % [tag, t._veil.offset_right])
 		shell.queue_free()
@@ -299,18 +302,20 @@ func _check_killmail_clearance() -> void:
 	var record := _sample_loss_record()
 
 	var cases: Array = [
-		[Vector2i(1920, 1080), 1.0, false],
-		[Vector2i(2560, 1440), 1.0, false],
-		[Vector2i(3840, 2160), 1.0, false],
-		[Vector2i(3440, 1440), 1.0, true],
-		[Vector2i(3440, 1440), 1.15, true],
-		[Vector2i(5120, 1440), 1.0, true],
+		[Vector2i(1920, 1080), 1.0, "legacy"],
+		[Vector2i(2560, 1440), 1.0, "legacy"],
+		[Vector2i(3840, 2160), 1.0, "legacy"],
+		[Vector2i(3440, 1440), 1.0, "clear"],
+		[Vector2i(3440, 1440), 1.15, "clear"],
+		[Vector2i(3440, 1440), 1.3, "clear"],
+		[Vector2i(3440, 1440), 1.4, "solo"],
+		[Vector2i(5120, 1440), 1.0, "clear"],
 	]
 	for item: Variant in cases:
 		var cfg: Array = item as Array
 		var sz: Vector2i = cfg[0] as Vector2i
 		var sc: float = float(cfg[1])
-		var expect_clear: bool = bool(cfg[2])
+		var mode: String = str(cfg[2])
 		root.size = sz
 		UiScale.set_player(sc)
 		ui._rescale()
@@ -333,12 +338,15 @@ func _check_killmail_clearance() -> void:
 			var card_r := card.get_global_rect()
 			var view_rect := Rect2(Vector2.ZERO, Vector2(sz)).grow(1.5)
 			check(view_rect.encloses(card_r), "%s: KillmailCard stays inside viewport (%s)" % [tag, str(card_r)])
-			if expect_clear:
+			if mode == "clear":
 				var min_gap := float(UiScale.px(Killmail.CLEAR_GAP, ui.k)) - 1.5
 				check(not dlg_r.intersects(card_r) and card_r.position.x >= dlg_r.end.x + min_gap,
 					"%s: Killmail clears report modal cleanly (card.x=%.1f, dlg.end.x=%.1f)" % [tag, card_r.position.x, dlg_r.end.x])
 				check(card_r.position.x - dlg_r.end.x <= float(UiScale.px(80.0, ui.k)),
 					"%s: Killmail stays near report modal without bezel drift (gap=%.1f)" % [tag, card_r.position.x - dlg_r.end.x])
+			elif mode == "solo":
+				check(absf(card_r.get_center().x - float(sz.x) * 0.5) <= 2.0,
+					"%s: ultrawide over-tight scale falls back to centered solo modal (center=%.1f vs %.1f)" % [tag, card_r.get_center().x, float(sz.x) * 0.5])
 			else:
 				var center: CenterContainer = mail.get_child(1) as CenterContainer
 				check(center != null and is_equal_approx(center.anchor_left, 0.34) and is_equal_approx(center.anchor_top, 0.12),
@@ -348,16 +356,18 @@ func _check_killmail_clearance() -> void:
 		C.close_modal()
 		await _frames(3)
 
-	# Non-beside Killmail stays centered even on 21:9 ultrawide.
+	# Non-beside Killmail stays centered even on 21:9 ultrawide (wait for viewport size_changed render flush first).
 	root.size = Vector2i(3440, 1440)
 	UiScale.set_player(1.0)
 	ui._rescale()
+	await _frames(3)
 	Killmail.open(ui.modal_box, record, ui.k, C.clsName, false)
 	await _frames(4)
 	var solo: Control = ui.modal_box.get_node_or_null("Killmail") as Control
 	var solo_card: Control = solo.find_child("KillmailCard", true, false) as Control if solo != null else null
-	check(solo_card != null and absf(solo_card.get_global_rect().get_center().x - 1720.0) <= 2.0,
-		"UW-04 non-beside killmail stays centered on 3440x1440")
+	var solo_cx: float = solo_card.get_global_rect().get_center().x if solo_card != null else -1.0
+	check(solo_card != null and absf(solo_cx - 1720.0) <= 2.0,
+		"UW-04 non-beside killmail stays centered on 3440x1440 (solo=%s cx=%.1f)" % [str(solo != null), solo_cx])
 	if solo != null:
 		solo._close()
 	await _frames(3)

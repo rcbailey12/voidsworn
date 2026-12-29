@@ -99,7 +99,7 @@ func _build() -> void:
 	root.add_child(shade)
 	# the veil: near black under the column, capped in design px on ultrawide so the showcase battle stays bright
 	var vw := vs.x
-	var veil_max := minf(vw, float(s(1200)))
+	var veil_max := minf(vw, float(s(1200))) if vw > vs.y * 2.0 else vw
 	var veil_w := clampf(vw * 0.62, minf(veil_max, float(s(900))), veil_max)
 	_veil = TextureRect.new()
 	_veil.texture = GS.sheet_veil()
