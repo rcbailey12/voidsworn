@@ -2310,6 +2310,18 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 	}""")
 		code = SH.patch(code, "vec3(0.3, 0.55, 0.15)), UV);", "vec3(0.3, 0.55, 0.15)), pic);")
 		code = SH.patch(code, "ramp = prism_edge(ramp, lum, UV);", "ramp = prism_edge(ramp, lum, pic);")
+		# Attached plumes and star tails expand in view space. Clip their actual corners after the pixel floor and lift.
+		code = SH.patch(code, "uniform float looping = 0.0;", "uniform float looping = 0.0;\nuniform vec4 flight_plane = vec4(0.0);")
+		code = SH.patch(code, "particle_depth -= root_lift;", """particle_depth -= root_lift;
+	if (length(flight_plane.xyz) > 0.5) {
+		// Remove the view translation so the rotated normal still measures from the world origin.
+		vec3 plane_axis = (VIEW_MATRIX * vec4(flight_plane.xyz, 0.0)).xyz;
+		vec3 corner = view_c + vec3(offset, 0.0) - VIEW_MATRIX[3].xyz;
+		vec3 projected = corner * plane_axis;
+		float past = projected.x + projected.y + projected.z - flight_plane.w;
+		view_c -= plane_axis * max(past + 0.001, 0.0);
+		particle_depth = -view_c.z;
+	}""")
 		# Issue 281 run 5: the baked muzzle/impact gas plays all 16 frames in order (bright core at birth, then it cools
 		# and thins) instead of the death flash's skip-the-first-three-frames ramp.
 		code = SH.patch(code, "float frame = mix(age * 15.0, 3.0 + sqrt(age) * 12.0, plasma);",
@@ -2343,7 +2355,7 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 		size = mix(extent * 1.45, size, smoothstep(26.0, 100.0, -view_c.z));
 	}""")
 		code = SH.patch(code, "float age = clamp(elapsed / max(lifetime, 0.001), 0.0, 1.0);",
-			"float age = looping > 0.5 ? 0.15 + 0.55 * (0.5 + 0.5 * sin(elapsed * 9.0 * mix(1.0, 0.35, fx_calm) + spin)) : clamp(elapsed / max(lifetime, 0.001), 0.0, 1.0);")
+			"float age = looping > 0.5 ? 0.15 + 0.55 * (0.25 + 0.08 * sin(spin)) : clamp(elapsed / max(lifetime, 0.001), 0.0, 1.0);")
 		code = SH.patch(code, "float fade = 1.0 - smoothstep(0.70, 1.0, age);", "float fade = mix(1.0 - smoothstep(0.70, 1.0, age), pow(clamp(UV.y, 0.0, 1.0), 0.7), looping);")
 		code = SH.patch(code, "(elapsed < lifetime ? 1.0 : 0.0)", "(elapsed < lifetime || looping > 0.5 ? 1.0 : 0.0)")
 		# Issue 4352: under AgX a hot flash washed out to one pale disc in every faction. The bake's own densest gas now
@@ -2366,32 +2378,43 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 	return fx.dstate["weapon_flipbook_shader"]
 
 
-# The star's baked facets need their own glass shading. The gas shader's hot pulse clips the dark faces and seams
-# alike. Reframe the baked nucleus into a point-first crystal and let the atlas, not a white glow, carry the detail.
+# Only the solid prism reaches full alpha. Its depth hides the back facets and the root of the attached braid.
 static func _weapon_body_shader(fx) -> Shader:
 	if not fx.dstate.has("weapon_body_shader"):
 		_weapon_shader(fx)
 		var code: String = fx.dstate["weapon_flipbook_code"]
+		code = SH.patch(code, "depth_draw_never", "depth_prepass_alpha")
 		code = SH.patch(code, "varying float elapsed;", """
-uniform float star_piece = 0.0; // etched core, glints, attached wake
+uniform float star_piece = 1.0; // 0 etched prism, 1 glints, 2 attached wake
 uniform vec3 seam_glass = vec3(0.0);
 varying float elapsed;""")
 		code = SH.patch(code, "vec2 up = mix(vec2(sin(spin), cos(spin)), axis, directional);", """
-	vec2 forward = (VIEW_MATRIX * vec4(normalize(MODEL_MATRIX[0].xyz), 0.0)).xy;
-	vec2 up = length(forward) > 0.01 ? normalize(forward) : vec2(0.0, 1.0);""")
-		code = SH.patch(code, "vec2 offset = ", """
-	if (star_piece > 1.5) { local.y -= 0.18; } // tuck the baked wake's tip into the back of the core
-	vec2 offset = """)
+	vec3 forward = (VIEW_MATRIX * vec4(normalize(MODEL_MATRIX[0].xyz), 0.0)).xyz;
+	vec2 up = length(forward.xy) > 0.01 ? normalize(forward.xy) : vec2(0.0, 1.0);""")
+		code = SH.patch(code, "card_spot = offset;", """
+	vec3 reach = vec3(offset, 0.0);
+	if (star_piece < 0.5) {
+		// The vanes share one UV. Unwrap along their length and radius, keeping the centre facet at (0.5, 0.5).
+		if (length(UV - vec2(0.5)) < 0.001) {
+			UV = vec2(0.5) + (vec2(VERTEX.x, length(VERTEX.yz)) - vec2(0.18, 0.22)) * vec2(0.68, 4.0);
+		}
+		reach = (VIEW_MATRIX * (MODEL_MATRIX * vec4(VERTEX, 0.0))).xyz * (size / max(1.45 * extent, 0.0001));
+	} else if (star_piece > 1.5) {
+		// The root stays inside the aft bevel at every throttle and camera angle.
+		reach = (vec3(right * local.x, 0.0) + forward * (local.y - 0.17)) * size;
+	}
+	offset = reach.xy;
+	view_c.z += reach.z;
+	particle_depth = -view_c.z;
+	card_spot = offset;""")
 		code = SH.patch(code, "float a = floor(frame); float b = min(a + 1.0, 15.0);", """
 	float phase = elapsed * mix(1.4, 0.5, fx_calm);
 	frame = star_piece > 1.5 ? 2.5 - 2.5 * cos(phase * 6.2831853) : fract(phase) * 16.0;
 	float a = floor(frame); float b = mod(a + 1.0, 16.0);""")
 		code = SH.patch(code, "vec2 fa = (texture(motion", """
 	if (star_piece < 0.5) {
-		// Warp the baked round contour into a diamond, keeping the etched faces and motion maps aligned.
-		float y = clamp(abs(uv.y - 0.5) / 0.16, 0.0, 1.0);
-		float taper = max(0.25, sqrt((1.0 - y) / (1.0 + y)));
-		uv.x = 0.5 + (uv.x - 0.5) / taper;
+		// Fold the etched centre of each atlas cell around both sides of the prism.
+		uv = vec2(0.5) + vec2(abs(UV.y - 0.5) - 0.25, 0.5 - UV.x) * vec2(0.42, 0.22);
 	}
 	vec2 fa = (texture(motion""")
 		code = SH.patch(code, "float fade = mix(1.0 - smoothstep(0.70, 1.0, age), pow(clamp(UV.y, 0.0, 1.0), 0.7), looping);",
@@ -2402,8 +2425,10 @@ varying float elapsed;""")
 	vec3 prism = mix(seam_glass * vec3(2.0, 5.0, 4.5), weapon_tint, smoothstep(0.43, 0.57, UV.x));
 	vec3 glass = mix(seam_glass * 0.65, prism, smoothstep(0.04, 0.56, etch));
 	if (star_piece < 0.5) {
-		glass *= mix(0.62, 1.2, smoothstep(0.48, 0.53, UV.x)) * mix(0.85, 1.08, lit);
-		ALPHA = smoothstep(0.22, 0.85, gas.a) * soft;
+		vec3 facet = dot(NORMAL, VIEW) < 0.0 ? -NORMAL : NORMAL;
+		glass *= 0.74 + 0.52 * dot(facet, sun);
+		glass += weapon_tint * (0.32 * (1.0 - max(dot(facet, VIEW), 0.0)));
+		ALPHA = 1.0;
 	} else {
 		glass = prism * (0.45 + 0.65 * etch);
 		ALPHA = gas.a * soft * opacity;
@@ -3000,13 +3025,19 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 				p["baked_wake"] = wake
 			if node.has_meta("baked_body"):
 				LAYERS.mod("body").arm_star(fx, p, node)
+				var core: MeshInstance3D = node.get_meta("baked_body")[0]
+				var extent: float = (core.material_override as ShaderMaterial).get_shader_parameter("extent")
+				# Match the etched core's footprint and use the same physical nose for contact on every pool reuse.
+				var width := 0.30 if core.mesh is SphereMesh else 0.78
+				core.scale = Vector3(0.45, width, width) * (extent / maxf(node.scale.x, 0.0001))
+				node.set_meta("solid_bounds", core.transform * core.get_aabb())
 			if node.has_meta("baked_star_tail"):
 				trail_layer.arm_star(fx, p, node)
 		if contact:
 			var axis := (to - mid).normalized()
 			p["axis"] = axis if axis.length_squared() > 0.5 else (to - from).normalized()
 		if not old:
-			_kit_nozzle_dark(p["mesh"], true)
+			_ordnance_layers(node, false)
 		if old:
 			p.erase("lt")
 			if lk != "star":
@@ -3117,9 +3148,8 @@ static func _launch_step(fx, p: Dictionary, now: float) -> void:
 	var pose := Basis(d, z.cross(d).normalized(), z).scaled(n3.scale)
 	pos = _projectile_contact_pos(p, pos, pose)
 	n3.global_transform = Transform3D(pose, pos)
+	if n3.has_meta("baked_body"): _flight_plane(p, n3)
 	n3.visible = true
-	(n3.get_meta("motor") as ShaderMaterial).set_shader_parameter("throttle", 0.0)
-	_ordnance_layers(n3, false)
 	p["pos"] = pos
 
 
@@ -3159,12 +3189,21 @@ static func _torp_ignite_fx(fx, nozzle: Vector3, d: Vector3, t0: float, k: float
 
 # Ignition (launch step 3): a short hot flash at the nozzle, then the drive and the wake take over.
 static func _ignite(fx, p: Dictionary, fac_engine: Color) -> void:
-	_kit_nozzle_dark(p["mesh"], false)
-	_ordnance_layers(p["mesh"], true, p.has("baked_wake"))
+	var LY = LAYERS.mod("muzzle")
+	var stop := _drive_end(p)
+	if fx.now < stop: _ordnance_layers(p["mesh"], true)
+	# A skipped flight still spends the nozzle, cool puff, pop and ring draws in the original order.
+	if maxf(fx.now, float(p["t0"]) + 0.02) >= stop:
+		var faction := String(p.get("faction", ""))
+		var cool: bool = p["lk"] == "torp" and faction in ["chorus", "eclipse", "meridian"]
+		var draws := 2 if LY == null else 1 + int(cool)
+		if LY != null and p["lk"] != "star" and fx.quality != "low":
+			draws += 1 + int(cool or SUBSTANCE.of(faction)["dry_muzzle"] or not fx.reduce_flashing)
+		_card_spend(fx, fx.rng.state, draws)
+		return
 	var d: Vector3 = p["ed"]
 	var k: float = p["k"]
 	var nozzle: Vector3 = (p["a"] as Vector3) - d * 1.2 * k * fx.unit * (0.55 if String(p["lk"]) == "rockets" else 1.0)
-	var LY = LAYERS.mod("muzzle")   # issue 2436: the muzzle layer (off by default)
 	if LY != null:
 		LY.ignite(fx, p, fac_engine)
 		return
@@ -3177,13 +3216,53 @@ static func _ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 			COMBAT_VFX.trail_exhaust(fx, nozzle, -d, float(p["t0"]) + 0.01, k, fac_engine, lk_ig, true)
 
 
-static func _ordnance_layers(node, enabled: bool, baked_wake := false) -> void:
+static func _drive_end(p: Dictionary) -> float:
+	return minf(float(p["t1"]), float(p.get("dead_at", INF)))
+
+
+static func _set_throttle(node: Node3D, power: float, plane := Vector4.ZERO) -> void:
+	(node.get_meta("motor", null) as ShaderMaterial).set_shader_parameter("throttle", power)
+	if node.has_meta("baked_star_tail"):
+		var mat: ShaderMaterial = node.get_meta("baked_star_tail").material_override
+		mat.set_shader_parameter("flight_plane", plane)
+		mat.set_shader_parameter("pic_shape", Vector2(lerpf(0.32, 0.85, power), 0.85 * power))
+		mat.set_shader_parameter("opacity", 0.80 * power)
+
+
+static func _flight_plane(p: Dictionary, node: Node3D) -> Vector4:
+	var axis: Vector3 = p.get("axis", Vector3.ZERO)
+	var plane := Vector4(axis.x, axis.y, axis.z, axis.dot(p["c"]))
+	if node.has_meta("baked_body"):
+		for piece: MeshInstance3D in node.get_meta("baked_body"):
+			(piece.material_override as ShaderMaterial).set_shader_parameter("flight_plane", plane)
+	return plane
+
+
+static func _drive_step(fx, p: Dictionary, node: Node3D, dir: Vector3) -> void:
+	var age: float = fx.now - float(p["t0"])
+	var power := smoothstep(0.0, 0.06, age) * smoothstep(0.0, 0.08, _drive_end(p) - fx.now)
+	var plane := _flight_plane(p, node)
+	_set_throttle(node, power, plane)
+	var plume := node.get_meta("drive_plume", null) as MeshInstance3D
+	if plume == null or node.has_meta("baked_star_tail"): return
+	var mat := plume.material_override as ShaderMaterial
+	mat.set_shader_parameter("tear_normal", -dir)
+	mat.set_shader_parameter("flight_plane", plane)
+	if p["lk"] != "star":
+		var beat := 1.0 if fx.reduce_motion or fx.reduce_flashing else 1.0 + 0.06 * sin(TAU * (age * 3.0 + float(p["seed"])))
+		mat.set_shader_parameter("extent", node.scale.x * power)
+		mat.set_shader_parameter("aspect", 2.1 * beat)
+
+
+static func _ordnance_layers(node, enabled: bool) -> void:
 	if not is_instance_valid(node):
 		return
+	if not enabled and node.has_meta("motor"): _set_throttle(node, 0.0)
+	_kit_nozzle_dark(node, not enabled)
 	for name in ["exhaust", "corona"]:
 		var layer := (node as Node3D).get_node_or_null(name) as MeshInstance3D
 		if layer != null:
-			layer.visible = enabled and not (baked_wake if name == "exhaust" else node.has_meta("baked_body"))
+			layer.visible = enabled and not node.has_meta("baked_star_tail" if name == "exhaust" else "baked_body")
 	if node.has_meta("baked_body"):
 		# The core is the solid-looking round. Its halo stays dark until ignition and goes out at interception.
 		node.get_meta("baked_body")[1].visible = enabled
@@ -3428,15 +3507,15 @@ static func _projectile_body(fx, lk: String, k: float, eng: Color, faction := ""
 		(node.get_meta("star_body") as ShaderMaterial).set_shader_parameter("tint", tint)
 		if node.has_meta("corona_mat"):
 			(node.get_meta("corona_mat") as ShaderMaterial).set_shader_parameter("seed", seed)
-	if node.has_meta("exhaust"):
-		var exhaust: ShaderMaterial = node.get_meta("exhaust")
+	if node.has_meta("drive_plume"):
+		var exhaust: ShaderMaterial = node.get_meta("drive_plume").material_override
 		exhaust.set_shader_parameter("born", fx.now)
-		exhaust.set_shader_parameter("extent", 2.4 * k * fx.unit * (0.55 if lk == "rockets" else 1.0))
-		exhaust.set_shader_parameter("spin", fx.rng.randf() * TAU)
+		exhaust.set_shader_parameter("extent", 2.4 * node.scale.x)
+		exhaust.set_shader_parameter("spin", seed if node.has_meta("kit") else fx.rng.randf() * TAU) # preserve non-kit RNG
 		exhaust.set_shader_parameter("weapon_tint", tint)
 		exhaust.set_shader_parameter("tear_normal", Vector3.UP)
+		exhaust.set_shader_parameter("flight_plane", Vector4.ZERO)
 	_ordnance_layers(node, true)
-	_kit_nozzle_dark(node, false)
 	return node
 
 
@@ -3453,7 +3532,7 @@ static func _projectile_key(lk: String, faction: String) -> String:
 	return key
 
 
-# A round with no kit draws its motor plume in the middle 0.28 x 0.44 of its card, where the padded bake before issue 4602
+# The legacy star draws its motor plume in the middle 0.28 x 0.44 of its card, where the padded bake before issue 4602
 # held its gas. The vent bake now fills its whole cell, so this lays that cell over the same patch (outside it the shader
 # reads the cell's clear border) and the plume keeps its size and seat.
 const EXHAUST_RECT := Vector4(-0.36 / 0.28, -0.40 / 0.44, 1.0 / 0.28, 1.0 / 0.44)
@@ -3492,7 +3571,11 @@ static func _make_projectile_body(fx, lk: String, faction: String, key: String) 
 		node.add_child(body)
 	if lk == "star" and not _old_launch:
 		var body_layer = LAYERS.mod("body")
-		if body_layer != null and body_layer.build_star(fx, node):
+		if body_layer != null: body_layer.build_star(fx, node)
+		if node.has_meta("baked_body"):
+			var core: MeshInstance3D = node.get_meta("baked_body")[0]
+			var prism := _w2_glb_mesh(fx, w2_round_file("prism", faction))
+			core.mesh = prism if prism != null else body.mesh
 			body.hide()
 		var trail_layer = LAYERS.mod("trail")
 		if trail_layer != null:
@@ -3514,25 +3597,19 @@ static func _make_projectile_body(fx, lk: String, faction: String, key: String) 
 	var mat: ShaderMaterial = _fresh(fx, "proj_drive_mat", func() -> ShaderMaterial: return fx.mat(DRIVE, 1))
 	mat.set_shader_parameter("extent", 2.5 if lk == "star" else 1.8)
 	if kit != null:
-		# Ryan, Nov 20 ("the trails/engine effects look super basic and weird"): a kit body drives like a ship. Its own
-		# nozzle glows (the baked engine map); the core is the ship's size for that nozzle (fx_ship: r x 2.8), not a halo
-		# twice the body's width, and the trail is the ships' engine trail (_kit_trail_*), not a flame card and puffs.
 		drive.position.x = -1.28
 		mat.set_shader_parameter("extent", KIT_CORE)
 		node.set_meta("kit", true)
 	drive.material_override = mat
 	# Issue 4197: a kit body has its own painted nozzle glow and an authored wake, so the code-drawn drive dot stays dark there
 	# too. The node keeps the throttle and the nozzle mark.
-	drive.visible = not (kit != null or node.has_meta("baked_body") or node.has_meta("baked_star_tail"))
+	drive.visible = lk == "star" and not (node.has_meta("baked_body") or node.has_meta("baked_star_tail"))
 	node.set_meta("motor", mat)
 	node.set_meta("wake_nozzle", drive.position.x - 0.02)
 	drive.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	drive.extra_cull_margin = 3.0
 	node.add_child(drive)
 	node.hide()
-	if kit != null:
-		fx.add_child(node)
-		return node
 	if lk == "star" and not node.has_meta("baked_body"):   # issue 4197: the baked core card is the star's whole light
 		# The transparent rays sit at the centre of the existing star body. Depth
 		# testing lets that body occlude the corona's middle and leaves its rim intact.
@@ -3550,12 +3627,21 @@ static func _make_projectile_body(fx, lk: String, faction: String, key: String) 
 	var plume := MeshInstance3D.new()
 	plume.name = "exhaust"
 	plume.mesh = quad
-	plume.position.x = -2.0
+	plume.position.x = -2.0 if lk == "star" else drive.position.x - 0.02
+	if kit != null:
+		# Limit the Sunward lip inset to the aftmost glowing throat's midpoint on shallower kits.
+		plume.position.x = bounds.position.x + 0.14
+		for row: Array in kit.get_meta("nozzles", []):
+			var port := row[0] as MeshInstance3D
+			plume.position.x = minf(plume.position.x, (port.transform * port.get_aabb()).get_center().x)
 	var exhaust: ShaderMaterial = _fresh(fx, "proj_exhaust_mat", func() -> ShaderMaterial:
 		var m: ShaderMaterial = DEATH.flipbook_material(fx, "vent", "small")
 		m.shader = _weapon_shader(fx)
-		m.set_shader_parameter("atlas_rect", EXHAUST_RECT)
 		return m)
+	if lk == "star":
+		exhaust.set_shader_parameter("atlas_rect", EXHAUST_RECT)
+	else:
+		exhaust.set_shader_parameter("stretch_seat", VENT_SEAT)
 	exhaust.set_shader_parameter("looping",1.0)
 	exhaust.set_shader_parameter("vent",1.0)
 	exhaust.set_shader_parameter("aspect",3.0)
@@ -3568,7 +3654,8 @@ static func _make_projectile_body(fx, lk: String, faction: String, key: String) 
 	plume.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	plume.extra_cull_margin = 10.0
 	node.add_child(plume)
-	node.set_meta("exhaust",exhaust)
+	node.set_meta("drive_plume", plume)
+	if kit == null: node.set_meta("exhaust", exhaust)
 	fx.add_child(node)
 	return node
 
@@ -3713,16 +3800,17 @@ static func update(fx, dt: float) -> void:
 			p["b"] = (p["booked_mid"] as Vector3) + ((p["c"] as Vector3) - (p["booked_end"] as Vector3)) * 0.5
 			var axis := ((p["c"] as Vector3) - (p["b"] as Vector3)).normalized()
 			if not axis.is_zero_approx(): p["axis"] = axis
-		if now < t0:
+		var stop := _drive_end(p)
+		if now < t0 and now < stop:
 			if p.has("lt") and now >= float(p["lt"]):
 				_launch_step(fx, p, now)
 			list[kept] = p
 			kept += 1
 			continue
 		if p.has("lt") and not p.has("lit"):
-			p["lit"] = true
+			p["lit"] = now < stop
 			_ignite(fx, p, p["eng"])
-			if is_instance_valid(p["mesh"]) and p["lk"] != "star" and not p.has("baked_wake") and now < minf(t1, float(p["dead_at"])):
+			if is_instance_valid(p["mesh"]) and p["lk"] != "star" and not p.has("baked_wake") and now < stop:
 				_kit_trail_start(fx, p, p["fac"])
 		if now >= float(p["dead_at"]) and float(p["dead_at"]) < t1:
 			# shot down short of the hull (issue 1379 round 5: Ryan could not tell this from a hull hit)
@@ -3752,17 +3840,13 @@ static func update(fx, dt: float) -> void:
 			d = pose.basis.x.normalized()
 			node.global_transform = pose
 			node.visible = true
-			if node.has_meta("exhaust"):
-				(node.get_meta("exhaust") as ShaderMaterial).set_shader_parameter("tear_normal",-d)
-			var fade := smoothstep(0.0, 0.06, now - t0) * (1.0 - smoothstep(t1 - 0.08, t1, now))
-			(node.get_meta("motor") as ShaderMaterial).set_shader_parameter("throttle", fade)
-		if p.has("trail"):
+			_drive_step(fx, p, node, d)
+		if p.has("trail") and not p.has("combat_wake_last"):
 			_kit_trail_push(fx, p)
-		var attached_wake: bool = is_instance_valid(p["mesh"]) and p["mesh"].has_meta("baked_star_tail")
-		if (not p.has("trail") or p["lk"] == "rockets") and not attached_wake:
-			_projectile_exhaust(fx, p, d)
-		elif p["lk"] == "torp" and not attached_wake and not p.has("baked_wake"):
+		if p.has("baked_wake") or (p.has("trail") and p["lk"] == "torp"):
 			_combat_torp_exhaust(fx, p, d)
+		elif not p.has("trail") or p["lk"] == "rockets":
+			_projectile_exhaust(fx, p, d)
 	list.resize(kept)
 	_kit_trails_update(fx)
 	fx.free_poses()
@@ -3773,6 +3857,9 @@ static func update(fx, dt: float) -> void:
 # banked, so no burst repeats; the fraction still carries. Returns the puffs emitted (the frame-rate check counts them).
 static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 	var lk: String = p["lk"]
+	var stop := _drive_end(p)
+	if p.has("baked_wake") or (p.has("trail") and lk != "rockets"): return 0
+	if fx.now >= stop and (p.has("mesh") or p.has("dead_at")): return 0
 	var k: float = p["k"]
 	var last: float = p["last"]
 	var rate := 24.0 if lk == "rockets" else 14.0
@@ -3782,40 +3869,33 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 	var count := mini(3, due)
 	last += float(due) / rate
 	p["last"] = last
+	if not is_instance_valid(p.get("mesh")): return count
+	if p["mesh"].has_meta("baked_star_tail"): return 0
 	var eng: Color = p["eng"]
-	var wake_layer = LAYERS.mod("trail") if p.has("baked_wake") else null
-	var rng_state: int = fx.rng.state if wake_layer != null else 0
 	for i in count:
 		var tt: float = last - float(count-i-1)/rate
+		if tt >= stop: continue
 		var e := _flight_e(p, clampf((tt-float(p["t0"])) / maxf(float(p["t1"])-float(p["t0"]),0.001),0.0,1.0))
 		var at := _bez(p["a"],p["b"],p["c"],e)
 		var d: Vector3 = ((p["b"] as Vector3)-(p["a"] as Vector3)).lerp((p["c"] as Vector3)-(p["b"] as Vector3),e).normalized()
 		if d.length_squared() < 0.01: d = dir
-		if wake_layer != null and is_instance_valid(p["mesh"]):
-			var pose := _projectile_pose(p, e)
-			var body: Node3D = p["mesh"]
-			var nozzle := pose * Vector3(float(body.get_meta("wake_nozzle")), 0.0, 0.0)
-			wake_layer.sample(fx, p, nozzle, pose.basis.x.normalized(), tt)
-			continue
-		if p.has("axis") and is_instance_valid(p["mesh"]):
+		if p.has("axis"):
 			at = _projectile_pose(p, e).origin
 		if lk == "rockets":
 			var tail: Vector3 = at - d * (0.72 * k * fx.unit)
 			var smoke := Color(0.30, 0.27, 0.25) if p.get("faction", "") == "hullbreakers" else Color(0.31, 0.33, 0.36)
 			var smoke_vel: Vector3 = -d * (2.5 * k * fx.unit)
 			if p.has("axis"):
-				# Keep the whole smoke quad (half its 4.0 k end size) on the approach side of the contact.
+				# Bound the stretched corner (2.35 by 0.78) at full size or the 13 px floor.
 				var axis: Vector3 = p["axis"]
-				tail -= axis * maxf((tail - (p["c"] as Vector3)).dot(axis) + 2.0 * k * fx.unit, 0.0)
 				smoke_vel -= axis * maxf(smoke_vel.dot(axis), 0.0)
+				var layer = _mod(fx, "res://fx/layers/trail.gd")
+				var floor_size: float = layer.pixel_floor(fx, tail, 13.0, smoke_vel.length() * ROCKET_SMOKE_LIFE)
+				var reach: float = maxf(5.0 * k * fx.unit, 1.3 * floor_size)
+				tail -= axis * maxf((tail - (p["c"] as Vector3)).dot(axis) + reach, 0.0)
 			# Premultiplied smoke, not light or flame. Stretch along the real nozzle path.
 			fx.spr(tail, tt, ROCKET_SMOKE_LIFE, smoke, 0.62, k * 1.6, k * 4.0, SH.ROCKET_SMOKE,
 				smoke_vel, 0.8, 0.0, 0.0, 13.0)
-			if fx.quality != "low":
-				var t0_rk := float(p.get("t0", 0.0))
-				if tt >= t0_rk + 0.21 - 1e-4 and (not p.has("combat_wake_last") or tt - float(p["combat_wake_last"]) >= 0.23 - 1e-4):
-					p["combat_wake_last"] = tt
-					COMBAT_VFX.trail_exhaust(fx, tail, -d, tt, k, eng, lk, false)
 			continue
 		var size: float = k
 		var tail: Vector3 = at - d * size * 1.2 * fx.unit
@@ -3827,44 +3907,26 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 			var inset: float = 1.7 * size * fx.unit * 1.45
 			puff -= axis * maxf((puff - (p["c"] as Vector3)).dot(axis) + inset, 0.0)
 			drift -= axis * maxf(drift.dot(axis), 0.0)
-		var pfac := String(p.get("faction", ""))
-		_burst(fx, puff, -d, tt+0.04, 1.7 * size, "cool", 0.22,
-			eng, 0.5, 0.0, drift, 0.12)
-		if lk == "torp" and fx.quality != "low" and pfac != "glasswrights":
-			var t0_tp := float(p.get("t0", 0.0))
-			if tt >= t0_tp + 0.23 - 1e-4 and (not p.has("combat_wake_last") or tt - float(p["combat_wake_last"]) >= 0.25 - 1e-4):
-				p["combat_wake_last"] = tt
-				COMBAT_VFX.trail_exhaust(fx, puff, -d, tt, size, eng, lk, false)
+		if tt + 0.04 < stop:
+			_burst(fx, puff, -d, tt + 0.04, 1.7 * size, "cool", 0.22, eng, 0.5, 0.0, drift, 0.12)
+		else: fx.rng.randf()   # skipped puff
 		if fx.quality == "max":
 			for j in 3:
 				var f := float(j) / 3.0
 				fx.dst(tail-d*size*(0.5+f*4.0), tt, 0.16, size*(0.4+f*0.5), size*(1.1+f), 1, 0.12*(1.0-f)*(1.0-f))
-	if wake_layer != null:
-		fx.rng.state = rng_state
 	return count
 
 
 static func _combat_torp_exhaust(fx, p: Dictionary, dir: Vector3) -> void:
-	if fx.quality == "low":
+	if fx.now >= _drive_end(p) or p["lk"] == "star" or not is_instance_valid(p.get("mesh")): return
+	# Only the layer-off destroyer comparison hands a ribbon to the sampler.
+	var ribbon := p.has("trail")
+	if ribbon and (p.has("baked_wake") or fx.quality == "low" or p.get("faction", "") not in ["chorus", "eclipse", "meridian"]):
 		return
-	var t0 := float(p.get("t0", 0.0))
-	if fx.now < t0 + 0.23 - 1e-4:
-		return
-	var step_s := 0.25
-	if p.has("combat_wake_last") and fx.now - float(p["combat_wake_last"]) < step_s - 1e-4:
-		return
-	p["combat_wake_last"] = fx.now
-	var k: float = float(p["k"])
-	var at: Vector3 = p.get("pos", p["a"])
-	var tail: Vector3 = at - dir * (1.25 * k * fx.unit)
-	if p.has("axis"):
-		var axis: Vector3 = p["axis"]
-		tail -= axis * maxf((tail - Vector3(p["c"])).dot(axis) + 1.8 * k * fx.unit, 0.0)
-	var pfac := String(p.get("faction", ""))
-	if pfac in ["chorus", "eclipse", "meridian"]:
-		fx.rng.randf()   # the retired faction puff's draw
-	if pfac != "glasswrights":
-		COMBAT_VFX.trail_exhaust(fx, tail, -dir, fx.now, k, p["eng"], "torp", false)
+	var layer = _mod(fx, "res://fx/layers/trail.gd") if ribbon else LAYERS.mod("trail")
+	var nozzle := p["mesh"].get_meta("drive_plume", null) as MeshInstance3D
+	if layer != null and nozzle != null and (ribbon or p.has("baked_wake")):
+		layer.sample(fx, p, nozzle.global_position, dir, fx.now)
 
 
 # Issue 1379 r4: a kit-built torpedo or rocket leaves the ships' own engine trail (fx_ship _update_trails, SH.TRAIL): a
@@ -4131,6 +4193,8 @@ static func _pd_fire(fx, p: Dictionary, defender = null, cue := false) -> void:
 
 
 static func _shot_down(fx, p: Dictionary) -> void:
+	p["lit"] = false
+	_ordnance_layers(p["mesh"], false)
 	var pp := _down_point(p)
 	var held: bool = fx.free_poses()   # a listener runs inside the emit and may move a hull
 	fx.torpedo_shot_down.emit(pp)
@@ -4160,10 +4224,6 @@ static func _shot_down(fx, p: Dictionary) -> void:
 			var smoke_col := Color(0.18, 0.10, 0.30) if pfac == "eclipse" else Color(0.16, 0.15, 0.14)
 			_burst(fx, pp + off, Vector3.UP, tj + 0.02, 1.1 * k, "cool", 0.9, smoke_col, 0.5, 0.0, Vector3.ZERO, 0.6)
 	# the round goes dead. Drive out, it tumbles on along its path, slowing, trailing grey smoke
-	var node = p["mesh"]
-	if is_instance_valid(node) and (node as Node3D).has_meta("motor"):
-		((node as Node3D).get_meta("motor") as ShaderMaterial).set_shader_parameter("throttle", 0.0)
-		_ordnance_layers(node, false)
 	var e := _flight_e(p, clampf((now - float(p["t0"])) / maxf(float(p["t1"]) - float(p["t0"]), 0.001), 0.0, 1.0))
 	var vd: Vector3 = ((p["b"] as Vector3) - (p["a"] as Vector3)).lerp((p["c"] as Vector3) - (p["b"] as Vector3), e)
 	p["down_v"] = vd.normalized() * minf(vd.length(), 40.0 * k * fx.unit) * 0.35 + Vector3(0, -0.8 * k * fx.unit, 0)
@@ -4207,6 +4267,8 @@ static func _shot_down_step(fx, p: Dictionary, now: float, dt: float) -> bool:
 
 
 static func _projectile_free(fx, p: Dictionary) -> void:
+	p["lit"] = false
+	_ordnance_layers(p.get("mesh"), false)
 	recycle_projectile(fx, p.get("mesh"))
 	p.erase("mesh")
 	if p.has("trail"):
