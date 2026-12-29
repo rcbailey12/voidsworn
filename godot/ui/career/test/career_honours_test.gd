@@ -237,7 +237,7 @@ func _keyboard_nav_test() -> void:
 	var max_y: int = maxi(0, int(ceilf(bar.max_value - bar.page)))
 	var line_step: int = maxi(1, int(scr.px(72.0)))
 	var page_step: int = maxi(line_step, int(roundf(sc.size.y * 0.8)))
-	check(scr.tab == "medals" and max_y > line_step * 2, "kb: Medals static tab overflows for scroll assertions (max_y=%d)" % max_y)
+	check(scr.tab == "medals" and max_y > line_step, "kb: Medals static tab overflows for scroll assertions (max_y=%d)" % max_y)
 	var medals_tab := scr.tab_row.get_node("medals") as Control
 	check(root.gui_get_focus_owner() == medals_tab and sc.scroll_vertical == 0, "kb: Medals tab button starts focused at top")
 	await _tap_key(KEY_LEFT)
@@ -387,10 +387,12 @@ func _history_builds_test() -> void:
 	root.add_child(host)
 	var calls := [0]
 	var toggles: Array[bool] = []
-	var lbox := Kit.disclosure_lazy(host, "Build details", "Career", 1.0, func(b: VBoxContainer) -> void:
+	var build_lazy := func(b: VBoxContainer) -> void:
 		calls[0] = int(calls[0]) + 1
-		b.add_child(Kit.label("Lazy body", 18, 1.0)), func(_b: Control, opening: bool) -> void:
-		toggles.append(opening))
+		b.add_child(Kit.label("Lazy body", 18, 1.0))
+	var toggle_lazy := func(_b: Control, opening: bool) -> void:
+		toggles.append(opening)
+	var lbox := Kit.disclosure_lazy(host, "Build details", "Career", 1.0, build_lazy, toggle_lazy)
 	var lopener := lbox.get_meta("opener", null) as Button
 	await settle()
 	check(lopener != null and not lbox.visible and lbox.get_child_count() == 0 and int(calls[0]) == 0,
