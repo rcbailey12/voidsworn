@@ -558,6 +558,7 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 	var last_guided_hit := -INF
 	var kick_scale := brace_kick_scale()
 	var beam_end := 0.0
+	var last_stroke := {}
 	for i in total:
 		var hit: bool = bool(shots[i])
 		var hd: Dictionary = {}
@@ -610,6 +611,10 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 		var gun := int(m.get("tur", -1))
 		var fire_at := float(r[2])
 		beam_end = maxf(beam_end, float(r[4]))
+		if lk == "nlance":
+			# Use the next actual fire time, including the salvo rhythm and turret lead.
+			if i > 0: last_stroke["replaced_at"] = fire_at
+			last_stroke = fx.dstate["beam_poses"].back()
 		if iris != null:
 			A.hull.iris_fire(iris, fire_at)
 		if lk == "macro" and A != null and gun < 0:
@@ -1344,6 +1349,8 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 	var tend = T0
 	var contact := not bool(tg.get("miss", false))
 	var beam := _beam_pose(A, from, dir, Tg, tg, mn) if lk in ["needle", "nlance", "lance", "ion", "pulsar", "doom"] else {}
+	if not beam.is_empty():
+		beam["aperture"] = _aperture_limit(A, muzzle_r) * 0.8 / fx.unit
 	var rupture_tip := (family_of(lk) == "lance" and contact and not bool(tg.get("shield", false))
 		and not DEATH.rupture_palette(Tg).is_empty())
 	# Battle still gets the shield-break beat first. Bodies and the hull mark share the later contact.
@@ -1498,7 +1505,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			var dur = float(fx.timing.get("lance", 0.7)) if lk != "pulsar" else 0.45
 			# Issue 4533: the Corona Arc has twice the lance's force, so its body is the widest (beam_sheath_diameter still caps it)
 			var wd: float = float({"pulsar": 0.72, "doom": 1.08}.get(lk, 0.88)) * ka * (1.12 if w >= 3 else 1.0)
-			var iris := iris_width > 0.0
+			var iris := lk == "pulsar" and faction == "glasswrights" and iris_width > 0.0
 			var mouth_size: float = iris_width / fx.unit
 			var LYM = LAYERS.mod("muzzle")   # issue 2436: the muzzle layer (off by default)
 			if lk == "doom" and LYM != null:
@@ -1515,9 +1522,8 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 				beam_light(fx, beam, from, dir, mn, ka, tf - charge, charge, 6.0, col)
 			var rk: int = {"lance": SH.RIB_LANCE, "ion": SH.RIB_ION, "pulsar": SH.RIB_PULSAR, "doom": RIB_ECLIPSE_ARC}[lk]
 			if iris:
-				# The aperture opens onto light. Skip the general flash flipbook,
-				# including its cooling gas frames and the optional muzzle layer.
-				_beam_sprite(fx, beam, from, tf, 0.16, col.lerp(Color.WHITE, 0.5), 3.6, 0.15 * mouth_size, 0.35 * mouth_size, 12, 0.0)
+				# One flow-textured glint between the leaves. Negative size1 opts out of the screen floor.
+				_beam_sprite(fx, beam, from, tf, 0.16, col.lerp(Color.WHITE, 0.5), 3.6, 0.30 * mouth_size, -1.0, 13, 0.0)
 			elif LYM != null:
 				LYM.beam_fire(fx, from, dir, tf, dur, col, ka, lk, w, beam)
 			else:
@@ -1776,8 +1782,7 @@ static func _fan_round(from: Vector3, to: Vector3, velocity: Vector3, spread: Ve
 	return [start, born, stop - born, (to - start) / (stop - born)]
 
 
-# Shared pre-fire beat. Focus just in front of the authored muzzle so the rings
-# never charge from inside the barrel. The bright focus still goes through fx.spr's flash budget.
+# The baked gather sits on the bore. Only the legacy comparison uses forward rings.
 static func _beam_charge(fx, from: Vector3, dir: Vector3, fire: float, charge: float, col: Color, k: float, look: String, beam: Dictionary) -> void:
 	var LY = LAYERS.mod("muzzle")   # issue 2436: the muzzle layer (off by default)
 	if LY != null:
@@ -1854,7 +1859,7 @@ static func _doom_shed(fx, from: Vector3, to: Vector3, t: float, life: float, fa
 	for j in 8:
 		var u := (float(j) + 0.5) / 8.0
 		var p: Vector3 = from + dv * u
-		fx.dst(p, t + u * 0.03, life, 8.0 * k, 10.0 * k, 1, 0.08, dv.normalized(), beam, u)
+		fx.dst(p, t + u * 0.03, life - u * 0.03, 8.0 * k, 10.0 * k, 1, 0.08, dv.normalized(), beam, u)
 		for beat in (3 if fx.quality == "max" else 1):
 			var at: float = t + u * 0.03 + beat * life / 3.0
 			var away: Vector3 = fx.rdir()
@@ -1999,6 +2004,7 @@ static func _update_held_beams(fx) -> void:
 		beam["length"] = length
 		if not path.is_zero_approx():
 			beam["dir"] = path.normalized()
+		_cool_beam(fx, beam)
 		var axis: Vector3 = beam["dir"]
 		for light: Dictionary in beam["lights"]:
 			if light.has("site"):
@@ -2041,6 +2047,7 @@ static func _update_beam_poses(fx) -> void:
 			poses.remove_at(i)
 			continue
 		_refresh_beam(beam)
+		_cool_beam(fx, beam)
 		var origin: Vector3 = beam["from"]
 		var axis: Vector3 = beam["dir"]
 		for light in beam["lights"]:
@@ -2071,6 +2078,29 @@ static func _update_beam_poses(fx) -> void:
 const RIB_ECLIPSE_ARC := 10   # fx.RibbonKind.ECLIPSE_ARC: the Doom's fallback ribbon
 
 
+# Interpolate across cutoff after sampling both hulls. Only the tip keeps following the plate.
+static func _cool_beam(fx, beam: Dictionary) -> void:
+	if not beam.has("cutoff"):
+		return
+	var cut: float = beam["cutoff"]
+	var origin: Vector3 = beam["from"]
+	var tip: Vector3 = beam["contact"]["p"]
+	if fx.now < cut:
+		beam["sample_t"] = fx.now
+		beam["sample_from"] = origin
+		beam["sample_tip"] = tip
+		return
+	beam.erase("cutoff")
+	var fade := minf(0.20, float(beam.get("replaced_at", INF)) - cut)
+	if fx.now >= cut + fade:
+		return
+	if fx.now > cut and beam.has("sample_t"):
+		var u := inverse_lerp(float(beam["sample_t"]), float(fx.now), cut)
+		origin = (beam["sample_from"] as Vector3).lerp(origin, u)
+		tip = (beam["sample_tip"] as Vector3).lerp(tip, u)
+	fx.beam_wake(origin, tip, cut, fade, beam["cool_tint"], beam["cool_width"], beam["cool_edge"])
+
+
 static func _beam_body(fx, t: float, life: float, col: Color, power: float, w0: float, w1: float,
 		kind: int, shooter, muzzle_r: float, beam: Dictionary) -> void:
 	var diameter := beam_sheath_diameter(w0 * fx.unit, kind, fx.unit, shooter, muzzle_r)
@@ -2079,6 +2109,11 @@ static func _beam_body(fx, t: float, life: float, col: Color, power: float, w0: 
 	beam["fire_end"] = t + life + 0.15
 	beam["ssil"] = kind != SH.RIB_NEEDLE
 	beam["end"] = t + life + 0.40
+	if kind != SH.RIB_NEEDLE and fx.pools.has("laser_wake"):
+		beam["cutoff"] = t + life
+		beam["cool_tint"] = col
+		beam["cool_width"] = diameter * 0.70
+		beam["cool_edge"] = -0.22 if kind == RIB_ECLIPSE_ARC else (0.16 if kind in [SH.RIB_NULL_LANCE, SH.RIB_PULSAR] else 0.0)
 	fx.dstate.get_or_add("beam_poses", []).append(beam)
 	var look := _transit_size(fx, TRANSIT_BEAM)
 	var beam_spec: float = float(fx.LIGHT_SPEC_BEAM) if kind != SH.RIB_NEEDLE else 1.90
@@ -7157,9 +7192,13 @@ static func _w2_beam_style(kind: int) -> float:
 
 
 static func beam_sheath_diameter(w0: float, _kind: int, unit: float, shooter = null, muzzle_r := 0.0) -> float:
+	return minf(maxf(w0, 0.16 * unit), _aperture_limit(shooter, muzzle_r))
+
+
+static func _aperture_limit(shooter, muzzle_r: float) -> float:
 	# Barrel-proportional outer sheath diameter: strictly bounded by both hull beam (<= 0.32 * W)
 	# and authored cannon bore aperture (<= 2.35 * muzzle_r) so beams stay sharp and proportional at cam 26.
-	var d := maxf(w0, 0.16 * unit)
+	var d := INF
 	if shooter != null and shooter.get("hull") != null:
 		var ship_beam := maxf(float(shooter.hull.W), 0.1)
 		d = minf(d, ship_beam * 0.32)

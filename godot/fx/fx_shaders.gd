@@ -632,7 +632,8 @@ void vertex() {
 		else if (k == 25 || k == 26) { flo = 24.0; }
 		else if (k == 0 || k == 17) { flo = %.1f; }
 		else if (k == 2 || k == 14) { flo = %.1f; }
-		else if (k == 13) { flo = %.1f; }
+		// A negative unused end size keeps the Iris glint inside its physical aperture.
+		else if (k == 13) { flo = a3.y < 0.0 ? 0.0 : %.1f; }
 		else if (k == 12 || k == 15 || k == 18) { flo = %.1f; }
 """ % [FLASH_SPRITE_FLOORS[24], FLASH_SPRITE_FLOORS[0], FLASH_SPRITE_FLOORS[2], FLASH_SPRITE_FLOORS[13], FLASH_SPRITE_FLOORS[12]] + """
 		else if (k == 5 || k == 16 || k == 23) { flo = 9.0; }
@@ -4722,6 +4723,7 @@ render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabl
 """ + COMMON + """
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
 uniform sampler2D w2_flow : filter_linear, repeat_enable;
+uniform float beam_still = 0.0;
 varying vec2 vUv;
 varying vec4 vInfo;
 void vertex() {
@@ -4730,7 +4732,8 @@ void vertex() {
 	float age = pAge(a, a4.x);
 	float life = a1.w;
 	vUv = vec2(0.0); vInfo = vec4(0.0);
-	if (a < 0.0 || age >= life) {
+	bool quiet_beam = a4.y > 0.0 && (beam_still > 0.5 || fx_calm > 0.5);
+	if (a < 0.0 || age >= life || quiet_beam) {
 		""" + HIDE + """
 	} else {
 		float t = age / life;
@@ -4882,6 +4885,8 @@ void fragment() {
 
 # One ballistic head and its deposited, cooling history. a3.z is flight time.
 # Positive a4.y is a tail-only packet's cooling time, with a3.w its still flow phase.
+# Beam residue uses a4.w flow repeats over the complete span. The magnitude
+# of a4.z splits the edges around a dark centre. Negative draws them inward.
 # The R271 tracer supersedes the old two-frame/26 px rule for kind 5 only.
 const NULL_SLUG := """
 shader_type spatial;
@@ -4896,14 +4901,16 @@ varying float vPhase;
 void vertex() {
 	vec4 a0 = CUSTOM0; vec4 a1 = CUSTOM1; vec4 a2 = CUSTOM2; vec4 a3 = CUSTOM3; vec4 a4 = vec4(UV, UV2);
 	bool tail_only = a4.y > 0.0;
+	bool spent = tail_only && a4.w > 0.0;
 	float age = scene_t - a0.w;
 	if (age > -0.0001) { age = max(age, 0.0); }
-	vTrace = vec4(0.0); vTint = vec4(0.0); vShape = vec4(0.0); vPhase = a3.w;
-	if (age < 0.0 || age >= a1.w || gate <= 0.0 || (tail_only && (a3.x < 0.01 || a3.z <= 0.0))) {
+	vTrace = vec4(0.0); vTint = vec4(0.0); vShape = vec4(0.0); vPhase = a3.w + VERTEX.x * a4.w;
+	if (age < 0.0 || age >= a1.w || gate <= 0.0 || (tail_only && (a3.x < 0.01 || (!spent && a3.z <= 0.0)))) {
 		""" + HIDE + """
 	} else {
 		float flight = tail_only ? a3.z : max(a3.z, a4.x < 0.0 ? 0.0001 : 0.016667);
-		float head_s = clamp(age / flight, 0.0, 1.0);
+		float head_s = 1.0;
+		if (!spent) { head_s = clamp(age / flight, 0.0, 1.0); }
 		vec3 dir = snorm(a1.xyz);
 		vec3 seg_tail = (MODEL_MATRIX * vec4(a0.xyz, 1.0)).xyz;
 		vec3 head = (MODEL_MATRIX * vec4(a0.xyz + dir * a3.x * head_s, 1.0)).xyz;
@@ -4917,11 +4924,12 @@ void vertex() {
 		float du = mix(du_t, du_h, VERTEX.x);
 		vec3 side = snorm(cross(wd, CAMERA_POSITION_WORLD - base_p));
 		float width = max(a3.y, du * (tail_only ? 5.0 : 16.0));
+		if (spent && a4.z < 0.0) { width *= 1.0 - 0.55 * smoothstep(0.0, a1.w, age); }
 		vec3 p = base_p + side * VERTEX.y * width;
 		POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(p, 1.0);
 		float along = tail_only ? VERTEX.x * head_s : mix(-du_t * 8.0, a3.x * head_s + du_h * 10.0, VERTEX.x) / max(a3.x, 0.001);
 		vTrace = vec4(along, tail_only ? VERTEX.y : VERTEX.y * width / max(du, 0.00001), age, flight);
-		vShape = vec4(head_s, a3.x / max(du, 0.00001), -a4.x, a4.y);
+		vShape = vec4(head_s, a3.x / max(du, 0.00001), tail_only ? abs(a4.z) : -a4.x, a4.y);
 		vTint = vec4(a2.rgb, a2.a * gate);
 	}
 }
@@ -4963,6 +4971,7 @@ void fragment() {
 		// Lock the authored ion strands to passage time, with no scrolling or second head.
 		vec4 flow = texture(w2_flow, vec2(s * flight * 5.0 + vPhase, y + 0.5));
 		float mask = mix(flow.b, flow.r, 0.35) * (1.0 - smoothstep(0.0, 0.5, abs(y)));
+		if (vShape.z > 0.0) { mask *= smoothstep(0.0, vShape.z, abs(y)); }
 		float cooling = 1.0 - smoothstep(0.0, vShape.w, lag);
 		float gain = mix(1.0, 0.55 * smoothstep(0.0, 0.025, lag), fx_calm);
 		ALBEDO = vTint.rgb * vTint.a * fx_gain * gain * mask;

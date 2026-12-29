@@ -274,7 +274,14 @@ var reduce_flashing = false:
 		_redraw_hot_lights()
 var shake_scale = 1.0
 # issue 1582: Reduce motion (the battle sets it): wing attack passes dive gently and never bank
-var reduce_motion := false
+var reduce_motion: bool = false:
+	set(value):
+		reduce_motion = value
+		var pool: RestPool = pools.get("dst")
+		if pool != null:
+			# Resting pools temporarily wear the ring shader. Update the real material.
+			var mat := (pool._own if pool.resting else pool.mi.material_override) as ShaderMaterial
+			mat.set_shader_parameter("beam_still", float(value))
 # F3: scale of every effect's minimum on-screen size (fx_shaders px_world): 1 on (default), 0 off (the r19 look)
 var min_px = 1.0:
 	set(v):
@@ -1314,6 +1321,7 @@ func setup(opts := {}) -> void:
 	pools["plate"] = FRAGMENTS.Pool.new(384 if big else 192, fragment_mat, finish_slots, self, FRAGMENTS.templates()[0], FRAGMENTS.atlas())
 	if big:
 		pools["dst"] = RestPool.new(256, _mat(SH.DISTORT, -20), self, "fx_distort", POOLS.quad_shape()).idle_as(_mat(SH.RING))
+	reduce_motion = bool(opts.get("reduce_motion", reduce_motion))
 	director = DIRECTOR.new()
 	director.enabled = bool(opts.get("director", OS.get_environment("VS_FX_DIRECTOR") != "off"))
 	director.blast_shadows = bool(opts.get("blast_shadows", OS.get_environment("VS_FX_BLAST_SHADOWS") != "off"))
@@ -2426,6 +2434,18 @@ func laser_wake(from: Vector3, to: Vector3, t: float, flight: float, col: Color,
 		_log_round(pool, "trace")
 
 
+# A spent span never enters round tracking or retries a busy slot.
+func beam_wake(from: Vector3, to: Vector3, cut: float, fade: float, col: Color, width: float, edge: float) -> void:
+	var pool: POOLS.WakePool = pools.get("laser_wake")
+	var span := from.distance_to(to)
+	if pool == null or span < 0.01 or fade <= 0.0:
+		return
+	var axis := (to - from) / span
+	pool.try_emit(POOLS.pack(Vector4(from.x, from.y, from.z, cut), Vector4(axis.x, axis.y, axis.z, fade),
+		Vector4(col.r, col.g, col.b, 0.32), Vector4(span, width, 0.0, 0.0),
+		Vector4(0.0, fade, edge, span / (12.0 * unit))), now)
+
+
 # `px` (F3 round 2): the ring's own final size on screen in pixels (shock rings and ripples, kinds 1 to 3); the floor
 # grows with the ring, so a far ring still expands.
 func ring(p: Vector3, n: Vector3, t: float, life: float, col: Color, i: float, s0: float, s1: float, kind: int,
@@ -2470,7 +2490,7 @@ func dst(p: Vector3, t: float, life: float, s0: float, s1: float, kind: int, str
 		return
 	var ax := axis.normalized() if axis.length_squared() > 1e-6 else Vector3.UP
 	(pools["dst"] as POOLS.Pool).emit(POOLS.pack(Vector4(p.x, p.y, p.z, t), Vector4(ax.x, ax.y, ax.z, life), Vector4(1, 1, 1, 1),
-		Vector4(s0 * unit, s1 * unit, kind, strength), Vector4.ZERO))
+		Vector4(s0 * unit, s1 * unit, kind, strength), Vector4(0.0, float(not beam.is_empty()), 0.0, 0.0)))
 	if not beam.is_empty():
 		pools["dst"].bind_beam(beam, "lens", fraction, span_floor * unit, span_scale * unit)
 
