@@ -1706,7 +1706,7 @@ func _battle_suspend(reads: HeldReads) -> void:
 	reads.release(reads.scenes.keys())
 	_new_run(11, 1, "boneyard")
 	var base := _loose()
-	var map := _map(0, true, Windowed)
+	var map := _map(1000000, true, Windowed)
 	map.sync()
 	await _settle(map)
 	await _frames(2)
@@ -1739,7 +1739,6 @@ func _battle_suspend(reads: HeldReads) -> void:
 	_check(is_equal_approx(float(map._uz_t), 0.78) and (map._pan_t as Vector3).is_equal_approx(Vector3(5.0, 0.0, -3.0)),
 		"B map return preserves pre-battle camera zoom/pan (uz=%.2f pan=%s)" % [float(map._uz_t), str(map._pan_t)])
 	await _drop(map)
-	await _frames(2)
 	await _reads_over(reads.scenes.keys())
 	_check(_loose() == base, "B battle suspend/resume leaves zero orphan nodes (%d)" % (_loose() - base))
 	done.append("B")

@@ -342,10 +342,11 @@ func release_for_battle() -> void:
 	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	if root3 != null or _building or loading:
 		var C_now = _C()
-		var prev_sig := _sig if not _sig.is_empty() else (_sector_sig() if C_now != null and C_now.RUN != null else "")
+		var run_now: Variant = C_now.get("RUN") if C_now != null else null
+		var prev_sig := _sig if not _sig.is_empty() else (_sector_sig() if run_now is Dictionary and run_now.get("map") is Dictionary else "")
 		var prev_pos = _last_pos
 		var prev_cam := {"uz": _uz_t, "pan": _pan_t}
-		var prev_run: Dictionary = C_now.RUN if C_now != null and C_now.RUN is Dictionary else {}
+		var prev_run: Dictionary = run_now if run_now is Dictionary else {}
 		if loading or _building:
 			_leave_load()
 			_resume = false
@@ -461,10 +462,11 @@ func _load_sector(sig: String) -> void:
 		sync()
 		return
 	var C_now = _C()
-	var resumed := not _suspended_sig.is_empty() and sig == _suspended_sig and C_now != null and is_same(_suspended_run, C_now.RUN)
+	var run_now: Variant = C_now.get("RUN") if C_now != null else null
+	var resumed := not _suspended_sig.is_empty() and sig == _suspended_sig and run_now is Dictionary and is_same(_suspended_run, run_now)
 	var saved_cam: Dictionary = _suspended_cam.duplicate() if resumed else {}
 	_clear_suspended()
-	_last_pos = C_now.RUN.get("pos")
+	_last_pos = run_now.get("pos") if run_now is Dictionary else null
 	_refresh()
 	# As sector_world.wait_ready(), cap and all, but asked anew each frame: a direct _build puts another sky in its place, and
 	# a wait inside the freed one would never wake.
