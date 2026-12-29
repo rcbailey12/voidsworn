@@ -1,0 +1,179 @@
+extends SceneTree
+# Refs #5043. Inspect the visible drive and actual pooled cards on the shipped launch clock.
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const FX := preload("res://fx/fx.gd")
+const W := preload("res://fx/fx_weapons.gd")
+const TRAIL := preload("res://fx/layers/trail.gd")
+const PLUME := "combat_vfx|wpn_trail_exhaust_plume"
+var failures := 0
+var label := ""
+
+
+func _init() -> void:
+	GUARD.arm(self, "guided_drive_wake_check")
+	process_frame.connect(_run, CONNECT_ONE_SHOT)
+
+
+func _check(ok: bool, what: String) -> void:
+	if not ok:
+		failures += 1
+		push_error(label + " " + what)
+
+
+func _at(fx: FX, time: float) -> void:
+	fx.now = time
+	fx.step(0.0)
+
+
+func _nozzle(body: Node3D, lit: bool) -> void:
+	var kit := body.get_node_or_null("kit_body")
+	if kit == null:
+		_check(body.has_meta("baked_star_tail"), "missing kit")
+		return
+	var rows: Array = kit.get_meta("nozzles", [])
+	_check(not rows.is_empty(), "no nozzle surfaces")
+	for row: Array in rows:
+		_check(row[0].get_surface_override_material(row[1]) == row[2 if lit else 3], "nozzle lit=%s" % lit)
+
+
+func _wake(fx: FX, p: Dictionary, low: bool) -> void:
+	var rocket: bool = p.lk == "rockets"
+	var first: float = p.t0 + (0.21 if rocket else 0.23)
+	var step := (0.23 if rocket else 0.25) * (1.5 if low else 1.0)
+	_at(fx, first - 0.001)
+	_check(not p.has("combat_wake_last"), "ignition gap")
+	_at(fx, first)
+	_at(fx, first + step - 0.001)
+	_check(p.get("combat_wake_last") == first, "one wake before next slot")
+	_at(fx, first + step)
+	_check(p.get("combat_wake_last") == first + step, "second slot")
+	# Force a grazing sample with velocity toward the plate. The whole card must clear it even at end of life.
+	fx.now = first + 2.0 * step + 0.001
+	var axis: Vector3 = p.axis
+	TRAIL.sample(fx, p, p.c, -axis, fx.now)
+	W._combat_torp_exhaust(fx, p, axis)
+	_check(W._projectile_exhaust(fx, p, axis) == 0, "no stock exhaust beside baked wake")
+	var count := 0
+	for card in fx.get_children():
+		if not card is MeshInstance3D or not card.get_meta("pic_live", false) or card.get_meta("pic_key", "") not in [PLUME, "wburst|cool"]:
+			continue
+		var mat := (card as MeshInstance3D).material_override as ShaderMaterial
+		if not is_equal_approx(float(mat.get_shader_parameter("born")), fx.now):
+			continue
+		count += 1
+		var life: float = mat.get_shader_parameter("lifetime")
+		var extent: float = mat.get_shader_parameter("extent")
+		var velocity: Vector3 = mat.get_shader_parameter("velocity")
+		var radius := extent * 1.45 * 0.71 if low else 0.79 * maxf(extent, 9.0 * 180.0 * tan(PI / 8.0) / 540.0)
+		var offset: Vector3 = (card as MeshInstance3D).global_position - p.c
+		_check(axis.dot(offset) + radius < 0.0 and axis.dot(offset + velocity * life) + radius < 0.0, "expanded wake clears plate")
+		_check(card.get_meta("pic_key", "") == ("wburst|cool" if low else PLUME) and life < step, "one non-overlapping bake")
+	_check(count == 1, "one card per sample, got %d" % count)
+
+
+func _case(faction: String, low: bool, pd: bool) -> void:
+	label = "%s low=%s pd=%s" % [faction, low, pd]
+	var fx := FX.new()
+	root.add_child(fx)
+	var cam := Camera3D.new()
+	fx.add_child(cam)
+	cam.position.z = 180.0
+	cam.fov = 45.0
+	fx.manual = true
+	fx.setup({"quality": "low" if low else "high", "camera": cam, "director": false, "seed": 5043})
+	var star := faction == "glasswrights"
+	var lk := W.look_of("torp", "startorp" if star else "torp", faction)
+	var fac := fx.faction_info(faction)
+	var n := 4 if lk == "rockets" else 1
+	var rhythm := W._volley_rng(fx)
+	var saved := rhythm.state
+	var pattern := W._volley_pattern(rhythm, n)
+	rhythm.state = saved
+	var expected := RandomNumberGenerator.new()
+	expected.state = fx.rng.state
+	var end := W._launch(fx, lk, Vector3.ZERO, Vector3.RIGHT, Vector3(60, 0, 3), 1.0, 3.0,
+		fac.weapon, fac, 1.0, 0, pd, null, rhythm, 1.0, faction, "", false, true)
+	for i in n * ((8 if n == 4 else 6) + int(star) + (16 if pd else 0)):
+		expected.randf()
+	_check(fx.rng.state == expected.state, "main launch RNG")
+	var rack: Array = fx.dstate.proj
+	_check(rack.size() == n and is_equal_approx(end, 3.0 + pattern.back().phase * 0.03), "rack timing")
+	while rack.size() > 1:
+		W._projectile_free(fx, rack.pop_back()) # isolate the lead nozzle
+	var p: Dictionary = rack[0]
+	var t: float = p.t0
+	var stop := minf(p.t1, p.dead_at)
+	var body: Node3D = p.mesh
+	var plume := body.get_node("exhaust") as MeshInstance3D
+	var piece: MeshInstance3D = body.get_meta("baked_star_tail", plume)
+	var mat := piece.material_override as ShaderMaterial
+	_at(fx, t - 0.001)
+	_check(body.visible and not piece.visible and not plume.visible and not p.has("lit"), "dark slide")
+	_nozzle(body, false)
+	var before_ignite: int = fx.rng.state
+	_at(fx, t)
+	_nozzle(body, true)
+	var state: int = fx.rng.state
+	_check(piece.is_visible_in_tree() and plume.visible != star and p.has("baked_wake") and not p.has("trail"), "one drive")
+	if star:
+		_at(fx, t + 0.8)
+		_check(piece.global_position.is_equal_approx(body.global_position) and not p.has("combat_wake_last"), "attached star")
+		for part: MeshInstance3D in body.get_meta("baked_body", []):
+			var part_mat := part.material_override as ShaderMaterial
+			_check(part_mat.get_shader_parameter("flight_plane") == mat.get_shader_parameter("flight_plane"), "star plane")
+	else:
+		_at(fx, t + 0.03)
+		_check(is_equal_approx(float(mat.get_shader_parameter("extent")), body.scale.x * 0.5), "60 ms rise")
+		var lengths: Array[float] = []
+		for age: float in [0.06, 0.10, 0.14]:
+			_at(fx, t + age)
+			lengths.append(float(mat.get_shader_parameter("aspect")))
+			_check(is_equal_approx(float(mat.get_shader_parameter("extent")), body.scale.x)
+				and mat.get_shader_parameter("intensity") == 2.0, "steady full drive")
+		_check(lengths.max() - lengths.min() > 0.01, "visible length beat")
+		for mask in [1, 2, 3]:
+			fx.reduce_motion = mask != 2
+			fx.reduce_flashing = mask != 1
+			_at(fx, t + 0.14 + mask * 0.02)
+			_check(is_equal_approx(float(mat.get_shader_parameter("aspect")), 2.1), "steady comfort drive")
+		fx.reduce_motion = false
+		fx.reduce_flashing = false
+		_wake(fx, p, low)
+	_at(fx, stop - 0.04)
+	_check(star or is_equal_approx(float(mat.get_shader_parameter("extent")), body.scale.x * 0.5), "80 ms fall")
+	var plane: Vector4 = mat.get_shader_parameter("flight_plane")
+	var bounds: AABB = body.get_meta("solid_bounds", AABB())
+	for i in 8:
+		var delta: Vector3 = body.global_transform * bounds.get_endpoint(i) - p.c
+		_check(delta.dot(p.axis) < 0.0 and is_equal_approx(plane.w, (p.axis as Vector3).dot(p.c)), "solid and drive plane")
+	_check(fx.rng.state == state, "flight RNG")
+	_at(fx, stop)
+	_nozzle(body, false)
+	_check(not p.lit and not piece.visible and not plume.visible and body.get_meta("motor", null).get_shader_parameter("throttle") == 0.0
+		and p.has("down") == pd and body.visible == pd, "cold at cutoff")
+	p.erase("combat_wake_last")
+	TRAIL.sample(fx, p, p.c, p.axis, stop)
+	W._combat_torp_exhaust(fx, p, p.axis)
+	_check(not p.has("combat_wake_last") and W._projectile_exhaust(fx, p, p.axis) == 0, "no late samples")
+	# A long frame that skips the entire flight must leave the same random stream and a cold body.
+	var skipped := p.duplicate()
+	skipped.mesh = body
+	fx.rng.state = before_ignite
+	W._ignite(fx, skipped, p.eng)
+	_check(fx.rng.state == state and not piece.visible and not plume.visible, "skipped ignition RNG and cutoff")
+	_nozzle(body, false)
+	fx.release()
+	fx.free()
+
+
+func _run() -> void:
+	var before := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	for faction: String in ["sunward", "hullbreakers", "meridian", "eclipse", "chorus", "glasswrights"]:
+		for low: bool in [false, true]:
+			for pd: bool in [false, true]:
+				_case(faction, low, pd)
+		await process_frame
+	FX.clear_static()
+	_check(int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) <= before, "no orphan nodes")
+	print("GUIDED_DRIVE_WAKE failures=", failures)
+	quit(1 if failures else 0)
