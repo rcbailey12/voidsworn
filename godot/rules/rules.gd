@@ -335,7 +335,7 @@ func footCentre(u) -> Dictionary:   # axial centre of the footprint (half way al
 # Is the footprint of u, with its pivot at q, r and facing f, on the board, clear of blocking terrain and of every other ship?
 # occ is occMap() (or null to build it). A ship never blocks itself.
 func footFits(u, q, r, f, occ = null) -> bool:
-	if occ == null: occ = occMap()
+	if occ == null: occ = occMap(u)
 	for h in (footAt(q, r, f) if _fp2(u) else [{"q": float(q), "r": float(r)}]):
 		if not onBoard(h.q, h.r) or blocks(terr(h.q, h.r)): return false
 		var o = occ.get(hkey(h.q, h.r))
@@ -347,7 +347,7 @@ func footFits(u, q, r, f, occ = null) -> bool:
 # Returns false only if an active two-hex ship has no legal placement.
 func settleFoot(u, occ = null) -> bool:
 	if not _fp2(u) or jt(u.get("dead")) or jt(u.get("treeOff")): return true
-	if occ == null: occ = occMap()
+	if occ == null: occ = occMap(u)
 	var f0 := posmod(int(z0(u.get("facing"))), 6)
 	if footFits(u, u["q"], u["r"], f0, occ): return true
 	var hs = boardHexes()
@@ -764,9 +764,10 @@ func unitAt(q, r) -> Variant:
 			var b = bowOf(u)
 			if b.q == float(q) and b.r == float(r): return u
 	return null
-func occMap() -> Dictionary:
+func occMap(exclude = null) -> Dictionary:
 	var m = {}
 	for u in B["units"]:
+		if is_same(u, exclude) or (exclude is Dictionary and exclude.get("id") != null and u.get("id") == exclude.get("id")): continue
 		if not jt(u.get("dead")) and not jt(u.get("treeOff")):
 			m[hkey(u["q"], u["r"])] = u
 			if _fp2(u):   # R497: both hexes of a two-hex ship
@@ -1527,7 +1528,7 @@ func startSideTurn(side) -> int:
 		u["hexMoved"] = 0
 		u["intercepts"] = max(0, PD_INTERCEPTS - z0(u.get("treeFlakDown"))) if _has_flak(u) else 0
 		u.erase("treeWarlord"); u["rammed"] = false; u["emerg"] = false
-		if not jt(u.get("isSq")) and not jt(u.get("treeOff")) and u["shMax"] > 0 and _foot_has_terrain(u, "storm") and not jt(g(u.get("fx"), "stormWard")):   # issue 4296: a reserve off the board takes no hazard
+		if not jt(u.get("dead")) and not jt(u.get("isSq")) and not jt(u.get("treeOff")) and u["shMax"] > 0 and _foot_has_terrain(u, "storm") and not jt(g(u.get("fx"), "stormWard")):   # issue 4296: dead or off-board ships take no hazard
 			var shS = float(z0(u.get("shp"))); u["shp"] = max(0, shS - 10); syncShields(u)
 			emit({"t": "tick", "unit": u["id"], "kind": "storm", "hull": 0}); flt(u, "Ion storm", "#9fb8ff", -24)
 			shieldDrained(u, shS)   # issue 1481
@@ -2049,8 +2050,9 @@ func turnPlan(u, rot: int) -> TurnPlan:
 	var dir := signi(rot)
 	var problem := _turnPlanStep(u, dir)
 	if problem != TurnPlan.OK or absi(rot) == 1: return problem
-	var live_b = B; var ev_on := events_on; var hk = hook_cb; var seed := rng.rng_s; var uid = UID
+	var live_b = B; var live_run = RUN; var live_cause := end_cause; var ev_on := events_on; var hk = hook_cb; var seed := rng.rng_s; var uid = UID
 	B = live_b.duplicate(true); events_on = false; hook_cb = null
+	if live_run is Dictionary: RUN = live_run.duplicate(false); RUN.erase("timeline")
 	var ship = _unitById(u["id"])
 	for k in absi(rot) - 1:
 		_rotateUnit_raw(ship, dir)
@@ -2059,7 +2061,7 @@ func turnPlan(u, rot: int) -> TurnPlan:
 			break
 		problem = _turnPlanStep(ship, dir)
 		if problem != TurnPlan.OK: break
-	B = live_b; events_on = ev_on; hook_cb = hk; rng.rng_s = seed; UID = uid
+	B = live_b; RUN = live_run; end_cause = live_cause; events_on = ev_on; hook_cb = hk; rng.rng_s = seed; UID = uid
 	return problem
 
 func rotateUnit(u, dir) -> void:
@@ -4894,7 +4896,7 @@ func ramUnit(u) -> bool:
 	# Issues 3796 (R579) and 4552: a ram that also wrecks the rammer is one blow. The end check waits for the shock, both ships and their blasts.
 	var held := _end_hold
 	var overflow := ramOverflow(u, t, e.over)
-	_end_hold = held or u["hp"] <= 0 or not overflow.is_empty() or not br_kills.is_empty()
+	_end_hold = held or u["hp"] <= 0 or t["hp"] <= 0 or not overflow.is_empty() or not br_kills.is_empty() or jt(g(u.get("fx"), "ramSplash"))
 	var splash_targets := []
 	if not overflow.is_empty():
 		splash_targets.append(_ram_blast_hit(u, overflow.unit, overflow.loss, false))
@@ -5047,6 +5049,8 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 			if _hullCp(x) == _hullCp(t): t["riseOrd"] = max(z0(t.get("riseOrd")), z0(x.get("riseOrd")) + 1)
 		logm(String(t["name"]) + " falls, but its wreck is already reassembling. It rises next round.", pp(t)); flt(t, "Reassembling: rises next round", eclCol(t), -30)
 	syncLose(t); chorusFeed(t, by)
+	if not jt(t.get("isSq")) and t["size"] >= 0.7 and not legion:
+		_layDeathWreck(t)
 	var rfK = treeSkill("rollingFire")
 	if rfK != null and t["side"] == "enemy" and by != null and by["side"] == "player" and not jt(by.get("isSq")) and inSync(by) and B.get("tr") != null and not jt(B["tr"].get("rollingUsed")):
 		B["tr"]["rollingUsed"] = 1
@@ -5098,8 +5102,6 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 		if trophy and k != null and not jt(k.get("dead")): _trophyKill(k)
 		if k != null and not jt(k.get("dead")) and jt(runFx().get("bloodied")):
 			k["bloodied"] = min(3, z0(k.get("bloodied")) + 1); flt(k, "Bloodied +" + ns(JSM.jsround(15 * k["bloodied"])) + "%", "#ff9f3a", -36)
-	if not jt(t.get("isSq")) and t["size"] >= 0.7 and not legion:
-		_layDeathWreck(t)
 	if by != null:
 		by["kills"] = by["kills"] + 1
 		# Most credits already have a fatal hit. Only unrecorded kills need a fallback id.
@@ -9226,7 +9228,9 @@ func canStillAct(u) -> bool:
 	return found[0]
 
 func _can_act_here(u, origin: Vector2i) -> bool:
+	if jt(u.get("exited")): return true
 	if jt(u.get("dead")) or jt(u.get("treeOff")): return false
+	if _fp2(u) and u["side"] == "player" and g(B.get("obj"), "type") == "break" and _in_breakthrough_exit(u): return true
 	# A tree swap can move the ship as part of the turn itself.
 	if Vector2i(int(u.q), int(u.r)) != origin: return true
 	var foes := alive("enemy" if u["side"] == "player" else "player")
@@ -9308,8 +9312,9 @@ func _seenState(seen: Dictionary, v: Dictionary) -> bool:
 	return false
 
 func _pivotStatesPlayed(u, visit: Callable) -> void:
-	var live_b = B; var ev_on := events_on; var hk = hook_cb; var seed := rng.rng_s; var uid = UID
+	var live_b = B; var live_run = RUN; var live_cause := end_cause; var ev_on := events_on; var hk = hook_cb; var seed := rng.rng_s; var uid = UID
 	events_on = false; hook_cb = null
+	if live_run is Dictionary: RUN = live_run.duplicate(false); RUN.erase("timeline")
 	var seen := {}
 	# Each node holds its own copy of the battle with the dice and id counter it reached, so a turn is played once on a
 	# copy of its parent instead of replaying the whole run from the live battle (Codex round 9: cost)
@@ -9332,7 +9337,7 @@ func _pivotStatesPlayed(u, visit: Callable) -> void:
 			_rotateUnit_raw(y, d)
 			queue.append([B, rng.rng_s, UID, int(node[3]) + 1])
 		B = node[0]
-	B = live_b; events_on = ev_on; hook_cb = hk; rng.rng_s = seed; UID = uid
+	B = live_b; RUN = live_run; end_cause = live_cause; events_on = ev_on; hook_cb = hk; rng.rng_s = seed; UID = uid
 
 func _unitById(id) -> Variant:
 	for y in B["units"]:
