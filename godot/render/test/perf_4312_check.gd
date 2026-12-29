@@ -189,6 +189,9 @@ class OldShip extends SHIP_VIEW:
 				hull.transform = _rest_xf() * Transform3D(hull_basis, hull_base + bob + _guard_local_offset)
 			else:
 				hull.position = hull_base + bob + _guard_local_offset
+			# Both sides add the same glide pose after their independent nod and sway maths.
+			if _move_age != INF:
+				_apply_move_pose(dt, bob)
 			_sync_rest_followers()
 		if not puffs.is_empty():
 			_puffs_step(dt)

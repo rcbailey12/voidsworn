@@ -16,6 +16,7 @@ extends SceneTree
 #     --script res://bench/turn_clip_3066.gd -- --out <dir> --tag "HEAD 1234abcd" [--routes a,b] [--cams 170,26]
 #     [--seconds 9] [--numbers]
 # Issue 4999: --routes drive --faction meridian (any fleet). One hex out of gas beside a rock and a parked hull.
+# Issue 5042: --routes start60,one_hex60,reverse --faction chorus uses that fleet's cruiser and rules size.
 # --routes ram_fc,ram_cc,ram_bf --faction sunward [--broadside] saves the four marked frames at 60 Hz.
 const HT := preload("res://render/hull_table.gd")
 const BATTLE := preload("res://scenes/battle/battle.gd")
@@ -102,8 +103,9 @@ func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(out)
 	var routes := str(args.get("routes", DEFAULT_ROUTES)).split(",")
 	args["drive_faction"] = SV.FactionIds.canon(str(args.get("faction", "sunward")).to_lower())
-	if routes.has("drive") and SV.HT.code_for(args["drive_faction"], "Cruiser").is_empty():
-		printerr("TURN3066 FAIL unknown drive faction")
+	if (routes.has("drive") or routes.has("start60") or routes.has("one_hex60") or routes.has("reverse")) \
+			and SV.HT.code_for(args["drive_faction"], "Cruiser").is_empty():
+		printerr("TURN3066 FAIL unknown cruiser faction")
 		quit(1)
 		return
 	var cams := str(args.get("cams", "170,26")).split(",")
@@ -243,8 +245,8 @@ func _path(name: String) -> Array:
 		out.append(st)
 	return out
 
-func _ram_spec(cls: String) -> Dictionary:
-	var fac := HT.FactionIds.canon(args.get("faction", "sunward"))
+func _fleet_spec(cls: String) -> Dictionary:
+	var fac: String = args["drive_faction"]
 	if HT.code_for(fac, cls).is_empty():   # fleets without battleships receive a Sunward charge
 		fac = "sunward"
 	if _rules_cache == null:
@@ -259,7 +261,9 @@ func _ram_spec(cls: String) -> Dictionary:
 func _fly(route: String, r_cam: float, seconds: float, out: String) -> Dictionary:
 	var path := _path(route)
 	var ram: bool = ROUTES[route].has("target")
-	var ship: Dictionary = _ram_spec(ROUTES[route].ship) if ram else SHIPS[ROUTES[route]["ship"]]
+	var ship: Dictionary = _fleet_spec(ROUTES[route].ship) if ram else SHIPS[ROUTES[route]["ship"]]
+	if route in ["start60", "one_hex60", "reverse"] and args["drive_faction"] != "sunward":
+		ship = _fleet_spec("Cruiser")
 	var faction: String = args["drive_faction"] if route == "drive" else ship.get("fac", "sunward")
 	if route == "drive":
 		ship = ship.duplicate()
@@ -302,7 +306,7 @@ func _fly(route: String, r_cam: float, seconds: float, out: String) -> Dictionar
 	var target: SV
 	if ram:
 		var victim := u.duplicate()
-		victim.merge(_ram_spec(ROUTES[route].target), true)
+		victim.merge(_fleet_spec(ROUTES[route].target), true)
 		victim.merge({"id": "plate", "q": path.size() + 1, "side": "enemy", "facing": 1 if args.has("broadside") else 0}, true)
 		target = SV.new()
 		holder.add_child(target)

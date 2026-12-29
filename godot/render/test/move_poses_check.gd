@@ -1,0 +1,198 @@
+extends SceneTree
+# Refs #5042. Measure the drawn keel independently of the flight and recoil clocks.
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const SV := preload("res://render/ship_view.gd")
+const SHIP := preload("res://fx/fx_ship.gd")
+const FLEETS := ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]
+const UNIT := 0.56
+const EPS := 0.00001
+var failures := 0
+
+
+func _init() -> void:
+	GUARD.arm(self, "move_poses_check")
+	_run.call_deferred()
+
+
+func _check(ok: bool, message: String) -> void:
+	if not ok:
+		if failures < 12:
+			printerr("FAIL move pose ", message)
+		failures += 1
+
+
+func _view(faction: String) -> SV:
+	var sv := SV.new()
+	root.add_child(sv)
+	sv.set_process(false)
+	sv.fac = faction
+	sv.tp = SV.THRUST.of(faction)
+	sv.idle_sway = false
+	sv.hull_pivot = Node3D.new()
+	sv.add_child(sv.hull_pivot)
+	sv.hull = Node3D.new()
+	sv.hull_pivot.add_child(sv.hull)
+	sv.ring = MeshInstance3D.new()
+	sv.add_child(sv.ring)
+	return sv
+
+
+func _read(sv: SV) -> Vector2:
+	var bow := sv.hull.basis.x
+	return Vector2(sv.hull.position.x / sv.L, rad_to_deg(atan2(-bow.z, bow.x)))
+
+
+# Main (948c1e4b98) reads the timed plan, then lands exactly on the last point.
+# Keep that reference detached from the playback step and the drawn pose.
+func _flight(faction: String, fps: int, samples: Array[Vector2], calm := false) -> void:
+	var tag := "%s %d fps calm=%s " % [faction, fps, calm]
+	var sv := _view(faction)
+	var plan := _view(faction)
+	sv.calm = calm
+	plan.calm = calm
+	var end := Basis(Vector3.UP, SV.yaw_of(1)).x * SV.HT.HEX_ACROSS
+	var steps := [{"kind": "turn", "yaw": SV.yaw_of(1), "w": 0.65}, {"kind": "move", "p": end, "w": 1.0}]
+	plan.prepare_glide(steps, UNIT, {})
+	sv.play_glide(steps, UNIT)
+	var duration := plan.gl_T * UNIT
+	_check(sv.path_dur == duration and sv.gl_cv0 > 0.0, tag + "same duration and curved start")
+	var dt := 1.0 / fps
+	var p := 0.0
+	var low := 0.0
+	var high := 0.0
+	var yaw := 0.0
+	var previous := INF
+	var index := 0
+	for frame in range(1, ceili((duration + 1.0) * fps) + 1):
+		p = minf(p + dt / duration, 1.0)
+		var pose: Array = plan._gl_pose(p) if p < 1.0 else [end, plan.gl_final_yaw]
+		plan.position = pose[0]
+		plan.rotation.y = float(pose[1])
+		plan.ring.rotation.y = -plan.rotation.y
+		sv._step_motion(dt)
+		_check(var_to_bytes(sv.transform) == var_to_bytes(plan.transform) and sv.burning() == (p < 1.0), tag + "root or clock")
+		_check(var_to_bytes(sv.ring.transform) == var_to_bytes(plan.ring.transform), tag + "selection ring")
+		var drawn := _read(sv)
+		_check(sv.hull.position.y == 0.0 and sv.hull.position.z == 0.0 and sv.hull.basis.z.y == 0.0, tag + "level keel")
+		_check(absf(rad_to_deg(asin(sv.hull.basis.x.y))) <= 1.2 + EPS and sv.bank == 0.0, tag + "trim")
+		_check(absf(drawn.x) <= 0.025 + EPS and absf(drawn.y) <= 1.2 + EPS, tag + "caps")
+		if calm:
+			_check(sv.hull.transform == Transform3D.IDENTITY, tag + "Reduce Motion")
+		elif frame * 15 % fps == 0:
+			if fps == 15:
+				samples.append(drawn)
+			else:
+				_check(drawn.distance_to(samples[index]) < EPS, tag + "frame %d" % frame)
+			index += 1
+		if frame * dt <= plan.gl_tm0 * UNIT:
+			low = minf(low, drawn.x)
+		if p == 1.0:
+			_check(drawn.x >= 0.0 and drawn.x <= previous + EPS, tag + "smooth recovery")
+			previous = drawn.x
+			high = maxf(high, drawn.x)
+		yaw = minf(yaw, drawn.y)
+	if not calm:
+		_check(low < 0.0 and high > 0.018 and yaw < -0.55, tag + "gather, carry and starboard swing")
+	_check(_read(sv) == Vector2.ZERO, tag + "settled")
+	plan.free()
+	sv.free()
+
+
+func _peaks(faction: String, mass: float) -> Vector3:
+	var sv := _view(faction)
+	var profile: Dictionary = SV.THRUST.POSE[faction]
+	sv._step_motion(0.0)
+	_check(sv.hull.transform == Transform3D.IDENTITY, faction + " at rest")
+	sv.play_glide([{"kind": "move", "p": Vector3.RIGHT * 24.0, "w": 1.0}], UNIT, {"mass": mass})
+	var ignition := sv.gl_tm0 * UNIT
+	var duration := sv.path_dur
+	sv._step_motion(ignition)
+	var gather := _read(sv).x
+	_check(gather < -0.018 and absf(gather + float(profile.gather)) < EPS, faction + " ignition")
+	sv._step_motion(duration - ignition + 1e-8)
+	var carry := _read(sv).x
+	_check(not sv.busy() and carry > 0.019 and absf(carry - float(profile.carry)) < EPS, faction + " arrival")
+	# A shot astern adds to forward carry. A shot ahead subtracts from it.
+	var clock := {"now": 0.0, "reduce_motion": false}
+	var ship := SHIP.new()
+	ship.root = sv
+	ship.hull_pivot = sv.hull_pivot
+	ship.hull = SHIP.HULL.new()
+	ship.hull.fx_class = "Cruiser"
+	ship.hull.L = sv.L
+	ship.faction = faction
+	ship.brace_volley(clock, Vector3.LEFT, 0.0, 0.0, 0.0, false, false, 1.0)
+	clock.now = 1.0 / 15.0
+	ship._react_step(clock, clock.now)
+	sv._step_motion(clock.now)
+	var kick := sv.hull_pivot.position.x
+	_check(absf(kick / sv.L - 0.025) < EPS and absf(sv._jet_hull_pose().origin.x / sv.L - 0.04) < EPS, faction + " shared cap")
+	ship._pd = Vector3.RIGHT * (0.005 * sv.L)
+	ship._react_step(clock, 0.0)
+	sv._step_motion(0.0)
+	_check(absf(_read(sv).x - 0.01) < EPS, faction + " hit and brace leave 1% for carry")
+	sv.hull_pivot.position.x = -kick
+	sv._step_motion(0.0)
+	_check(absf(_read(sv).x - carry) < 0.003 and sv._jet_hull_pose().origin.x < 0.0, faction + " opposing kick")
+	sv.hull_pivot.transform = Transform3D.IDENTITY
+	var settle := clampf(lerpf(0.4, 0.9, mass / SV.MASS_MAX) * float(profile.move_settle), 0.35, 0.9)
+	sv._step_motion(settle * 0.5 - float(clock.now))
+	_check(absf(_read(sv).x - carry * 0.5) < EPS, faction + " half recovery")
+	sv._step_motion(settle * 0.5)
+	_check(_read(sv) == Vector2.ZERO, faction + " return to rest")
+	sv.play_glide([{"kind": "turn", "yaw": PI / 3.0, "w": 0.65}], UNIT, {"mass": mass})
+	sv._step_motion(sv.path_dur)
+	var yaw := _read(sv).y
+	_check(yaw >= 0.6 - EPS and yaw <= 1.2 + EPS and absf(yaw - float(profile.yaw)) < EPS, faction + " port swing")
+	sv._step_motion(settle * 0.5)
+	_check(absf(_read(sv).y - yaw * 0.5) < EPS, faction + " yaw easing")
+	sv.calm = true
+	_check(_read(sv) == Vector2.ZERO, faction + " live toggle")
+	sv.calm = false
+	sv._step_motion(0.01)
+	_check(_read(sv) == Vector2.ZERO, faction + " no resumed swing")
+	sv.free()
+	return Vector3(gather, carry, settle)
+
+
+func _interruptions() -> void:
+	var sv := _view("sunward")
+	var ahead := [{"kind": "move", "p": Vector3.RIGHT * 18.0, "w": 1.0}]
+	sv.play_glide(ahead, UNIT)
+	sv._step_motion(sv.gl_tm0 * UNIT)
+	_check(_read(sv).x < 0.0, "drawn hull gathering")
+	sv.calm = true
+	_check(_read(sv) == Vector2.ZERO, "live toggle removes gather immediately")
+	sv._step_motion(sv.path_dur)
+	_check(sv.hull.transform == Transform3D.IDENTITY, "no calm carry")
+	sv.calm = false
+	sv.play_glide([{"kind": "move", "p": Vector3.ZERO, "w": 1.0, "slide": true}], UNIT, {"thrusters": true})
+	sv._step_motion(sv.path_dur)
+	_check(_read(sv).x < -0.02, "back-off carries astern")
+	var gap := func() -> float: return 1.25
+	sv.play_glide(ahead, UNIT, {"charge": true, "ram_gap": gap})
+	sv._step_motion(sv.path_dur)
+	_check(sv.hull.position == Vector3.RIGHT * 1.25, "ram replaces carry and keeps full contact reach")
+	sv.ram_hit()
+	sv._step_motion(SV.RAM_RETURN + 0.01)
+	_check(_read(sv) == Vector2.ZERO, "ram return stays independent")
+	sv.free()
+
+
+func _run() -> void:
+	var orphans := Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)
+	_interruptions()
+	var styles := {}
+	for faction: String in FLEETS:
+		var samples: Array[Vector2] = []
+		for fps: int in [15, 30, 60, 120]:
+			_flight(faction, fps, samples)
+		_flight(faction, 60, samples, true)
+		var light := _peaks(faction, 0.0)
+		var heavy := _peaks(faction, SV.MASS_MAX)
+		_check(light.z < heavy.z, faction + " heavier hull settles later")
+		styles[heavy] = true
+	_check(styles.size() == 6, "distinct fleet poses")
+	_check(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT) == orphans, "no new orphan nodes")
+	print("move_poses_check: 6 factions, 4 frame rates, failures=", failures)
+	quit(1 if failures else 0)

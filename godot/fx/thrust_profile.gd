@@ -21,14 +21,14 @@ const FLOOK := preload("res://fx/faction_look.gd")
 const DEFAULT := {"style": "gas", "tint": Color(0.85, 0.88, 0.95), "ign": 1.0, "cool_s": 0.40, "size": 1.0, "life": 1.0, "spread": 5.0,
 	"speed": 1.0, "sparks": 0, "jitter": 0.0, "drive_pulse": 0.0}
 
-# Drawn hull motion: lean distance, recovery duration and fraction of the stroke past rest.
+# Fire uses lean, settle and overshoot. Move uses fractions of length, a time multiplier and degrees of yaw.
 const POSE := {
-	"sunward": {"lean": 1.15, "settle": 1.25, "overshoot": 0.10},
-	"meridian": {"lean": 0.80, "settle": 0.80, "overshoot": 0.0},
-	"hullbreakers": {"lean": 1.25, "settle": 0.90, "overshoot": 0.25},
-	"glasswrights": {"lean": 0.85, "settle": 1.20, "overshoot": 0.0},
-	"chorus": {"lean": 1.15, "settle": 1.15, "overshoot": 0.15},
-	"eclipse": {"lean": 0.70, "settle": 0.60, "overshoot": 0.0},
+	"sunward": {"lean": 1.15, "settle": 1.25, "overshoot": 0.10, "gather": 0.025, "carry": 0.024, "move_settle": 1.15, "yaw": 1.05},
+	"meridian": {"lean": 0.80, "settle": 0.80, "overshoot": 0.0, "gather": 0.020, "carry": 0.021, "move_settle": 0.88, "yaw": 0.72},
+	"hullbreakers": {"lean": 1.25, "settle": 0.90, "overshoot": 0.25, "gather": 0.024, "carry": 0.025, "move_settle": 0.96, "yaw": 1.20},
+	"glasswrights": {"lean": 0.85, "settle": 1.20, "overshoot": 0.0, "gather": 0.021, "carry": 0.023, "move_settle": 1.08, "yaw": 0.84},
+	"chorus": {"lean": 1.15, "settle": 1.15, "overshoot": 0.15, "gather": 0.023, "carry": 0.024, "move_settle": 1.04, "yaw": 0.96},
+	"eclipse": {"lean": 0.70, "settle": 0.60, "overshoot": 0.0, "gather": 0.019, "carry": 0.020, "move_settle": 0.80, "yaw": 0.60},
 }
 
 const TABLE := {
