@@ -44,7 +44,7 @@ func _amber_emissive_fixture(size: int) -> Image:
 	var img := Image.create_empty(size, size, false, Image.FORMAT_RGB8)
 	for y in size:
 		for x in size:
-			img.set_pixel(x, y, Color8(220 if (x + y) % 2 == 0 else 140, 90 if x % 2 == 0 else 40, 0))
+			img.set_pixel(x, y, Color8(40 + x * 6, x * 3 + y * 2, 0))
 	return img
 
 
@@ -106,10 +106,24 @@ func _run() -> void:
 		and amber_s3tc_gen.get_format() == Image.FORMAT_RGTC_RG,
 		"S3TC with COMPRESS_SOURCE_GENERIC collapses B=0 emissive to RGTC_RG")
 	var amber_bc7 := b._compress(amber.duplicate(), false, true).get_image()
-	var amber_ref := BUILD.linear_light_mips(amber.duplicate())
-	_check(amber_ref.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_SRGB) == OK
-		and amber_bc7.get_format() == Image.FORMAT_BPTC_RGBA and amber_bc7.get_data() == amber_ref.get_data(),
-		"amber emissive compresses to mipmapped BC7 sRGB byte-for-byte")
+	var amber_ref_srgb := BUILD.linear_light_mips(amber.duplicate())
+	var amber_ref_gen := amber_ref_srgb.duplicate() as Image
+	_check(amber_ref_srgb.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_SRGB) == OK
+		and amber_ref_gen.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC) == OK,
+		"amber BC7 references compressed with sRGB and generic hints")
+	_check(amber_ref_srgb.get_data() != amber_ref_gen.get_data(),
+		"amber B=0 gradient produces distinct BC7 bytes for COMPRESS_SOURCE_SRGB vs COMPRESS_SOURCE_GENERIC")
+	_check(amber_bc7.get_format() == Image.FORMAT_BPTC_RGBA and amber_bc7.has_mipmaps()
+		and amber_bc7.get_data() == amber_ref_srgb.get_data()
+		and amber_bc7.get_data() != amber_ref_gen.get_data(),
+		"amber emissive _compress(srgb=true) matches COMPRESS_SOURCE_SRGB and differs from COMPRESS_SOURCE_GENERIC")
+	var amber_bc7_lin := b._compress(amber.duplicate(), false, false).get_image()
+	var amber_lin_ref := amber.duplicate() as Image
+	amber_lin_ref.generate_mipmaps()
+	_check(amber_lin_ref.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC) == OK
+		and amber_bc7_lin.get_format() == Image.FORMAT_BPTC_RGBA
+		and amber_bc7_lin.get_data() == amber_lin_ref.get_data(),
+		"amber emissive _compress(srgb=false) matches COMPRESS_SOURCE_GENERIC")
 
 	# 3. Verify pool_key() and _pooled() isolate srgb=true vs srgb=false and leave legacy srgb1 key behind.
 	var k_srgb := BUILD.pool_key(color_img, false, true)

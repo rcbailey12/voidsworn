@@ -99,6 +99,11 @@ class PbrNormalDitherTests(unittest.TestCase):
         byte_tex = NS(type='TEX_IMAGE', image=NS(name='legacy_n', is_float=False, depth=24, size=[4, 4]))
         byte_mat = NS(use_nodes=True, node_tree=NS(nodes=[byte_tex, NS(type='NORMAL_MAP', inputs={'Color': NS(links=[NS(from_node=byte_tex)])})]))
         self.assertEqual(self.exp['dither_float_normals']([byte_mat], seed=0), {})
+        dither_calls = [n.lineno for n in ast.walk(self.exp_tree)
+                        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'dither_float_normals']
+        gltf_calls = [n.lineno for n in ast.walk(self.exp_tree)
+                      if isinstance(n, ast.Call) and ast.unparse(n.func) == 'bpy.ops.export_scene.gltf']
+        self.assertTrue(len(dither_calls) == 1 and gltf_calls and dither_calls[0] < gltf_calls[0])
 
 
 if __name__ == '__main__':
