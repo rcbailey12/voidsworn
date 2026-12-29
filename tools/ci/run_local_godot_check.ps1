@@ -269,9 +269,10 @@ function Import-PoolDonor([string]$Imported) {
     $latin = [Text.Encoding]::GetEncoding(28591)
     [IO.File]::WriteAllText("$settings.crlf", $latin.GetString([IO.File]::ReadAllBytes($settings)).Replace("`n", "`r`n"), $latin)
     $compat = foreach ($file in $settings, "$settings.crlf") { Get-SharedImportCompat (Get-SharedGodotEngineHash $GodotExe) (Get-SharedProjectHash $file) '--headless --import' }
-    $donors = @($compat | ForEach-Object { [IO.DirectoryInfo]::new($pool).GetDirectories("import-*-$_") } | Where-Object {
-        $_.Name -cmatch '\Aimport-[0-9a-f]{40}-[0-9a-f]{64}\z' -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
-    } | Sort-Object LastWriteTimeUtc -Descending)
+    $keys = @($compat) + @($compat | ForEach-Object { $_.Substring(0, 16) })
+    $donors = @([IO.DirectoryInfo]::new($pool).GetDirectories('import-*') | Where-Object {
+        $_.Name -cmatch $script:sharedDonorPattern -and $keys -ccontains $Matches[2] -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+    } | Sort-Object { $_.Name.Length }, @{ Expression = 'LastWriteTimeUtc'; Descending = $true })
     if (!$donors.Count) { throw "no donor for key $compat" }
     Initialize-PoolLink
     $left = New-Object Collections.Generic.List[string]
@@ -288,7 +289,7 @@ function Import-PoolDonor([string]$Imported) {
         $start = $poolFiles.Count
         try {
             $readyHash = Get-SharedFileHash (Resolve-SharedSafePath $donor.FullName 'ready.json')
-            $rows = @(foreach ($row in (Read-SharedDonorManifest $donor.FullName)) {
+            $rows = @(foreach ($row in (Read-SharedDonorManifest $donor.FullName $compat)) {
                 $want = $pending[$row.Res]
                 if ($want -and (Test-PoolRow $row $want.Asset $want.Hash)) { @{ Row = $row; Asset = $want.Asset } }
             })
