@@ -73,9 +73,9 @@ static func seats(p: Dictionary, tight := false) -> Dictionary:
 	var point := foe - bow * (50 if wide else 106)
 	var clock := hunter and p.has("hunt_clock")
 	var boxes := {
-		"badge": Rect2(4, 4, 54, 54), "role": Rect2(68, 4, 166, 22), "name": Rect2(68, 26, 238 if clock else 254, 32),
-		"close": Rect2(458, 13, 34, 36), "shield": Rect2(312, 30, 65, 25) if clock else Rect2(325, 5, 128, 24),
-		"hull": Rect2(386, 30, 67, 25) if clock else Rect2(325, 30, 128, 25),
+		"badge": Rect2(4, 4, 54, 54), "role": Rect2(68, 4, 150, 22), "name": Rect2(68, 26, 220 if clock else 244, 32),
+		"close": Rect2(458, 13, 34, 36), "shield": Rect2(294, 30, 75, 25) if clock else Rect2(315, 5, 138, 24),
+		"hull": Rect2(378, 30, 75, 25) if clock else Rect2(315, 30, 138, 25),
 		"kill": Rect2(18, 68, 120, 31), "rear": Rect2(230, y - 43, 82, 31) if wide else Rect2(346, 68, 136, 31),
 		"you": Rect2(30, mid - 15, 47, 30), "cross": Rect2(78, mid - 31, 64, 62),
 		"foe": Rect2(foe - Vector2(23, 32), Vector2(46, 64)) if wide else Rect2(foe - Vector2(52, 23), Vector2(104, 46)),
@@ -83,7 +83,7 @@ static func seats(p: Dictionary, tight := false) -> Dictionary:
 	}
 	# In the broadside form YOU TAKE already shows the side gun. Join the stern title to its figures.
 	var callout: Rect2 = boxes.gain.expand(Vector2(205, y - 50)) if wide else boxes.gain
-	if clock: boxes.clock = Rect2(235, 4, 218, 22)
+	if clock: boxes.clock = Rect2(223, 4, 218, 22)
 	if not wide: boxes.flank = Rect2(387, mid - 21, 76, 42)
 	if not wide and not p.side_guns.is_empty(): boxes.side = Rect2(202, y - 50, 115, 45)
 	var tips := {"name": p.name, "close": "Close",
@@ -126,6 +126,9 @@ static func seats(p: Dictionary, tight := false) -> Dictionary:
 			boxes.attack.size.x -= 28
 			boxes.timing = boxes.timing.grow_side(SIDE_LEFT, 28)
 			tips.kill = ThreatWatch.cannon_tip(t)
+		elif t.kind == &"command":
+			boxes.timing.size.x -= 6
+			boxes.counter = boxes.counter.grow_side(SIDE_LEFT, 6)
 		tips.attack = t.name if t.kind == &"gun" else t.say
 		tips.timing = t.say + ("\n" + tips.kill if tips.has("kill") else "")
 		tips.counter = t.when_tip
@@ -196,13 +199,16 @@ func _gui_input(event: InputEvent) -> void:
 			elif has_focus():
 				release_focus()
 
-# Measure in actual font pixels, including fractional UI scales. Only the name can be cut.
-func _text(r: Rect2, value: String, col: Color, px := 17, font: Font = GS.sheet_medium(), align := HORIZONTAL_ALIGNMENT_CENTER, least := 17) -> void:
+# Measure in actual font pixels, including fractional UI scales. Only the name can be ellipsized.
+func _text(r: Rect2, value: String, col: Color, px := 17, font: Font = GS.sheet_medium(), align := HORIZONTAL_ALIGNMENT_CENTER, least := 17, trim := false) -> void:
 	if value.is_empty(): return
 	var fs := Kit.px(px, k)
 	var w := floorf(r.size.x * k)
 	while fs > Kit.px(least, k) and font.get_string_size(value, align, -1, fs).x > w: fs -= 1
-	while least == 22 and font.get_string_size(value, align, -1, fs).x > w: value = value.left(-1)
+	if trim and font.get_string_size(value, align, -1, fs).x > w:
+		while not value.is_empty() and font.get_string_size(value + "...", align, -1, fs).x > w:
+			value = value.left(-1).strip_edges(false, true)
+		value = value + "..." if not value.is_empty() else ""
 	_write(r, value, col, font, align, fs)
 
 func _write(r: Rect2, value: String, col: Color, font: Font, align: HorizontalAlignment, fs: int) -> void:
@@ -228,11 +234,11 @@ func _head(b: Dictionary, w: Dictionary) -> void:
 	if hunter: _diamond(b.badge.get_center(), 15, INK)
 	else: _icon("crown", b.badge, INK)
 	_text(b.role, w.role, tone, 21, GS.sheet_name(), HORIZONTAL_ALIGNMENT_LEFT)
-	_text(b.name, w.name, IVORY, 30, GS.sheet_name(), HORIZONTAL_ALIGNMENT_LEFT, 22)
+	_text(b.name, w.name, IVORY, 30, GS.sheet_name(), HORIZONTAL_ALIGNMENT_LEFT, 17, true)
 	if b.has("clock"):
-		_text(Rect2(235, 4, 102, 22), "HUNT CLOCK", IVORY)
-		for i in spec.hunt_clock_full: _diamond(Vector2(347 + 18 * i, 16), 7, tone, spec.hunt_clock - i)
-		_text(Rect2(411, 4, 42, 22), w.clock, IVORY, 19, GS.num_bold())
+		_text(Rect2(223, 4, 102, 22), "HUNT CLOCK", IVORY)
+		for i in spec.hunt_clock_full: _diamond(Vector2(335 + 18 * i, 16), 7, tone, spec.hunt_clock - i)
+		_text(Rect2(399, 4, 42, 22), w.clock, IVORY, 19, GS.num_bold())
 	for id: String in ["shield", "hull"]:
 		var r: Rect2 = b[id]
 		var col := GS.GLACIER if id == "shield" else IVORY
@@ -240,7 +246,7 @@ func _head(b: Dictionary, w: Dictionary) -> void:
 		if b.has("clock"): _text(r.grow_side(SIDE_LEFT, -27), w[id], col, 19, GS.num_bold(), HORIZONTAL_ALIGNMENT_LEFT)
 		else:
 			_text(Rect2(r.position + Vector2(24, 0), Vector2(64, 24)), id.to_upper(), col)
-			_text(Rect2(r.end - Vector2(40, 24), Vector2(40, 24)), w[id], col, 19, GS.num_bold(), HORIZONTAL_ALIGNMENT_RIGHT)
+			_text(Rect2(r.end - Vector2(48, 24), Vector2(48, 24)), w[id], col, 19, GS.num_bold(), HORIZONTAL_ALIGNMENT_RIGHT)
 	draw_style_box(Kit.cmd_box("", "hover" if hot or has_focus() else "normal", 1.0), b.close)
 	_icon("cancel", b.close.grow(-4), IVORY)
 

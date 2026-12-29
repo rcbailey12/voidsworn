@@ -37,7 +37,9 @@ class MeasuredCard extends Card:
 			if r.position.x < layout.boxes.attack.position.x + 39 or r.end.x > layout.boxes.attack.end.x - 14:
 				faults.append("weapon label crowds icon or chevron")
 		if r == layout.boxes.name and value != layout.words.name:
-			if fs != Scale.px(22, k) or not layout.words.name.begins_with(value): faults.append("premature name cut")
+			var stem := value.trim_suffix("...")
+			if fs != Scale.px(17, k) or not value.ends_with("...") or stem.is_empty() or stem.ends_with(" ") or not layout.words.name.begins_with(stem):
+				faults.append("premature name cut")
 		for old in ink:
 			if old.intersects(r): faults.append("two lines overlap: " + value)
 		ink.append(r)
@@ -398,7 +400,7 @@ func _edges() -> void:
 			check(card.size.is_equal_approx(s.bounds.size * k), "UI scale")
 			_geometry(s, false, false)
 			await _paint()
-			check(foe.name not in card.lines, "long name was cut only after it reached 22")
+			check(foe.name not in card.lines and card.lines.any(func(line) -> bool: return str(line).ends_with("...") and foe.name.begins_with(str(line).trim_suffix("..."))), "long name was ellipsized only after it reached 17")
 	Scale.set_player(saved)
 	var before := _state()
 	var click := InputEventMouseButton.new()

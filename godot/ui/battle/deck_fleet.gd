@@ -80,23 +80,38 @@ static func _tile(ledger, box: Rect2, row: Dictionary, picked: bool) -> void:
 		figures.append(["check", "", ledger.TEXT2])
 	elif not ledger.enemy_turn() and row.get("status") in ["Acting", "Up"] and row.has("move"):
 		figures.append(["move", str(row.move), ledger.TEXT])
-	_figures(ledger, box, figures, cy)
+	_figures(ledger, box, figures, cy, picked)
 	if picked or row.get("status") == "Acting":
 		ledger._rect(Rect2(box.get_center().x - 34 * k, box.end.y - 7 * k, 68 * k, 3.4 * k), ledger.EMBER)
 
 
-static func _figures(ledger, box: Rect2, figures: Array, cy: float) -> void:
-	var icon: float = ledger.px(20)
+static func _figures_width(ledger, figures: Array, icon: float) -> float:
 	var total := 0.0
 	for figure: Array in figures:
-		total += ledger._width(figure[1], ledger.f_num, 17)
+		total += float(ledger._width(figure[1], ledger.f_num, 17))
 		if figure[0] != "":
 			total += icon
-	var gap := clampf((box.size.x - total - 4.0 * ledger.k) / maxi(1, figures.size() - 1), 0.0, 5.0 * ledger.k)
+	return total
+
+
+static func _figures(ledger, box: Rect2, figures: Array, cy: float, picked := false) -> void:
+	var k: float = ledger.k
+	var room := box.size.x - 4.0 * k
+	var icon_px := 20.0
+	var icon: float = ledger.px(icon_px)
+	var total := _figures_width(ledger, figures, icon)
+	if total > room:
+		icon_px = 16.0
+		icon = ledger.px(icon_px)
+		total = _figures_width(ledger, figures, icon)
+	if not picked and total > room and figures.any(func(f: Array) -> bool: return f[0] == "flame") and figures.any(func(f: Array) -> bool: return f[0] == "move"):
+		figures = figures.filter(func(f: Array) -> bool: return f[0] != "move")
+		total = _figures_width(ledger, figures, icon)
+	var gap := clampf((room - total) / maxi(1, figures.size() - 1), 0.0, 5.0 * k)
 	var x := box.get_center().x - (total + gap * (figures.size() - 1)) * 0.5
 	for figure: Array in figures:
 		if figure[0] != "":
-			ledger._glyph(figure[0], Vector2(x + gap, cy - icon * 0.5), 20, figure[2])
+			ledger._glyph(figure[0], Vector2(x + gap, cy - icon * 0.5), icon_px, figure[2])
 			x += gap + icon
 		x += ledger._text(x, cy - ledger._text_h(ledger.f_num, 17) * 0.5, figure[1],
 			ledger.f_num, 17, figure[2], "fleet_" + (figure[0] if figure[0] != "" else "hull"), figure[2] == ledger.DMG)

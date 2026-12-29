@@ -1072,14 +1072,21 @@ func _top_right(r: Rect2) -> Rect2:
 
 	if not hunter.is_empty():
 		var nw := _width("Hunter", f_med, 18) + px(8)
-		var nm := str(hunter.get("name", ""))
-		if str(hunter.get("state", "")) != "":
-			nm += " (%s)" % str(hunter.state)
+		var base_nm := str(hunter.get("name", ""))
+		var state := str(hunter.get("state", ""))
+		var suffix := " (%s)" % state if state != "" else ""
 		var avail := maxf(px(60), r.size.x - pad * 2.0 - nw)
-		var used := _right(xr, y, _trim(nm, f_med, 18, avail), f_med, 18, TEXT)
+		var shown := _trim(base_nm, f_med, 18, avail)
+		if suffix != "":
+			var suf_w := _width(suffix, f_med, 18)
+			var trimmed := _trim(base_nm, f_med, 18, maxf(0.0, avail - suf_w))
+			if not trimmed.is_empty() and _width(trimmed + suffix, f_med, 18) > avail:
+				trimmed = _trim(base_nm, f_med, 18, maxf(0.0, avail - suf_w - px(2)))
+			shown = (trimmed + suffix) if not trimmed.is_empty() else _trim(suffix.strip_edges(), f_med, 18, avail)
+		var used := _right(xr, y, shown, f_med, 18, TEXT)
 		_right(xr - used - px(8), y, "Hunter", f_med, 18, HUNTER)
 		var row := Rect2(xr - used - nw, y - px(2), used + nw, line_h)
-		var live := str(hunter.get("state", "")) == ""
+		var live := state == ""
 		if live and boss_name == "": plan_row = row
 		_hit(row, "plan" if live else "", null, _hunter_tip())
 		y += line_h
@@ -1283,6 +1290,8 @@ func _fleet_tip(row: Dictionary) -> String:
 		tip += " Hull %s / %s." % [Campaign.hull_text(float(row.get("hp", 0))), Campaign.hull_text(maxf(1.0, float(row.get("maxHp", 1))))]
 		if float(row.get("shMax", 0)) > 0.0:
 			tip += " Shield pool %d / %d." % [int(row.get("shp", 0)), int(row.shMax)]
+		if not enemy_turn() and st in ["Acting", "Up"] and row.has("move"):
+			tip += " Moves left: %d." % int(row.move)
 		if int(row.get("danger", 0)) > 0:
 			# Issue 3999 (from Arm B): the count is distinct enemies (battle _danger_at), never guns.
 			tip += "\nEnemies in reach next turn: %d." % int(row.danger)
