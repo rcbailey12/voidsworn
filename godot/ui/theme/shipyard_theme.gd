@@ -396,9 +396,9 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 		parts.append(dmg_str)
 	if pierce_pct > 0:
 		parts.append("%d%% shield pierce" % pierce_pct)
-	elif armor_pierce_pct > 0:
+	if armor_pierce_pct > 0:
 		parts.append("%d%% armor pierce" % armor_pierce_pct)
-	elif ion_mult > 1.0:
+	if ion_mult > 1.0:
 		parts.append("%sx vs shields" % C.numstr(snappedf(ion_mult, 0.1)))
 	if opt_range < max_range and pierce_pct == 0 and armor_pierce_pct == 0 and ion_mult <= 1.0:
 		parts.append("Range %d (nominal %d)" % [max_range, opt_range])
