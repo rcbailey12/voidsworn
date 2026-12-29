@@ -31,7 +31,7 @@ const LINES := ["", "Click to remove", "Click to add it back", "Click to aim thi
 	"Line blocked", "Folded: next attack misses", "Reloading, 11 rounds left", "Can't fire from the marked hex"]
 const WINDOWS: Array[Vector2i] = [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3440, 1440)]
 const ORDER := ["pierce", "breach", "shield_break", "flame", "bio", "torp_intercept", "flak"]
-const DOWNED := "Enemy flak can shoot this down"
+const DOWNED := "Enemy flak can shoot rockets down"
 const SEED := 4774   # a seed with room for every fleet here
 
 
@@ -266,7 +266,7 @@ func _facts(id: String, fac: String) -> Array:
 	if w.has("ion"): up.shield_break = ["ION", "%.1fx" % _num(w.ion)]
 	if says.contains("ignite"): up.flame = ["BURN"]
 	if says.contains("leave acid"): up.bio = ["ACID"]
-	if w.k == "torp" or says.contains("can shoot them down"): up.torp_intercept = []
+	if says.contains("can shoot them down"): up.torp_intercept = []
 	if w.k == "flak": up.flak = ["FLAK", "2"]
 	return ORDER.filter(func(id_): return up.has(id_)).map(func(id_): return [[id_], up[id_]])
 
@@ -299,6 +299,7 @@ func _tags_and_figures() -> void:
 	for id: String in ORDER + ["no tag"]:
 		_check(seen.get(id, 0) >= 2, "only %d guns with: %s" % [seen.get(id, 0), id])
 	_check(seen.has("hullbreakers torp_intercept") and not seen.has("hullbreakers flame"), "the Hullbreakers' torpedoes are rockets, and none of their guns burns")
+	_check(not seen.has("sunward torp_intercept") and not seen.has("meridian torp_intercept") and not seen.has("chorus torp_intercept") and not seen.has("glasswrights torp_intercept") and not seen.has("eclipse torp_intercept"), "ordinary torpedoes are never flagged for ship flak")
 	_check(raw.W.keys().filter(func(id): return seen.has(id)).size() >= 20, "only %d kinds of gun came up" % raw.W.keys().filter(func(id): return seen.has(id)).size())
 	# A lance passes every shield with the skill for it, whatever its own row says, and no other gun does. A ship's own ion counts.
 	var tried := {}

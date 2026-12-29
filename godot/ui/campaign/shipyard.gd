@@ -2048,8 +2048,11 @@ func _build_actions(action_col: BoxContainer) -> void:
 	b = _campaign_button(mark_label, "upgradeMk", uid)
 	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if mark["old"] < 3:
+		var derived: Dictionary = C.derive(selected)
+		var has_shields: bool = float(derived.get("shMax", 0.0)) > 0.0
+		var defense_words := "carapace" if is_ch else ("hull and shields" if has_shields else "hull")
 		b.tooltip_text = "Upgrade %s to Mk %s (+20%% %s, +20%% weapon damage) for %s" % ["bio-ship carapace" if is_ch else "ship hull", C.roman(mark["new"]),
-			"carapace" if is_ch else "hull and shields", mark_price]
+			defense_words, mark_price]
 		var won: Array = C.mk_traits({"tpl": selected["tpl"], "mk": mark["new"]})
 		if not won.is_empty(): b.tooltip_text += "\n" + ui._wrap_words("Unlocks %s: %s" % [won.back()["n"], won.back()["d"]])
 	item = _with_reason(action_col, b, str(mark["disabled_reason"]))

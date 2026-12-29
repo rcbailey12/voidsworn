@@ -32,7 +32,7 @@ const HIT_FS := [62.0, 50.0, 40.0, 32.0]   # one hit's damage steps down where i
 const WELL := Color("#20242b")       # the recessed panel where it is lightest
 const PIN := {"full": Vector2(296.0, 112.0), "short": Vector2(296.0, 52.0)}   # shipyard_diagram.gd pin_layout seats these
 const PIERCE := 30.0       # its shield-pierce picture, after the last hex
-const STOPPED := "Enemy flak can shoot this down"   # what the crossed missile means (BURN7-Q7B-LOCK: no word on its pill)
+const STOPPED := "Enemy flak can shoot rockets down"   # what the crossed missile means (BURN7-Q7B-LOCK: no word on its pill)
 
 var spec := {}
 var art := {"size": Vector2.ZERO, "items": []}

@@ -266,7 +266,7 @@ func _states(guns: Array) -> void:
 	var rows := _rows()
 	var states := [&"aim", &"off", &"arc", &"range", &"reload", &"ready"]
 	var names := ["81%", "OFF", "OUT OF ARC", "OUT OF RANGE", "2 rounds", "Defense"]
-	var icons := ["torp_intercept", "battery", "battery", "lance", "lance", "flak"]
+	var icons := ["torpedo", "battery", "battery", "lance", "lance", "flak"]
 	expect(_words("gun_state") == names.slice(0, n), "state words")
 	expect(_words("gun_key") == ["1", "2", "3", "4", "5", "6"].slice(0, n), "six number keys in order")
 	expect(_words("gun_tag") == (["FLAK"] if n == 6 else []), "flak label")
