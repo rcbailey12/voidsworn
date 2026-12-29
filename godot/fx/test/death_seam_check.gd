@@ -217,9 +217,10 @@ func _run() -> void:
 	check(ROOT.at_game_size(s, ROOT.held_length(s.root)), ROOT.size_note(s, ROOT.held_length(s.root)))
 	check(s.hull.authored, "A16's seams reach the hull reader")
 	check(not s.hull.machines.is_empty(), "A16's export names its machines (voidsworn_destruct.machines)")
-	# Only the legacy path precomputes at arrival. Labelled hulls start their
-	# split at the kill so the job reads the surviving faces after any wound.
-	var labelled: bool = not s.hull.destruct_v2.is_empty()
+	# Only the runtime-cut path precomputes at arrival. Labelled hulls routed through
+	# _split_labels start their split at the kill so the job reads surviving faces after wounds.
+	# Open-bay v2 hulls (H7_23, H8_23, V17_37, V18_51) route through _cut (issues 4103, 4382).
+	var labelled: bool = DEATH._uses_label_split(s)
 	var job: Dictionary = {}
 	if not labelled:
 		var t_wait := Time.get_ticks_msec()

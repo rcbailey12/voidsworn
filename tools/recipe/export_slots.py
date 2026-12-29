@@ -120,4 +120,6 @@ def check(g, root, game_ship, weapons, required):
             problems.append(f'weapon slot {slot} ({weapon} {arc}) has no hard point')
     if bays < required['bay']:
         problems.append(f'{game_ship} has a hangar but no hp_bay_<n> on the ship node')
+    elif required['bay'] == 0 and bays > 0:
+        problems.append(f'{game_ship} has no hangar (hangar 0) but exports {bays} hp_bay_<n> node(s)')
     return problems, by_slot

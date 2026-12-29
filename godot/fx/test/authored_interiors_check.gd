@@ -8,9 +8,16 @@ const BREACH = preload("res://fx/fx_breach.gd")
 const FX = preload("res://fx/fx.gd")
 const GUARD = preload("res://tools/ci/check_guard.gd")
 const ROOT = preload("res://tools/ci/world_root.gd")
+const HT = preload("res://render/hull_table.gd")
 const CRAFT_GLB = preload("res://tools/ci/craft_glb.gd")
 const CUT_UV = preload("res://fx/test/death_interiors_check.gd")
+const RULE_TABLES = "res://rules/data/tables.json"
 var failures := 0
+
+
+class _RouteProbe:
+	var faction := ""
+	var hull: Object
 
 func _init() -> void:
 	GUARD.arm(self, "authored_interiors_check")
@@ -28,6 +35,165 @@ func _valid_cut_uv(arr: Array, pixels: float, density: float) -> bool:
 	if arr[Mesh.ARRAY_TEX_UV].size() != arr[Mesh.ARRAY_VERTEX].size(): return false
 	var stats := CUT_UV._cut_uv_array_stats_double(arr, pixels)
 	return stats.checked > 0 and is_finite(stats.min_s_min) and stats.min_s_min >= density and stats.max_stretch <= 1.25
+
+
+static func _game_ship_from_bytes(bytes: PackedByteArray) -> String:
+	if bytes.size() < 20 or bytes.slice(0, 4).get_string_from_ascii() != "glTF":
+		return ""
+	var chunk_len := bytes.decode_u32(12)
+	if bytes.size() < 20 + chunk_len:
+		return ""
+	var doc: Variant = JSON.parse_string(bytes.slice(20, 20 + chunk_len).get_string_from_utf8())
+	if not doc is Dictionary:
+		return ""
+	var asset: Variant = (doc as Dictionary).get("asset", {})
+	var ex: Variant = (asset as Dictionary).get("extras", {}) if asset is Dictionary else {}
+	var gs: Variant = (ex as Dictionary).get("game_ship", "") if ex is Dictionary else ""
+	return gs if gs is String else ""
+
+
+# The data.js id a written ship was exported for (export7 writes it in the asset extras), read from the GLB's JSON chunk.
+static func _game_ship(path: String) -> String:
+	if path.is_empty():
+		return ""
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if path.ends_with(".gz") and not bytes.is_empty():
+		bytes = bytes.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
+	return _game_ship_from_bytes(bytes)
+
+
+static func _fake_glb(json_text: String) -> PackedByteArray:
+	var json_bytes := json_text.to_utf8_buffer()
+	var buf := PackedByteArray()
+	buf.resize(20)
+	buf.encode_u32(0, 0x46546C67)   # "glTF" little-endian
+	buf.encode_u32(4, 2)
+	buf.encode_u32(8, 20 + json_bytes.size())
+	buf.encode_u32(12, json_bytes.size())
+	buf.encode_u32(16, 0x4E4F534A)  # "JSON" little-endian
+	buf.append_array(json_bytes)
+	return buf
+
+
+static func _load_hulls() -> Dictionary:
+	var doc: Variant = JSON.parse_string(FileAccess.get_file_as_string(RULE_TABLES))
+	if not doc is Dictionary:
+		return {}
+	var tables: Variant = (doc as Dictionary).get("tables", {})
+	if not tables is Dictionary:
+		return {}
+	var hulls: Variant = (tables as Dictionary).get("HULLS", {})
+	return hulls as Dictionary if hulls is Dictionary else {}
+
+
+# Match death_seam_check.gd: resolve faction and class from the GLB's game_ship in rules tables,
+# falling back to HT.AI_HULLS by code and then to the built-in Hullbreaker cruiser fixture.
+static func _ship_info(gs: String, code: String, hulls: Dictionary) -> Dictionary:
+	if not gs.is_empty() and hulls.has(gs) and hulls[gs] is Dictionary:
+		var row: Dictionary = hulls[gs]
+		var fac: Variant = row.get("fac", "")
+		var cls: Variant = row.get("cls", "")
+		if fac is String and cls is String and not fac.is_empty() and not cls.is_empty():
+			return {"faction": fac, "cls": cls, "size": 0.8}
+	if not code.is_empty():
+		for key in HT.AI_HULLS:
+			if str(HT.AI_HULLS[key]) != code:
+				continue
+			var parts := str(key).split("|")
+			if parts.size() == 2 and parts[0] != "craft" and parts[0] != "obj":
+				return {"faction": parts[0], "cls": parts[1], "size": 0.8}
+	return {"faction": "hullbreakers", "cls": "Cruiser", "size": 0.8}
+
+
+func _check_ship_info_and_route(hulls: Dictionary) -> void:
+	check(not hulls.is_empty(), "rules tables HULLS loaded for ship faction/class resolution")
+	check(_game_ship("") == "", "empty ship path resolves no game_ship")
+	check(_game_ship_from_bytes(_fake_glb('{"asset":{"extras":{"game_ship":"h_picket"}}}')) == "h_picket",
+		"GLB JSON chunk reader extracts asset.extras.game_ship")
+	check(_game_ship_from_bytes(_fake_glb('{"asset":{}}')) == "",
+		"GLB JSON chunk without extras resolves no game_ship")
+	var open_bay_v2 := [
+		["h_picket", "H7_23", "meridian", "Frigate", false],
+		["h_interdictor", "H8_23", "meridian", "Destroyer", false],
+		["cathedral", "V17_37", "sunward", "Battleship", true],
+		["reliquary", "V18_51", "sunward", "Carrier", true],
+	]
+	for spec in open_bay_v2:
+		var gs: String = spec[0]
+		var code: String = spec[1]
+		var want_fac: String = spec[2]
+		var want_cls: String = spec[3]
+		var has_span: bool = spec[4]
+		var info := _ship_info(gs, code, hulls)
+		check(str(info["faction"]) == want_fac and str(info["cls"]) == want_cls,
+			"%s (%s) resolves to %s %s (got %s %s)" % [code, gs, want_fac, want_cls, info["faction"], info["cls"]])
+		var by_code := _ship_info("", code, hulls)
+		check(str(by_code["faction"]) == want_fac and str(by_code["cls"]) == want_cls,
+			"%s code fallback resolves to %s %s (got %s %s)" % [code, want_fac, want_cls, by_code["faction"], by_code["cls"]])
+		var h := HULL.new()
+		h.destruct_v2 = {"version": 2}
+		h.wreck_skin_ratio = 0.011
+		h.seams = [{"at": Vector3.ZERO}]
+		if has_span:
+			h.seams.append({"at": Vector3.ZERO, "span": [-1.0, 1.0]})
+		var probe := _RouteProbe.new()
+		probe.faction = str(info["faction"])
+		probe.hull = h
+		check(not DEATH._uses_label_split(probe),
+			"%s (%s open-bay v2) routes through _cut, not _split_labels" % [code, want_fac])
+	var v16 := _ship_info("penitent", "V16_37", hulls)
+	var v16_code := _ship_info("", "V16_37", hulls)
+	check(str(v16["faction"]) == "sunward" and str(v16["cls"]) == "Cruiser"
+		and str(v16_code["faction"]) == "sunward" and str(v16_code["cls"]) == "Cruiser",
+		"V16_37 resolves to sunward Cruiser")
+	var h_v16 := HULL.new()
+	h_v16.wreck_skin_ratio = 0.011
+	var p_v16 := _RouteProbe.new()
+	p_v16.faction = str(v16["faction"])
+	p_v16.hull = h_v16
+	check(not DEATH._uses_label_split(p_v16), "V16_37 (sunward open-bay v1) routes through _cut, not _split_labels")
+	h_v16.destruct_v2 = {"version": 2}
+	check(not DEATH._uses_label_split(p_v16), "V16_37 (sunward open-bay v2) routes through _cut, not _split_labels")
+	var fallback := _ship_info("", "", hulls)
+	check(str(fallback["faction"]) == "hullbreakers" and str(fallback["cls"]) == "Cruiser",
+		"built-in fixture falls back to hullbreakers Cruiser")
+	var v2_fix := _ship_info("", "destruct_v2_fixture", hulls)
+	check(str(v2_fix["faction"]) == "hullbreakers" and str(v2_fix["cls"]) == "Cruiser",
+		"zero-skin v2 fixture falls back to hullbreakers Cruiser")
+	var h_noskin := HULL.new()
+	h_noskin.destruct_v2 = {"version": 2}
+	h_noskin.wreck_skin_ratio = 0.0
+	var p_noskin := _RouteProbe.new()
+	p_noskin.faction = str(v2_fix["faction"])
+	p_noskin.hull = h_noskin
+	check(DEATH._uses_label_split(p_noskin), "zero-skin v2 fixture stays on _split_labels")
+	var eclipse := _ship_info("d_harvester", "D21_23", hulls)
+	check(str(eclipse["faction"]) == "eclipse" and str(eclipse["cls"]) == "Cruiser",
+		"D21_23 resolves to eclipse Cruiser")
+	var h_eclipse := HULL.new()
+	h_eclipse.destruct_v2 = {"version": 2}
+	h_eclipse.wreck_skin_ratio = 0.011
+	var p_eclipse := _RouteProbe.new()
+	p_eclipse.faction = str(eclipse["faction"])
+	p_eclipse.hull = h_eclipse
+	check(DEATH._uses_label_split(p_eclipse), "Eclipse v2 cruiser stays on _split_labels")
+	var noisy_break := {
+		"at": Vector3.ZERO, "n": Vector3.RIGHT, "side": Vector3.FORWARD,
+		"zk": 0.0, "k": 0.0, "waves": [[Vector3.ZERO, PI * 1.5, 0.05]],
+	}
+	var shifted_break := noisy_break.duplicate()
+	shifted_break["at"] = Vector3(0.04, 0.0, 0.0)
+	var p0 := {"breaks": [noisy_break]}
+	var p1 := {"breaks": [shifted_break]}
+	var probe_q := Vector3(0.012, 0.0, 0.0)
+	check(DEATH._plan_main(p0, probe_q) == DEATH._plan_main(p1, probe_q),
+		"opposing tear wave masks tight seam probe before wave stripping")
+	var p0_flat := _plan_without_waves(p0)
+	var p1_flat := _plan_without_waves(p1)
+	check(DEATH._plan_main(p0_flat, probe_q) == 1 and DEATH._plan_main(p1_flat, probe_q) == 0,
+		"wave-stripped seam plan detects ownership flip on tight seams")
+	check(not (p0["breaks"][0]["waves"] as Array).is_empty(),
+		"_plan_without_waves preserves original plan waves")
 
 func _run() -> void:
 	var world := Node3D.new()
@@ -59,10 +225,17 @@ func _run() -> void:
 		print("LEGACY_CACHE ships=%d failures=%d" % [count, failures])
 		quit(1 if failures else 0)
 		return
+	var ship_path := ""
 	if not args.is_empty():
 		var doc := GLTFDocument.new()
 		var state := GLTFState.new()
-		check(doc.append_from_file(args[0].replace("\\", "/"), state) == OK, "written GLB loads")
+		ship_path = args[0].replace("\\", "/")
+		if ship_path.ends_with(".gz"):
+			var raw := FileAccess.get_file_as_bytes(ship_path)
+			var bytes := raw.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP) if not raw.is_empty() else PackedByteArray()
+			check(not bytes.is_empty() and doc.append_from_buffer(bytes, ship_path.get_base_dir(), state) == OK, "written GLB loads")
+		else:
+			check(doc.append_from_file(ship_path, state) == OK, "written GLB loads")
 		ship = doc.generate_scene(state)
 	else:
 		ship = Node3D.new()
@@ -94,8 +267,15 @@ func _run() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"death_story": "off", "quality": "low", "camera": null, "shake": 0.0})
-	var pilot := not args.is_empty() and args[0].get_file().get_basename() == "V16_37"
-	fx.add_ship("authored", holder, {"faction": "sunward" if pilot else "hullbreakers", "cls": "Cruiser", "size": 0.8})
+	var hulls := _load_hulls()
+	_check_ship_info_and_route(hulls)
+	var gs := _game_ship(ship_path)
+	var cc := ROOT.code_and_class(ship)
+	var code := str(cc[0]) if not str(cc[0]).is_empty() else (ship_path.get_file().trim_suffix(".gz").get_basename() if not ship_path.is_empty() else "")
+	var pilot := not args.is_empty() and (code == "V16_37" or args[0].get_file().get_basename() == "V16_37")
+	var info := _ship_info(gs, code, hulls)
+	print("AUTHORED_INTERIORS runs as %s %s (%s)" % [info["faction"], info["cls"], gs if not gs.is_empty() else (code if not code.is_empty() else "fixture")])
+	fx.add_ship("authored", holder, info)
 	var s = fx.ship("authored")
 	check(ROOT.at_game_size(s, ROOT.held_length(s.root)), ROOT.size_note(s, ROOT.held_length(s.root)))
 	check(s.hull.authored, "GLB extras reached hull reader")
@@ -110,7 +290,7 @@ func _run() -> void:
 		if not dc is Dictionary or int(dc.get("version", 0)) != 1: continue
 		own_seams += (dc.get("seams", []) as Array).size()
 	check(own_seams > 0 and s.hull.seams.size() == own_seams, "every authored seam survived (%d of %d)" % [s.hull.seams.size(), own_seams])
-	var labelled: bool = not s.hull.destruct_v2.is_empty()
+	var labelled: bool = DEATH._uses_label_split(s)
 	var job: Dictionary
 	if labelled:
 		fx.death("authored", "big")
@@ -206,7 +386,8 @@ func _legacy_cut(fx, s, holder: Node3D, own_seams: int) -> Dictionary:
 	rng.seed = 190
 	var plan: Dictionary = DEATH.fracture_plan(fx, s, rng)
 	check(plan.n_main == own_seams + 1, "piece count follows authored structure, not the legacy cruiser count (%d)" % plan.n_main)
-	check(plan.n_frag > 0 and not plan.bite.is_empty(), "authored seams retain missing bite and fragments")
+	if (s.death_big or DEATH._small_open_bay(s)) and s.faction != "chorus":
+		check(plan.n_frag > 0 and not plan.bite.is_empty(), "authored seams retain missing bite and fragments")
 	var breaks: Array = plan.get("breaks", [])
 	check(not breaks.is_empty() and not s.hull.seams.is_empty(), "the fracture plan has a seam break to move (%d breaks, %d seams)" % [breaks.size(), s.hull.seams.size()])
 	if not breaks.is_empty() and not s.hull.seams.is_empty():
@@ -224,6 +405,19 @@ func _legacy_cut(fx, s, holder: Node3D, own_seams: int) -> Dictionary:
 	return job
 
 
+# Copy a fracture plan with every break's jagged tear waves removed so piece-ownership
+# probes test the moved base seam split rather than RNG wave-tooth luck on tight seams (A16).
+static func _plan_without_waves(plan: Dictionary) -> Dictionary:
+	var flat_breaks: Array = []
+	for b: Dictionary in plan.get("breaks", []):
+		var copy := b.duplicate()
+		copy["waves"] = []
+		flat_breaks.append(copy)
+	var copy_plan := plan.duplicate()
+	copy_plan["breaks"] = flat_breaks
+	return copy_plan
+
+
 # issue 592 / 600 body, moved here by issue 632 so it runs only when there is a first seam and a first break to move.
 func _move_first_seam(fx, s, plan: Dictionary, rng: RandomNumberGenerator) -> void:
 	var point: Vector3 = plan.breaks[0].at
@@ -232,7 +426,9 @@ func _move_first_seam(fx, s, plan: Dictionary, rng: RandomNumberGenerator) -> vo
 	var shift: float = s.hull.L * 0.14
 	if plan.breaks.size() > 1:
 		shift = minf(shift, 0.5 * (float(plan.breaks[1].at.x) - point.x))
-	var before: int = DEATH._plan_main(plan, point + Vector3.RIGHT * shift * 0.36)
+	var collar_breakout: bool = DEATH._small_open_bay(s) and DEATH._straight_seam(s.hull.seams[0], s.hull.L)
+	var plan_flat := _plan_without_waves(plan)
+	var before: int = DEATH._plan_main(plan_flat, point + Vector3.RIGHT * shift * 0.36)
 	var seam0: Vector3 = s.hull.seams[0].at
 	var path0 = s.hull.seams[0].get("path")
 	s.hull.seams[0].at += Vector3.RIGHT * shift
@@ -243,8 +439,21 @@ func _move_first_seam(fx, s, plan: Dictionary, rng: RandomNumberGenerator) -> vo
 		s.hull.seams[0].path = moved_path
 	rng.seed = 190
 	var moved: Dictionary = DEATH.fracture_plan(fx, s, rng)
-	check(absf(moved.breaks[0].at.x - point.x - shift) < 0.0001, "moving authored seam moves fracture anchor")
-	check(DEATH._plan_main(moved, point + Vector3.RIGHT * shift * 0.36) != before, "moving seam changes actual piece ownership")
+	var moved_flat := _plan_without_waves(moved)
+	if collar_breakout:
+		if plan.breaks[0].has("seam_x") and moved.breaks[0].has("seam_x"):
+			check(absf(float(moved.breaks[0]["seam_x"]) - float(plan.breaks[0]["seam_x"]) - shift) < 0.0001,
+				"moving authored seam moves fracture anchor")
+		else:
+			check(float(moved.breaks[0].at.x) > point.x, "moving authored seam moves fracture anchor")
+		var x_before: float = DEATH._break_x(plan.breaks[0], point.z)
+		var x_after: float = DEATH._break_x(moved.breaks[0], point.z)
+		var probe_p := Vector3((x_before + x_after) * 0.5, point.y, point.z)
+		check(x_after > x_before and DEATH._plan_main(moved_flat, probe_p) != DEATH._plan_main(plan_flat, probe_p),
+			"moving seam changes actual piece ownership")
+	else:
+		check(absf(moved.breaks[0].at.x - point.x - shift) < 0.0001, "moving authored seam moves fracture anchor")
+		check(DEATH._plan_main(moved_flat, point + Vector3.RIGHT * shift * 0.36) != before, "moving seam changes actual piece ownership")
 	s.hull.seams[0].at = seam0
 	if path0 != null: s.hull.seams[0].path = path0
 

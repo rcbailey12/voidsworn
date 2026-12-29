@@ -196,6 +196,38 @@ class ExportSlots(unittest.TestCase):
         req = H.required_points([], 'station', 'hegemony')
         self.assertEqual(export_slots.check(station, 0, None, [], req), ([], {}))
 
+    def test_zero_hangar_hull_rejects_orphan_hp_bay(self):
+        # H10_23 (h_dominion) has hangar=0 in tables.json; exporting hp_bay_0 must fail Stage 7.
+        ship = Ship('hegemony_H10')
+        ship.turret(0, 0, 'hturbo', 'F')
+        ship.turret(1, 1, 'hturbo', 'F')
+        ship.exit(2, 'ion', 'F')
+        ship.turret(2, 3, 'flak', 'T')
+        self.assertEqual(ship.problems(), [])
+        ship.add('hp_bay_0', kind='bay', hangar=0)
+        errors = '\n'.join(ship.problems())
+        self.assertIn('has no hangar', errors)
+        self.assertIn('hp_bay_<n>', errors)
+        # Shared variant h_vanguard_g (hangar=0) must also reject inherited hp_bay nodes.
+        vg_w = gamedata.weapons('h_vanguard_g')
+        vg_req = H.required_points(vg_w, gamedata.ship_attr('h_vanguard_g', 'cls'),
+                                   gamedata.ship_attr('h_vanguard_g', 'fac'),
+                                   gamedata.ship_attr('h_vanguard_g', 'hangar', default=0))
+        self.assertEqual(vg_req['bay'], 0)
+        vg = Ship('hegemony_H9E')
+        vg.nodes[0]['name'] = 'h_vanguard_g'
+        vg.g['asset']['extras']['game_ship'] = 'h_vanguard_g'
+        vg.turret(0, 0, 'turbo', 'T')
+        vg.turret(1, 1, 'turbo', 'T')
+        vg.turret(2, 2, 'turbo', 'T')
+        vg.exit(3, 'ion', 'F')
+        self.assertEqual(export_slots.check(vg.g, 0, 'h_vanguard_g', vg_w, vg_req)[0], [])
+        vg.add('hp_bay_0', kind='bay', hangar=1)
+        vg.add('hp_bay_1', kind='bay', hangar=1)
+        vg_errors = '\n'.join(export_slots.check(vg.g, 0, 'h_vanguard_g', vg_w, vg_req)[0])
+        self.assertIn('has no hangar', vg_errors)
+        self.assertIn('2 hp_bay_<n>', vg_errors)
+
 
 if __name__ == '__main__':
     unittest.main()
