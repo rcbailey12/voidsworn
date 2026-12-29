@@ -116,6 +116,10 @@ func _inc_map(table: Dictionary, key: String, delta: int = 1) -> void:
 	table[key] = int(table.get(key, 0)) + delta
 
 
+func _hx(v: Variant) -> int:
+	return int(roundf(float(v)))
+
+
 func _scenarios() -> Array:
 	return [
 		{
@@ -441,13 +445,7 @@ func _make_api(use_cache: bool = true) -> API:
 	return inst
 
 
-func _start_scenario_api(spec: Dictionary, use_cache: bool = true) -> API:
-	var inst: API = _make_api(use_cache)
-	if inst.halted != "":
-		return inst
-	inst.set_ai_level("veteran")
-	inst.round_saves = true
-	var R: Variant = inst.R
+func _build_run_and_cfg(R: Variant, spec: Dictionary) -> Dictionary:
 	var seed_val: int = int(spec["seed"])
 	R.UID = 1
 	R.rng.rnd_seed(seed_val)
@@ -519,8 +517,33 @@ func _start_scenario_api(spec: Dictionary, use_cache: bool = true) -> API:
 	if spec.has("storyMods"):
 		var sm: Dictionary = spec["storyMods"]
 		cfg["storyMods"] = sm.duplicate(true)
-	inst.new_battle(run, cfg)
+	return {"run": run, "cfg": cfg}
+
+
+func _start_scenario_api(spec: Dictionary, use_cache: bool = true) -> API:
+	var inst: API = _make_api(use_cache)
+	if inst.halted != "":
+		return inst
+	inst.set_ai_level("veteran")
+	inst.round_saves = true
+	var built: Dictionary = _build_run_and_cfg(inst.R, spec)
+	inst.new_battle(built["run"] as Dictionary, built["cfg"] as Dictionary)
 	return inst
+
+
+func _verify_pre_swarm_map_validate(spec: Dictionary) -> void:
+	# MapGen.validate() checks radius-2 clear rings around every deployed unit including wings,
+	# before battle_api._prep() runs Round 1 swarmPhase("player") and flies wings into terrain.
+	var inst: API = _make_api(true)
+	if inst.halted != "":
+		return
+	var R: Variant = inst.R
+	var built: Dictionary = _build_run_and_cfg(R, spec)
+	var cfg: Dictionary = (built["cfg"] as Dictionary).duplicate(true)
+	cfg.erase("alt")
+	R.RUN = built["run"]
+	R.startBattle(cfg, false)
+	_check(R.B != null and MapGen.validate(R), "%s: pre-swarm MapGen.validate passes on storm board" % str(spec["name"]))
 
 
 func _verify_tables(R: Variant) -> void:
@@ -723,8 +746,20 @@ func _verify_deployment_features(inst: API, spec: Dictionary) -> void:
 				var row_r: int = int(parts[1])
 				if row_r >= 5 and row_r <= 16:
 					inner_flank_count += 1
+	var has_player_wings: bool = false
+	for u_val in (R.B["units"] as Array):
+		var u: Dictionary = u_val
+		if str(u["side"]) == "player" and R.jt(u.get("isSq")) and not R.jt(u.get("dead")):
+			has_player_wings = true
+			break
 	if str(spec["map"]) == "storm" or str(spec.get("cond", "")) == "ion":
-		_check(MapGen.validate(R), "%s: MapGen.validate passes on storm board" % sname)
+		# api.new_battle() runs MapGen.validate() inside startBattle() before _prep() flies player wings
+		# in Round 1 swarmPhase("player"). Post-prep, check board/capital invariants for all storm boards
+		# and full MapGen.validate() directly when no player wings have moved yet.
+		var board_ok: bool = int(R.B.get("spawnCleared", -1)) == 0 and MapGen.separated(R) and MapGen.capital_routes(R)
+		if not has_player_wings:
+			board_ok = board_ok and MapGen.validate(R)
+		_check(board_ok, "%s: storm board invariants pass (player_wings=%s)" % [sname, str(has_player_wings)])
 		_check(storm_count >= 4, "%s: storm hexes present (%d)" % [sname, storm_count])
 		_inc("storm_battles")
 		_inc("storm_hexes", storm_count)
@@ -876,8 +911,8 @@ func _check_invariants(inst: API, sname: String, tag: String) -> bool:
 				var foot: Array = R.footOf(u)
 				for fh_val in foot:
 					var fh: Dictionary = fh_val
-					var fq: int = int(fh["q"])
-					var fr: int = int(fh["r"])
+					var fq: int = _hx(fh["q"])
+					var fr: int = _hx(fh["r"])
 					if not R.onBoard(fq, fr):
 						_check(false, "%s: footprint hex off board (%d, %d)" % [who, fq, fr])
 						return false
@@ -1303,12 +1338,12 @@ func _run_crucible_spare_cap3_and_wing_launch() -> void:
 
 func _find_open_ram_lane(R: Variant, rammer: Dictionary, target: Dictionary) -> Dictionary:
 	var occ: Dictionary = R.occMap()
-	occ.erase(R.hkey(int(rammer["q"]), int(rammer["r"])))
-	occ.erase(R.hkey(int(target["q"]), int(target["r"])))
+	occ.erase(R.hkey(_hx(rammer["q"]), _hx(rammer["r"])))
+	occ.erase(R.hkey(_hx(target["q"]), _hx(target["r"])))
 	for h_val in R.boardHexes():
 		var h: Dictionary = h_val
-		var q0: int = int(h["q"])
-		var r0: int = int(h["r"])
+		var q0: int = _hx(h["q"])
+		var r0: int = _hx(h["r"])
 		for f: int in range(6):
 			var d: Array = R.DIRS[f]
 			var dq: int = int(d[0])
@@ -1432,7 +1467,7 @@ func _run_crucible_storm_ram_brace_reload() -> void:
 	if inst.phase != "player" or int(R.B["round"]) != 1 or R.jt(cat.get("dead")):
 		return
 	var occ_cat: Dictionary = R.occMap()
-	occ_cat.erase(R.hkey(int(cat["q"]), int(cat["r"])))
+	occ_cat.erase(R.hkey(_hx(cat["q"]), _hx(cat["r"])))
 	var seated_storm: bool = false
 	var terrain: Dictionary = R.B["terrain"]
 	for k_val in terrain.keys():
@@ -1616,6 +1651,7 @@ func _run() -> void:
 	probe_api = null
 
 	var all_scenarios: Array = _scenarios()
+	_verify_pre_swarm_map_validate(all_scenarios[8] as Dictionary)
 	for sc_val in all_scenarios:
 		var sc: Dictionary = sc_val
 		var res: Dictionary = _play_scenario(sc, true, false, true)
