@@ -15,6 +15,7 @@ var sfx: Node
 var fx: Node
 var deaths: Array = []
 var serial := 0
+var _death_beat_on := false
 const CORE_DUCK_DB := -9.0
 const CORE_DUCK_S := 0.6
 const QUIET_DB := -26.0
@@ -71,16 +72,23 @@ func watch(id: String, pos: Vector3) -> void:
 func _process(_delta: float) -> void:
 	if not is_instance_valid(sfx):
 		deaths.clear()
+		_death_beat_on = false
 		return
 	if not is_instance_valid(fx):
-		if not deaths.is_empty():
+		var had_deaths := not deaths.is_empty()
+		if had_deaths:
 			for d in deaths:
 				sfx.stop_tag(d.tag)
 			deaths.clear()
+		if _death_beat_on or had_deaths:
+			_death_beat_on = false
 			sfx.death_beat(false)
 		return
 	# FX sets this only for class-qualified R73 deaths, and clears it on hurry.
-	sfx.death_beat(float(fx.get("_death_slow_left")) > 0.0)
+	var want := float(fx.get("_death_slow_left")) > 0.0
+	if want != _death_beat_on:
+		_death_beat_on = want
+		sfx.death_beat(want)
 	for d in deaths.duplicate():
 		var ship = d.ship
 		if ship == null:
@@ -153,5 +161,6 @@ func _process(_delta: float) -> void:
 
 
 func _exit_tree() -> void:
+	_death_beat_on = false
 	if is_instance_valid(sfx):
 		sfx.death_beat(false)

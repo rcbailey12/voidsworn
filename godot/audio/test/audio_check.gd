@@ -31,7 +31,7 @@ const CUE_FAMILIES := {
 	"shields": ["shield", "shield_break", "shield_sputter", "shd_raise"],
 	"patterns": ["patter_hull", "patter_shield"],
 	"explosions": ["pop", "boom_s", "boom_m", "boom_l"],
-	"ship": ["phase", "launch", "engine", "cough", "puff", "charge", "acid_sizzle"],
+	"ship": ["phase", "launch", "engine", "cough", "puff", "charge", "acid_sizzle", "burn_tick"],
 	"ui": ["ui_click", "ui_confirm", "ui_cancel", "ui_round", "ui_your", "ui_enemy", "ui_select", "ui_panel", "ui_reward", "ui_alert", "ui_boss",
 		"ui_hover", "ui_command_issue", "ui_purchase", "ui_module_install", "ui_relic_socket", "ui_rank_up", "ui_event_comm", "ui_ship_lost", "evt_hull_alarm"],
 	"stings": ["sting_win", "sting_loss", "evt_boss_arrival"],
@@ -765,17 +765,17 @@ func _positional_filter_4275(s: Sfx) -> void:
 # Nova boom_l + bass_drop with caster faction variant and no wreck groan, and quiet() keeping ui unattenuated.
 func _battle_audio_polish_4281(s: Sfx) -> void:
 	# 1. EVENT_CUES + burning/tick once per ship per batch across fire/burning, acid, storm, and tidal.
-	_ok(QuietBattle.event_cue({"t": "burning"}) == ["boom_s", 0.3, 1.0],
-		"4281 burning maps to boom_s at 0.3 gain")
-	_ok(QuietBattle.event_cue({"t": "tick", "kind": "fire"}) == ["boom_s", 0.3, 1.0],
-		"4281 fire tick maps to boom_s at 0.3 gain")
+	_ok(QuietBattle.event_cue({"t": "burning"}) == ["burn_tick", 0.3, 1.0],
+		"4281 burning maps to burn_tick at 0.3 gain")
+	_ok(QuietBattle.event_cue({"t": "tick", "kind": "fire"}) == ["burn_tick", 0.3, 1.0],
+		"4281 fire tick maps to burn_tick at 0.3 gain")
 	_ok(QuietBattle.event_cue({"t": "tick", "kind": "acid"}) == ["acid_sizzle", 0.5, 1.0],
 		"4281 acid tick maps to acid_sizzle at 0.5 gain")
 	_ok(QuietBattle.event_cue({"t": "tick", "kind": "storm"}) == ["hit_ion", 0.45, 1.0],
 		"4281 ion storm tick maps to hit_ion at 0.45 gain")
 	var tidal_cue: Array = QuietBattle.event_cue({"t": "tick", "kind": "tidal"})
-	_ok(tidal_cue.size() == 3 and str(tidal_cue[0]) == "boom_s" and float(tidal_cue[1]) <= 0.35 and float(tidal_cue[2]) < 1.0,
-		"4281 tidal tick maps to low-pitched boom_s (%s)" % str(tidal_cue))
+	_ok(tidal_cue.size() == 3 and str(tidal_cue[0]) == "burn_tick" and float(tidal_cue[1]) <= 0.35 and float(tidal_cue[2]) < 1.0,
+		"4281 tidal tick maps to low-pitched burn_tick (%s)" % str(tidal_cue))
 
 	var b := PolishBattle.new()
 	b.sfx = s
@@ -814,9 +814,9 @@ func _battle_audio_polish_4281(s: Sfx) -> void:
 	await b._play_event({"t": "status_apply", "unit": "p1", "kind": "fire"})
 	s.last.clear()
 	await b._play_event({"t": "burning", "unit": "p2"})
-	var burn_hits := log_events.filter(func(x): return x["cue"] == "boom_s" and is_equal_approx(x["gain"], 0.3))
+	var burn_hits := log_events.filter(func(x): return x["cue"] == "burn_tick" and is_equal_approx(x["gain"], 0.3))
 	_ok(burn_hits.size() == 2,
-		"4281 burning plays boom_s (0.3) once per ship per batch even with duplicate burning/status_apply (%d)" % burn_hits.size())
+		"4281 burning plays burn_tick (0.3) once per ship per batch even with duplicate burning/status_apply (%d)" % burn_hits.size())
 
 	# Tick damage plays once per ship per hazard kind per batch across fire, acid, storm, and tidal.
 	s.stop_all()
@@ -826,10 +826,10 @@ func _battle_audio_polish_4281(s: Sfx) -> void:
 	for kind in ["fire", "fire", "acid", "acid", "storm", "storm", "tidal", "tidal"]:
 		s.last.clear()
 		await b._play_event({"t": "tick", "unit": "p1", "kind": kind, "hull": 4 if kind != "storm" else 0})
-	var fire_ticks := log_events.filter(func(x): return x["cue"] == "boom_s" and is_equal_approx(x["gain"], 0.3) and is_equal_approx(x["rate"], 1.0))
+	var fire_ticks := log_events.filter(func(x): return x["cue"] == "burn_tick" and is_equal_approx(x["gain"], 0.3) and is_equal_approx(x["rate"], 1.0))
 	var acid_ticks := log_events.filter(func(x): return x["cue"] == "acid_sizzle" and is_equal_approx(x["gain"], 0.5))
 	var storm_ticks := log_events.filter(func(x): return x["cue"] == "hit_ion" and is_equal_approx(x["gain"], 0.45))
-	var tidal_ticks := log_events.filter(func(x): return x["cue"] == "boom_s" and x["rate"] < 1.0)
+	var tidal_ticks := log_events.filter(func(x): return x["cue"] == "burn_tick" and x["rate"] < 1.0)
 	_ok(fire_ticks.size() == 1 and acid_ticks.size() == 1 and storm_ticks.size() == 1 and tidal_ticks.size() == 1,
 		"4281 tick plays each hazard cue once per ship per batch (fire=%d acid=%d storm=%d tidal=%d)" % [
 			fire_ticks.size(), acid_ticks.size(), storm_ticks.size(), tidal_ticks.size()])
@@ -859,7 +859,7 @@ func _battle_audio_polish_4281(s: Sfx) -> void:
 		"4281 rapid same-ship acid repeat still respects its own 0.45 s cooldown")
 
 	# Unified burning + fire tick audio dedupe across both orders (standalone and grouped) while keeping floats/HP independent.
-	# Wait 0.3 s before counting so any deferred boom_s duplicate (60 to 96 ms gap) would fire and fail the check.
+	# Wait 0.3 s before counting so any deferred burn_tick duplicate (60 to 96 ms gap) would fire and fail the check.
 	# Order A: standalone burning -> fire tick.
 	s.stop_all()
 	log_events.clear()
@@ -869,11 +869,11 @@ func _battle_audio_polish_4281(s: Sfx) -> void:
 	await b._play_event({"t": "burning", "unit": "p1"})
 	await b._play_event({"t": "tick", "unit": "p1", "kind": "fire", "hull": 6})
 	await create_timer(0.3).timeout
-	_ok(log_events.filter(func(x): return x["cue"] == "boom_s").size() == 1
+	_ok(log_events.filter(func(x): return x["cue"] == "burn_tick").size() == 1
 		and is_equal_approx(float(b.disp["p1"]["hp"]), 34.0)
 		and b.floats_seen.any(func(f): return f[0] == "p1" and f[1] == "Fire on deck")
 		and b.floats_seen.any(func(f): return f[0] == "p1" and f[1].begins_with("Fire ")),
-		"4281 burning then fire tick in one batch plays one boom_s while keeping damage and both floats")
+		"4281 burning then fire tick in one batch plays one burn_tick while keeping damage and both floats")
 
 	# Order B: fire tick -> standalone burning.
 	s.stop_all()
@@ -884,11 +884,11 @@ func _battle_audio_polish_4281(s: Sfx) -> void:
 	await b._play_event({"t": "tick", "unit": "p1", "kind": "fire", "hull": 6})
 	await b._play_event({"t": "burning", "unit": "p1"})
 	await create_timer(0.3).timeout
-	_ok(log_events.filter(func(x): return x["cue"] == "boom_s").size() == 1
+	_ok(log_events.filter(func(x): return x["cue"] == "burn_tick").size() == 1
 		and is_equal_approx(float(b.disp["p1"]["hp"]), 34.0)
 		and b.floats_seen.any(func(f): return f[0] == "p1" and f[1] == "Fire on deck")
 		and b.floats_seen.any(func(f): return f[0] == "p1" and f[1].begins_with("Fire ")),
-		"4281 fire tick then burning in one batch plays one boom_s while keeping damage and both floats")
+		"4281 fire tick then burning in one batch plays one burn_tick while keeping damage and both floats")
 
 	# Order C & D: real battle.gd _play_fire grouped burning <-> fire tick in the same batch.
 	var gfx_stub := PolishGfxStub.new()
@@ -906,7 +906,7 @@ func _battle_audio_polish_4281(s: Sfx) -> void:
 		var evs := [fire_ev, {"t": "burning", "unit": "p1"}, {"t": "tick", "unit": "p1", "kind": "fire", "hull": 5}] if grouped_first else [{"t": "tick", "unit": "p1", "kind": "fire", "hull": 5}, fire_ev, {"t": "burning", "unit": "p1"}]
 		await b._play_batch({"events": evs, "view": {"units": []}})
 		await create_timer(0.3).timeout
-		_ok(log_events.filter(func(x): return x["cue"] == "boom_s").size() == 1
+		_ok(log_events.filter(func(x): return x["cue"] == "burn_tick").size() == 1
 			and is_equal_approx(float(b.disp["p1"]["hp"]), 35.0)
 			and b.floats_seen.any(func(f): return f[0] == "p1" and f[1] == "Fire on deck"),
 			"4281 grouped burning and fire tick in one batch share audio dedupe (grouped_first=%s)" % grouped_first)
@@ -919,16 +919,16 @@ func _battle_audio_polish_4281(s: Sfx) -> void:
 	b.floats_seen.clear()
 	b._reset_batch_callouts()
 	await b._play_event({"t": "tick", "unit": "p1", "hull": 3})
-	_ok(log_events.filter(func(x): return x["cue"] == "boom_s").size() == 1,
-		"4281 tick with omitted kind does not error and plays fallback boom_s")
+	_ok(log_events.filter(func(x): return x["cue"] == "burn_tick").size() == 1,
+		"4281 tick with omitted kind does not error and plays fallback burn_tick")
 	s.stop_all()
 	log_events.clear()
 	b.floats_seen.clear()
 	b._reset_batch_callouts()
 	await b._play_event({"t": "tick", "unit": "p1", "kind": "burning", "hull": 5})
-	_ok(log_events.filter(func(x): return x["cue"] == "boom_s").size() == 1
+	_ok(log_events.filter(func(x): return x["cue"] == "burn_tick").size() == 1
 		and b.floats_seen.any(func(f): return f[0] == "p1" and f[1].begins_with("Fire ")),
-		"4281 tick with kind=burning uses normalized Fire label and plays boom_s")
+		"4281 tick with kind=burning uses normalized Fire label and plays burn_tick")
 
 	# 3. Nova audio truth: boom_l + bass_drop using caster's faction variant and NO wreck groan.
 	for spec in [["p1", "chorus", "death_chorus_rupture"], ["p2", "ithar", "boom_l_ithar_j1"]]:

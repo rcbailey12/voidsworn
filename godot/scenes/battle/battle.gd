@@ -4047,9 +4047,9 @@ const EVENT_CUES := {
 	"fled": {"": ["ui_map_fleet_jump", 1.0, 1.0]},
 	"command_warning": {"": ["ui_alert", 1.0, 1.0]},
 	"command": {"by": "side", "player": ["ui_command_issue", 1.0, 1.0], "": ["ui_alert", 1.0, 1.0]},
-	"burning": {"": ["boom_s", 0.3, 1.0]},
-	"tick": {"by": "kind", "fire": ["boom_s", 0.3, 1.0], "acid": ["acid_sizzle", 0.5, 1.0],
-		"storm": ["hit_ion", 0.45, 1.0], "tidal": ["boom_s", 0.3, 0.75], "": ["boom_s", 0.3, 1.0]},
+	"burning": {"": ["burn_tick", 0.3, 1.0]},
+	"tick": {"by": "kind", "fire": ["burn_tick", 0.3, 1.0], "acid": ["acid_sizzle", 0.5, 1.0],
+		"storm": ["hit_ion", 0.45, 1.0], "tidal": ["burn_tick", 0.3, 0.75], "": ["burn_tick", 0.3, 1.0]},
 }
 
 
@@ -7242,7 +7242,10 @@ func _end_flow() -> void:
 	var withdrawal := outcome == "retreat"
 	var heading := "Withdrawal" if withdrawal else ("Victory" if win else "Defeat")
 	if is_instance_valid(music):
-		music.hold_intensity()
+		if withdrawal:
+			music.calm_retreat()
+		else:
+			music.hold_intensity()
 	await wait(500.0)
 	if _stale(g):
 		return
@@ -14614,6 +14617,7 @@ func _retire_audio(stop_result_sting := false) -> void:
 	if death_audio != null:
 		death_audio.deaths.clear()
 		death_audio.serial = 0
+		death_audio._death_beat_on = false
 		death_audio.fx = null
 
 

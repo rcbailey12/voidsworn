@@ -519,8 +519,8 @@ func _debris() -> void:
 	var b := _stage()
 	b.cine = "off"
 	# [event, the field that names its kind, kind, cue ("" for debris), level, rate]
-	var rows := [["tick", "kind", "fire", "boom_s", 0.3, 1.0], ["tick", "kind", "tidal", "boom_s", 0.3, 0.75], ["tick", "kind", "acid", "acid_sizzle", 0.5, 1.0],
-		["tick", "kind", "storm", "hit_ion", 0.45, 1.0], ["burning", "", "", "boom_s", 0.3, 1.0], ["status_apply", "kind", "fire", "boom_s", 0.3, 1.0],
+	var rows := [["tick", "kind", "fire", "burn_tick", 0.3, 1.0], ["tick", "kind", "tidal", "burn_tick", 0.3, 0.75], ["tick", "kind", "acid", "acid_sizzle", 0.5, 1.0],
+		["tick", "kind", "storm", "hit_ion", 0.45, 1.0], ["burning", "", "", "burn_tick", 0.3, 1.0], ["status_apply", "kind", "fire", "boom_s", 0.3, 1.0],
 		["status_apply", "kind", "pyre", "boom_s", 0.3, 1.0], ["status_apply", "kind", "shred", "", 0.5, 1.0], ["status_apply", "kind", "acid", "acid_sizzle", 0.75, 1.0],
 		["status_apply", "kind", "ion", "hit_ion", 0.45, 1.0], ["status_apply", "kind", "marked", "ui_select", 0.7, 1.0],
 		["self_burn", "source", "coolant", "boom_s", 0.45, 1.0], ["self_burn", "source", "burn_stays", "acid_sizzle", 0.70, 1.0]]

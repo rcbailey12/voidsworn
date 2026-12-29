@@ -5153,5 +5153,25 @@
     "5": [12.53, 12.6, 12.54, 12.56]
    }
   }
+ },
+ "burn_tick": {
+  "bus": "impacts",
+  "g": 0.42,
+  "max": 4,
+  "gap": 0.06,
+  "defer": 0.15,
+  "pri": 0,
+  "spj": 0.07,
+  "salvo": null,
+  "duck": 0,
+  "layers": [
+   {
+    "s": "dmg_breach_vent",
+    "g": 0.927,
+    "r": 0.85,
+    "d": 0,
+    "pj": null
+   }
+  ]
  }
 }
