@@ -419,7 +419,9 @@ func can_fire(id: String, wi: int, target_id: String) -> bool:
 	var r = _i_can_fire(id, wi, target_id); _leave(false); return r
 func _i_can_fire(id: String, wi: int, target_id: String) -> bool:
 	var u = unit(id); var t = unit(target_id)
-	return u != null and t != null and R.canFire(u, u["weapons"][wi], t)
+	return t != null and _has_gun(u, wi) and R.canFire(u, u["weapons"][wi], t)
+# Issue 4987: asked before the guard, so a gun that is not there never starts an activation. Index -1 would be the last gun.
+func _has_gun(u, wi: int) -> bool: return u != null and wi >= 0 and wi < u["weapons"].size()
 func preview_fire(id: String, wi: int, target_id: String) -> Dictionary:
 	_enter()
 	var r = _i_preview_fire(id, wi, target_id); _leave(false); return r
@@ -432,7 +434,9 @@ func _preview_damage(u, w, t) -> Dictionary:
 		"quad": e.quad, "rear": e.rear, "dmgMult": e.dmgMult}
 
 func _i_preview_fire(id: String, wi: int, target_id: String) -> Dictionary:   # hit %, expected shield and hull damage, facing quadrant
-	var u = unit(id); var t = unit(target_id); var w = u["weapons"][wi]
+	var u = unit(id); var t = unit(target_id)
+	if t == null or not _has_gun(u, wi): return {}
+	var w = u["weapons"][wi]
 	var shot := _preview_damage(u, w, t)
 	shot["can"] = R.canFire(u, w, t)
 	return shot
@@ -571,7 +575,7 @@ func fire(id: String, wi: int, target_id: String, called_section = null) -> bool
 	var r = _i_fire(id, wi, target_id, called_section); _leave(true); return r
 func _i_fire(id: String, wi: int, target_id: String, called_section = null) -> bool:
 	var u = unit(id); var t = unit(target_id)
-	if t == null or not _guard(u): return false
+	if t == null or not _has_gun(u, wi) or not _guard(u): return false
 	var ok: bool = R.shotOk(u, u["weapons"][wi], t)   # asked first, because fireWeapon spends the undo before it refuses
 	R.B["busy"] = true
 	if ok: R.huntStart(u); ok = R.fireWeapon(u, wi, t, {"called": called_section} if called_section != null else {})
@@ -643,6 +647,7 @@ func _i_wing_order(wing_id: String, target_id: String) -> bool:
 	var w = unit(wing_id); var u = unit(target_id)
 	if phase == "over" or w == null or u == null or w["side"] != "player" or not R.jt(w.get("isSq")) or R.jt(w.get("dead")): return false
 	if is_same(u, w) or (u["side"] == "player" and R.jt(u.get("isSq"))): return false
+	if R.jt(u.get("dead")) or R.jt(u.get("treeOff")): return false   # issue 4987: a wreck or a ship held in reserve is no target
 	w["wingOrder"] = {"kind": "strike" if u["side"] == "enemy" else "guard", "id": u["id"]}
 	if R.jt(R.B.get("usage")): R.B["usage"]["wingOrders"] = R.z0(R.B["usage"].get("wingOrders")) + 1
 	R.hook("wing order", w); return true
@@ -1170,7 +1175,7 @@ func _ai_activate(u) -> void:
 			for p in pl:
 				hp += p["hp"]; mx += p["maxHp"]
 				if p["hp"] < p["maxHp"] * 0.5: hurt = true
-			var hpR = hp / mx; var id = c["id"]; var off = id in ["barrage", "hunt", "scramble", "surge"]
+			var hpR = hp / maxf(1.0, mx); var id = c["id"]; var off = id in ["barrage", "hunt", "scramble", "surge"]
 			var cf = R.B.get("cfg"); var cr = cf.get("cmdRound") if cf is Dictionary else null
 			if (cr != null and (R.B["round"] == cr or (R.spareReady() and R.B["round"] == cr + 1))) or (cr == null and ((off and (near >= 2 or R.B["round"] >= 4)) or (id == "restore" and hpR < 0.6) or (id == "iron" and (hurt or near >= 2)) or R.B["round"] >= 6)):
 				command()
@@ -1256,8 +1261,10 @@ func _i_end_activation(id = null) -> void:
 		R.huntStart(B["activeUnit"]); B["activeUnit"]["activated"] = true; B["activeUnit"] = null   # every order it gave may have been refused
 	elif id != null:
 		var u = unit(id)
-		if u != null and u["side"] == "player" and not R.jt(u.get("isSq")) and not R.jt(u.get("activated")):
-			R.huntStart(u); u["activated"] = true   # a pass is a whole activation (issue 4743)
+		# Issue 4987: an id with no pass to give ends nothing, so it must not hand the enemy a free step. A wreck's own pass still counts:
+		# the saved bot gives one when its ship falls after acting last in a round (s5, round 5).
+		if u == null or u["side"] != "player" or R.jt(u.get("isSq")) or R.jt(u.get("activated")) or R.jt(u.get("treeOff")): return
+		R.huntStart(u); u["activated"] = true   # a pass is a whole activation (issue 4743)
 	B["sel"] = null; B["reach"] = null; B["armed"] = null; B["mode"] = null
 	R.hook("end activation")
 	_ai_step_begin()
@@ -1540,11 +1547,13 @@ func _round_snapshot_has_shape(s: Variant) -> bool:
 	var c: Array = s["c"]
 	if not (c.size() == 4 and c[0] is Array and c[1] is int and c[2] is int and c[3] is Array): return false
 	var b: Dictionary = s["B"]
-	if not (b.get("units") is Array and b.get("terrain") is Dictionary and b.get("round") is int): return false
+	if not (b.get("units") is Array and b.get("terrain") is Dictionary and b.get("cfg") is Dictionary): return false
+	if not (b.get("round") is int and b["round"] >= 1 and b.get("side") in ["player", "enemy"]): return false
+	if not _finite_number(b.get("emptyRounds", 0)): return false   # the handoff counts on from it
 	for u in b["units"]:
 		if not u is Dictionary: return false
 		if R.jt(u.get("dead")) or R.jt(u.get("treeOff")): continue
-		if not u.get("id") is String: return false
+		if not (u.get("id") is String and u.get("side") is String): return false
 		for axis in ["q", "r"]:
 			if not _finite_number(u.get(axis)): return false
 		if R.hx2(u) and not _finite_number(u.get("facing")): return false

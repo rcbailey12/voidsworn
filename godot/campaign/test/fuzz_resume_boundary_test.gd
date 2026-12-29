@@ -78,6 +78,7 @@ func _run() -> void:
 		_case(opts["case"], opts["step"])
 		quit(kit.finish({}, print_hash))
 		return
+	_codec()
 	for i in opts["cases"]: _case(i, STEPS)
 	var ms := Time.get_ticks_msec() - at
 	var most: int = MOST * opts["cases"] / CASES
@@ -94,6 +95,50 @@ func _floors() -> Dictionary:
 	for answer in CORE: out["pressed " + answer] = 1
 	out["Continue from saved round"] = 6
 	return out
+
+# ---------------- damaged round saves ----------------
+# Issue 4987: a size or a graph that pack() never writes gets the codec's normal error. The engine reports nothing, and no link finds
+# another container.
+func _codec() -> void:
+	var shared := {"n": [1.5, INF, null]}
+	var ints: Array[int] = [3, 4]
+	var maps: Array[Dictionary] = [shared]
+	var good := Snap.pack({"a": shared, "b": shared, "ints": ints, "maps": maps})
+	var bytes: PackedByteArray = good["bytes"]
+	var size: int = good["size"]
+	var back: Dictionary = Snap.unpack(bytes, size).get("root", {})
+	var whole: bool = back.size() == 4 and back["a"] == shared and is_same(back["a"], back["b"]) and is_same(back["a"], back["maps"][0]) \
+			and back["ints"] == ints and back["ints"].get_typed_builtin() == TYPE_INT and back["maps"].get_typed_builtin() == TYPE_DICTIONARY
+	_codec_row("a whole save comes back as it was", whole)
+	var bad := {"no bytes": [PackedByteArray(), size], "half the bytes": [bytes.slice(0, bytes.size() >> 1), size], "an endless size": [bytes, int(INF)]}
+	for n: int in [0, -1, -(1 << 62), Snap.MAX_SIZE + 1, 1 << 40, size - 1, size + 1]: bad["size %d" % n] = [bytes, n]
+	var graphs := {   # each is [root, containers]
+		"a root before the list": [_link(-1), [{}]],
+		"a root past the list": [_link(1), [{}]],
+		"a negative link in a Dictionary": [_link(0), [{"x": _link(-1)}]],
+		"a link past the list in an Array": [_link(0), [[_link(1)]]],
+		"a mark of another kind": [_link(0), [{"x": _link(0, Snap.K_MARK)}]],
+		"a mark of no kind": [_link(0), [[_link(0, 0)]]],
+		"a mark for a key": [_link(0), [{_link(0): 1}]],
+		"a container inside another": [_link(0), [{"x": {}}]],
+		"a number for a container": [_link(0), [{}, 5]],
+		"a String in an Array of int": [_link(0), [[_link(TYPE_INT, Snap.K_TYPED), "x"]]],
+		"a link to a Dictionary in an Array of Array": [_link(0), [[_link(TYPE_ARRAY, Snap.K_TYPED), _link(1)], {}]]}
+	for tag: int in [-1, TYPE_NIL, TYPE_OBJECT, TYPE_MAX, 4096]: graphs["an Array of type %d" % tag] = [_link(0), [[_link(tag, Snap.K_TYPED)]]]
+	for what: String in graphs:
+		var raw := var_to_bytes(graphs[what])
+		bad[what] = [raw.compress(FileAccess.COMPRESSION_ZSTD), raw.size()]
+	for what: String in bad:
+		var u := Snap.unpack(bad[what][0], bad[what][1])
+		_codec_row(what + " is refused", u.has("error") and not u.has("root"))
+
+func _link(at: int, kind: int = Snap.K_REF) -> Vector4i: return Vector4i(Snap.MAGIC, at, kind, 0)
+
+func _codec_row(what: String, ok: bool) -> void:
+	var errs := kit.sink.take()
+	if ok and errs.is_empty(): return
+	kit.fails += 1
+	print("FAIL  %s: a damaged round save: %s %s" % [NAME, what, errs.slice(0, 2)])
 
 # ---------------- stand-ins for the game around the campaign ----------------
 func _bind(c) -> Variant:
