@@ -4674,7 +4674,9 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 			var counter := _hull_loss(u, rp)
 			var reply := _take_hull(u, counter, _combat_source(t, {"id": "riposte", "n": "Brace counter-fire"}), true)
 			rp = counter.hull
-			t["dealt"] = z0(t.get("dealt")) + rp; _quietHit(t, u, rp, reply, "riposte"); boonFx(u, "i_brace", "−" + ns(rp), -40)
+			t["dealt"] = z0(t.get("dealt")) + rp; _quietHit(t, u, rp, reply, "riposte")
+			if hasBoon("i_brace"): boonFx(u, "i_brace", "−" + ns(rp), -40)
+			else: flt(u, "Counter-fire: -" + ns(rp), "#f0b35a", -40)   # issue 4940: a Mk III hull or Seveth, never the protocol's count
 			emit_structured({"t": "reflect", "unit": u["id"], "from": t["id"], "kind": "riposte", "hull": rp, "hp": u["hp"]})
 			if u["hp"] <= 0:
 				_end_hold = held or t["hp"] <= 0 or not bf_kill.is_empty()   # issue 4552: the shot and the reply kill each other in one blow
