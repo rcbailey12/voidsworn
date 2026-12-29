@@ -86,8 +86,17 @@ call :generation_ready
 if not "%ERRORLEVEL%"=="0" set "G2_REBUILD=1"
 :do_rebuild
 if not defined G2_REBUILD goto skip_rebuild
+rem Exit 2 means build_assets.gd saved partial progress. Resume in the same project.
+set "G2_REBUILD_LIMIT=8"
+set "G2_REBUILD_SLICE=0"
+:rebuild_slice
+set /a G2_REBUILD_SLICE+=1
+>> "%LOG%" echo build_assets.gd slice %G2_REBUILD_SLICE% of %G2_REBUILD_LIMIT%
 call "%TMO%" 900 "%G%" --headless --path "%PROJ%" --script res://render/build_assets.gd -- --repo "%ROOT%." --hi "%ROOT%..\enginetest\assets\hi" --env "%ROOT%..\enginetest\assets\env" --max-seconds 600 >> "%LOG%" 2>&1
-if not "%ERRORLEVEL%"=="0" goto failed
+set "G2_REBUILD_RC=%ERRORLEVEL%"
+if "%G2_REBUILD_RC%"=="2" if %G2_REBUILD_SLICE% lss %G2_REBUILD_LIMIT% goto rebuild_slice
+if "%G2_REBUILD_RC%"=="2" echo FAIL: asset build still incomplete after %G2_REBUILD_SLICE% slices >> "%LOG%"
+if not "%G2_REBUILD_RC%"=="0" goto failed
 if not exist "%PROJ%\gen\v3.txt" goto failed
 if not exist "%PROJ%\gen\manifest.json" goto failed
 call :generation_ready
