@@ -467,7 +467,8 @@ static func spec_lines(c, ship: Dictionary) -> Array:
 		for p in ship["cap"]["perks"]:
 			out.append({"k": "refit", "t": str(c.PERKS[p]["n"])})
 			out.append({"k": "refit_d", "t": str(c.PERKS[p]["d"])})
-	out.append({"k": "shield", "t": "Shields " + c.numstr(d["shMax"]) + "  +" + c.numstr(d["regen"]) + "/turn"})
+	if float(c.z0(d.get("shMax"))) > 0.0:
+		out.append({"k": "shield", "t": "Shields " + c.numstr(d["shMax"]) + "  +" + c.numstr(d["regen"]) + "/turn"})
 	for facts in [["Armor " + c.pct(d["armor"]), "Speed " + c.numstr(d["speed"])], ["Turns " + c.numstr(d["turns"]), "Evasion " + c.numstr(d["ev"])]]:
 		out.append({"k": "stat", "cells": facts, "t": ", ".join(PackedStringArray(facts))})
 	var ability = c.ABILITIES.get(hull.get("ab"), {})

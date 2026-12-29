@@ -2,6 +2,7 @@ extends SceneTree
 # Real Fleet page and real campaign actions. Optional GPU captures: --shots DIR.
 const Campaign = preload("res://campaign/campaign.gd")
 const UI = preload("res://ui/campaign/campaign_ui.gd")
+const FleetManifest = preload("res://ui/campaign/fleet_manifest.gd")
 const GS = preload("res://ui/theme/glass_shell.gd")
 const JSM = preload("res://rules/jsm.gd")
 var C
@@ -24,6 +25,57 @@ func text(n: Node) -> String:
 	return t
 func buttons(n: Node, meta: String, value) -> Array:
 	return n.find_children("*", "Button", true, false).filter(func(b): return b.has_meta(meta) and b.get_meta(meta) == value)
+func _shield_labels(n: Node) -> Array:
+	return n.find_children("*", "Label", true, false).filter(func(l: Node) -> bool: return str(l.get_meta("text_role", "")) == "shield")
+func check_shield_rows() -> void:
+	for fac: String in ["chorus", "eclipse"]:
+		fixture(fac, 3); await frames()
+		var detail_node: Control = page().detail
+		for raw_ship: Variant in C.RUN["fleet"]:
+			var ship: Dictionary = raw_ship
+			page().select_ship(str(ship["uid"])); await frames()
+			var d: Dictionary = C.derive(ship)
+			var w_rows: Array = detail_node.find_children("*", "HBoxContainer", true, false).filter(func(r: Node) -> bool: return r.has_meta("weapon_row"))
+			var weapons: Array = d["weapons"]
+			var lines: Array = FleetManifest.spec_lines(C, ship)
+			check(float(d["shMax"]) <= 0.0 and float(d["hullRegen"]) > 0.0, fac + ": unshielded hull keeps hullRegen")
+			check(_shield_labels(detail_node).is_empty() and not text(detail_node).contains("Shields ")
+				and not lines.any(func(l: Dictionary) -> bool: return str(l["k"]) == "shield"),
+				fac + ": unshielded active ship omits shield row")
+			check(w_rows.size() == weapons.size() + 1, fac + ": unshielded active ship keeps weapon rows")
+	fixture("sunward", 3); await frames()
+	var sun_detail: Control = page().detail
+	var full_ship: Dictionary = C.RUN["fleet"][0]
+	var dep_ship: Dictionary = C.RUN["fleet"][1]
+	dep_ship["shp"] = 0.0
+	dep_ship["sh"] = [0.0, 0.0, 0.0, 0.0]
+	for pair: Array in [[full_ship, "full shields"], [dep_ship, "depleted 0/shMax shields"]]:
+		var ship: Dictionary = pair[0]
+		var tag: String = pair[1]
+		page().select_ship(str(ship["uid"])); await frames()
+		var d: Dictionary = C.derive(ship)
+		var want: String = "Shields " + str(C.numstr(d["shMax"])) + "  +" + str(C.numstr(d["regen"])) + "/turn"
+		var labels: Array = _shield_labels(sun_detail)
+		check(float(d["shMax"]) > 0.0 and labels.size() == 1 and (labels[0] as Label).text == want,
+			"sunward " + tag + " keeps shield row")
+	for tpl: String in ["b_drone", "d_scythe", "penitent"]:
+		var preview: Dictionary = FleetManifest.preview_ship(C, tpl)
+		var pd: Dictionary = C.derive(preview)
+		var has_sh: bool = float(pd["shMax"]) > 0.0
+		var want_in: String = "Shields " + str(C.numstr(pd["shMax"])) + "  +" + str(C.numstr(pd["regen"])) + "/turn"
+		check(has_sh == (tpl == "penitent"), "incoming " + tpl + " expected shield capability")
+		for narrow: bool in [true, false]:
+			var box: VBoxContainer = VBoxContainer.new()
+			root.add_child(box)
+			FleetManifest.append_specs(box, C, preview, 1.0, narrow)
+			await frames(1)
+			var labels: Array = _shield_labels(box)
+			var stat_rows: Array = box.get_children().filter(func(ch: Node) -> bool: return ch.has_meta("stat_row"))
+			if has_sh:
+				check(stat_rows.size() == 2 and labels.size() == 1 and (labels[0] as Label).text == want_in, "incoming " + tpl + " keeps shield row")
+			else:
+				check(stat_rows.size() == 2 and labels.is_empty() and not text(box).contains("Shields "), "incoming " + tpl + " omits shield row")
+			box.queue_free(); await frames(1)
 func press_slot(slot: int) -> void:
 	var bs = buttons(page().workspace, "slot", slot); check(bs.size() == 1, "selected slot reachable")
 	if not bs.is_empty(): bs[0].pressed.emit()
@@ -277,6 +329,7 @@ func run() -> void:
 		check(e_rules.size() == 1 and e_lbls.size() == 1 and e_lbls[0].get_global_rect().position.y >= e_rules[0].get_global_rect().end.y,
 			"empty corsair fleet label stays below the separator at %s 130%%" % [size])
 	UI.UiScale.player = 1.0; ui._rescale()
+	await check_shield_rows()
 	fixture("sunward", 0); await frames(); check(text(page()).contains("No ships"), "empty fleet stays usable")
 	print("FL5: " + ("PASS" if failures == 0 else "FAIL " + str(failures)))
 	ui.queue_free(); await frames(); preload("res://render/ship_view.gd").clear_static(); quit(0 if failures == 0 else 1)
