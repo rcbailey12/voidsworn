@@ -55,6 +55,19 @@ func _peak(samples: PackedVector2Array) -> float:
 	return peak
 
 
+func _capture_peaks(pre_cap: AudioEffectCapture, post_cap: AudioEffectCapture, seconds: float) -> Vector2:
+	var pre_peak: float = 0.0
+	var post_peak: float = 0.0
+	var elapsed: float = 0.0
+	while elapsed + 1e-4 < seconds:
+		var step: float = minf(0.30, seconds - elapsed)
+		await create_timer(step).timeout
+		elapsed += step
+		pre_peak = maxf(pre_peak, _peak(pre_cap.get_buffer(pre_cap.get_frames_available())))
+		post_peak = maxf(post_peak, _peak(post_cap.get_buffer(post_cap.get_frames_available())))
+	return Vector2(pre_peak, post_peak)
+
+
 func _first_p3(s: Sfx, cue_name: String) -> AudioStreamPlayer3D:
 	var voices: Array = s.by_cue.get(cue_name, []) as Array
 	if voices.is_empty():
@@ -295,15 +308,16 @@ func _check_gain_staging_and_boss_headroom(s: Sfx, m: Music) -> void:
 		"vol=1.0 net gains hold sfx=0.0, battle/death=+2.0, ui=0.0 dB (got %.2f, %.2f, %.2f, %.2f)" % [
 			_bus_db("sfx"), _net_bus_db("battle_sfx"), _net_bus_db("death"), _net_bus_db("ui")])
 
-	# Trimmed evt_boss_arrival layers and live Master headroom at vol=0.8 and vol=1.0.
+	# Trimmed evt_boss_arrival layers and live pre/post-limiter Master headroom at vol=0.8 and vol=1.0.
 	var boss_cue: Dictionary = s.cues["evt_boss_arrival"] as Dictionary
+	var boss_g: float = float(boss_cue["g"])
 	var boss_layers: Array = boss_cue["layers"] as Array
 	var g0: float = float((boss_layers[0] as Dictionary)["g"])
 	var g1: float = float((boss_layers[1] as Dictionary)["g"])
 	var ui_boss_cue: Dictionary = s.cues["ui_boss"] as Dictionary
 	var ui_boss_g: float = float(ui_boss_cue["g"]) * float(((ui_boss_cue["layers"] as Array)[0] as Dictionary)["g"])
-	_check(is_equal_approx(g0, 0.85) and is_equal_approx(g1, 0.75) and float(boss_cue["g"]) * g0 > ui_boss_g,
-		"evt_boss_arrival trimmed to 0.85/0.75 while layer 0 stays above ui_boss (%.3f > %.3f)" % [float(boss_cue["g"]) * g0, ui_boss_g])
+	_check(is_equal_approx(boss_g, 1.0) and is_equal_approx(g0, 0.85) and is_equal_approx(g1, 0.75) and boss_g * g0 > ui_boss_g,
+		"evt_boss_arrival keeps g=1.0 and trims layers to 0.85/0.75 while layer 0 stays above ui_boss (%.3f > %.3f)" % [boss_g * g0, ui_boss_g])
 
 	var cam := Camera3D.new()
 	root.add_child(cam)
@@ -311,32 +325,65 @@ func _check_gain_staging_and_boss_headroom(s: Sfx, m: Music) -> void:
 	cam.make_current()
 	s.cam = cam
 	await process_frame
-	var cap := AudioEffectCapture.new()
-	cap.buffer_length = 1.0
-	AudioServer.add_bus_effect(0, cap)
+	var pre_cap := AudioEffectCapture.new()
+	pre_cap.buffer_length = 1.0
+	AudioServer.add_bus_effect(0, pre_cap, 0)
+	var post_cap := AudioEffectCapture.new()
+	post_cap.buffer_length = 1.0
+	AudioServer.add_bus_effect(0, post_cap)
+	_check(AudioServer.get_bus_effect_count(0) == 3
+		and AudioServer.get_bus_effect(0, 0) == pre_cap
+		and AudioServer.get_bus_effect(0, 1) is AudioEffectHardLimiter
+		and AudioServer.get_bus_effect(0, 2) == post_cap,
+		"Master capture chain places pre_cap before HardLimiter and post_cap after it")
+	var limiter_ceil: float = db_to_linear(-1.0)
+	var output_ceil: float = db_to_linear(-0.99)
 	for v: float in [0.8, 1.0]:
 		s.stop_all(true)
 		s.set_volume(v)
-		await process_frame
-		cap.clear_buffer()
+		await create_timer(0.05).timeout
+		pre_cap.clear_buffer()
+		post_cap.clear_buffer()
 		s.play("evt_boss_arrival")
-		await create_timer(0.28).timeout
-		var boss_peak: float = _peak(cap.get_buffer(cap.get_frames_available()))
-		_check(boss_peak > 0.01 and boss_peak <= db_to_linear(-0.99),
-			"evt_boss_arrival at vol=%.1f stays audible and <= -1.0 dBFS on Master (peak=%.2f dBFS)" % [v, linear_to_db(maxf(boss_peak, 1e-6))])
+		var boss_peaks: Vector2 = await _capture_peaks(pre_cap, post_cap, 3.6)
+		_check(boss_peaks.x > 0.01 and boss_peaks.x <= limiter_ceil,
+			"isolated evt_boss_arrival at vol=%.1f holds pre-limiter headroom <= -1.0 dBFS over full cue (pre=%.2f dBFS)" % [
+				v, linear_to_db(maxf(boss_peaks.x, 1e-6))])
+		_check(boss_peaks.y > 0.01 and boss_peaks.y <= output_ceil,
+			"isolated evt_boss_arrival at vol=%.1f stays audible and <= -1.0 dBFS post-limiter (post=%.2f dBFS)" % [
+				v, linear_to_db(maxf(boss_peaks.y, 1e-6))])
 		s.stop_all(true)
-		await process_frame
-		cap.clear_buffer()
+		await create_timer(0.05).timeout
+		pre_cap.clear_buffer()
+		post_cap.clear_buffer()
 		s.play("bass_drop", {"pos": Vector3.ZERO, "death": true})
 		s.play("boom_l", {"pos": Vector3.ZERO, "death": true})
-		await create_timer(0.28).timeout
-		var death_peak: float = _peak(cap.get_buffer(cap.get_frames_available()))
-		_check(death_peak > 0.01 and death_peak <= db_to_linear(-0.99),
-			"capital bass_drop + boom_l at vol=%.1f stay audible and <= -1.0 dBFS on Master (peak=%.2f dBFS)" % [v, linear_to_db(maxf(death_peak, 1e-6))])
-	AudioServer.remove_bus_effect(0, AudioServer.get_bus_effect_count(0) - 1)
+		var death_peaks: Vector2 = await _capture_peaks(pre_cap, post_cap, 0.45)
+		_check(death_peaks.x > 0.01 and death_peaks.x < 1.5,
+			"capital bass_drop + boom_l at vol=%.1f keep bounded pre-limiter input (pre=%.2f dBFS)" % [
+				v, linear_to_db(maxf(death_peaks.x, 1e-6))])
+		_check(death_peaks.y > 0.01 and death_peaks.y <= output_ceil,
+			"capital bass_drop + boom_l at vol=%.1f stay audible and <= -1.0 dBFS post-limiter (post=%.2f dBFS)" % [
+				v, linear_to_db(maxf(death_peaks.y, 1e-6))])
+	# Negative guard: injecting excess gain on evt_boss_arrival must trip the pre-limiter meter while HardLimiter caps output.
+	s.stop_all(true)
+	s.set_volume(1.0)
+	await create_timer(0.05).timeout
+	pre_cap.clear_buffer()
+	post_cap.clear_buffer()
+	s.play("evt_boss_arrival", {"gain": 2.5})
+	var over_peaks: Vector2 = await _capture_peaks(pre_cap, post_cap, 0.45)
+	_check(over_peaks.x > limiter_ceil,
+		"excess gain on evt_boss_arrival trips the pre-limiter meter above -1.0 dBFS (pre=%.2f dBFS)" % linear_to_db(maxf(over_peaks.x, 1e-6)))
+	_check(over_peaks.y > 0.01 and over_peaks.y <= output_ceil,
+		"Master HardLimiter still caps overdriven evt_boss_arrival output <= -1.0 dBFS (post=%.2f dBFS)" % linear_to_db(maxf(over_peaks.y, 1e-6)))
+	s.stop_all(true)
+	AudioServer.remove_bus_effect(0, 2)
+	AudioServer.remove_bus_effect(0, 0)
+	_check(AudioServer.get_bus_effect_count(0) == 1 and AudioServer.get_bus_effect(0, 0) is AudioEffectHardLimiter,
+		"Master bus restores to sole AudioEffectHardLimiter after capture teardown")
 	s.set_volume(0.8)
 	m.set_master(0.8)
-	s.stop_all(true)
 	s.cam = null
 	cam.free()
 
