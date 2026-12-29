@@ -29,17 +29,37 @@ for (const [line, expected] of [
   ['godot/audio/clips/**, and matching audio tests', ['godot/audio/clips/**']],
   ['.gitattributes, contrib/opus/tools/issue*/, tools/pc/jobs/*.bat', ['.gitattributes', 'contrib/opus/tools/issue*/', 'tools/pc/jobs/*.bat']],
   ['.github/workflows/auto_pr.yml.', ['.github/workflows/auto_pr.yml']],
+  ['camtest.py, `loadprobe.py`, docs/archive/browser_probes/camtest.py', ['camtest.py', 'loadprobe.py', 'docs/archive/browser_probes/camtest.py']],
+  ['camtest.py, plain.txt, notes.md, foo.pyc, foo.PY, run.sh, *.py, a.py.bak, a.b.py', ['camtest.py']],
 ]) assert.deepEqual(deliverTo('Owner: opus\nDeliver to: ' + line + '\r\nBase: main'), expected, line);
 assert.deepEqual(deliverTo('**Deliver to:** docs/a.md\n\n## THIS IS THE JOB NOW\nDeliver to: docs/b.md\n\n## Later\nDeliver to: docs/c.md'), ['docs/b.md']);
 assert.deepEqual(deliverTo('Deliver to: docs/a.md\n\n## THIS IS THE JOB NOW\nDo it.'), ['docs/a.md']);
 for (const [bad, message] of [['', /no "Deliver to:"/], ['Deliver to: issue comment', /names no repo path/], ['Deliver to: **, */x, ../y, /etc/z', /names no repo path/],
+  ['Deliver to: *.py, plain.txt, notes.md, foo.pyc, foo.PY, run.sh, a.py.bak, a.b.py, camtest', /names no repo path/],
   ['Deliver to: godot/fx/ but not godot/fx/fx.gd', /names an exception/]]) assert.throws(() => deliverTo(bad), message, bad);
 for (const [file, rule, expected] of [
   ['godot/fx/a/b.gd', 'godot/fx/', true], ['godot/fx/a.gd', 'godot/fx', true], ['godot/fx2/a.gd', 'godot/fx', false],
   ['docs/A.md', 'docs/A.md', true], ['docs/AxmdB', 'docs/A.md', false], ['tools/pc/jobs/x.bat', 'tools/pc/jobs/*.bat', true],
   ['tools/pc/jobs/deep/x.bat', 'tools/pc/jobs/*.bat', false], ['a/b/c/d', 'a/**', true], ['a/issue12/x.js', 'a/issue*/', true],
   ['a/ai5_99_test.gd', 'a/ai5_<number>_test.gd', true], ['a/ai5_99_test.gd.uid', 'a/ai5_<number>_test.gd', false],
+  ['camtest.py', 'camtest.py', true], ['evtest.py', 'camtest.py', false], ['sub/camtest.py', 'camtest.py', false],
+  ['camtest.pyc', 'camtest.py', false], ['camtest.py.bak', 'camtest.py', false],
 ]) assert.equal(inScope(file, [rule]), expected, file + ' in ' + rule);
+// Issue 5032: differential check over root-level Deliver to tokens (allowlisted extensions including .py vs invalid shapes).
+{
+  const validExt = new Set(['js', 'json', 'bat', 'yml', 'toml', 'py']);
+  const samples = [
+    ...['js', 'json', 'bat', 'yml', 'toml', 'py', 'pyc', 'PY', 'txt', 'sh', 'md', 'ps1', 'gd', 'py.bak'].map(ext => `probe-1.${ext}`),
+    'README.md', 'notes.md', '.gitignore', '*.py', 'a.b.py', 'camtest', 'evtest.py', 'hudaudit.py',
+  ];
+  const want = token => /^(?:[A-Z][\w-]*\.md|\.\w+)$/.test(token) ||
+    (/^[\w-]+\.([a-z]+)$/.test(token) && validExt.has(token.split('.')[1]));
+  const parsed = deliverTo('Deliver to: ' + samples.join(', '));
+  assert.deepEqual(parsed, samples.filter(want));
+  for (const token of samples) {
+    assert.equal(inScope(token, parsed), want(token), 'root scope differential: ' + token);
+  }
+}
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-preflight-'));
 const cwd = path.join(tmp, 'clone');
@@ -338,6 +358,17 @@ try {
     assert.ok(sides.over > 1 && sides.under > 1, JSON.stringify(sides));
 
     send(head, branch);
+    // Issue 5032: end-to-end preflight scope accepts listed root .py files and rejects unlisted ones.
+    {
+      const pySha = sized({ 'camtest.py': 1, 'docs/archive/browser_probes/camtest.py': 1 });
+      const pyOk = size(pySha, { scope: 'Deliver to: tools/a.js, camtest.py, docs/archive/browser_probes/camtest.py' });
+      assert.ok(pyOk.ok, pyOk.text);
+      const pyMissing = size(pySha, { scope: 'Deliver to: tools/a.js, docs/archive/browser_probes/camtest.py' });
+      assert.deepEqual([pyMissing.ok, pyMissing.failed], [false, ['scope']], pyMissing.text);
+      assert.match(pyMissing.text, /Outside issue 43 "Deliver to": camtest\.py/);
+      git('checkout', '-q', '--detach', head);
+      send(head, branch);
+    }
     // R603: what a failed gate writes in the friction log. A pass and a usage error write nothing.
     assert.equal(frictionOf(good), null);
     assert.equal(frictionOf({ ok: false, rows: [{ name: 'usage', ok: false, detail: 'x' }] }), null);
