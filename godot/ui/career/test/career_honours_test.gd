@@ -491,18 +491,21 @@ func _history_builds_test() -> void:
 		"hist5102: counts span all 40 validated rows and ignore invalid/abandoned rows")
 	check(rows != null and rows.get_child_count() == 10 and more != null and more.visible and "30 left" in more.text,
 		"hist5102: default All starts at HISTORY_PAGE = 10")
-	# Summary-only page fallback: Down on Load More when the appended page has 0 openers reveals the first newly appended row.
+	# Summary-only page fallback: Down on Load More when the appended page has 0 openers moves focus to scroll, reveals row 11, and next Down scrolls instead of re-firing unseen Load More.
 	if more != null and rows != null:
 		more.grab_focus()
 		await settle()
 		await _tap_key(KEY_DOWN)
 		await settle()
 		var first_sum: Control = rows.get_child(10) as Control if rows.get_child_count() > 10 else null
-		check(rows.get_child_count() == 20 and _in_scroll(scr, first_sum),
-			"hist5102: summary-only page append reveals first newly appended row in scroll viewport")
-		# PageDown at boundary crosses into page 3 (20 -> 30 rows).
-		scr.scroll.grab_focus()
+		check(rows.get_child_count() == 20 and root.gui_get_focus_owner() == scr.scroll and _in_scroll(scr, first_sum),
+			"hist5102: summary-only page append moves focus to scroll and reveals row 11 in viewport")
+		var sv_sum: int = scr.scroll.scroll_vertical
+		await _tap_key(KEY_DOWN)
 		await settle()
+		check(rows.get_child_count() == 20 and scr.scroll.scroll_vertical > sv_sum and root.gui_get_focus_owner() == scr.scroll,
+			"hist5102: Down after summary-only append scrolls page 2 without re-firing unseen Load More")
+		# PageDown at boundary crosses into page 3 (20 -> 30 rows).
 		var bar_a: VScrollBar = scr.scroll.get_v_scroll_bar()
 		scr.scroll.scroll_vertical = maxi(0, int(ceilf(bar_a.max_value - bar_a.page)))
 		await settle()
@@ -538,6 +541,26 @@ func _history_builds_test() -> void:
 		f_all = scr.body.find_child("HistoryFilterAll", true, false) as Button
 		check(scr.scroll.scroll_vertical == 0 and root.gui_get_focus_owner() == f_all,
 			"hist5102: Home returns scroll to 0 and focus to top")
+		# Stale scroll across tab switch: End on History then 2 (Medals) before the second frame keeps Medals at scroll 0.
+		f_win = scr.body.find_child("HistoryFilterVictories", true, false) as Button
+		f_win.pressed.emit()
+		await settle()
+		f_all = scr.body.find_child("HistoryFilterAll", true, false) as Button
+		f_all.pressed.emit()
+		await settle()
+		var hist_tab_a := scr.tab_row.get_node("history") as Control
+		hist_tab_a.grab_focus()
+		await settle()
+		var end_ev := InputEventKey.new()
+		end_ev.keycode = KEY_END
+		end_ev.physical_keycode = KEY_END
+		end_ev.pressed = true
+		root.push_input(end_ev)
+		await process_frame
+		await _tap_key(KEY_2)
+		await settle()
+		check(scr.tab == "medals" and scr.scroll.scroll_vertical == 0,
+			"hist5102: End on History then 2 before settle keeps Medals at scroll 0 (got %d)" % scr.scroll.scroll_vertical)
 	check(var_to_bytes(s.career.P) == before_a and var_to_bytes(s.C.RUN) == run_before_a and var_to_bytes(s.C.META) == meta_before_a and not FileAccess.file_exists(s.career.save_path),
 		"hist5102: sole-win browsing leaves profile/run/meta unchanged and writes no save")
 	scr._close()
@@ -672,6 +695,35 @@ func _history_builds_test() -> void:
 	await settle()
 	check(det38.visible and not det39.visible and _in_scroll(scr, op38),
 		"hist5102: collapsing previous fold above keeps newly selected opener inside scroll viewport")
+	# Rapid win switching (motion on): coalesced layout callback keeps latest opener visible without duplicate connection errors.
+	var op34 := scr.body.find_child("HistoryOpen_34", true, false) as Button
+	var det34 := _detail_of(op34)
+	op39.pressed.emit()
+	op38.pressed.emit()
+	op34.pressed.emit()
+	await create_timer(0.25).timeout
+	await settle()
+	check(det34.visible and not det39.visible and not det38.visible and _in_scroll(scr, op34),
+		"hist5102: rapid win switching under motion coalesces to latest opener inside viewport")
+	# Reduce Motion instant folds + rapid switching: zero duplicate callbacks and opener stays visible.
+	var prev_rm: Variant = T3.force_reduce_motion
+	T3.force_reduce_motion = true
+	op39.pressed.emit()
+	await settle()
+	scr.scroll.scroll_vertical = maxi(0, scr.scroll.scroll_vertical + int(roundf(op38.get_global_rect().position.y - vp_top - 40.0)))
+	await settle()
+	op38.pressed.emit()
+	await settle()
+	check(det38.visible and not det39.visible and _in_scroll(scr, op38),
+		"hist5102: Reduce Motion instant collapse keeps newly selected opener inside viewport")
+	op39.pressed.emit()
+	op34.pressed.emit()
+	await settle()
+	check(det34.visible and not det39.visible and not det38.visible and _in_scroll(scr, op34),
+		"hist5102: Reduce Motion rapid win switching coalesces cleanly to latest opener")
+	op34.pressed.emit()
+	await settle()
+	T3.force_reduce_motion = prev_rm
 	more.grab_focus()
 	await settle()
 	await _tap_key(KEY_DOWN)

@@ -49,7 +49,7 @@ var service_record: PanelContainer
 var scroll: ScrollContainer
 var _close_btn: Button
 var _layout_size := Vector2.ZERO
-var _hist := {"filter": "all", "shown": HISTORY_PAGE, "open": -1, "sgen": 0, "all": [], "idx": [], "openers": {}, "list": null, "more": null, "count": null}
+var _hist := {"filter": "all", "shown": HISTORY_PAGE, "open": -1, "sgen": 0, "lfn": Callable(), "lhops": 0, "all": [], "idx": [], "openers": {}, "list": null, "more": null, "count": null}
 
 
 func px(v: float) -> int:
@@ -229,6 +229,7 @@ func set_tab(t: String) -> void:
 
 
 func render() -> void:
+	_hist["sgen"] = int(_hist["sgen"]) + 1; _hist["lfn"] = Callable(); _hist["lhops"] = 0
 	service_record.visible = tab == "records"
 	for c in tab_row.get_children():
 		tab_row.remove_child(c)
@@ -658,36 +659,41 @@ func _append_history_to(target: int, rewire := true) -> void:
 	if rewire: _wire_focus_neighbors()
 func _opener_at(pos: int) -> Control:
 	var m: Array = _hist["idx"]; var box: Variant = (_hist["openers"] as Dictionary).get(int(m[pos]), null) if pos >= 0 and pos < m.size() else null; var op: Variant = (box as Control).get_meta("opener", null) if box is Control and is_instance_valid(box) else null; return op as Control if op is Control and is_instance_valid(op) else null
-func _after_layout(gen: int, fn: Callable, hops := 1) -> void:
-	if gen != int(_hist["sgen"]) or not is_instance_valid(scroll): return
-	if hops > 0 and is_inside_tree(): get_tree().process_frame.connect(_after_layout.bind(gen, fn, hops - 1), CONNECT_ONE_SHOT)
-	else: fn.call()
+func _queue_layout(fn: Callable, hops := 2) -> void:
+	_hist["lfn"] = fn; _hist["lhops"] = hops
+	if is_inside_tree() and not get_tree().process_frame.is_connected(_on_layout_frame): get_tree().process_frame.connect(_on_layout_frame)
+func _on_layout_frame() -> void:
+	var h := int(_hist["lhops"]) - 1; _hist["lhops"] = h
+	if h > 0: return
+	var fn: Callable = _hist["lfn"]; _hist["lfn"] = Callable()
+	if is_inside_tree() and get_tree().process_frame.is_connected(_on_layout_frame): get_tree().process_frame.disconnect(_on_layout_frame)
+	if not is_queued_for_deletion() and is_instance_valid(scroll) and fn.is_valid(): fn.call()
 func _load_more_history(from_key := false) -> void:
 	var list := _hist["list"] as VBoxContainer; var more := _hist["more"] as Button
 	if not is_instance_valid(list): return
 	var prev_n := list.get_child_count(); var sv := scroll.scroll_vertical; var had_focus := is_instance_valid(more) and more.has_focus(); _append_history_to(prev_n + HISTORY_PAGE)
 	var ops: Array = range(prev_n, list.get_child_count()).map(_opener_at).filter(func(c): return c != null); var first_new: Control = ops[0] if not ops.is_empty() else null
 	if from_key or had_focus:
-		var gen := int(_hist["sgen"]) + 1; _hist["sgen"] = gen; var first_row: Control = list.get_child(prev_n) as Control if prev_n < list.get_child_count() else null
-		var focus_t: Control = first_new if first_new != null else (more if is_instance_valid(more) and more.visible else scroll); var reveal_t: Control = first_new if first_new != null else (first_row if first_row != null else focus_t)
+		var first_row: Control = list.get_child(prev_n) as Control if prev_n < list.get_child_count() else null; var focus_t: Control = first_new if first_new != null else scroll; var reveal_t: Control = first_new if first_new != null else (first_row if first_row != null else scroll)
 		var land := func() -> void:
 			if is_instance_valid(focus_t) and focus_t.is_visible_in_tree() and not focus_t.has_focus(): focus_t.grab_focus()
 			if is_instance_valid(reveal_t) and reveal_t.is_visible_in_tree(): scroll.ensure_control_visible(reveal_t)
-		_after_layout(gen, land, 2); return
+		_queue_layout(land, 2); return
 	scroll.scroll_vertical = sv
 func _on_history_toggle(box: Control, opening: bool, orig_idx: int) -> void:
 	var cur := int(_hist["open"]); var prev: Variant = (_hist["openers"] as Dictionary).get(cur, null); var op: Variant = box.get_meta("opener", null)
 	if opening:
-		var gen := int(_hist["sgen"]) + 1; _hist["sgen"] = gen; _hist["open"] = orig_idx
+		var gen := int(_hist["sgen"]) + 1; _hist["sgen"] = gen; _hist["open"] = orig_idx; var done: Array[bool] = [false]
 		var show_op := func() -> void:
-			if int(_hist["open"]) == orig_idx and op is Control and is_instance_valid(op) and is_instance_valid(scroll): scroll.ensure_control_visible(op as Control)
-		var reveal := func() -> void:
-			if int(_hist["open"]) == orig_idx and op is Control and is_instance_valid(op): _after_layout(gen, show_op, 2)
+			if tab == "history" and int(_hist["open"]) == orig_idx and op is Control and is_instance_valid(op) and is_instance_valid(scroll): scroll.ensure_control_visible(op as Control)
+		var on_settled := func(_on: bool) -> void:
+			done[0] = true
+			if int(_hist["sgen"]) == gen and int(_hist["open"]) == orig_idx: _queue_layout(show_op, 2)
 		if cur >= 0 and cur != orig_idx and prev is Control and is_instance_valid(prev) and (prev as Control).visible:
 			var clip := (prev as Control).get_parent()
-			if clip != null and clip.has_signal("settled"): clip.settled.connect(reveal.unbind(1), CONNECT_ONE_SHOT)
+			if clip != null and clip.has_signal("settled"): clip.settled.connect(on_settled, CONNECT_ONE_SHOT)
 			T3.set_fold(prev as Control, false)
-		reveal.call()
+		if not done[0]: _queue_layout(show_op, 2)
 	elif cur == orig_idx: _hist["open"] = -1
 	_wire_focus_neighbors()
 func _history_row(r: Dictionary, orig_idx: int) -> PanelContainer:
@@ -888,9 +894,10 @@ func _wire_history_focus(filters: Node, body_items: Array[Control], top_back: Co
 func _scroll_max_y(recheck := false) -> int:
 	var bar: VScrollBar = scroll.get_v_scroll_bar() if is_instance_valid(scroll) else null; var m := (bar.max_value - bar.page) if bar != null else 0.0; return maxi(0, int(ceilf(maxf(m, body.get_combined_minimum_size().y - scroll.size.y) if recheck and is_instance_valid(scroll) and is_instance_valid(body) else m)))
 func _set_scroll_y(target_y: int, to_end: bool) -> void:
+	if tab != "history" or not is_instance_valid(scroll): return
 	var m := _scroll_max_y(); scroll.scroll_vertical = m if to_end else clampi(target_y, 0, m)
 func _hist_scroll_key(key: int, max_y: int, page_step: int, line_step: int) -> bool:
-	var list := _hist["list"] as VBoxContainer; var matches: Array = _hist["idx"]; var more := _hist["more"] as Button; var hist_more := is_instance_valid(list) and list.get_child_count() < matches.size(); var gen := int(_hist["sgen"]) + 1; _hist["sgen"] = gen
+	var list := _hist["list"] as VBoxContainer; var matches: Array = _hist["idx"]; var more := _hist["more"] as Button; var hist_more := is_instance_valid(list) and list.get_child_count() < matches.size(); _hist["sgen"] = int(_hist["sgen"]) + 1; _hist["lfn"] = Callable(); _hist["lhops"] = 0
 	var vp: Viewport = get_viewport(); var fo: Control = vp.gui_get_focus_owner() if vp != null else null; var in_body := fo != null and is_instance_valid(body) and body.is_ancestor_of(fo); var to_end := key == KEY_END
 	if key == KEY_HOME:
 		var tgt: Control = (_opener_at(0) if _opener_at(0) != null else body.find_child("HistoryFilterVictories" if str(_hist["filter"]) == "victories" else "HistoryFilterAll", true, false) as Control) if in_body else null
@@ -901,7 +908,7 @@ func _hist_scroll_key(key: int, max_y: int, page_step: int, line_step: int) -> b
 	if hist_more: _append_history_to(matches.size() if to_end else list.get_child_count() + HISTORY_PAGE); max_y = _scroll_max_y(true)
 	if to_end and in_body and not matches.is_empty(): (_opener_at(matches.size() - 1) if _opener_at(matches.size() - 1) != null else scroll).grab_focus()
 	elif not to_end and fo == more and (not is_instance_valid(more) or not more.visible): scroll.grab_focus()
-	scroll.scroll_vertical = max_y if to_end else clampi(target_y, 0, max_y); _after_layout(gen, _set_scroll_y.bind(target_y, to_end), 2); return true
+	scroll.scroll_vertical = max_y if to_end else clampi(target_y, 0, max_y); _queue_layout(_set_scroll_y.bind(target_y, to_end), 2); return true
 
 func _can_arrow_scroll() -> bool:
 	if not is_instance_valid(scroll):
