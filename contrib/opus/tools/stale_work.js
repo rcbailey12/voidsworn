@@ -199,13 +199,18 @@ function backfillWaitingPulls(repo, pulls, openIssues, closedIssues, request = g
   for (const i of openIssues) {
     const sec = waiting.currentSection(i.body);
     const refs = (i.labels || []).includes('blocked') ? waiting.holdRefs(i.body, sec).refs : waiting.holdDeps(sec) || [];
-    for (const n of refs) { if (openByNum.has(n)) openRefNums.add(n); else if (!knownIssues.has(n) && !byNumber.has(n)) holdNums.add(n); }
+    for (const n of refs) {
+      if (openByNum.has(n)) openRefNums.add(n);
+      else if (!knownIssues.has(n) && (!byNumber.has(n) || (byNumber.get(n).state === 'closed' && !byNumber.get(n).merged_at))) holdNums.add(n);
+    }
   }
+  const seenHeads = new Set();
   for (const n of [...holdNums].slice(0, 60)) {
     const p = fetchOnePr(n);
-    if (p && p.state === 'closed' && !p.merged_at && p.head && p.local_head !== false) {
+    if (p && p.state === 'closed' && !p.merged_at && p.head && p.local_head !== false && !seenHeads.has(p.head)) {
+      seenHeads.add(p.head);
       try {
-        for (const q of jsonLines(request(['api', `repos/${repo}/pulls?state=closed&head=${encodeURIComponent(owner + ':' + p.head)}&per_page=10`, '--jq', listJq]))) {
+        for (const q of jsonLines(request(['api', `repos/${repo}/pulls?state=closed&head=${encodeURIComponent(owner + ':' + p.head)}&per_page=100`, '--jq', listJq]))) {
           if (!byNumber.has(q.number)) byNumber.set(q.number, q);
         }
       } catch { /* optional same-branch check */ }
@@ -220,13 +225,13 @@ function backfillWaitingPulls(repo, pulls, openIssues, closedIssues, request = g
     } catch { /* unreadable timeline: keep existing window */ }
   };
   for (const i of openIssues) {
+    if (openRefNums.has(i.number)) { backfillIssue(i.number); continue; }
     const labels = i.labels || [], isJob = labels.some(l => JOB_LABELS.includes(l)) || /^Owner:\s*\S/m.test(i.body || '');
     const sec = waiting.currentSection(i.body), hasRun = /^## THIS IS THE JOB NOW/m.test(i.body || '');
-    const needRun = openRefNums.has(i.number) || (isJob && hasRun && !labels.some(l => ['running', 'ryan', 'blocked'].includes(l)));
-    if (!needRun) continue;
-    const start = hasRun ? waiting.runStart(i, sec) : { at: -Infinity, dayEnd: null, run: null };
-    const hasOpen = !openRefNums.has(i.number) && [...byNumber.values()].some(p => p.state === 'open' && waiting.prIssues(p).has(i.number));
-    const delivered = hasOpen || [...byNumber.values()].some(p => waiting.prIssues(p).has(i.number) && waiting.deliversRun(p, start));
+    if (!isJob || !hasRun || labels.some(l => ['running', 'ryan', 'blocked'].includes(l))) continue;
+    const start = waiting.runStart(i, sec);
+    const hasOpen = !waiting.holdDeps(sec) && [...byNumber.values()].some(p => p.state === 'open' && waiting.prIssues(p).has(i.number));
+    const delivered = hasOpen || [...byNumber.values()].some(p => waiting.prIssues(p).has(i.number) && !/^neon\/issue-\d{2,5}-/.test(p.head || '') && waiting.deliversRun(p, start));
     if (!delivered) backfillIssue(i.number, start.at);
   }
   const mergedIss = new Set([...byNumber.values()].filter(p => p.merged_at).flatMap(p => [...waiting.prIssues(p)]));

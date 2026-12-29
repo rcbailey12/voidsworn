@@ -229,13 +229,17 @@ assert.deepEqual(rejected, { sent: [], failed: ['codex/issue-2148: planted 422']
   });
   assert.equal(pages, MAX_CLOSED_PR_PAGES, 'closed PR pagination hard-capped');
 
-  // Both sides of day 14: 13d in-window vs 20d out-of-window holds (merged, closed unmerged, superseded by issue or branch) + delivered open/closed jobs.
+  // Both sides of day 14: 13d in-window vs 20d out-of-window holds (merged, closed unmerged, superseded by issue or branch,
+  // including a 20d closed-unmerged PR commented yesterday), open-issue prerequisite merged 19d ago, and delivered jobs.
   const openIssues = [
     { number: 601, title: 'Wait on 13d merged PR', labels: ['opus'], created_at: ago(30), updated_at: ago(25), body: 'Owner: opus\n## THIS IS THE JOB NOW (run 1)\nHOLD until PR 701 merges.\n' },
     { number: 602, title: 'Wait on 20d merged PR', labels: ['opus'], created_at: ago(30), updated_at: ago(25), body: 'Owner: opus\n## THIS IS THE JOB NOW (run 1)\nHOLD until PR 702 merges.\n' },
     { number: 603, title: 'Blocked on 20d closed unmerged PR', labels: ['opus', 'blocked'], created_at: ago(30), updated_at: ago(25), body: 'Owner: opus\n**Hold:** after PR 703 lands.\n## THIS IS THE JOB NOW (run 1)\n' },
     { number: 604, title: 'Blocked on 20d superseded PR (issue done)', labels: ['opus', 'blocked'], created_at: ago(30), updated_at: ago(25), body: 'Owner: opus\n**Hold:** PR 704 (#799) is the stand-in.\n## THIS IS THE JOB NOW (run 1)\n' },
     { number: 606, title: 'Blocked on 20d superseded PR (same branch)', labels: ['opus', 'blocked'], created_at: ago(30), updated_at: ago(25), body: 'Owner: opus\n**Hold:** after PR 706 merges.\n## THIS IS THE JOB NOW (run 1)\n' },
+    { number: 610, title: 'Blocked on 20d commented closed PR (same branch)', labels: ['opus', 'blocked'], created_at: ago(30), updated_at: ago(25), body: 'Owner: opus\n**Hold:** after PR 710 merges.\n## THIS IS THE JOB NOW (run 1)\n' },
+    { number: 608, title: 'Wait on open issue whose build merged 19d ago', labels: ['opus'], created_at: ago(30), updated_at: ago(25), body: 'Owner: opus\n## THIS IS THE JOB NOW (run 1)\nHOLD until issue 609 lands.\n' },
+    { number: 609, title: 'Open prereq updated 4d ago with undated run', labels: ['codex'], created_at: ago(30), updated_at: ago(4), body: 'Owner: codex\n## THIS IS THE JOB NOW\nBuild prerequisite.\n' },
     { number: 605, title: 'Delivered open job 20d ago', labels: ['opus'], created_at: ago(25), updated_at: ago(24), body: 'Owner: opus\n## THIS IS THE JOB NOW (run 1)\nBuild feature.\n' },
   ];
   const closedIssues = [
@@ -250,13 +254,17 @@ assert.deepEqual(rejected, { sent: [], failed: ['codex/issue-2148: planted 422']
     706: { number: 706, state: 'closed', merged_at: null, closed_at: ago(20), updated_at: ago(20), created_at: ago(21), head: 'codex/issue-797', head_sha: 's6', base: 'main', title: 'Old arm', body: 'Refs #797', local_head: true },
     707: { number: 707, state: 'closed', merged_at: ago(19), closed_at: ago(19), updated_at: ago(19), created_at: ago(20), head: 'codex/issue-797', head_sha: 's7', base: 'main', title: 'Merged arm', body: 'Refs #797', local_head: true },
     708: { number: 708, state: 'closed', merged_at: ago(20), closed_at: ago(20), updated_at: ago(20), created_at: ago(21), head: 'opus/issue-607', head_sha: 's8', base: 'main', title: 'Issue 607: delivered', body: 'Refs #607', local_head: true },
+    709: { number: 709, state: 'closed', merged_at: ago(19), closed_at: ago(19), updated_at: ago(19), created_at: ago(20), head: 'codex/issue-609', head_sha: 's9', base: 'main', title: 'Issue 609: prereq build', body: 'Refs #609', local_head: true },
+    710: { number: 710, state: 'closed', merged_at: null, closed_at: ago(20), updated_at: ago(1), created_at: ago(21), head: 'codex/issue-796', head_sha: 's10', base: 'main', title: 'Commented old arm', body: 'Refs #796', local_head: true },
+    711: { number: 711, state: 'closed', merged_at: ago(19), closed_at: ago(19), updated_at: ago(19), created_at: ago(20), head: 'codex/issue-796', head_sha: 's11', base: 'main', title: 'Merged replacement', body: 'Refs #796', local_head: true },
   };
   const backfilled = fetchGithub('acme/game', now, args => {
     const ep = args[1];
     if (ep === 'repos/acme/game') return 'main';
     if (ep.includes('/branches?') || ep.includes('/pulls?state=open') || ep.includes('/issues/comments?')) return '';
-    if (ep.includes('/pulls?state=closed&per_page=100')) return [prsByNum[701], prsByNum[702]].map(x => JSON.stringify(x)).join('\n');
+    if (ep.includes('/pulls?state=closed&per_page=100')) return [prsByNum[710], prsByNum[701], prsByNum[702]].map(x => JSON.stringify(x)).join('\n');
     if (ep.includes('/pulls?state=closed&head=acme%3Acodex%2Fissue-797')) return JSON.stringify(prsByNum[707]);
+    if (ep.includes('/pulls?state=closed&head=acme%3Acodex%2Fissue-796')) return JSON.stringify(prsByNum[711]);
     if (ep.includes('/pulls?state=closed&head=')) return '';
     const prM = /^repos\/acme\/game\/pulls\/(\d+)$/.exec(ep);
     if (prM && prsByNum[prM[1]]) return JSON.stringify(prsByNum[prM[1]]);
@@ -266,12 +274,15 @@ assert.deepEqual(rejected, { sent: [], failed: ['codex/issue-2148: planted 422']
     if (ep === 'repos/acme/game/issues/798') return JSON.stringify({ number: 798, state: 'open', state_reason: null, closed_at: null, pull_request: false });
     if (ep === 'repos/acme/game/issues/799') return JSON.stringify({ number: 799, state: 'closed', state_reason: 'completed', closed_at: ago(18), pull_request: false });
     if (ep === 'repos/acme/game/issues/797') return JSON.stringify({ number: 797, state: 'open', state_reason: null, closed_at: null, pull_request: false });
+    if (ep === 'repos/acme/game/issues/796') return JSON.stringify({ number: 796, state: 'open', state_reason: null, closed_at: null, pull_request: false });
     if (ep.includes('/issues/605/timeline?')) return JSON.stringify({ number: 705, merged_at: ago(20) });
     if (ep.includes('/issues/607/timeline?')) return JSON.stringify({ number: 708, merged_at: ago(20) });
+    if (ep.includes('/issues/609/timeline?')) return JSON.stringify({ number: 709, merged_at: ago(19) });
     if (ep.includes('/timeline?')) return '';
     assert.fail('Unexpected endpoint in 20d backfill fixture: ' + ep);
   });
-  assert.deepEqual(backfilled.waiting.lifted.map(x => x.issue).sort(), [601, 602], 'both 13d and 20d merged hold PRs lift their jobs');
+  assert.deepEqual(backfilled.waiting.lifted.map(x => x.issue).sort((a, b) => a - b), [601, 602, 608], '13d PR, 20d PR, and 19d open-issue build prereq all lift their jobs');
+  assert.deepEqual(backfilled.waiting.held, [], 'open-issue build prereq does not stay held when undated run updated 4d ago');
   const h603 = backfilled.waiting.holds.find(x => x.issue === 603);
   assert.deepEqual([h603.action, h603.closedUnmerged], ['replace', [703]], '20d closed unmerged PR triggers replace');
   const h604 = backfilled.waiting.holds.find(x => x.issue === 604);
@@ -280,7 +291,10 @@ assert.deepEqual(rejected, { sent: [], failed: ['codex/issue-2148: planted 422']
   const h606 = backfilled.waiting.holds.find(x => x.issue === 606);
   assert.equal(h606.action, 'release', '20d superseded PR (same branch merged) lifts to release');
   assert.ok(h606.merged.includes('706 (superseded)'));
-  assert.deepEqual(backfilled.waiting.idle, [], '20d delivered open issue is not listed as idle');
+  const h610 = backfilled.waiting.holds.find(x => x.issue === 610);
+  assert.equal(h610.action, 'release', 'in-window commented 20d closed PR still checks same-branch replacement and lifts to release');
+  assert.ok(h610.merged.includes('710 (superseded)'));
+  assert.deepEqual(backfilled.waiting.idle.map(x => x.issue), [609], '20d delivered open issue is not idle while undated prereq updated 4d ago stays idle');
   assert.deepEqual(backfilled.out.closedNoPr, [], '7d closed issue with 20d merged PR is not listed as closedNoPr');
 }
 
