@@ -70,7 +70,11 @@ class Tests(unittest.TestCase):
         setup = "".join(nb["cells"][1]["source"])
         ci = (bake.ROOT / ".github/actions/setup-blender/action.yml").read_text(encoding="utf-8")
         self.assertIn(re.search("[a-f0-9]{64}", ci).group(), setup)
-        self.assertIn("blender-4.5.14-linux-x64.tar.xz", setup)
+        for tok in ("blender-4.5.14-linux-x64.tar.xz", 'Path("/content/blender-4.5.14")', '(home / "blender").is_file()',
+                    'home / "4.5/python/bin/python3.11"', '"Pillow==13.0.0", "scipy==1.17.1"'):
+            self.assertIn(tok, setup)
+        self.assertFalse("mkdtemp" in setup or '.glob("python3.*")' in setup
+                         or any("numpy" in ln for ln in setup.splitlines() if "pip" in ln and "install" in ln))
         checkout = "".join(nb["cells"][2]["source"])
         self.assertIn('userdata.get("GITHUB_TOKEN")', checkout)
         # The repository is public: a missing or blocked secret clones anonymously instead of stopping the run.
@@ -87,6 +91,9 @@ class Tests(unittest.TestCase):
         self.assertIn('BAKE_RES = "" #@param', checkout)
         self.assertIn('if BAKE_RES.strip() and STRICT:', checkout)
         self.assertIn('cmd += ["--bake-res", BAKE_RES.strip()]', checkout)
+        verify_cell = "".join(nb["cells"][5]["source"])
+        self.assertTrue(all(t in checkout for t in ("requests.HTTPError", "status_code != 403"))
+                        and all(t in verify_cell for t in ('PARTIAL = False #@param {type:"boolean"}', '"--partial"', "~30 s")))
 
     def cli(self, *args):
         return subprocess.run([sys.executable, "-B", str(HERE / "colab_bake_runner.py"),
@@ -907,6 +914,87 @@ class Tests(unittest.TestCase):
         self.assertIn("--verify %*", verifier)
         self.assertIn("--prepare-inputs --strict", (HERE / "PREPARE_DRIVE_INPUTS.bat").read_text())
         self.assertNotIn("build", verifier.lower())
+
+    def test_notebook_cell3_403_and_cell6_partial(self):
+        from types import SimpleNamespace as NS
+        nb = bake.read(HERE / "voidsworn_a100_bulk_bake.ipynb")
+        fn = next(n for n in ast.parse("".join(nb["cells"][2]["source"])).body if getattr(n, "name", "") == "checkout")
+        err_cls = type("FakeHTTPError", (Exception,), {"__init__": lambda s, c: setattr(s, "response", NS(status_code=c))})
+        def run_checkout(code, merge_base=PIN):
+            sub = NS(check_output=lambda argv, **k: "b" * 40 + "\trefs/heads/main\n" if "ls-remote" in argv else PIN,
+                     run=lambda *a, **k: NS(returncode=0), DEVNULL=subprocess.DEVNULL)
+            ns = dict(os=os, re=re, base64=None, Path=lambda _: self.root, subprocess=sub, github_token=lambda: "", run=lambda *a, **k: None)
+            exec(compile(ast.Module([fn], []), "cell3", "exec"), ns)
+            resp = NS(raise_for_status=(lambda: (_ for _ in ()).throw(err_cls(code))) if code >= 400 else (lambda: None),
+                      json=lambda: {"merge_base_commit": {"sha": merge_base}})
+            with patch.dict(sys.modules, {"requests": NS(get=lambda *a, **k: resp, HTTPError=err_cls)}): return ns["checkout"](PIN)
+        self.assertEqual(run_checkout(403)[1], PIN)
+        self.assertIn("GITHUB_TOKEN", self.output.getvalue())
+        self.assertRaises(err_cls, run_checkout, 404)
+        self.assertRaisesRegex(ValueError, "not on main", run_checkout, 200, "c" * 40)
+        (self.root / "run_manifest.json").write_text("{}", encoding="utf-8")
+        cell6 = "".join(nb["cells"][5]["source"])
+        for partial in (False, True):
+            seen = []
+            exec(compile(cell6.replace("PARTIAL = False", f"PARTIAL = {partial}"), "cell6", "exec"),
+                 dict(os=os, OUT=self.root, MY_DRIVE=self.root, cmd=["runner"], run=lambda *a: seen.append(list(a))))
+            self.assertEqual("--partial" in seen[0], partial)
+
+    def test_publish_drivefs_errno_fallback(self):
+        import errno
+        fake_libc = type("LibC", (), {"renameat2": staticmethod(lambda *a: -1)})()
+        for err, ok in ((errno.EXDEV, True), (errno.EPERM, True), (errno.EACCES, False)):
+            folder, stage = self.root / f"t_{err}", self.root / f"s_{err}"
+            folder.mkdir(); stage.mkdir()
+            (folder / "old.txt").write_text("old", encoding="utf-8"); (stage / "new.txt").write_text("new", encoding="utf-8")
+            with patch.object(sys, "platform", "linux"), patch("ctypes.CDLL", return_value=fake_libc), patch("ctypes.get_errno", return_value=err):
+                if ok: bake.publish(stage, folder); self.assertEqual([p.name for p in folder.iterdir()], ["new.txt"])
+                else:
+                    with self.assertRaises(OSError) as ctx: bake.publish(stage, folder)
+                    self.assertEqual(ctx.exception.errno, err)
+
+    def test_cuda_fallback_warning(self):
+        warn = "WARNING: Cycles fell back to CUDA (expected OPTIX)"
+        for text, expect in (("Cycles device: OPTIX (A100)\n", False), ("Cycles device: CUDA (L4)\n", True)):
+            self.output.seek(0); self.output.truncate(0)
+            with patch.object(subprocess, "run", side_effect=lambda *a, stdout, **k: (stdout.write(text.encode()), subprocess.CompletedProcess([], 0))[1]):
+                bake.run_steps([bake.Step(5, "bake", ["stub"], gpu=True)], self.root, NAME)
+            self.assertEqual(warn in self.output.getvalue(), expect)
+            self.output.seek(0); self.output.truncate(0)
+            with patch.object(sys, "platform", "linux"), patch.object(Path, "is_dir", return_value=True), \
+                    patch.object(subprocess, "check_output", side_effect=["Blender 4.5.14 LTS\n", "A100\n"]), \
+                    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=text)):
+                self.assertEqual(bake.hardware(), "A100")
+            self.assertEqual(warn in self.output.getvalue(), expect)
+
+    def test_paint_stack_normal_height_cleanup(self):
+        import shutil
+        Box = type("Box", (), {"__init__": lambda s, **kw: s.__dict__.update(kw)})
+        tree = ast.parse((bake.BL / "kits/shared/paint_stack.py").read_text(encoding="utf-8"))
+        self.assertIn("shutil", {a.name for n in tree.body if isinstance(n, ast.Import) for a in n.names})
+        fn = next(n for n in tree.body if getattr(n, "name", "") == "bake")
+        for boom in (False, True):
+            created, mk = [], lambda k: Box(type=k, label="", inputs={"Normal": Box(links=[]), "Color": Box(links=[]), "Vector": Box(links=[])}, outputs={0: "o", "Color": "c"})
+            chain = [Box(type="MATH", label="", inputs=[]) for _ in range(805)]
+            for a, b in zip(chain, chain[1:]): a.inputs = [Box(links=[Box(from_node=b)])]
+            nodes = type("Nodes", (list,), {"active": Box(image=Box(size=(4, 4))), "new": lambda s, k: mk(k), "remove": lambda s, n: None})([
+                Box(type="BSDF_PRINCIPLED", label="", inputs={"Normal": Box(links=[Box(from_socket=Box(node=chain[0]))])}),
+                Box(type="OUTPUT_MATERIAL", label="", inputs={"Surface": Box(links=[])}),
+                Box(type="MATH", label="NORMAL_PATCHWORK_HEIGHT", outputs=[Box(links=[Box(to_socket="dst")])])])
+            mat = Box(name="hull", node_tree=Box(nodes=nodes, links=Box(new=lambda a, b: None, remove=lambda l: None)), get=lambda k, d=False: True)
+            save = lambda p, scene=None: Path(p).write_bytes(b"\0" * 24 + b"\x10")
+            load = lambda p, check_existing=False: (created.append(Path(p).parent), Box(colorspace_settings=Box(name="")))[1]
+            do_bake = lambda type=None, **k: (_ for _ in ()).throw(RuntimeError("normal fail")) if boom and type == "NORMAL" else None
+            fake_bpy = Box(context=Box(scene=Box(render=Box(bake=Box(use_clear=False))), view_layer=Box(objects=Box(active=None))),
+                           ops=Box(object=Box(select_all=lambda **k: None, bake=do_bake)),
+                           data=Box(images=Box(new=lambda *a, **k: Box(colorspace_settings=Box(name=""), save_render=save), load=load, remove=lambda i: None),
+                                    scenes=Box(new=lambda n: Box(view_settings=Box(), render=Box(image_settings=Box())), remove=lambda s: None)))
+            ns = dict(bpy=fake_bpy, time=bake.time, shutil=shutil, INFO={})
+            exec(compile(ast.Module([fn], []), "paint_stack.py", "exec"), ns)
+            obj = Box(select_set=lambda v: None, material_slots=[Box(material=mat)])
+            if boom: self.assertRaisesRegex(RuntimeError, "normal fail", ns["bake"], obj, "NORMAL", 4)
+            else: ns["bake"](obj, "NORMAL", 4)
+            self.assertTrue(len(created) == 1 and created[0].name.startswith("voidsworn_normal_height_") and not created[0].exists())
 
 
 if __name__ == "__main__":

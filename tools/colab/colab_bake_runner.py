@@ -346,6 +346,8 @@ def run_steps(steps, job, name, expected=None):
                 require(not re.search("out of SVM stack space|failed to compile|shader compilation (failed|error)"
                                       "|shader compile error|error compiling|out of memory", output, re.I),
                         f"GPU or shader failure during {step.label}")
+                if "Cycles device: CUDA " in output:
+                    print(f"WARNING: Cycles fell back to CUDA (expected OPTIX) during {step.label}", flush=True)
             if step.label == "station_T2":
                 require("T2 BAKE DEVICE GPU" in output and output.count("T2 TILE ") == 5,
                         "Expected five fresh GPU coupons")
@@ -524,7 +526,7 @@ def publish(stage, folder):
             if exchange(at_fdcwd, os.fsencode(stage), at_fdcwd, os.fsencode(folder), rename_exchange) == 0:
                 return  # The temporary directory now holds the old result.
             error = ctypes.get_errno()
-            if error not in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
+            if error not in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP, errno.EXDEV, errno.EPERM):
                 raise OSError(error, os.strerror(error), folder)
     # Drive mounts without exchange and Windows need two same-directory renames.
     # Keep the backup outside stage so even a failed rollback cannot erase it.
@@ -752,8 +754,13 @@ def hardware():
              "from cycles_devices import configure_cycles_device; "
              "backend=configure_cycles_device(bpy.context.scene); "
              "sys.exit(0 if backend in ('OPTIX','CUDA') else 1)")
-    subprocess.run([exe, "-b", "--factory-startup", "--python-exit-code", "1", "--python-expr", probe],
-                   check=True)
+    proc = subprocess.run([exe, "-b", "--factory-startup", "--python-exit-code", "1", "--python-expr", probe],
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    if proc.stdout:
+        print(proc.stdout, end="", flush=True)
+    proc.check_returncode()
+    if "Cycles device: CUDA " in (proc.stdout or ""):
+        print("WARNING: Cycles fell back to CUDA (expected OPTIX)", flush=True)
     return gpu
 
 
