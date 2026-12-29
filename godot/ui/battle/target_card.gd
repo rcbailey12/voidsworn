@@ -72,6 +72,22 @@ var hover_pill: Control
 var pinned_card: Control
 var _blockers: Array = []
 var _pointer_over_card := false
+var anchor_search_count := 0
+var _content_rev := 0
+var _place_key_k := -1.0
+var _place_key_cur: Array[int] = []
+var _place_key_last: Array[int] = []
+var _place_pin_pos := Vector2.ZERO
+var _place_hov_pos := Vector2.ZERO
+var _place_exact_vs := Vector2.ZERO
+var _place_exact_slot := Rect2()
+var _place_exact_hov_at := Vector2.INF
+var _place_exact_hov_box := Rect2()
+var _place_exact_keep := Rect2()
+var _place_exact_orders := Rect2()
+var _place_exact_blockers: Array[Rect2] = []
+var _place_rank_margin := -1.0
+var _place_wave_margin := -1.0
 
 var f_name: Font
 var f_body: Font
@@ -178,6 +194,7 @@ var keep_spot := Rect2()
 var dock_slot := Rect2()
 var dock_raised := false     # a narrow window: the slot is above the Ship Card, and the card lines up with it
 var over_ruler := false      # the BDB-2 deck: every card has a raised seat, over the ruler, and it is wide enough for the whole picture
+var _dock_over_ruler := false
 var dock_room := INF         # issue 4596: the height that raised slot has under the fleet list (ledger.gd dock_room)
 var squeeze := 0             # 1: too tall for that room, so the frame gives up height
 var dock_orders_rect := Rect2()
@@ -206,10 +223,12 @@ func _ready() -> void:
 	pinned_card.gui_input.connect(_on_pinned_gui_input)
 	pinned_card.mouse_entered.connect(func() -> void:
 		_pointer_over_card = true
+		_content_rev += 1
 		_sync_visibility()
 		queue_redraw())
 	pinned_card.mouse_exited.connect(func() -> void:
 		_pointer_over_card = false
+		_content_rev += 1
 		_hover_hit = -1
 		_hover_at = Vector2.INF
 		_set_weapon_hover(-1)
@@ -265,15 +284,19 @@ func _first_words(s: String, f: Font, fs: float, room: float) -> String:
 
 func set_scale_k(new_k: float) -> void:
 	k = new_k
+	_content_rev += 1
 	_rebuild_layout()
 
 
-func set_hover_ship(data: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
-	hover_data = data
+func set_hover_ship(data: Dictionary, anchor: Vector2, ship_box := Rect2(), do_place := true) -> void:
+	var same := hover_data == data
+	hover_data = data.duplicate(true)
 	hover_anchor = anchor
 	hovered_ship_rect = ship_box
+	if not same:
+		_content_rev += 1
 	_sync_visibility()
-	_rebuild_layout()
+	_rebuild_layout(do_place)
 
 
 func clear_hover() -> void:
@@ -282,15 +305,18 @@ func clear_hover() -> void:
 	hover_data = {}
 	hover_anchor = Vector2.ZERO
 	hovered_ship_rect = Rect2()
+	_content_rev += 1
 	_sync_visibility()
 	queue_redraw()
 
 
-func set_pinned_ship(data: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
+func set_pinned_ship(data: Dictionary, anchor: Vector2, ship_box := Rect2(), do_place := true) -> void:
 	if data.is_empty():
 		unpin()
 		return
 	var was := pinned_id
+	var prev_pin := pinned_data
+	var had_hov := not hover_data.is_empty()
 	pinned_data = data.duplicate()
 	if data.get("sections") is Array:   # issue 4302: PROW + MID + ENG add up to the hull this card prints
 		pinned_data["sections"] = Sections.to_total(data["sections"], data.get("hp"), data.get("maxHp"))
@@ -304,11 +330,13 @@ func set_pinned_ship(data: Dictionary, anchor: Vector2, ship_box := Rect2()) -> 
 	hover_data = {}
 	hover_anchor = Vector2.ZERO
 	hovered_ship_rect = Rect2()
+	if had_hov or pinned_data != prev_pin:
+		_content_rev += 1
 	_sync_visibility()
-	_rebuild_layout()
+	_rebuild_layout(do_place)
 
 
-func update_anchors(pinned_at: Vector2, hovered_at: Vector2, blockers: Array, vs: Vector2,
+func sync_anchor_inputs(pinned_at: Vector2, hovered_at: Vector2,
 		pinned_box := Rect2(), hovered_box := Rect2()) -> void:
 	if pinned_id != "" and pinned_at.is_finite():
 		pinned_anchor = pinned_at
@@ -318,12 +346,17 @@ func update_anchors(pinned_at: Vector2, hovered_at: Vector2, blockers: Array, vs
 		hover_anchor = hovered_at
 		if hovered_box.has_area():
 			hovered_ship_rect = hovered_box
-	_blockers = blockers
+
+
+func update_anchors(pinned_at: Vector2, hovered_at: Vector2, blockers: Array, vs: Vector2,
+		pinned_box := Rect2(), hovered_box := Rect2()) -> void:
+	sync_anchor_inputs(pinned_at, hovered_at, pinned_box, hovered_box)
 	place(blockers, vs)
 
 
 func unpin() -> void:
 	var was := pinned_id
+	if was != "" or not hover_data.is_empty(): _content_rev += 1
 	pinned_data = {}
 	pinned_id = ""
 	pinned_ship_rect = Rect2()
@@ -410,11 +443,14 @@ func _sync_visibility() -> void:
 # changed) fits the card to it again.
 func set_dock(slot: Rect2, orders: Rect2, raised := false, room := INF) -> void:
 	dock_orders_rect = orders
+	var same := slot == dock_slot and room == dock_room and raised == dock_raised and over_ruler == _dock_over_ruler
 	dock_raised = raised
-	if slot == dock_slot and room == dock_room:
+	_dock_over_ruler = over_ruler
+	if same:
 		return
 	dock_slot = slot
 	dock_room = room
+	_content_rev += 1
 	if is_pinned():
 		_ensure_fonts()
 		_layout_pinned_card()
@@ -435,7 +471,94 @@ func _slot() -> Rect2:
 	return Rect2(Vector2.ZERO, _view_size()).grow(-px(10))
 
 
-func _rebuild_layout() -> void:
+static func append_vec_key(out: Array[int], v: Vector2) -> void:
+	var tag := 0 if not v.is_finite() else (1 if v == Vector2.ZERO else 2)
+	out.append(tag)
+	out.append(roundi(v.x) if tag == 2 else 0)
+	out.append(roundi(v.y) if tag == 2 else 0)
+
+
+static func append_rect_key(out: Array[int], r: Rect2) -> void:
+	var ok := r.has_area() and r.position.is_finite() and r.size.is_finite()
+	out.append(floori(r.position.x) if ok else 0)
+	out.append(floori(r.position.y) if ok else 0)
+	out.append(ceili(r.end.x) if ok else 0)
+	out.append(ceili(r.end.y) if ok else 0)
+
+
+static func _rects_exact_eq(a: Array, b: Array[Rect2]) -> bool:
+	if a.size() != b.size():
+		return false
+	for i in a.size():
+		if (a[i] as Rect2) != b[i]:
+			return false
+	return true
+
+
+static func _rect_max_delta(a: Rect2, b: Rect2) -> float:
+	if a.has_area() != b.has_area():
+		return INF
+	if not a.has_area():
+		return 0.0
+	return maxf(
+		maxf(absf(a.position.x - b.position.x), absf(a.position.y - b.position.y)),
+		maxf(absf(a.end.x - b.end.x), absf(a.end.y - b.end.y)))
+
+
+func fill_anchor_key(out: Array[int], blockers: Array, vs: Vector2) -> void:
+	out.clear()
+	var pin_vis := pinned_card != null and pinned_card.visible
+	var hov_vis := hover_pill != null and hover_pill.visible
+	out.append(_content_rev)
+	out.append(int(pin_vis) | (int(hov_vis) << 1) | (int(dock_raised) << 2) | (int(over_ruler) << 3))
+	append_vec_key(out, vs)
+	append_vec_key(out, pinned_card.size if pin_vis else Vector2.INF)
+	append_vec_key(out, pinned_anchor if pin_vis else Vector2.INF)
+	append_rect_key(out, pinned_ship_rect if pin_vis else Rect2())
+	append_vec_key(out, hover_pill.size if hov_vis else Vector2.INF)
+	append_vec_key(out, hover_anchor if hov_vis else Vector2.INF)
+	append_rect_key(out, hovered_ship_rect if hov_vis else Rect2())
+	if hov_vis:
+		var eff_a := vs * 0.5 if hover_anchor == Vector2.ZERO else hover_anchor
+		var eff_box := hovered_ship_rect if hovered_ship_rect.has_area() and hovered_ship_rect.position.is_finite() and hovered_ship_rect.size.is_finite() else Rect2()
+		if eff_a.is_finite():
+			out.append(roundi(eff_a.x - hover_pill.size.x * 0.5))
+			out.append(roundi(eff_a.y - hover_pill.size.y * 0.5))
+			var eff_keep := _effective_ship_keepout(eff_a, eff_box)
+			append_rect_key(out, eff_keep)
+			out.append(roundi(eff_keep.position.x))
+			out.append(roundi(eff_keep.position.y))
+			out.append(roundi(eff_keep.end.x))
+			out.append(roundi(eff_keep.end.y))
+	append_rect_key(out, keep_spot)
+	append_rect_key(out, _slot())
+	append_rect_key(out, dock_orders_rect)
+	out.append(blockers.size())
+	for b in blockers:
+		append_rect_key(out, b as Rect2)
+
+
+func anchor_place_usable(blockers: Array, vs: Vector2) -> bool:
+	fill_anchor_key(_place_key_cur, blockers, vs)
+	if _place_key_last.is_empty() or k != _place_key_k or _place_key_cur != _place_key_last:
+		return false
+	if vs != _place_exact_vs or _slot() != _place_exact_slot:
+		return false
+	if hover_pill == null or not hover_pill.visible:
+		return true
+	if keep_spot != _place_exact_keep or dock_orders_rect != _place_exact_orders \
+			or not _rects_exact_eq(blockers, _place_exact_blockers):
+		return false
+	if hover_anchor == _place_exact_hov_at and hovered_ship_rect == _place_exact_hov_box:
+		return true
+	if _place_rank_margin <= 0.0 or _place_wave_margin <= 0.0:
+		return false
+	var da := hover_anchor.distance_to(_place_exact_hov_at)
+	var db := _rect_max_delta(hovered_ship_rect, _place_exact_hov_box)
+	return da < _place_rank_margin and maxf(da, db) < _place_wave_margin
+
+
+func _rebuild_layout(do_place := true) -> void:
 	_ensure_fonts()
 	if hover_pill != null and hover_pill.visible:
 		hover_pill.size = _measure_hover_pill()
@@ -443,13 +566,24 @@ func _rebuild_layout() -> void:
 	if pinned_card != null and pinned_card.visible:
 		_layout_pinned_card()
 		pinned_card.queue_redraw()
-	place(_blockers, _view_size())
+	if do_place:
+		place(_blockers, _view_size())
 	_sync_hover()
 	queue_redraw()
 
 
 func place(blockers: Array, viewport_size: Vector2) -> void:
-	_blockers = blockers
+	var pin_vis := pinned_card != null and pinned_card.visible
+	var hov_vis := hover_pill != null and hover_pill.visible
+	if anchor_place_usable(blockers, viewport_size):
+		if pin_vis and pinned_card.position != _place_pin_pos:
+			pinned_card.position = _place_pin_pos
+			_sync_hover()
+		if hov_vis and hover_pill.position != _place_hov_pos:
+			hover_pill.position = _place_hov_pos
+			queue_redraw()
+		return
+	_blockers = blockers.duplicate()
 	var margin := px(10)
 	var gap := px(14)
 	var area := Rect2(Vector2(margin, margin), viewport_size - Vector2(margin * 2.0, margin * 2.0))
@@ -463,6 +597,19 @@ func place(blockers: Array, viewport_size: Vector2) -> void:
 	if hover_pill != null and hover_pill.visible:
 		var hr := _place_rect(hover_pill.size, hover_anchor, hovered_ship_rect, area, taken, gap)
 		hover_pill.position = hr.position.round()
+	_place_key_last.assign(_place_key_cur)
+	_place_key_k = k
+	_place_exact_vs = viewport_size
+	_place_exact_slot = _slot()
+	_place_exact_hov_at = hover_anchor
+	_place_exact_hov_box = hovered_ship_rect
+	_place_exact_keep = keep_spot
+	_place_exact_orders = dock_orders_rect
+	_place_exact_blockers.resize(blockers.size())
+	for i in blockers.size():
+		_place_exact_blockers[i] = blockers[i] as Rect2
+	_place_pin_pos = pinned_card.position if pin_vis else Vector2.ZERO
+	_place_hov_pos = hover_pill.position if hov_vis else Vector2.ZERO
 	queue_redraw()
 
 
@@ -486,6 +633,7 @@ func _effective_ship_keepout(anchor: Vector2, ship_box: Rect2) -> Rect2:
 
 
 func _place_rect(sz: Vector2, anchor: Vector2, ship_box: Rect2, area: Rect2, taken: Array, gap: float) -> Rect2:
+	anchor_search_count += 1
 	var a := anchor
 	if a == Vector2.ZERO:
 		a = area.get_center()
@@ -515,13 +663,17 @@ func _place_rect(sz: Vector2, anchor: Vector2, ship_box: Rect2, area: Rect2, tak
 		expanded.append(Vector2(b.end.x + gap, b.position.y - sz.y - gap))
 	# Two passes of shifting any colliding candidate around the blocker it touches.
 	var wave: Array[Vector2] = expanded.duplicate()
+	var wave_margin := INF
 	for _pass in 2:
 		var next_wave: Array[Vector2] = []
 		for base_p in wave:
 			var c := _clamp_to(base_p, sz, area)
-			var cr := Rect2(c, sz)
+			var gcr := Rect2(c, sz).grow(gap * 0.4)
 			for b: Rect2 in all_avoid:
-				if cr.grow(gap * 0.4).intersects(b):
+				if gcr.intersects(b):
+					var ov_x := minf(gcr.end.x, b.end.x) - maxf(gcr.position.x, b.position.x)
+					var ov_y := minf(gcr.end.y, b.end.y) - maxf(gcr.position.y, b.position.y)
+					wave_margin = minf(wave_margin, minf(ov_x, ov_y))
 					var shifts: Array[Vector2] = [
 						Vector2(c.x, b.position.y - sz.y - gap),
 						Vector2(c.x, b.end.y + gap),
@@ -532,6 +684,10 @@ func _place_rect(sz: Vector2, anchor: Vector2, ship_box: Rect2, area: Rect2, tak
 						expanded.append(sp)
 						if _pass == 0:
 							next_wave.append(sp)
+				else:
+					var sep_x := maxf(gcr.position.x - b.end.x, b.position.x - gcr.end.x)
+					var sep_y := maxf(gcr.position.y - b.end.y, b.position.y - gcr.end.y)
+					wave_margin = minf(wave_margin, maxf(sep_x, sep_y))
 		wave = next_wave
 	var hard: Array[Rect2] = []
 	if ship_box.has_area():
@@ -541,8 +697,9 @@ func _place_rect(sz: Vector2, anchor: Vector2, ship_box: Rect2, area: Rect2, tak
 	# Issue 4128 (#007): the single Fire CTA lives in dock_orders_rect; never cover it.
 	if dock_orders_rect.has_area():
 		hard.append(dock_orders_rect)
-	var best_pos := Vector2.ZERO
+	var best_pos := Vector2.INF
 	var best_cost := INF
+	var second_cost := INF
 	var least_pos := Vector2.ZERO
 	var least_hard_hit := true
 	var least_hard_cover := INF
@@ -568,8 +725,12 @@ func _place_rect(sz: Vector2, anchor: Vector2, ship_box: Rect2, area: Rect2, tak
 		var dist := r.get_center().distance_to(a)
 		if not hard_hit and not keep_hit and hud_margin <= 0.01:
 			if dist < best_cost:
+				if p != best_pos:
+					second_cost = minf(second_cost, best_cost)
 				best_cost = dist
 				best_pos = p
+			elif p != best_pos and dist < second_cost:
+				second_cost = dist
 		else:
 			if _better_fallback(hard_hit, hard_cover, keep_cover, hud_cover, dist,
 					least_hard_hit, least_hard_cover, least_keep_cover, least_hud_cover, least_dist):
@@ -579,6 +740,7 @@ func _place_rect(sz: Vector2, anchor: Vector2, ship_box: Rect2, area: Rect2, tak
 				least_hud_cover = hud_cover
 				least_dist = dist
 				least_pos = p
+	var used_grid := best_cost == INF
 	if best_cost == INF:
 		# Issue 4030 R3: no candidate is fully clear (a large UI scale with the deck, a planned spot and the target all in
 		# play). Try every integer-pixel place whose edges sit flush on a keepout, blocker or area edge (any clear place
@@ -642,6 +804,12 @@ func _place_rect(sz: Vector2, anchor: Vector2, ship_box: Rect2, area: Rect2, tak
 						least_hud_cover = hud_cover
 						least_dist = dist
 						least_pos = r.position
+	if used_grid or best_cost == INF:
+		_place_rank_margin = -1.0
+		_place_wave_margin = -1.0
+	else:
+		_place_rank_margin = INF if second_cost == INF else maxf(0.0, (second_cost - best_cost) * 0.5 - 1e-4)
+		_place_wave_margin = INF if wave_margin == INF else maxf(0.0, wave_margin * 0.5 - 1e-4)
 	return Rect2(best_pos if best_cost < INF else least_pos, sz)
 
 
@@ -1142,6 +1310,8 @@ static func _critical(R: Object, ship: Dictionary, gun: Dictionary, rear: bool, 
 	var odds := float(R.z0(gun.get("crit"))) + float(R.z0(ship.get("crit"))) + float(R.riderCrit(ship))
 	odds += (15.0 if rear else 0.0) + (float(R.calledCrit()) if called else 0.0)
 	odds += float(R.z0(fx.get("momCrit"))) if float(R.z0(ship.get("hexMoved"))) >= 3.0 else 0.0
+	odds += float(R.z0(fx.get("stillCrit"))) if (not R.jt(ship.get("isSq")) and float(R.z0(ship.get("hexMoved"))) == 0.0) else 0.0
+	odds += float(R.z0(fx.get("sqCrit"))) if R.jt(ship.get("isSq")) else 0.0
 	odds += 10.0 if R.capM3("outShadow") and (R.cmdActive("player", "hunt") or R.jt(ship.get("treeHuntCarry"))) else 0.0
 	if R.capM3("darkKnives") and R.darkKnivesReady(ship, rear):
 		odds = 100.0

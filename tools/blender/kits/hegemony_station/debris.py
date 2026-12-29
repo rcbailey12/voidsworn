@@ -11,6 +11,10 @@ import bpy
 from mathutils import Vector
 from mathutils.geometry import tessellate_polygon
 
+# publish_station.ps1 and colab_review_bench.ps1 unpack this kit with the two recipe files the cleaner needs.
+sys.path.append(str(Path(__file__).resolve().parents[3] / 'recipe'))
+from gltf_frame_clean import clean_glb
+
 RNG = random.Random(863)
 MATS = {}
 
@@ -294,6 +298,13 @@ def finish(group, name):
     return ob, radius
 
 
+def clean_export(path, rows):
+    """Clean the field and keep each piece's count true to it (debris_check.gd compares them)."""
+    dropped = clean_glb(path)
+    for row in rows:
+        row['triangles'] -= dropped[row['name']]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--out', type=Path, required=True)
@@ -373,7 +384,9 @@ def main():
     bpy.ops.export_scene.gltf(filepath=str(args.out/'station_T2_debris.glb'), export_format='GLB',
         use_selection=True, export_extras=True, export_yup=True, export_animations=False,
         export_vertex_color='NONE')
+    clean_export(args.out/'station_T2_debris.glb', rows)
     report = dict(code='station_T2_debris', pieces=rows, triangles=sum(r['triangles'] for r in rows),
+                  frame_clean=True,
                   material_source_sha256=hashlib.sha256(args.station.read_bytes()).hexdigest(),
                   generator_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                   palette='neutral' if neutral else 'legacy',

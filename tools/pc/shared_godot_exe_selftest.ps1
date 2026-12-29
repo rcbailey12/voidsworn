@@ -454,7 +454,7 @@ try {
   $saved = Publish-SharedExportDonor $nightRoot $coldNight.Project $Godot
   if ($saved.Status -cne 'published' -or $saved.Assets -ne 2) { throw ("the finished import was not saved: " + ($saved.Lines -join ' / ')) }
   $nightDonor = @(Get-ChildItem -LiteralPath $nightPool -Directory)
-  if ($nightDonor.Count -ne 1 -or $nightDonor[0].Name -cnotmatch ('\Aimport-' + $coldNight.Pin + '-[0-9a-f]{64}\z') -or (Get-SharedDonorProblem $nightDonor[0].FullName)) {
+  if ($nightDonor.Count -ne 1 -or $nightDonor[0].Name -cnotmatch ('\Aimport-' + $coldNight.Pin + '-[0-9a-f]{16}\z') -or (Get-SharedDonorProblem $nightDonor[0].FullName)) {
     throw "expected one verified donor, got: $($nightDonor.Name -join ', ')"
   }
   $warmDay = New-NightCheckout 'playtest_export' 'out_20261223_120000_2' 'second'

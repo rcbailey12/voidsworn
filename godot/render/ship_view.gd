@@ -48,6 +48,8 @@ var guard_carrier: Node3D
 var guard_has_target := false
 var _guard_phase := 0.0
 var _guard_attack_until := 0.0
+var _wing_away := Vector2(INF, -INF)
+var _wing_craft_hidden := false
 var _guard_mix := 0.0
 var _guard_world_offset := Vector3.ZERO
 var _guard_local_offset := Vector3.ZERO
@@ -62,6 +64,7 @@ var dead := false:
 	set(value):
 		dead = value
 		if dead:
+			restore_wing_craft()
 			clear_rcs_puffs()
 			_clear_silhouette()
 var bob_seed := 0.0
@@ -1222,6 +1225,35 @@ func hold_wing_orbit(until: float) -> void:
 	_guard_attack_until = maxf(_guard_attack_until, until)
 
 
+func hide_wing_craft(from_t: float, until_t: float, now_t := INF) -> void:
+	if squad_kind.is_empty() or not is_instance_valid(hull) or dead or busy() or fleeing > 0.0: return
+	var t := now_t if is_finite(now_t) else (float(fx_clock.now) if is_instance_valid(fx_clock) else -INF)
+	if is_finite(t) and _wing_away.y > -INF * 0.5 and t >= _wing_away.y: restore_wing_craft()
+	_wing_away = Vector2(minf(_wing_away.x, from_t), maxf(_wing_away.y, until_t))
+	hold_wing_orbit(until_t)
+	if is_finite(t): _sync_wing_craft_visibility(t)
+
+func restore_wing_craft() -> void:
+	_wing_away = Vector2(INF, -INF); _set_wing_craft_hidden(false)
+
+func _set_wing_craft_hidden(hidden: bool) -> void:
+	if _wing_craft_hidden == hidden or squad_kind.is_empty() or not is_instance_valid(hull): return
+	_wing_craft_hidden = hidden
+	for c in hull.craft:
+		if is_instance_valid(c): (c as Node3D).visible = not hidden
+	if hidden and hull.has_method("clear_trails"): hull.clear_trails()
+	for tr in hull.trails:
+		if is_instance_valid(tr.get("node", null)): (tr["node"] as Node3D).visible = not hidden
+	hull.active = not dead and visible and not hidden
+
+func _sync_wing_craft_visibility(now_t: float) -> void:
+	if squad_kind.is_empty() or not is_instance_valid(hull): return
+	if dead or busy() or fleeing > 0.0 or (_wing_away.y > -INF * 0.5 and now_t >= _wing_away.y):
+		restore_wing_craft()
+	elif _wing_away.y > -INF * 0.5 and now_t >= _wing_away.x:
+		_set_wing_craft_hidden(true)
+
+
 # Issue 2499: the footprint centre at rest, or at the end of the current glide, in world space. A brisk or segment move
 # has no solved end here and returns INF, so nothing guards across it.
 func _settled_footprint() -> Vector3:
@@ -2099,7 +2131,10 @@ var path_keys: Array = []
 var path_yaws: Array = []
 var path_alts: Array = []
 var path_S := 1.0
-var path_dur := 0.0
+var path_dur := 0.0:
+	set(value):
+		path_dur = value
+		if path_dur > 0.0: restore_wing_craft()
 var path_t := 0.0
 var _tans: Array = []
 
@@ -4181,6 +4216,7 @@ func snap_to(p: Vector3, yaw: float) -> void:
 	_prev_pos = p
 	cur_yaw = yaw
 	rotation.y = yaw
+	restore_wing_craft()
 
 
 # ---------------------------------------------------------------- RCS jets: short directional cone jets on the hull
@@ -4902,7 +4938,9 @@ func _step_motion(dt: float) -> void:
 		thrust = 0.0
 		bank = 0.0
 	if not warship:
-		hull.active = not dead and visible
+		if is_instance_valid(fx_clock):
+			_sync_wing_craft_visibility(float(fx_clock.now))
+		hull.active = not dead and visible and not _wing_craft_hidden
 	if path_dur > 0.0 and glide:
 		_glide_step(dt)
 	elif thrust + jet_retro + jet_aft + absf(jet_side) + absf(jet_turn) + absf(jet_lift) + absf(nod) + absf(bank) > 0.0 and path_dur <= 0.0:

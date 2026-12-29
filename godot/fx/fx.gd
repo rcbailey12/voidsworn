@@ -330,7 +330,9 @@ var perf5 := true   # issue 4313: VS_LOSSLESS_PERF5=0 takes the older paths
 var perf6 := true   # issue 4326: VS_LOSSLESS_PERF6=0 likewise
 var visual_pilot_c := true   # issue 4352: VS_VISUAL_PILOT_C=0 draws muzzles, shield hits, rounds and hits as before
 var probe_sync := false   # the bench's --probe-sync: time the wait for the render thread at the start of each step
-var time_impacts := false   # the bench's: split each impact's time into its parts (impact_part)
+var time_impacts := false   # the bench's: split each impact's time, and "later" (issue 4958), into parts (impact_part)
+var probe_setup := false   # the bench's (issue 4958): make the renderer do its waiting setup just before and after _show_lights
+var _probe_us := 0         # what those took this step, left out of the step's own timers
 var _pose_windows := 0
 var ships = {}
 var wrecks: Array = []
@@ -686,7 +688,7 @@ func encounter_nodes() -> Array:
 				stock[body.get_instance_id()] = true
 	for c in get_children():
 		var id := c.get_instance_id()
-		if _stage_kids.has(id) or stock.has(id) or c.has_meta("pic_key") or c == _dim_veil:
+		if _stage_kids.has(id) or stock.has(id) or c.has_meta("pic_key") or c == _dim_veil or c.is_queued_for_deletion():
 			continue
 		out.append(c)
 	if is_instance_valid(phys_root):
@@ -771,12 +773,12 @@ func reset_encounter() -> void:
 
 
 # dstate entries one battle fills (the rest are the session's warm resources: atlases, shaders, stock, pictures)
-const ENCOUNTER_STATE := ["wrecks", "riser_marks", "proj", "ptrails", "thorn_proj", "craft_runs", "anchors", "hit_log", "impact_layer_log",
+const ENCOUNTER_STATE := ["wrecks", "riser_marks", "proj", "ptrails", "thorn_proj", "craft_runs", "craft_pool", "craft_pool_stats", "craft_run_gen", "anchors", "hit_log", "impact_layer_log",
 	"impact_layer_ctx", "pd_puff_ends", "rupture_hull_links", "rupture_links", "rupture_pocket_queue", "power_spent",
 	"power_frame", "heat_pools", "lw_force", "debris_awake", "debris_scan", "debris_speed", "pilot_cards", "volley_serial", "destruction_stock",
 	"body_plate_materials", "missing_volley_ships", "miss_log", "w2_rounds", "w2_beams", "w2_petals",
 	"death_links", "shield_surface_followers", "combat_attached_followers", "core_attached_pics",
-	"lw_attached", "pen_stop_at", "beam_poses", "death_pieces", "shield_refract", "round_tracks", "pilot_spare_scrap", "wing_list", "lethal_precuts"]   # plate materials hold the last battle's hull textures
+	"lw_attached", "pen_stop_at", "beam_poses", "death_pieces", "shield_refract", "round_tracks", "pilot_spare_scrap", "wing_list", "lethal_precuts", "stand_warm"]   # plate materials hold the last battle's hull textures
 
 
 func register_scrap_task(tid: int, work: RefCounted) -> void:
@@ -1256,6 +1258,7 @@ func free_poses() -> bool:
 
 func setup(opts := {}) -> void:
 	register_globals()
+	_watch_retired()   # issue 4952: a wound's stand-in may put helpers on lanes before any cut has armed the reaper
 	perf4 = WEAP.lossless_perf4()
 	perf5 = WEAP.lossless_perf5()
 	perf6 = WEAP.lossless_perf6()
@@ -1299,6 +1302,8 @@ func setup(opts := {}) -> void:
 	pools["arc"] = POOLS.Pool.new(64, _mat(SH.ECLIPSE_ARC, 0), self, "fx_eclipse_arcs", POOLS.ribbon_shape(96))
 	pools["nlance"] = POOLS.Pool.new(96, _mat(SH.null_lance_code(), 1, "#define NULL_LANCE\n", "null lance"), self, "fx_null_lances", POOLS.ribbon_shape(32))
 	pools["null"] = RestPool.new(192, _mat(SH.NULL_SLUG, 1), self, "fx_null_slugs", POOLS.streak_shape()).idle_as(_mat(SH.RING))
+	if rich:
+		pools["laser_wake"] = POOLS.WakePool.new(24 if big else 12, _mat(SH.NULL_SLUG, 1), self, POOLS.streak_shape())
 	var srng = RandomNumberGenerator.new()
 	srng.seed = 991
 	pools["shd"] = RestPool.new(768 if big else 384, _mat(SH.SHARD, 0), self, "fx_chips", POOLS.shard_shape(srng), func() -> Array: return POOLS.shard_shape(srng))
@@ -1493,6 +1498,7 @@ func step(delta: float) -> void:
 		RenderingServer.force_sync()
 		pend("force_sync", sync_us)
 	var frame_start := Time.get_ticks_usec()
+	_probe_us = 0
 	step_count += 1
 	_pace_workers(perf5 and _fight_live())
 	free_poses()   # a script error inside a window must not leave it open
@@ -1535,7 +1541,9 @@ func step(delta: float) -> void:
 	part_us = pend("live_mesh", part_us)
 	if _opening_live and Time.get_ticks_usec() < t0 + LIVE_MESH_BUDGET:
 		_step_opening_cuts()
+	var lap := impact_part("opening_cuts", part_us)
 	_gate_physics()
+	impact_part("physics_gate", lap)
 	t0 = pend("later", part_us)
 	_update_feel(real)
 	_update_dim()
@@ -1551,7 +1559,7 @@ func step(delta: float) -> void:
 	hold_poses()
 	_update_lights()
 	free_poses()
-	t0 = pend("lights", t0)
+	t0 = pend("lights", t0 + _probe_us)
 	_update_smoke()   # issue 4205: lit smoke reads the lights just drawn
 	t0 = pend("smoke", t0)
 	for k in pools:
@@ -1568,7 +1576,7 @@ func step(delta: float) -> void:
 	pend("pools", t0)
 	if manual:
 		_remember_displayed_contacts()
-	pend("frame_cpu", frame_start)
+	pend("frame_cpu", frame_start + _probe_us)
 
 
 var _ssil_hold_from := -INF
@@ -1758,9 +1766,27 @@ func pend(name: String, t0: int) -> int:
 	return t1
 
 
-# One part of an impact, timed only while the bench asks: normal play never reads the clock for it.
+# One part of an impact or of "later", timed only while the bench asks: normal play never reads the clock for it.
 func impact_part(name: String, t0: int) -> int:
 	return pend(name, t0) if time_impacts else 0
+
+
+# Issue 4958, the bench's: a query far from everything makes the renderer set up all that waits, here and timed, not at the
+# next freed node or the draw. A light's new place reaches the renderer only after every _process, so `lights` sends it first.
+func flush_setup(part: String, lights := false) -> void:
+	var t0 := Time.get_ticks_usec()
+	if lights:
+		for l: OmniLight3D in _lpool + _tpool:
+			l.force_update_transform()
+	RenderingServer.instances_cull_aabb(AABB(Vector3.ONE * 1e7, Vector3.ONE), get_world_3d().scenario)
+	var us := pend(part, t0) - t0
+	_probe_us += us
+	# The director thins effects on slow frames. It reads the scripts' time, or with no frame limit, as on the bench, the
+	# time from step to step. Both leave the flush out.
+	if int(director._marks[0]) >= 0:
+		director._marks[0] += us
+	if director._last_frame_usec > 0:
+		director._last_frame_usec += us
 
 
 func prof_take() -> Dictionary:
@@ -1924,18 +1950,24 @@ func _mark_attached_pics_dirty() -> void:
 
 func _run_later() -> void:
 	var cutoff: float = now
+	var lap := 0   # issue 4958: the bench's, so a long step with no long callback still gets a name
 	_in_later = true
 	while not _later.is_empty() and float(_later[0][0]) <= cutoff:
+		if time_impacts: lap = Time.get_ticks_usec()
 		var e := _pop_later()
+		if time_impacts: pend("later_pop", lap)
 		if e.size() > 3:
 			_soft(e[1])
 		else:
 			_call_later(e[1])
-	_drain_soft()
+	if time_impacts: lap = Time.get_ticks_usec()
+	var called := _drain_soft()   # these callbacks have their own names, so the lap leaves them out
+	if time_impacts: lap = pend("later_soft", lap + called)
 	_in_later = false
 	if _attached_pics_dirty:
 		_attached_pics_dirty = false
 		_prune_attached_pics()
+		if time_impacts: pend("later_prune", lap)
 
 
 func _call_later(f: Callable) -> int:
@@ -2001,14 +2033,18 @@ func _soft(f: Callable) -> void:
 
 
 # The callbacks that did not fit, oldest first. While any wait, newer ones queue behind them, so every step reaches this
-# with its whole budget and runs at least one: the queue always empties.
-func _drain_soft() -> void:
+# with its whole budget and runs at least one: the queue always empties. Returns the microseconds the callbacks took.
+func _drain_soft() -> int:
 	var i := 0
+	var called := 0
 	while i < _soft_due.size() and (_soft_spent < SOFT_BUDGET_US or not paced()):
-		_soft_spent += _call_later(_soft_due[i])
+		var us := _call_later(_soft_due[i])
+		_soft_spent += us
+		called += us
 		i += 1
 	if i > 0:
 		_soft_due = _soft_due.slice(i)
+	return called
 
 
 # Microseconds of shared main-thread work left in this step. `reserve` keeps a slice back for the next in line.
@@ -2368,6 +2404,26 @@ func null_trace(from: Vector3, to: Vector3, t: float, flight: float, col: Color,
 		Vector4(axis.x, axis.y, axis.z, flight + 0.70), Vector4(col.r, col.g, col.b, 5.0),
 		Vector4(dv.length(), 0.4 * k * unit, flight, 5.0), Vector4(-contact_at, 0.0, 0.0, 0.0)))
 	if contact_at > 0.0: _log_round(pools["null"], "trace")
+
+
+# Positive a4.y selects a headless trace and carries the local cooling time.
+const LASER_FADE := 0.10
+func laser_wake(from: Vector3, to: Vector3, t: float, flight: float, col: Color, k: float) -> void:
+	var keep: int = rng.state
+	var phase: float = rng.randf()   # the retired ribbon's one draw, even if the ring is busy
+	if quality == "low":
+		rng.state = keep   # Low skipped the old ribbon entirely
+		return
+	var pool: POOLS.WakePool = pools.get("laser_wake")
+	var dv := to - from
+	var span := dv.length()
+	if pool == null or span < 0.01 or flight <= 0.0:
+		return
+	var axis := dv / span
+	var packet := POOLS.pack(Vector4(from.x, from.y, from.z, t), Vector4(axis.x, axis.y, axis.z, flight + LASER_FADE),
+		Vector4(col.r, col.g, col.b, 0.45), Vector4(span, 0.16 * k * unit, flight, phase), Vector4(0.0, LASER_FADE, 0.0, 0.0))
+	if pool.try_emit(packet, now):
+		_log_round(pool, "trace")
 
 
 # `px` (F3 round 2): the ring's own final size on screen in pixels (shock rings and ripples, kinds 1 to 3); the floor
@@ -3063,7 +3119,9 @@ func _update_lights() -> void:
 		n += 1
 	_lsrc.resize(w)
 	if perf6:
+		if probe_setup: flush_setup("setup_other")
 		_show_lights(n, cp)
+		if probe_setup: flush_setup("setup_lights", true)
 		return
 	# brightest first, nearer lights count more when the pool is short
 	# Issue 3063: the key shot's lights count four times over, and a blast that holds a shadow always keeps its slot
@@ -4955,8 +5013,11 @@ func _prepare_battle_hulls(off_cover: bool) -> bool:
 			await get_tree().process_frame
 			if _parked():
 				return false
-	elif not await _prepare_blocking_cuts(pending):
-		return false
+	else:
+		for ship in pending:   # off cover, cover_warm_done does this: no cut worker starts under that cover
+			_warm_stands(ship)
+		if not await _prepare_blocking_cuts(pending):
+			return false
 	defer_initial_cuts = false
 	prep_step = ""
 	_prep_to("")
@@ -5319,6 +5380,44 @@ func _prepare_destruction(ship: SHIP, covered: bool) -> void:
 		if not mi.mesh is ArrayMesh: continue
 		for si in mi.mesh.get_surface_count():
 			_surface_warm.append(_warm_damage_surface.bind(ship, mi, si))
+	_surface_warm.append(_warm_stands.bind(ship))
+
+
+# Issue 4952: a cut read from the disk or the session's store never builds the hull's stand-ins, so the first hit did. One
+# worker task a hull makes them here, for every surface a wound can touch and at every pose its ships read it in (a wound
+# takes only its own, to the bit). It paces itself as a speculative cut does.
+func _warm_stands(ship: SHIP) -> void:
+	if ships.get(ship.id) != ship or passive or closed or ship.gone or ship.dead or ship.squadron \
+			or ship.hull.tri_count < BREACH.PROXY.MIN_TRIS or not BREACH.PROXY.enabled():
+		return
+	if ship._orig.is_empty() and SHIP.lossless_perf_enabled():
+		ship._orig = BREACH.gather(ship)   # an arrival keeps its surfaces from here, as the load prep does, and so their pose
+		ship._orig_prepared = true
+	var hull := {}
+	for sd: Dictionary in ship._orig:
+		hull[sd["mesh"]] = true
+	var seen: Dictionary = dstate.get_or_add("stand_warm", {})
+	var fresh := {}
+	for mate: SHIP in ships.values():
+		for sd: Dictionary in (mate._orig if not mate.dead and mate.damage_revision == 0 else []):
+			var key := [(sd["mesh"] as ArrayMesh).get_instance_id(), sd["si"], sd["xf"]]
+			if hull.has(sd["mesh"]) and not bool(sd["interior"]) and not seen.has(key):
+				fresh[key] = sd
+	if fresh.is_empty(): return
+	if hold_speculative_cut():
+		later(now + SPEC_CUT_RETRY, _warm_stands.bind(ship))
+		return
+	for key: Array in fresh:
+		seen[key] = true
+	var tid := submit_death_cut(_build_stands.bind(fresh.values(), cut_abort))
+	note_speculative_cut(tid)
+	collect_death_cut(tid)
+
+
+static func _build_stands(surfs: Array, abort: DEATH.CutAbort) -> void:
+	for sd: Dictionary in surfs:
+		if abort.cancelled(): return
+		BREACH.warm_surface(sd)
 
 
 # One scrap mesh a slice. A ship that came without a load cover gets its first death's scrap ready while the fight is quiet.
@@ -5333,6 +5432,7 @@ func _warm_damage_surface(ship: SHIP, part, si: int) -> void:
 	var mi := part as MeshInstance3D
 	if not mi.mesh is ArrayMesh or si >= mi.mesh.get_surface_count(): return
 	ship.arrays_of(mi.mesh, si, true)
+	BREACH.PROXY.surface_lods(mi.mesh, si)   # issue 4952: a surface a slice, for _warm_stands gathers them all
 	var source := mi.get_active_material(si)
 	var original := mi.mesh.surface_get_material(si)
 	var inside := HULL.interior_material(original)
@@ -5847,6 +5947,8 @@ func remove_ship(id: String, wait_for_damage := false) -> void:
 func _clear_thrust_spark_sink(ship_root) -> void:
 	if is_instance_valid(ship_root) and ship_root.has_method("set_thrust_spark_sink"):
 		ship_root.set_thrust_spark_sink(Callable())
+	if is_instance_valid(ship_root) and ship_root.has_method("restore_wing_craft"):
+		ship_root.restore_wing_craft()
 
 
 func set_engine(id: String, level: float) -> void:
@@ -6837,6 +6939,9 @@ func cover_warm_done() -> void:
 	_cover_warm_done = true
 	_cover_over(true)
 	_opening_live = not _opening_queue.is_empty()
+	for ship: SHIP in ships.values():
+		if ship._orig_prepared:
+			_surface_warm.append(_warm_stands.bind(ship))
 
 
 # Only battle.gd releases these snapshots after hud.loading(false). At most

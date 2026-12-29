@@ -11,6 +11,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const WORK := preload("res://bench/perf_24ship_workload.gd")
 const RECEIPT := preload("res://bench/perf_24ship_receipt.gd")
 const BREACH_TIMEOUT_USEC := 25_000_000
+const PROCESS_LAST := 2147483647   # after every other node, as the effects director's end mark
 const PIPE_INFO := {
 	"canvas": RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS,
 	"mesh": RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_MESH,
@@ -26,6 +27,10 @@ var rows := []
 var previous_pipes := {}
 var marks_usec := -1
 var spans := {}   # issue 4308: this frame's main-thread spans, name -> microseconds (a span inside another counts in both)
+# Issue 4958: this frame's moments (RECEIPT.MOMENTS), each at the first time it came, in microseconds
+var stamps := {}
+var hooks := []  # [signal, handler] pairs the measured frames listen to, let go in _teardown
+var left := {}   # drawn nodes out of the tree, not yet known to be freed: instance id -> visual_label
 var report := {"errors": [], "units": 0, "rebuilt": [], "breach_settled": false, "waves": {},
 	"deaths": [], "capital_deaths": 0, "splits": [], "late": {"count": 0, "names": []}}
 
@@ -34,7 +39,7 @@ func _init() -> void:
 	GUARD.arm(self, "perf_24ship_5a", 1200)
 	report.options = RECEIPT.parse(OS.get_cmdline_user_args())
 	if report.options.is_empty() or DisplayServer.get_name() == "headless":
-		printerr("Expected a rendered run with --out DIR --commit SHA --mode historical|stress --resolution WIDTHxHEIGHT [--gate-5f] [--probe-sync]")
+		printerr("Expected a rendered run with --out DIR --commit SHA --mode historical|stress --resolution WIDTHxHEIGHT [--gate-5f] [--probe-sync] [--probe-setup 0] [--pointer parked|ship]")
 		quit(2)
 		return
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
@@ -136,9 +141,7 @@ func _measure() -> void:
 	b.cam.r = 170.0
 	b.cam.b = 0.98
 	b.cam.snap()
-	for i in 30:
-		await process_frame
-	await RenderingServer.frame_post_draw
+	await settle(self)
 	report.viewport = "%dx%d" % [root.size.x, root.size.y]
 	report.window = str(DisplayServer.window_get_size())
 	report.scale_3d = root.scaling_3d_scale
@@ -178,6 +181,18 @@ func _measure() -> void:
 	mark_order(b.hud, "hud.process", _live_cpu)
 	if b.world != null and b.world._living != null:   # a board with no living terrain has nothing to time
 		mark_order(b.world._living, "world.living", _live_cpu)
+	if report.options.has("pointer"):
+		await _rest_pointer(report.options.pointer)
+		if not report.errors.is_empty():
+			return
+	# Issue 4958: on by default. Off, true_setup_ms holds only what the renderer times itself.
+	b.gfx.probe_setup = bool(report.options.get("probe-setup", true))
+	report.probe_setup = b.gfx.probe_setup
+	mark_last(b, func(_at: int) -> void: _stamp("last_script"))
+	hooks = [[physics_frame, _stamp.bind("physics")], [process_frame, _stamp.bind("process_frame")],
+		[RenderingServer.frame_pre_draw, _stamp.bind("pre_draw")], [node_removed, _on_left]]
+	for hook: Array in hooks:
+		hook[0].connect(hook[1])
 	b.gfx.prof_take()
 	b.gfx.light_moves_take()
 	for phase in RECEIPT.FRAMES:
@@ -209,6 +224,96 @@ static func mark_order(node: Node, span: String, trace: Callable) -> void:
 	node.add_sibling(last)
 	node.add_sibling(first)
 	node.get_parent().move_child(first, node.get_index())
+
+
+static func mark_last(home: Node, done: Callable) -> void:
+	var mark := OrderMark.new()
+	mark.process_priority = PROCESS_LAST
+	mark.done = done
+	home.add_child(mark)
+
+
+func _stamp(moment: String) -> void:
+	if not stamps.has(moment):
+		stamps[moment] = Time.get_ticks_usec()
+
+
+# Issue 4958: freeing a drawn node makes the renderer do all its waiting setup, outside its own frame_setup_ms. Just before
+# each one goes, do that work here and time it: the first pays for all, the rest find nothing waiting.
+func _on_left(node: Node) -> void:
+	if b.gfx.probe_setup and stamps.has("last_script") and node is Node3D and node.is_queued_for_deletion():
+		b.gfx.flush_setup("setup_freed")
+	note_left(left, node)
+
+
+static func note_left(gone: Dictionary, node: Node) -> void:
+	if node is VisualInstance3D:
+		gone[node.get_instance_id()] = visual_label(node)
+
+
+# "MeshInstance3D trail in Wreck": the class, the name if it was given one, and the parent, without their numbers.
+static func visual_label(node: Node) -> String:
+	var own := plain_name(node)
+	var kind := node.get_class()
+	return "%s in %s" % [kind if own == kind else kind + " " + own, plain_name(node.get_parent())]
+
+
+static func plain_name(node: Node) -> String:
+	var text := String(node.name)
+	text = text.get_slice("@", 1) if text.begins_with("@") else text.rstrip("0123456789_")
+	return text if text else node.get_class()
+
+
+# Counts and forgets the nodes that are gone. One back in the tree was only moved. One kept outside it stays on the list.
+static func freed_visuals(gone: Dictionary) -> Dictionary:
+	var freed := {}
+	for id: int in gone.keys():
+		if not is_instance_id_valid(id):
+			freed[gone[id]] = int(freed.get(gone[id], 0)) + 1
+			gone.erase(id)
+		elif (instance_from_id(id) as Node).is_inside_tree():
+			gone.erase(id)
+	return freed
+
+
+# The ship under the pointer, the pinned ship and the ship whose card is up: a card on show is laid out again every frame.
+static func pointer_state(battle) -> Dictionary:
+	var card: Dictionary = battle.hud.target_card.hover_data
+	return {"hover": battle._hover_uid, "pin": battle.hud.pinned_target_id(), "card": "" if card.is_empty() else str(card.get("id", "?"))}
+
+
+# A point on a hull of `ids`. Parked, one clear of every hull and panel, and off the board too where there is room.
+static func pointer_spot(battle, want: String, ids: Array, view: Vector2) -> Vector2:
+	for id in (ids if want == "ship" else []):
+		var at: Vector2 = battle.cam.unproject_position(battle.views[id].visual_position())
+		var hex := Vector2i(int(battle.VU[id].q), int(battle.VU[id].r))
+		if Rect2(Vector2.ZERO, view).has_point(at) and not battle.hud.over_ui(at) and battle._drawn_hull_hex(at) == hex:
+			return at
+	for pick: Callable in ([] if want == "ship" else [battle._ray_hex, battle._drawn_hull_hex]):
+		for i in 400:
+			var at := view * Vector2(i % 20 + 0.5, floorf(i / 20.0) + 0.5) / 20.0
+			if not battle.hud.over_ui(at) and pick.call(at).x == 99999:
+				return at
+	return Vector2.INF
+
+
+# Thirty frames, then the end of a draw. A row runs from draw to draw, so measuring from anywhere else puts two in the first.
+static func settle(tree: SceneTree) -> void:
+	for i in 30:
+		await tree.process_frame
+	await RenderingServer.frame_post_draw
+
+
+func _rest_pointer(want: String) -> void:
+	var at := pointer_spot(b, want, plan.survivors[1] + plan.survivors[0], root.get_visible_rect().size)
+	if at.is_finite():
+		root.warp_mouse(at)   # the plates read where the pointer is, the hover comes with the event
+		var motion := InputEventMouseMotion.new()
+		motion.position = at
+		root.push_input(motion, true)
+	await settle(self)
+	if not at.is_finite() or (pointer_state(b).hover != "") != (want == "ship"):
+		report.errors.append("the pointer found no rest: " + want)
 
 
 func _live_cpu(action: String, start: int, end: int) -> void:
@@ -266,12 +371,15 @@ func _phase(phase: String) -> void:
 	var tail_deadline := 0
 	var revisions := {}
 	var last := Time.get_ticks_usec()
+	var ticks := Engine.get_physics_frames()
 	var frames := 0
 	while breach or frames < limit:
 		var i := frames
 		frames += 1
 		marks_usec = -1
 		spans = {}
+		stamps = {}
+		_stamp("sampled")
 		await process_frame
 		var events := {}
 		if breach and i == 0:
@@ -299,6 +407,9 @@ func _phase(phase: String) -> void:
 					events.get_or_add("splits", []).append(id)
 		var row := sample(vp, b.gfx, previous_pipes, "tail" if tail else phase, i,
 			(stamp - last) / 1000.0, pending, events, marks_usec, spans)
+		row.merge({"timeline_usec": RECEIPT.timeline(last, stamps, stamp), "physics_ticks": Engine.get_physics_frames() - ticks,
+			"freed_visuals": freed_visuals(left), "pointer": pointer_state(b)})
+		ticks = Engine.get_physics_frames()
 		rows.append(row)
 		previous_pipes = row.pipelines
 		last = stamp
@@ -323,11 +434,14 @@ static func sample(view: RID, gfx, before: Dictionary, phase: String, i: int, wa
 	var changes := {}
 	for key in pipes:
 		changes[key] = pipes[key] - before[key]
+	var fx: Dictionary = gfx.prof_take()
+	var setup := RenderingServer.get_frame_setup_time_cpu()   # this frame's; render_cpu_ms comes two frames late
+	var flushed: int = fx.get("setup_other", 0) + fx.get("setup_lights", 0) + fx.get("setup_freed", 0)
 	return {"phase": phase, "frame": i, "engine_frame": Engine.get_process_frames(), "wall_ms": wall,
 		"process_ms": Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
 		"physics_ms": Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
 		"render_cpu_ms": RenderingServer.viewport_get_measured_render_time_cpu(view),
-		"frame_setup_ms": RenderingServer.get_frame_setup_time_cpu(),   # this frame's; render_cpu_ms comes two frames late
+		"frame_setup_ms": setup, "true_setup_ms": setup + flushed / 1000.0,
 		"gpu_ms": RenderingServer.viewport_get_measured_render_time_gpu(view),
 		"draws": RenderingServer.viewport_get_render_info(view, 0, 2),
 		"shadow_draws": RenderingServer.viewport_get_render_info(view, 1, 2),
@@ -335,7 +449,7 @@ static func sample(view: RID, gfx, before: Dictionary, phase: String, i: int, wa
 		"shadow_primitives": RenderingServer.viewport_get_render_info(view, 1, 1),
 		"vram_bytes": int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)),
 		"active_lights": gfx.active_lights(), "shadow_lights": gfx.shadowed_lights(), "light_moves": gfx.light_moves_take(),
-		"marks_and_plates_usec": marks, "fx_usec": gfx.prof_take(), "cpu_usec": cpu, "pipelines": pipes, "pipeline_delta": changes,
+		"marks_and_plates_usec": marks, "fx_usec": fx, "cpu_usec": cpu, "pipelines": pipes, "pipeline_delta": changes,
 		"late_count": gfx.late_shader_count(), "damage_pending": pending,
 		"retired_fx": FX.retired_count(), "events": events}
 
@@ -355,6 +469,8 @@ func _teardown() -> void:
 		workers.shield_jobs = b.gfx._shield_jobs.size()
 		workers.scrap_jobs = b.gfx._scrap_tasks.size()
 	var start := Time.get_ticks_msec()
+	for hook: Array in hooks:
+		hook[0].disconnect(hook[1])
 	root.remove_child(b)
 	workers.after_exit_fx = FX.retired_count()
 	workers.after_exit_build = SV.retired_build_count()

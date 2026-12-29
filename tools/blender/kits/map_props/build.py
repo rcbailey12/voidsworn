@@ -5,11 +5,15 @@ the complete prop with CPU rays. No textures, render pass or GPU required.
 """
 from math import cos, sin, pi, tau, sqrt, radians
 from pathlib import Path
+import sys
 
 import bmesh
 import bpy
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
+
+sys.path.append(str(Path(__file__).resolve().parents[3] / 'recipe'))
+from gltf_frame_clean import clean_glb
 
 DEST = Path(__file__).resolve().parents[4] / "godot/assets/map"
 # Linear reflectance, indexed by face until beveling is complete.
@@ -217,6 +221,7 @@ def export(name, parts, tilt, reach):
     result = bpy.ops.export_scene.gltf(filepath=str(DEST / (name+".glb")), export_format='GLB',
                                        export_vertex_color='ACTIVE', export_animations=False)
     assert result == {'FINISHED'}
+    clean_glb(DEST / (name+".glb"))
 
 
 DEST.mkdir(parents=True, exist_ok=True)

@@ -32,16 +32,24 @@ const TIER_2 = ['godot/rules/rules.gd', 'godot/rules/battle_api.gd', 'godot/rule
   'godot/ui/campaign/map3d.gd', 'godot/ui/theme/t3_kit.gd', 'godot/ui/campaign/campaign_ui.gd', 'godot/ui/save_menu.gd', 'godot/campaign/test/save_test.gd',
   'godot/ui/theme/old_migration.gd', 'tools/pc/migrate_slots.js', '.github/workflows/checks.yml', '.github/workflows/new.yml', 'tools/ci/plan.js',
   'tools/ci/select_checks.js', 'tools/ci/pr_preflight.js', 'tools/ci/rebase_equiv.js', 'tools/ci/docs_only.js', 'tools/ci/import_shadow.js',
-  'tools/ci/review_tier.js', 'tools/pc/review_verdict.js', 'tools/pc/janitor.ps1', 'tools/pc/janitor_relay2_retention.ps1'];
+  'tools/ci/review_tier.js', 'tools/pc/review_verdict.js', 'tools/pc/janitor.ps1', 'tools/pc/janitor_relay2_retention.ps1',
+  'SECURITY.md', 't3.json', '.worktreeinclude', '.claude/hooks/guard.js', '.claude/settings.json', '.github/actions/setup-godot/action.yml',
+  'tools/ci/big_files.js', 'tools/ci/big_files_allowlist.json', 'tools/ci/late_pr_retry.js', 'tools/ci/pr_dedup.js',
+  'tools/ci/run_local_godot_check.ps1', 'tools/ci/standing_seconds.json', 'tools/ci/requirements.txt',
+  ...['openai_api', 'claude_api', 'elevenlabs_api', 'kimi_code'].map(s => 'tools/pc/' + s + '_key' + '.bat'),
+  'tools/pc/gpu_queue.js', 'tools/pc/queue_1202.ps1', 'tools/pc/autostart_on.bat', 'tools/pc/watcher.bat',
+  'tools/pc/waiter_loop.ps1', 'tools/pc/board_events.ps1', 'tools/pc/runner_common.ps1', 'tools/pc/gpu_slots.js',
+  'tools/pc/key_prompt_guard.ps1', 'tools/pc/t3_worktree_setup.ps1', 'tools/pc/work_issue.ps1', 'tools/pc/jobs/opus_job_head.bat'];
 // Gates of the same kind and what they run or read, then files that no rule places.
 const GATES = ['tools/ci/pre_push_lint.js', 'tools/ci/pr_checks.js', 'tools/ci/tier_floor.js', 'tools/ci/godot_registry.js', 'tools/ci/select_local_checks.js',
   'contrib/opus/tools/run_all_checks.js', 'contrib/opus/tools/ci_diff_base.js', 'contrib/opus/tools/sparse_check_inputs.js', 'tools/ci/campaign_checks.sh',
   'tools/ci/import_shadow.sh', 'tools/ci/prepare_godot.sh', 'tools/ci/prepare_tree.sh', 'tools/ci/new/runner.sh', 'tools/pc/jobs/where_ryan_plays_sheets.py'];
 const UNKNOWN = ['godot/tools/ci/godot_checks.txt', 'godot/tools/ci/run_checks.sh', 'godot/campaign/test/run_campaign_checks.sh', 'godot/project.godot', 'godot/campaign/campaign_view.gd', 'godot/scenes/battle/hud_host.gd',
-  'godot/main/export_ship_check.gd', 'godot/story/data/voices.json', 'godot/rules/sim/run.gd', 'battle.js', '.gitattributes', '.claude/hooks/guard.cjs',
+  'godot/main/export_ship_check.gd', 'godot/story/data/voices.json', 'godot/rules/sim/run.gd', 'battle.js', '.gitattributes',
   'contrib/muse/tool.js', 'godot/ui/thing.exe', 'godot/ui/noextension', 'docs/ship_pipeline/build_sheets/a/checks.json', 'docs/a\\b.md', 'docs/a\nb.md'];
 const TIER_1 = ['godot/ui/battle/ledger.gd', 'godot/fx/fx.gd', 'godot/fx/glow.gdshader', 'godot/audio/sfx.gd', 'godot/music/mixer.gd', 'godot/render/board.gd',
-  'godot/world/sky.gd', 'tools/blender/kit.py', 'tools/pc/pcsync.sh', 'tools/pc/jobs/eclipse_642d_proof.py', 'tools/ci/gd_graph.js', 'contrib/opus/tools/waiting_work.js', 'godot/fx/test/pilot_checks.gd',
+  'godot/world/sky.gd', 'godot/bench/look_bench.gd', 'godot/bench/look_bench.tscn', 'godot/assets/ships/a4_props.gd', 'tools/blender/kit.py', 'tools/pc/pcsync.sh',
+  'tools/pc/jobs/eclipse_642d_proof.py', 'tools/ci/gd_graph.js', 'contrib/opus/tools/waiting_work.js', 'godot/fx/test/pilot_checks.gd',
   'AGENTS.md', 'contrib/opus/LOOP.md', 'contrib/neon/reviews/look.md'];
 const TIER_0B = ['godot/fx/test/plume_check.gd', 'godot/rules/test/odds_test.gd', 'godot/ui/campaign/test/desk_check.gd', 'contrib/opus/tools/ui_spec_tests.js',
   'tools/pc/review_verdict_tests.js', 'tools/ci/ui_font_lint.js', 'tools/ci/date_near.js', 'tools/ci/ceilings_guard.js', 'tools/ci/rules_data_audit.js',
@@ -80,7 +88,48 @@ function battery({ classifyDiff, TIERS }) {
     for (const spelled of [name, name.toUpperCase()]) assert.doesNotMatch(why(spelled), /no rule places|unknown kind/, spelled);
   }
   is('a picture under docs', [picture('docs/shots/a.png')], '1');
-  is('game art and sound', [picture('godot/ui/theme/a.png'), picture('godot/audio/a.ogg')], '1');
+  is('game art and sound', [picture('godot/ui/theme/a.png'), picture('godot/audio/a.ogg'), picture('godot/assets/ships/s1.glb')], '1');
+  is('bench JSON table', [file('godot/bench/look_moments.json', { before: '{"a":1}\n', after: '{"a":2}\n', added: 2, deleted: 2 })], '1');
+  is('broken bench JSON fails closed', [file('godot/bench/look_moments.json', { before: '{"a":1}\n', after: '{"a":', added: 2, deleted: 2 })], '2', { why: /could not be read/ });
+  is('bench save probe stays Tier 2', [file('godot/bench/save_probe.gd')], '2', { why: /save or migration/ });
+
+  // ---------- godot_checks.txt: added-only headless rows are Tier 1; any deletion, edit or bypass is Tier 2 ----------
+  const CHECKS = 'godot/tools/ci/godot_checks.txt';
+  const baseChecks = '# header\nheadless|fx/test/a_check.gd|-|-|first check\nheadless|ui/test/b_check.gd|userdir|-|second check\n';
+  const newRow1 = 'headless|ui/test/c_check.gd|-|-|third check';
+  const newRow2 = 'headless|bench/test/d_check.gd|userdir|-|fourth check';
+  const newRowFix = 'headless|fx/test/e_check.gd|fixture:mk_fix.js|{fixture}|fifth check';
+  const checkEdit = (after, extra = {}) => file(CHECKS, { before: baseChecks, after, added: 1, deleted: 0, ...extra });
+  is('godot_checks added 1 headless row', [checkEdit(baseChecks + newRow1 + '\n')], '1', { why: /added-only headless row/ });
+  is('godot_checks added 2 rows mid-file', [checkEdit('# header\n' + newRow1 + '\nheadless|fx/test/a_check.gd|-|-|first check\n' + newRow2 + '\nheadless|ui/test/b_check.gd|userdir|-|second check\n', { added: 2 })], '1');
+  is('godot_checks added fixture row alongside test', [checkEdit(baseChecks + newRowFix + '\n'), fresh('godot/fx/test/e_check.gd', 20)], '1');
+  is('godot_checks added row beside rules stays Tier 2', [checkEdit(baseChecks + newRow1 + '\n'), file('godot/rules/rules.gd')], '2');
+  for (const [why, change] of [
+    ['deletes a row', checkEdit('# header\nheadless|fx/test/a_check.gd|-|-|first check\n', { added: 0, deleted: 1 })],
+    ['reports deleted > 0 with added-only body', checkEdit(baseChecks + newRow1 + '\n', { added: 1, deleted: 1 })],
+    ['modifies an existing row', checkEdit(baseChecks.replace('first check', 'edited check'), { added: 1, deleted: 1 })],
+    ['adds and deletes a row', checkEdit('# header\nheadless|fx/test/a_check.gd|-|-|first check\n' + newRow1 + '\n', { added: 1, deleted: 1 })],
+    ['drops trailing row while claiming deleted=0', checkEdit('# header\nheadless|fx/test/a_check.gd|-|-|first check\n' + newRow1 + '\n', { added: 1, deleted: 0 })],
+    ['reorders existing rows', checkEdit('# header\nheadless|ui/test/b_check.gd|userdir|-|second check\nheadless|fx/test/a_check.gd|-|-|first check\n' + newRow1 + '\n')],
+    ['adds a retired row', checkEdit(baseChecks + 'retired|ui/test/c_check.gd|-|-|skip it\n')],
+    ['adds a removed row', checkEdit(baseChecks + 'removed|ui/test/c_check.gd|-|-|gone\n')],
+    ['adds a gpu row', checkEdit(baseChecks + 'gpu|ui/test/c_check.gd|-|-|off CI\n')],
+    ['adds a step setup row', checkEdit(baseChecks + 'headless|ui/test/c_check.gd|step:fake|-|skip list\n')],
+    ['adds a fixture traversal setup row', checkEdit(baseChecks + 'headless|ui/test/c_check.gd|fixture:../evil.js|-|bad\n')],
+    ['adds a duplicate script', checkEdit(baseChecks + 'headless|fx/test/a_check.gd|userdir|-|dup\n')],
+    ['adds a case-variant duplicate script', checkEdit(baseChecks + 'headless|FX/test/A_check.gd|userdir|-|dup\n')],
+    ['adds a save test row', checkEdit(baseChecks + 'headless|campaign/test/save_new_check.gd|-|-|save\n')],
+    ['adds a non-test script path', checkEdit(baseChecks + 'headless|ui/not_a_test.gd|-|-|bad\n')],
+    ['adds a parent traversal path', checkEdit(baseChecks + 'headless|ui/../test/a_check.gd|-|-|bad\n')],
+    ['adds a blank line', checkEdit(baseChecks + '\n')],
+    ['adds a comment line', checkEdit(baseChecks + '# sneaky comment\n')],
+    ['adds CRLF line ending', checkEdit(baseChecks + newRow1 + '\r\n')],
+    ['changes trailing newline', checkEdit(baseChecks + newRow1)],
+    ['invalid UTF-8 bytes', checkEdit(Buffer.from(baseChecks + 'headless|ui/test/c_check.gd|-|-|\xff\n', 'latin1'))],
+    ['new godot_checks.txt file', file(CHECKS, { status: 'A', oldMode: '000000', after: baseChecks, added: 3, deleted: 0 })],
+    ['deleted godot_checks.txt file', gone(CHECKS)],
+    ['unread godot_checks.txt', file(CHECKS, { added: 1, deleted: 0 })],
+  ]) is('godot_checks Tier 2: ' + why, [change], '2');
   is('a script that Git calls binary', [picture('godot/ui/a.gd')], '2', { why: /binary file of an unknown kind/ });
   is('a document that Git calls binary', [picture('docs/a.md')], '2');
   is('a picture with text in it', [file('docs/a.png')], '2', { why: /unknown kind of file/ });
@@ -334,14 +383,22 @@ function commit(parents, files) {
 }
 const rows = n => Array.from({ length: n }, (_, i) => `row ${i}\n`).join('');
 
-const GLASS = 'godot/render/squadron_craft.gd', DARK = 'godot/ui/theme/dark.gd';
+const GLASS = 'godot/render/squadron_craft.gd', DARK = 'godot/ui/theme/dark.gd', CHECKS_PATH = 'godot/tools/ci/godot_checks.txt';
+const CHECKS_BASE = '# header\nheadless|fx/test/a_check.gd|-|-|a\nheadless|ui/test/b_check.gd|-|-|b\n';
 const root = commit([], { [GLASS]: 'const COCKPIT_GLASS := Color("101c29")\n', [DARK]: "const DARK := Color('#111611')\n", 'docs/a.md': rows(40), 'docs/b.md': 'b\n', 'godot/ui/a.gd': rows(20), 'godot/ui/theme/glass_shell.gd': 'const HUNTER := Color("#ff6050")\n',
-  'godot/fx/test/a_check.gd': 'a\n', 'tools/ci/campaign_checks.sh': 'bad=1\n', 'godot/audio/cues.json': '{\n  "gain": 0.42\n}\n', 'tools/pc/facts.json': '{\n  "a": 1\n}\n', [ARC]: arc });
+  'godot/fx/test/a_check.gd': 'a\n', 'tools/ci/campaign_checks.sh': 'bad=1\n', 'godot/audio/cues.json': '{\n  "gain": 0.42\n}\n', 'tools/pc/facts.json': '{\n  "a": 1\n}\n',
+  'godot/bench/look_bench.gd': 'extends Node\n', [CHECKS_PATH]: CHECKS_BASE, 'SECURITY.md': '# Security\n', [ARC]: arc });
 const main = commit([root], { 'godot/rules/rules.gd': 'main moved\n' });
 const from = (name, files, tier, why) => ({ name, head: commit([root], files), start: root, tier, why });
 const branch = commit([root], { 'docs/a.md': rows(41) }), alone = commit([], { 'docs/a.md': 'x\n' });
 const REPO = [
   from('a document', { 'docs/a.md': rows(41) }, '0A'),
+  from('a bench script', { 'godot/bench/look_bench.gd': 'extends Node\nvar x := 1\n' }, '1'),
+  from('a security doc', { 'SECURITY.md': '# Security\nupdated\n' }, '2', /security or control-plane/),
+  from('godot_checks adds 2 headless rows', { [CHECKS_PATH]: CHECKS_BASE + 'headless|ui/test/c_check.gd|-|-|c\nheadless|bench/test/d_check.gd|userdir|-|d\n' }, '1', /added-only headless/),
+  from('godot_checks deletes a row', { [CHECKS_PATH]: '# header\nheadless|fx/test/a_check.gd|-|-|a\n' }, '2', /deletes or modifies/),
+  from('godot_checks modifies a row', { [CHECKS_PATH]: CHECKS_BASE.replace('|-|a', '|-|changed') }, '2', /deletes or modifies/),
+  from('godot_checks adds a retired row', { [CHECKS_PATH]: CHECKS_BASE + 'retired|ui/test/c_check.gd|-|-|skip\n' }, '2', /only headless rows/),
   from('a renamed document', { 'docs/a.md': null, 'docs/c.md': rows(40) }, '2', /docs\/a\.md: a deleted file/),
   from('a document moved over another', { 'docs/a.md': null, 'docs/b.md': rows(40) }, '2', /docs\/a\.md: a deleted file/),
   from('a screen renamed into a test folder', { 'godot/ui/a.gd': null, 'godot/ui/test/a_check.gd': rows(20) }, '2', /godot\/ui\/a\.gd: a deleted file/),
@@ -431,12 +488,18 @@ const FAULTS = [
   ['a dotted heading is no heading', '/^\\[[^\\]]+\\]$/.test(line)', '/^\\[\\w+\\]$/.test(line)'],
   ['a test outside a test folder', '/^godot\\/(?:.+\\/)?test\\/(?:.+\\/)?[^/]+_(?:check|test)\\.gd$|', '/^godot\\/.*_(?:check|test)\\.gd$|'],
   ['documents are source', '\\.(?:md|svg|import|uid)$', '\\.(?:svg|import|uid)$'],
+  ['godot_checks allows deleted lines', "file.status !== 'M' || file.deleted !== 0 || !(file.added > 0)", "file.status !== 'M' || !(file.added > 0)"],
+  ['godot_checks allows retired rows', "if (row[0] !== 'headless')", 'if (false)'],
+  ['godot_checks allows step setup', 'if (!CHECK_SETUP.test(row[2]))', 'if (false)'],
+  ['godot_checks allows reordered lines', 'if (i !== was.length)', 'if (false)'],
+  ['godot_checks allows duplicate script', 'if (listed.has(row[1].toLowerCase()))', 'if (false)'],
 ];
 // Each with the branch that shows it, because every read starts several Git processes.
 const GIT_FAULTS = [
   ['Git follows renames', "'--no-renames'", "'--find-renames'", 'a renamed document'],
   ['the diff starts at the base', 'starts[0], headSha])', 'baseSha, headSha])', 'a document'],
   ['a new JSON file is not read', "if (!text || !['A', 'M']", "if (!text || !['M']", 'a tool table'],
+  ['godot_checks multi-line diff is not read', 'const text = low === CHECKS_LIST || ', 'const text = ', 'godot_checks adds 2 headless rows'],
   ['counts for the wrong file', 'file = found.get(name);\n    if (!file || file.added !== undefined)', 'file = found.values().next().value;\n    if (!file)', 'a tool table'],
 ];
 
@@ -448,7 +511,7 @@ try {
 
   const real = require(CLI), cases = battery(real) + everyStoryValue(real), reads = onGit(real) + unread(real);
   battery(load(source)); // a copy without a fault passes, so the fault is what fails each copy below
-  assert.equal(RULES.length, 10, 'every high risk rule is dropped once');
+  assert.equal(RULES.length, 11, 'every high risk rule is dropped once');
   // Every copy is made first, outside assert.throws, so a fault that no longer fits the script stops the run and is never counted.
   const copies = [...FAULTS, ...GIT_FAULTS].map(([name, right, wrong, row]) => [name, plant(right, wrong), row && REPO.filter(at => at.name === row)]);
   assert(copies.every(([, , rows]) => !rows || rows.length === 1), 'each Git fault names one branch');

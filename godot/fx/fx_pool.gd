@@ -330,6 +330,28 @@ class Pool:
 		_still.clear()
 
 
+# Optional traces may be booked well before launch. Only the current effect clock
+# can release the next slot, never the birth time of the incoming shot.
+class WakePool extends Pool:
+	var _expires := PackedFloat64Array()
+
+	func _init(slots: int, mat: Material, parent: Node, shape: Array) -> void:
+		super(slots, mat, parent, "fx_laser_wakes", shape)
+		_expires.resize(slots)
+		_expires.fill(-INF)
+
+	func try_emit(p: PackedFloat32Array, now: float) -> bool:
+		if _expires[head] > Vector2(now, 0.0).x:   # scene_t is a 32-bit shader clock
+			return false
+		_expires[head] = p[7] + p[11]
+		emit(p)
+		return true
+
+	func drop_moves() -> void:
+		super.drop_moves()
+		_expires.fill(-INF)
+
+
 # ---------------------------------------------------------------- Batch (static, built once)
 
 class Batch:

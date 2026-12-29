@@ -30,6 +30,8 @@ const LIMITS = {
   debtStopTier2: 16, debtStopAll: 20, debtResume: 10,
 };
 const OWNER = 'rcbailey12';
+// How often a list that moves is read.
+const READS = 5;
 const LINE = 320;
 
 const time = iso => Date.parse(iso ?? '');
@@ -244,7 +246,8 @@ function reader(get) {
     try {
       const read = () => get(`repos/${REPO}/${route}`, pages);
       const answer = await read().catch(read).catch(error => { throw new Error(`GET ${route.split('?')[0]} failed: ${error.message}`); });
-      return pages ? answer.flat() : answer;
+      // A row that slips to the next page while the pages are read comes twice, and a PR that counts twice owes its reviews twice.
+      return pages ? [...new Map(answer.flat().map(row => [row.id ?? row, row])).values()] : answer;
     } finally {
       const next = waiting.shift();
       if (next) next(); else free++;
@@ -254,16 +257,17 @@ function reader(get) {
 
 async function live(get = ghGet, now = Date.now()) {
   const read = reader(get);
-  // Every row of a list that GitHub counts, over all its pages. The largest count of any page holds: a row that joins between two pages
-  // pushes another one onto both, so the list repeats one and misses one. The rows must match it exactly, because past 1,000 rows
-  // GitHub can count 0. A list that does not match is read once more. If it still does not, that is an error: a slow job in the gap
-  // would look like a quiet queue.
+  // Every row of a list that GitHub counts, over all its pages. One page is one answer. Several are not: a row that joins, leaves or goes back into the
+  // list between two of them can push an old one over the seam, and the numbers can still fit (issue 4984). So such a list needs two reads in a row
+  // with the same rows, each with one count on all pages and as many rows, none of them twice. A list that moves is read again, and after READS times
+  // it is an error, like one that is cut: a slow job in the gap would look like a quiet queue. Past 1,000 rows GitHub can count 0.
   const every = async (route, key) => {
-    for (let last = false; ; last = true) {
-      const pages = await read(route, true), rows = new Map(pages.flatMap(page => page[key]).map(row => [row.id, row]));
-      const count = Math.max(...pages.map(page => page.total_count));
-      if (rows.size === count) return [...rows.values()];
-      if (last) throw new Error(`GitHub counts ${count} ${key} and lists ${rows.size}`);
+    for (let tries = 1, last; ; tries++) {
+      const pages = await read(route, true), rows = pages.flatMap(page => page[key]), counts = pages.map(page => page.total_count);
+      const ids = [...new Set(rows.map(row => row.id))].sort(), whole = pages.length > 0 && ids.length === rows.length && counts.every(count => count === ids.length);
+      if (whole && (pages.length === 1 || ids.join() === last)) return rows;
+      if (tries === READS) throw new Error(whole ? `the list of ${key} changed on every read` : `GitHub counts ${Math.max(...counts)} ${key} and lists ${ids.length}`);
+      last = whole ? ids.join() : undefined;
     }
   };
   // R603: a job of the last two hours is in a run made since, or in one that still goes. Three short lists find both, where there were 31 for each

@@ -17,6 +17,8 @@ from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "hs"))
 import hs_lib as kit
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "recipe"))
+from gltf_frame_clean import clean_glb
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
@@ -274,6 +276,7 @@ def export(name, builder):
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True,
                               export_materials="NONE", export_vertex_color="ACTIVE",
                               export_all_vertex_colors=True, export_animations=False)
+    triangles -= sum(clean_glb(path).values())
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete(use_global=False)
     bpy.ops.import_scene.gltf(filepath=path)

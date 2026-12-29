@@ -7,6 +7,8 @@ signal pressed
 const GS := preload("res://ui/theme/glass_shell.gd")
 const Kit := preload("res://ui/theme/t3_kit.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
+const KeyBindings := preload("res://ui/theme/key_bindings.gd")
+const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 
 const RED := Color("#ff5530")
 const RED_INK := Color("#170805")
@@ -135,12 +137,33 @@ func _ready() -> void:
 	set_process(false)
 
 
+static func _activates(event: InputEvent) -> bool:
+	if not event.is_action_pressed("ui_accept"):
+		return false
+	if event is InputEventKey:
+		var ke := event as InputEventKey
+		if ke.get_modifiers_mask() != 0:
+			return false
+		var code := int(ke.keycode) if ke.keycode != KEY_NONE else int(ke.physical_keycode)
+		if code == KEY_SPACE and not KeyBindings.space_is_smart():
+			return false
+		var act := KeyBindings.action_for_key(code)
+		if code != KEY_SPACE and act != &"" and act != &"vs_confirm":
+			return false
+	return true
+
+
 func _gui_input(event: InputEvent) -> void:
-	var click: bool = event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed
-	if click or event.is_action_pressed("ui_accept"):
+	if ModalFocus.covered(self):
+		return
+	var click: bool = event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT and (event as InputEventMouseButton).pressed
+	if click or _activates(event):
 		accept_event()
-		if click: release_focus()
+		if click:
+			release_focus()
 		pressed.emit()
+	elif event is InputEventMouseButton and (event as InputEventMouseButton).pressed and has_focus():
+		release_focus()
 
 
 func _process(dt: float) -> void:

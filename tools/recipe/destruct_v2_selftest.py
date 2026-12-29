@@ -21,7 +21,6 @@
 # usage: python destruct_v2_selftest.py        (exit 0 when every case behaves; SKIP and exit 0 when numpy is not installed)
 import ast, gzip, os, sys, json, struct, shutil, tempfile, subprocess
 from pathlib import Path
-from time import perf_counter
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 try:
     import numpy as np
@@ -98,25 +97,65 @@ def enclosure_checks(say):
     rng = np.random.default_rng(4884)
     dense = rng.uniform(-1, 1, (150_000, 1, 3)) + rng.uniform(-.004, .004, (150_000, 3, 3))
     probes = rng.uniform(-.9, .9, (9, 3))
-    slow, fast = [], []
-    # Charge the same one-time setup cost as validating a room's centre and eight corners.
-    start = perf_counter()
+
+    class _CountedTriangles:
+        def __init__(self, arr):
+            self._arr = arr
+            self.tested = 0
+            self.dtype = arr.dtype
+            self.shape = arr.shape
+
+        def __len__(self):
+            return len(self._arr)
+
+        def __getitem__(self, idx):
+            sub = self._arr[idx]
+            self.tested += len(sub)
+            return sub
+
     bounds = D2._triangle_bounds(dense)
-    setup = perf_counter() - start
-    for p in probes:
-        start = perf_counter()
-        want = brute_unenclosed(dense, p)
-        slow.append(perf_counter() - start)
-        start = perf_counter()
-        got = D2.unenclosed(dense, p, bounds)
-        fast.append(perf_counter() - start)
-        if want != got or got != D2.unenclosed(dense, p):
-            say(False, f'dense rays at {p}: expected {want}, got {got} with shared bounds')
-            break
-    else:
-        say(True, 'dense rays match brute force with fresh and shared bounds')
-    speedup = np.median(slow) / (np.median(fast) + setup / len(probes))
-    say(speedup > 5, f'dense enclosure speedup {speedup:.1f}x over brute force')
+    lo, hi = bounds
+    say(lo.shape == (3, len(dense)) and hi.shape == (3, len(dense))
+        and lo.flags['C_CONTIGUOUS'] and hi.flags['C_CONTIGUOUS']
+        and np.array_equal(lo, dense.min(axis=1).T) and np.array_equal(hi, dense.max(axis=1).T),
+        'triangle bounds are contiguous per-axis extrema')
+
+    wants = [brute_unenclosed(dense, p) for p in probes]
+    counted = _CountedTriangles(dense)
+    bounds_calls = 0
+    orig_bounds = D2._triangle_bounds
+
+    def _counting_bounds(T):
+        nonlocal bounds_calls
+        bounds_calls += 1
+        return orig_bounds(T)
+
+    D2._triangle_bounds = _counting_bounds
+    try:
+        shared_ok = True
+        hit_probes = 0
+        miss_probes = 0
+        for p, want in zip(probes, wants):
+            got = D2.unenclosed(counted, p, bounds)
+            if want != got:
+                say(False, f'dense rays at {p}: expected {want}, got {got} with shared bounds')
+                shared_ok = False
+                break
+            hit_probes += len(got) < 6
+            miss_probes += len(got) == 6
+        if shared_ok:
+            say(hit_probes > 0 and miss_probes > 0,
+                f'dense rays match brute force with shared bounds ({hit_probes} hit, {miss_probes} miss probes)')
+        say(bounds_calls == 0, f'shared bounds reused without recomputation ({bounds_calls} rebuilds)')
+        fresh_ok = all(want == D2.unenclosed(dense, p) for p, want in zip(probes, wants))
+        say(fresh_ok and bounds_calls == len(probes),
+            f'fresh bounds match brute force across all {len(probes)} probes ({bounds_calls} builds)')
+    finally:
+        D2._triangle_bounds = orig_bounds
+
+    brute_evals = len(probes) * 3 * len(dense)
+    say(0 < counted.tested * 1000 < brute_evals,
+        f'dense enclosure culls candidates ({counted.tested} tested vs {brute_evals} brute-force evals)')
 
 
 def build(d, code):

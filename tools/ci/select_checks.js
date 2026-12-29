@@ -81,6 +81,11 @@ const GAME_TOOLS = ['tools/blender/vfx/weapon_layers/', 'tools/pc/godot_check_pr
   'contrib/opus/tools/authored_fx_allow.json', ...STATION_INPUTS];
 const isToolOnly = p => covers([...TOOL_DIRS, NODE_TOOLS], p) && !covers(GAME_TOOLS, p);
 const docsOrToolsOnly = list => list.every(p => isDoc(p) || isToolOnly(p));
+// Issue 5012: exact Node-only CI lint allowlist JSONs stay in RUN_EVERYTHING so any mixed diff (and main pushes) keep full
+// coverage, while pure doc/tool/allowlist diffs waive Godot and rules and run standing guards only.
+const NODE_ALLOWLIST_JSONS = ['tools/ci/ui_voice_lint_baseline.json', 'tools/ci/big_files_allowlist.json'];
+const isAllowlistOnlyDiff = list => list.length > 0 && list.some(p => NODE_ALLOWLIST_JSONS.includes(p)) &&
+  list.every(p => NODE_ALLOWLIST_JSONS.includes(p) || (!covers(RUN_EVERYTHING, p) && (isDoc(p) || isToolOnly(p))));
 
 // Sources shared by the whole game, including campaign, round and career save owners.
 const GAME_CORE = [
@@ -561,14 +566,15 @@ const named = list => list.slice(0, 3).join(', ') + (list.length > 3 ? ' and ' +
 
 // read replaces the Git index in tests.
 function select(paths, areaEnabled = false, read = readIndex) {
-  const list = paths.map(p => p.trim()).filter(Boolean);
+  const list = paths.filter(Boolean);
   const { why: gameWhy, ...game } = hostedGamePlan(list, areaEnabled, read);
   const browserSkips = list.length && !list.some(p => covers(BROWSER_INPUTS, p)) ? BROWSER_ROWS : [];
   const browserWhy = browserSkips.length ? ['Frozen browser rows skipped: none of their inputs changed.'] : [];
   const everything = why => ({ rules: true, runGame: true, skipRows: browserSkips, browserSkips, ...game,
     why: [why, ...browserWhy, ...gameWhy] });
   if (!list.length) return everything('no changed files found, so every check runs');
-  const trigger = list.find(p => covers(RUN_EVERYTHING, p));
+  const allowlistOnly = isAllowlistOnlyDiff(list);
+  const trigger = allowlistOnly ? null : list.find(p => covers(RUN_EVERYTHING, p));
   if (trigger) return everything(`${trigger} changes the workflow or the check selection, so every check runs`);
   const why = [];
   // A narrow lane holds no rules input: story arcs are not one, and it refuses the test scripts the rules jobs start.
@@ -591,7 +597,7 @@ function select(paths, areaEnabled = false, read = readIndex) {
       why.push(`${group.what} skipped (${skipped.join(', ')}): nothing changed under ${named(group.inputs)}`);
     }
   }
-  const runGame = !docsOrToolsOnly(list);
+  const runGame = !allowlistOnly && !docsOrToolsOnly(list);
   return { rules: Boolean(rulesHit), runGame, skipRows: [...skipRows, ...browserSkips], browserSkips, ...game,
     why: [...why, ...browserWhy, ...(runGame ? gameWhy : ['Godot game skipped: only docs or non-game tools changed.'])] };
 }
@@ -646,7 +652,17 @@ function selfTest() {
     [['docs/a.md', '.github/workflows/checks.yml'], true],
     [['.github/actions/setup-godot/action.yml'], true],
     [['tools/ci/select_checks.js'], true],
-    [['tools/ci/ui_voice_lint_baseline.json'], true],
+    [['tools/ci/standing_seconds.json'], true],
+    [['tools/ci/ui_voice_lint_baseline.json'], false, []],
+    [['tools/ci/big_files_allowlist.json'], false, []],
+    [['tools/ci/ui_voice_lint_baseline.json', 'tools/ci/big_files_allowlist.json'], false, []],
+    [['tools/ci/ui_voice_lint_baseline.json', 'docs/a.md'], false, [retired]],
+    [['tools/ci/ui_voice_lint_baseline.json', 'tools/ci/ui_voice_lint.js'], false, []],
+    [['tools/ci/ui_voice_lint_baseline.json', 'tools/ci/plan.js'], true],
+    [['tools/ci/ui_voice_lint_baseline.json', 'contrib/opus/tools/run_all_checks.js'], true],
+    [['tools/ci/ui_voice_lint_baseline.json', 'godot/audio/cues.json'], true],
+    [['godot/ui/battle/hud.gd', 'tools/ci/big_files_allowlist.json'], true],
+    [['tools/ci/ui_voice_lint_baseline.json '], true],
     [['tools/ci/ui_voice_lint.js', 'tools/ci/plan.js'], true],
     [['tools/ci/ui_voice_lint.js', 'tools/ci/ceilings_guard_tests.js'], false, []],
     [['tools/ci/date_near.js'], false, [seat, 'where_ryan_plays_tests']],
@@ -690,6 +706,9 @@ function selfTest() {
     [['godot/portraits/a.webp'], [1], [5]],
     [['godot/ui/battle/hud.gd'], [1, 2, 3, 4, 5], [2, 6]],
     [['godot/ui/battle/hud.gd', 'tools/recipe/kit.py', 'tools/ci/ui_voice_lint.js'], [1, 2, 3, 4, 5], [2, 6]],
+    [['godot/ui/battle/hud.gd', 'tools/ci/ui_voice_lint_baseline.json', 'tools/ci/big_files_allowlist.json'], FULL_GAME_SHARDS],
+    [['tools/ci/ui_voice_lint_baseline.json', 'godot/audio/cues.json'], FULL_GAME_SHARDS],
+    [[' tools/ci/ui_voice_lint_baseline.json'], FULL_GAME_SHARDS],
     [['godot/ui/battle/hud.gd', 'tools/pc/godot_check_profile.js'], FULL_GAME_SHARDS],
     [['godot/ui/battle/hud.gd', 'contrib/opus/tools/run_all_checks.js'], FULL_GAME_SHARDS],
     [['godot/ui/battle/hud.gd', 'godot/scenes/battle/test/hud_test.gd'], FULL_GAME_SHARDS],
@@ -730,6 +749,7 @@ function selfTest() {
     [[test, other, test], [testLane('fx/test/a_check.gd'), testLane('rules/test/b_test.gd')].sort((a, b) => a - b)],
     ...[[arc, test], [arc, 'godot/story/data/arcs.json'], [arc, 'godot/story/arc.gd'], [arc, '.github/a.yml'], [test, 'godot/fx/fx.gd'],
       [test, 'godot/fx/test/helper.gd'], [test, 'godot/tools/ci/godot_checks.txt'], [test, 'tools/ci/plan.js'],
+      [arc, 'tools/ci/ui_voice_lint_baseline.json'], [test, 'tools/ci/big_files_allowlist.json'],
       ['godot/fx/test/gone_check.gd'], ['godot/fx/test/seam_check.gd'], ['godot/fx/test/window_check.gd'], ['godot/fx/test/slow_check.gd'],
       ['godot/rules/test/saved/a_check.gd'], ['godot/rules/test/safety/ruled_numbers_test.gd'], ['godot/fx/a_check.gd'],
       ['godot/fx/test/a_check.gd.uid'], ['godot/rules/test/saved/results.json'], [], ['docs/a.md'],
@@ -798,7 +818,7 @@ if (require.main === module) {
     if (mode === '--replay') console.log(replay(arg ?? 'origin/main', require('./plan').makePlan));
     else if (mode === '--group-checks') console.log(checksForShard(Number(arg)).join(' '));
     else {
-      const paths = fs.readFileSync(mode, 'utf8').split('\n');
+      const paths = fs.readFileSync(mode, 'utf8').split(/\r?\n/);
       const r = select(paths, process.env.GODOT_CHANGED_AREA_CHECKS === '1');
       const game = r.runGame;
       console.log(`rules=${r.rules}`);

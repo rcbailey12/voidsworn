@@ -38,6 +38,52 @@ class Beat extends Node:
 		OS.delay_usec(50)   # the next node in the order starts later than this one
 
 
+# Counts the times its new place went to the renderer.
+class SentLight extends OmniLight3D:
+	var sent := 0
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_TRANSFORM_CHANGED:
+			sent += 1
+
+
+# Stands in for a battle, its camera, its HUD and the HUD's target card. A place is its own spot on screen, a hex is 100
+# pixels wide and the top row is off the board.
+class Table extends RefCounted:
+	var cam: Table = null
+	var hud: Table = null
+	var VU := {}
+	var views := {}
+	var over := {}   # hex -> the hex of the hull that covers it
+	var panel := Rect2()
+	var target_card: Table = null
+	var hover_data := {}
+	var pin := ""
+	var _hover_uid := ""
+
+	func unproject_position(at: Vector3) -> Vector2:
+		return Vector2(at.x, at.z)
+
+	func over_ui(at: Vector2) -> bool:
+		return panel.has_point(at)
+
+	func pinned_target_id() -> String:
+		return pin
+
+	func _drawn_hull_hex(at: Vector2) -> Vector2i:
+		return over.get(Vector2i(at / 100.0), Vector2i(99999, 99999))
+
+	func _ray_hex(at: Vector2) -> Vector2i:
+		return Vector2i(99999, 99999) if at.y < 100.0 else Vector2i(at / 100.0)
+
+
+class Spot extends RefCounted:
+	var at := Vector3.ZERO
+
+	func visual_position() -> Vector3:
+		return at
+
+
 func check(ok: bool, label: String) -> void:
 	if not ok:
 		printerr("FAIL ", label)
@@ -70,12 +116,38 @@ func _run() -> void:
 		var invalid := args.duplicate()
 		invalid[pair[0]] = pair[1]
 		check(RECEIPT.parse(invalid).is_empty(), "reject %s" % [pair])
+	check(not opts.has("pointer") and not opts.has("probe-setup"), "the pointer stays put and the setup probe is on by default")
+	check(RECEIPT.parse(args + PackedStringArray(["--pointer", "ship", "--probe-setup", "0"])).get("pointer") == "ship"
+		and RECEIPT.parse(args + PackedStringArray(["--probe-setup", "0"])).get("probe-setup") == false
+		and RECEIPT.parse(args + PackedStringArray(["--pointer", "away"])).is_empty(), "the pointer and setup probe options")
+	OS.set_environment("VS_PERF_POINTER", "parked")
+	OS.set_environment("VS_PERF_PROBE_SETUP", "0")
+	var asked := RECEIPT.parse(args)
+	check(asked.get("pointer") == "parked" and asked.get("probe-setup") == false
+		and RECEIPT.parse(args + PackedStringArray(["--pointer", "ship"])).get("pointer") == "ship", "the job file's caller may ask by environment, an option wins")
+	OS.set_environment("VS_PERF_POINTER", " ship ")
+	check(RECEIPT.parse(args).get("pointer") == "ship", "spaces round the pointer's name do not count")
+	OS.set_environment("VS_PERF_POINTER", " ")
+	check(not RECEIPT.parse(args).is_empty() and not RECEIPT.parse(args).has("pointer"), "an empty one asks for nothing")
+	OS.set_environment("VS_PERF_POINTER", "away")
+	check(RECEIPT.parse(args).is_empty(), "a misspelt pointer in the environment is refused")
+	OS.unset_environment("VS_PERF_POINTER")
+	OS.unset_environment("VS_PERF_PROBE_SETUP")
+	_timeline()
+	_pointer()
 	check(RECEIPT.parse(args.slice(0, -1)).is_empty(), "missing value")
 	var gfx := FX.new()
 	_fleet(gfx)
 	_instruments(gfx, opts)
 	gfx.free()
+	var before := root.get_children()
 	await _telemetry()
+	await _freed()
+	await _one_draw()
+	for node in root.get_children():
+		if node not in before:
+			node.free()
+	check(root.get_children() == before, "no test node stays on the root")
 	print("PERF_24SHIP_5A failures=%d" % failures)
 	quit(1 if failures else 0)
 
@@ -149,6 +221,12 @@ func _instruments(gfx, opts: Dictionary) -> void:
 	var row := BENCH.sample(root.get_viewport_rid(), gfx, BENCH.pipelines(), "combat", 5, 12.5, [], {"test": "a,b"}, 125)
 	check(row.fx_usec.test == 123 and gfx.prof.is_empty() and row.pipelines.size() == 5, "FX and pipelines")
 	check(is_finite(row.frame_setup_ms) and row.frame_setup_ms >= 0.0 and row.light_moves == 0, "frame setup time and light moves")
+	check(row.true_setup_ms == row.frame_setup_ms, "with nothing flushed the true setup is the renderer's own")
+	gfx.prof.merge({"setup_other": 1000, "setup_lights": 500, "setup_freed": 250, "lights": 9000})
+	var flushed := BENCH.sample(root.get_viewport_rid(), gfx, BENCH.pipelines(), "combat", 5, 12.5, [], {}, 125)
+	check(is_equal_approx(flushed.true_setup_ms, flushed.frame_setup_ms + 1.75), "the true setup adds the three flushes and nothing else")
+	row.merge({"timeline_usec": RECEIPT.timeline(0, {"sampled": 500, "process_frame": 2500, "last_script": 8500, "pre_draw": 9500}, 12500),
+		"physics_ticks": 2, "freed_visuals": {"MeshInstance3D trail in Wreck": 3}, "pointer": {"hover": "e1", "pin": "", "card": "e1"}})
 	var dir := OS.get_temp_dir().path_join("perf24_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 	check(DirAccess.make_dir_absolute(dir) == OK, "scratch directory")
 	check(RECEIPT.write_trace(dir, [row]), "write trace")
@@ -157,6 +235,7 @@ func _instruments(gfx, opts: Dictionary) -> void:
 	var data := csv.get_csv_line()
 	var decoded = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("frames.json")))[0]
 	for field in ["phase", "frame", "wall_ms", "process_ms", "physics_ms", "render_cpu_ms", "gpu_ms", "frame_setup_ms", "light_moves", "cpu_usec",
+			"true_setup_ms", "timeline_usec", "physics_ticks", "freed_visuals", "pointer",
 			"draws", "shadow_draws", "primitives", "shadow_primitives", "vram_bytes", "active_lights", "shadow_lights",
 			"marks_and_plates_usec", "fx_usec", "pipelines", "pipeline_delta", "late_count", "damage_pending", "retired_fx", "events"]:
 		check(field in header and decoded.has(field), "both traces contain " + field)
@@ -166,12 +245,17 @@ func _instruments(gfx, opts: Dictionary) -> void:
 	# Headless has no GPU clock. Give the gate synthetic timings only after checking the real trace.
 	row.gpu_ms = 3.0
 	row.render_cpu_ms = 2.0
-	row.merge({"frame_setup_ms": 1.5, "light_moves": 7, "fx_usec": {"L:small": 40, "director": 5, "live_mesh": 6}, "cpu_usec": {"hud.process": 70}}, true)
+	row.merge({"frame_setup_ms": 1.5, "true_setup_ms": 3.5, "light_moves": 7, "cpu_usec": {"hud.process": 70},
+		"fx_usec": {"L:small": 40, "director": 5, "live_mesh": 6, "setup_lights": 900, "opening_cuts": 12000}}, true)
 	var rows := []
 	for phase in RECEIPT.FRAMES:
 		for i in RECEIPT.FRAMES[phase]:
 			var sample := row.duplicate()
 			sample.phase = phase
+			if i % 2 == 1:   # every other frame frees nothing and has the pointer off the ships
+				sample.merge({"freed_visuals": {}, "pointer": {"hover": "", "pin": "", "card": ""}}, true)
+			elif i % 4 == 0:
+				sample.freed_visuals = {"MeshInstance3D trail in Wreck": 3, "Sprite3D in fx": 9}
 			rows.append(sample)
 	var report := {"errors": [], "options": opts, "units": 24, "rebuilt": [1, 2, 3, 4, 5, 6],
 		"breach_settled": true, "waves": {}, "deaths": [1, 2, 3, 4], "capital_deaths": 4, "splits": [1, 2, 3, 4],
@@ -189,6 +273,17 @@ func _instruments(gfx, opts: Dictionary) -> void:
 	var timers: Dictionary = summary.phases.combat.timers_usec
 	check(timers["L:small"].p95 == 40 and timers.director.p95 == 5 and timers.live_mesh.p95 == 6 and timers["hud.process"].p95 == 70
 		and not timers.has("world.living"), "each timer has its percentiles, one that never ran has none")
+	check(timers.setup_lights.p95 == 900 and timers.opening_cuts.max == 12000 and not timers.has("later_pop"), "the new laps too")
+	var combat: Dictionary = summary.phases.combat
+	check(combat.true_setup_ms.p95 == 3.5 and combat.physics_ticks.mean == 2, "true setup and physics ticks summed up")
+	var named := 0.0
+	for part: String in combat.timeline_usec:
+		named += combat.timeline_usec[part].mean
+	check(combat.timeline_usec.size() == 6 and named == 12500.0 and combat.timeline_usec.scripts.p95 == 6000 and combat.timeline_usec.physics.max == 0,
+		"the timeline's parts add up to the wall time %s" % [combat.timeline_usec])
+	check(combat.freed_frames == 120 and combat.freed_visuals == [{"name": "MeshInstance3D trail in Wreck", "count": 360.0, "frames": 120.0},
+		{"name": "Sprite3D in fx", "count": 540.0, "frames": 60.0}], "freed names, the one seen in most frames first %s" % [combat.freed_visuals])
+	check(combat.pointer_frames == {"hover": 120.0, "pin": 0.0, "card": 120.0}, "frames with a ship under the pointer %s" % [combat.pointer_frames])
 	for change in [{"waves": {}}, {"deaths": []}, {"splits": []}, {"capital_deaths": 3}, {"rebuilt": []},
 			{"breach_settled": false}, {"late": late}, {"workers": {"remaining": 1}}]:
 		var broken := report.duplicate(true)
@@ -205,6 +300,111 @@ func _instruments(gfx, opts: Dictionary) -> void:
 	DirAccess.remove_absolute(dir)
 
 
+# Issue 4958: every microsecond of a frame has one name, whichever moments came and in whatever order.
+func _timeline() -> void:
+	var stamps := {"sampled": 110, "physics": 130, "process_frame": 160, "last_script": 200, "pre_draw": 230}
+	check(RECEIPT.timeline(100, stamps, 300) == {"bench": 10, "engine": 20, "physics": 30, "scripts": 40, "deferred": 30, "draw": 70}, "a whole frame by name")
+	stamps.erase("physics")
+	var calm := RECEIPT.timeline(100, stamps, 300)
+	check(calm.physics == 0 and calm.engine == 50, "a frame with no physics tick")
+	check(RECEIPT.timeline(100, {}, 300).bench == 200, "no moment at all")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4958
+	for i in 500:
+		var start := rng.randi_range(0, 1000)
+		var end := start + rng.randi_range(0, 1000)
+		var some := {}
+		for moment: String in RECEIPT.MOMENTS:
+			if rng.randf() < 0.7:
+				some[moment] = rng.randi_range(0, 2500)
+		var spent: Array = RECEIPT.timeline(start, some, end).values()
+		if spent.min() < 0 or spent.reduce(func(sum, part): return sum + part) != end - start:
+			check(false, "the parts add up to the wall time, %s from %d to %d gives %s" % [some, start, end, spent])
+			return
+
+
+func _pointer() -> void:
+	var table := Table.new()
+	table.cam = Table.new()
+	var hud := Table.new()
+	hud.target_card = Table.new()
+	table.hud = hud
+	var view := Vector2(1000, 1000)
+	# "a" is off the screen, "b" is under a panel, "c" is behind the hull of "a", "d" is clear
+	for unit: Array in [["a", 20, 3], ["b", 2, 3], ["c", 4, 3], ["d", 6, 3]]:
+		var spot := Spot.new()
+		spot.at = Vector3(unit[1] * 100 + 50, 0, unit[2] * 100 + 50)
+		table.views[unit[0]] = spot
+		table.VU[unit[0]] = {"q": unit[1], "r": unit[2]}
+		table.over[Vector2i(unit[1], unit[2])] = Vector2i(unit[1], unit[2])
+	table.over[Vector2i(4, 3)] = Vector2i(20, 3)
+	hud.panel = Rect2(200, 300, 100, 100)
+	check(BENCH.pointer_spot(table, "ship", ["a", "b", "c", "d"], view) == Vector2(650, 350), "the pointer rests on the first hull it can really hover")
+	check(not BENCH.pointer_spot(table, "ship", ["a", "b", "c"], view).is_finite(), "no hull to hover is no spot")
+	check(BENCH.pointer_spot(table, "parked", ["d"], view) == Vector2(25, 25), "parked, it rests off the board")
+	hud.panel = Rect2(0, 0, 1000, 100)
+	var parked := BENCH.pointer_spot(table, "parked", ["d"], view)
+	check(parked == Vector2(25, 125) and table._drawn_hull_hex(parked).x == 99999, "or on an empty hex where panels fill the rest %s" % parked)
+	hud.panel = Rect2(Vector2.ZERO, view)
+	check(not BENCH.pointer_spot(table, "parked", [], view).is_finite(), "and nowhere under panels")
+	check(BENCH.pointer_state(table) == {"hover": "", "pin": "", "card": ""}, "no hover, no pin")
+	table._hover_uid = "d"
+	hud.pin = "b"
+	hud.target_card.hover_data = {"id": "d"}
+	check(BENCH.pointer_state(table) == {"hover": "d", "pin": "b", "card": "d"}, "hover, pin and card")
+
+
+# Issue 4958: a drawn node counts as freed once it is gone, whoever freed it, and not when it was only moved or put aside.
+func _freed() -> void:
+	var left := {}
+	var watch := func(node: Node) -> void: BENCH.note_left(left, node)
+	node_removed.connect(watch)
+	var home := Node3D.new()
+	home.name = "Wreck_3"
+	root.add_child(home)
+	var nodes: Array[Node] = [MeshInstance3D.new(), MeshInstance3D.new(), OmniLight3D.new(), Sprite3D.new(), Node3D.new(), Node3D.new()]
+	nodes[0].name = "trail12"
+	nodes[4].name = "Holder"
+	for node in nodes:
+		home.add_child(node)
+	var child := MeshInstance3D.new()
+	child.name = "plate"
+	nodes[4].add_child(child)
+	nodes[0].queue_free()   # by name
+	nodes[1].free()         # at once, and never given a name
+	nodes[2].reparent(root) # moved
+	home.remove_child(nodes[3])   # put aside
+	nodes[4].queue_free()   # takes its child along
+	nodes[5].queue_free()   # draws nothing
+	await process_frame
+	await process_frame
+	var gone := BENCH.freed_visuals(left)
+	check(gone == {"MeshInstance3D trail in Wreck": 1, "MeshInstance3D in Wreck": 1, "MeshInstance3D plate in Holder": 1},
+		"the freed nodes by name %s" % gone)
+	check(left.size() == 1 and BENCH.freed_visuals(left).is_empty(), "the one put aside waits, the moved one is forgotten")
+	nodes[3].free()
+	check(BENCH.freed_visuals(left) == {"Sprite3D in Wreck": 1} and left.is_empty(), "and counts when it goes")
+	node_removed.disconnect(watch)
+
+
+# Issue 4958: the bench measures from the end of a draw, so its first row holds one draw. Headless never draws: the last mark says so.
+func _one_draw() -> void:
+	var draws := [0]
+	var count := func() -> void: draws[0] += 1
+	RenderingServer.frame_post_draw.connect(count)
+	BENCH.mark_last(root, func(_at: int) -> void: RenderingServer.frame_post_draw.emit())
+	await process_frame
+	await BENCH.settle(self)
+	var before: int = draws[0]
+	check(before >= 30, "it waits thirty frames, %d" % before)
+	for row in 3:
+		await process_frame
+		check(draws[0] == before + row, "no draw is left over when row %d starts" % row)
+		await RenderingServer.frame_post_draw
+		check(draws[0] == before + row + 1, "row %d holds one draw" % row)
+	RenderingServer.frame_post_draw.disconnect(count)
+
+
 # Issue 4944: the marks time a node and all under it. The real effects step keeps its timers apart, and only a light given
 # a new place or range counts as moved.
 func _telemetry() -> void:
@@ -214,8 +414,11 @@ func _telemetry() -> void:
 	beats[1].add_child(beats[2])
 	var span := [0, 0]
 	BENCH.mark_order(beats[1], "hud.process", func(_span: String, start: int, end: int) -> void: span.assign([start, end]))
+	var last := [0]
+	BENCH.mark_last(beats[0], func(at: int) -> void: last[0] = at)   # under the first node in tree order
 	await process_frame
 	await process_frame
+	check(last[0] > beats[3].at, "the last mark runs after every other script")
 	check(beats[0].at < span[0] and span[0] <= beats[1].at and beats[2].at < span[1] and span[1] <= beats[3].at,
 		"the span holds the node and its child, not its neighbours %s" % [span])
 	check((load("res://world/world.gd") as Script).get_script_property_list().any(func(p): return p.name == "_living"), "the bench finds the living world")
@@ -236,6 +439,43 @@ func _telemetry() -> void:
 		check(spent.has("L:small") == (calls.size() > 1) and spent["L:l_slow"] > 300 and spent["live_mesh"] >= 0
 			and spent["L:l_slow"] + spent.get("L:small", 0) <= spent["later"]
 			and spent["director"] + spent["later"] + spent["live_mesh"] <= spent["frame_cpu"], "the timers stand apart, no call twice %s" % spent)
+	# Issue 4958: the parts of "later" the bench asks for, and none in play
+	var parts := ["later_pop", "later_soft", "later_prune", "opening_cuts", "physics_gate"]
+	for timed: bool in [false, true]:
+		fx.time_impacts = timed
+		fx._opening_live = true
+		fx._attached_pics_dirty = true
+		fx.later(fx.now + 0.001, slow)
+		fx.prof_take()
+		fx.step(0.01)
+		var spent := fx.prof_take()
+		var sum: int = spent["L:l_slow"]
+		for part: String in parts:
+			sum += spent.get(part, 0)
+		check(parts.all(func(part): return spent.has(part) == timed) and sum <= spent["later"], "the bench's laps in later, apart from the callbacks %s" % spent)
+	# Past the soft budget a callback waits for a later step's drain. It has its own name there too, so the lap leaves it out.
+	var heavy := func l_heavy() -> void: OS.delay_usec(1500)
+	fx.manual = false
+	fx.pace = 1
+	for i in 5:
+		fx.later_soft(fx.now + 0.001, heavy)
+	fx.step(0.01)
+	check(not fx._soft_due.is_empty(), "the soft budget leaves a backlog")
+	for i in 5:
+		if fx._soft_due.is_empty():
+			break
+		fx.prof_take()
+		fx.step(0.01)
+		var spent := fx.prof_take()
+		var sum := 0
+		for key: String in spent:
+			if key in parts or key.begins_with("L:"):
+				sum += spent[key]
+		check(spent["L:l_heavy"] >= 1500 and sum <= spent["later"], "a drained callback counts once %s" % spent)
+	check(fx._soft_due.is_empty(), "the backlog empties")
+	fx.pace = -1
+	fx.manual = true
+	fx.time_impacts = false
 	var event := fx.light(Vector3(9, 0, 0), fx.now, 5.0, 4.0, Color.ORANGE, 1, 20.0)
 	var moves := []
 	# lit; its place; its range; both; its power and colour; out; back on where it stood
@@ -245,6 +485,44 @@ func _telemetry() -> void:
 		for i in 6:
 			fx.step(0.02)
 		moves.append(fx.light_moves_take())
+	# Issue 4958: a light's new place waits for the end of the scripts. The probe sends it at once, or the light step looks free.
+	(fx._lpool[0] as OmniLight3D).set_script(SentLight)
+	for probed: bool in [false, true]:
+		await process_frame
+		fx.probe_setup = probed
+		fx._lpool[0].sent = 0
+		event[0] = Vector3(7, 0, 7 if probed else 3)
+		fx.prof_take()
+		fx.step(0.02)
+		var spent := fx.prof_take()
+		check(fx._lpool[0].sent == int(probed), "the light's new place reached the renderer %d times in the step, probe %s" % [fx._lpool[0].sent, probed])
+		check(spent.has("setup_other") == probed and spent.has("setup_lights") == probed and spent["lights"] >= 0 and spent["lights"] <= spent["frame_cpu"],
+			"both flushes are timed only when asked %s" % spent)
+	# The director thins effects on slow frames. On the live clock with no frame limit, as on the bench, it reads the time
+	# from step to step, else the scripts' time. No probe may add to either, nor start a clock that stands still.
+	fx.manual = false
+	var director = fx.director
+	var unpaced := {"vsync": false, "max_fps": 0}
+	for running: bool in [false, true]:
+		director._last_frame_usec = 0
+		director._marks[0] = -1
+		if running:
+			director.step(fx, 0.01, 1_000_000, unpaced)
+			director._marks[0] = 1_000_000
+		fx.prof_take()
+		for i in 20:
+			for part: String in ["setup_other", "setup_lights", "setup_freed"]:
+				fx.flush_setup(part, part == "setup_lights")
+		var us: int = fx.prof_take().values().reduce(func(sum, part): return sum + part)
+		check(us > 0 and director._last_frame_usec == (1_000_000 + us if running else 0) and director._marks[0] == (1_000_000 + us if running else -1),
+			"both of the director's clocks leave %d us of flushes out, running %s" % [us, running])
+		if running:
+			director.frame_ms = 0.0
+			director.step(fx, 0.01, 1_200_000, unpaced)
+			check(is_equal_approx(director.frame_ms, 200.0 - us / 1000.0), "so a frame looks no slower for them, %f ms" % director.frame_ms)
+	director._marks[0] = -1
+	fx.manual = true
+	fx.light_moves_take()
 	event[0] = Vector3.ONE
 	fx.step(0.02)
 	fx.reset_encounter()

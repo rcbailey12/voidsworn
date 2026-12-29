@@ -55,6 +55,8 @@ var _chunk_factions := {}
 var _chunk_abort: DEATH.CutAbort = null
 var _debris_sealed := false
 var _last_debris_install_yields := 0
+var _last_debris_pacing_yields := 0
+var _last_debris_chunks_warmed := false
 var _wreck_slots: Array = []  # one replaceable kit slot per hex for issue 49's painted hull chunks
 var _hull_spin: Array = []
 var _legacy_debris_mats: Array[ShaderMaterial] = []
@@ -3143,6 +3145,8 @@ func _install_chunks() -> void:
 	var mesh_chunks: Array[Dictionary] = []
 	var sliced := not get_tree().get_nodes_in_group("battle_loading").is_empty()
 	_last_debris_install_yields = 0
+	_last_debris_pacing_yields = 0
+	_last_debris_chunks_warmed = false
 	var fast := HULL.cold_load4()
 	_installing = true
 	var slice_start := Time.get_ticks_usec()
@@ -3155,8 +3159,11 @@ func _install_chunks() -> void:
 		meshes.append(mesh)
 		mesh_chunks.append(chunk)
 		SKEEP.event("debris %s buffers made (%d ms)" % [mesh.resource_name, (Time.get_ticks_usec() - t_mesh) / 1000])
-		if sliced and (not fast or Time.get_ticks_usec() - slice_start >= 8000):
+		var build_pace := not fast
+		if sliced and (build_pace or Time.get_ticks_usec() - slice_start >= 8000):
 			_last_debris_install_yields += 1
+			if build_pace:
+				_last_debris_pacing_yields += 1
 			await get_tree().process_frame
 			if not is_inside_tree():
 				_installing = false
@@ -3183,6 +3190,7 @@ func _install_chunks() -> void:
 			while warm_bucket.size() > DEBRIS_WARMED_KEYS:
 				warm_bucket.erase(warm_bucket.keys()[0])
 			chunks_warmed = fast and _all_debris_warmed(meshes, warm_bucket)
+	_last_debris_chunks_warmed = chunks_warmed
 	var index := 0
 	var replaced := {}
 	var radii := {}
@@ -3212,10 +3220,13 @@ func _install_chunks() -> void:
 		_hull_spin.append([pivot, Vector3.UP if slot.get("orbiting", false) else (slot.axis as Vector3).normalized(), float(slot.get("rate", tumble_rate(float(slot.scale))))])
 		var first_join := not joined_meshes.has(mesh_index)
 		joined_meshes[mesh_index] = true
-		var need_yield := not fast or (not chunks_warmed and first_join) or Time.get_ticks_usec() - slice_start >= 8000
+		var join_pace := not fast or (not chunks_warmed and first_join)
+		var need_yield := join_pace or Time.get_ticks_usec() - slice_start >= 8000
 		if need_yield and not get_tree().get_nodes_in_group("battle_loading").is_empty():
 			_installing = true
 			_last_debris_install_yields += 1
+			if join_pace:
+				_last_debris_pacing_yields += 1
 			await get_tree().process_frame
 			if not is_inside_tree() or not is_instance_valid(holder):
 				_installing = false

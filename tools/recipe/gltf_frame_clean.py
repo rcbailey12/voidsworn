@@ -1,9 +1,18 @@
 """Stage 7 glTF frame hygiene (issue 4918, pure Python + NumPy, no Blender)."""
 from collections import Counter
+import json, os, struct
+from pathlib import Path
 import numpy as np
 import destruct_v2 as D2
 
 FACE_AREA_MIN, FRAME_SIN_MIN, FRAME_LEN_MIN, UNIT_TOL = 1e-12, 1e-3, 0.5, 1e-5  # matches check_export.py
+
+def collapsed(p, idx):
+    """True for each triangle with no area. The station reports use this too, so they count what the export keeps."""
+    p = np.asarray(p, np.float64)
+    with np.errstate(all='ignore'):
+        a2 = np.linalg.norm(np.cross(p[idx[:, 1]] - p[idx[:, 0]], p[idx[:, 2]] - p[idx[:, 0]]), axis=1)
+        return ~((a2 > FACE_AREA_MIN) & np.isfinite(a2))
 
 def _view(g, buf, acc_i):
     a = g['accessors'][acc_i]; bv = g['bufferViews'][a['bufferView']]
@@ -106,9 +115,7 @@ def clean_gltf_frames(g, blob, *, drop_faces=True, repair_tangents=True, repair_
             bad = np.zeros(len(idx), bool)
             with np.errstate(all='ignore'):
                 for ni, _ in n_list:
-                    M = WM[ni]; pw = pos_l @ M[:3, :3].T + M[:3, 3]
-                    a2 = np.linalg.norm(np.cross(pw[idx[:, 1]] - pw[idx[:, 0]], pw[idx[:, 2]] - pw[idx[:, 0]]), axis=1)
-                    bad |= ~((a2 > FACE_AREA_MIN) & np.isfinite(a2))
+                    M = WM[ni]; bad |= collapsed(pos_l @ M[:3, :3].T + M[:3, 3], idx)
             if bad.any():
                 keep = ~bad; dropped += int(bad.sum()); touched = needs_compact = True
                 v2_nodes.update(ni for ni, _ in n_list if ((nodes[ni].get('extras') or {}).get('voidsworn_destruct') or {}).get('v2'))
@@ -160,3 +167,28 @@ def clean_gltf_frames(g, blob, *, drop_faces=True, repair_tangents=True, repair_
         if not meshes[mi]['primitives']: raise ValueError(f'mesh {mi} ({", ".join(n.get("name", "") for n in nodes if n.get("mesh") == mi) or meshes[mi].get("name", "")}) has no non-degenerate triangles left')
     for ni in v2_nodes: _sync_v2(g, W.blob, nodes[ni])
     return (D2.compact(g, bytes(W.blob)) if needs_compact else (bytes(W.blob) if touched_prims else bytes(blob))), dict(collapsed_dropped=dropped, tangents_repaired=repaired, primitives_touched=touched_prims)
+
+def _tris(g):
+    """Triangles by node name."""
+    out = Counter()
+    for n in g.get('nodes', ()):
+        for pr in g['meshes'][n['mesh']]['primitives'] if 'mesh' in n else ():
+            out[n.get('name', '')] += g['accessors'][pr.get('indices', pr['attributes']['POSITION'])]['count'] // 3
+    return out
+
+def clean_glb(path):
+    """Clean one exported station, bay, map prop or wreck GLB in place (issue 4964). Returns the triangles dropped by node name.
+    Hardpoints, UVs and materials are all optional here. A GLB with nothing to fix keeps its exact bytes."""
+    path = Path(path); data = path.read_bytes()
+    if len(data) < 28 or data[:4] != b'glTF' or data[16:20] != b'JSON': raise ValueError(f'{path.name} is not a GLB')
+    end = 20 + struct.unpack_from('<I', data, 12)[0]; g = json.loads(data[20:end])
+    if data[end + 4:end + 8] != b'BIN\0' or len(g.get('buffers', ())) != 1: raise ValueError(f'{path.name} needs one embedded buffer')
+    before = _tris(g); blob, st = clean_gltf_frames(g, data[end + 8:end + 8 + struct.unpack_from('<I', data, end)[0]])
+    if st['primitives_touched']:
+        blob += b'\0' * (-len(blob) % 4); js = json.dumps(g, separators=(',', ':')).encode('utf-8'); js += b' ' * (-len(js) % 4)
+        part = path.with_name(path.name + '.part')
+        part.write_bytes(struct.pack('<4sII', b'glTF', 2, 28 + len(js) + len(blob)) + struct.pack('<I4s', len(js), b'JSON') + js
+                         + struct.pack('<I4s', len(blob), b'BIN\0') + blob)
+        os.replace(part, path)
+    print(f"[frame clean] {path.name}: dropped {st['collapsed_dropped']} faces, repaired {st['tangents_repaired']} tangents", flush=True)
+    return before - _tris(g)

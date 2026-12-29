@@ -83,8 +83,12 @@ static func impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Ve
 		if torp:
 			break_shock(fx, p, n, T, k, core, 3.8 * k, 0.28, false, Tg)
 			fx.shake(T, 0.12, p)
-	fx.light(p if torp else p + n * 2.0 * k, T, 0.12 if torp else 0.3,
-		1.35 * rung if torp else FXW.HULL_LIGHT, core, 0, FXW.TORP_LIGHT_REACH if torp else 0.0, hero_torp and booked)
+	if torp and FXW.ORDNANCE_RUNGS.has(lk):
+		fx.light(p, T, FXW.ORDNANCE_LIGHT.hit_life, FXW.ORDNANCE_LIGHT.shield * rung, core, 0,
+			FXW.ORDNANCE_LIGHT.short_reach, hero_torp and booked)
+	else: # Rams use the torpedo ripple but keep their own light.
+		fx.light(p if torp else p + n * 2.0 * k, T, 0.12 if torp else 0.3,
+			1.35 if torp else FXW.HULL_LIGHT, core, 0, FXW.TORP_LIGHT_REACH if torp else 0.0, hero_torp and booked)
 
 
 # Additive emissive shader for shield flashes, break rings, hex tiles, and shield threads (issue 3323 run 2):

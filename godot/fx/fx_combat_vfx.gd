@@ -374,7 +374,28 @@ static func is_combat_mat(m: Material) -> bool:
 	return m != null and m.has_meta("combat_vfx_mat")
 
 
+# Resolve the same look as the shot. A torp slot can fire a star, which has its own wake.
+static func _needs_exhaust(factions: Array, guns: Variant) -> bool:
+	var known := {}
+	if guns is Array and not guns.is_empty():
+		var weapons = load("res://fx/fx_weapons.gd")
+		for gun in guns:
+			if not (gun is Array) or gun.size() < 3:
+				continue
+			var faction := FactionIds.canon(str(gun[0]))
+			known[faction] = true
+			if weapons.look_of(str(gun[1]), str(gun[2]), faction) in ["torp", "rockets"]:
+				return true
+	# Without a loadout allow for ability launches, including the three cool-ignition fleets.
+	for faction in factions:
+		if not known.has(faction) and faction in ["sunward", "hullbreakers", "meridian", "chorus", "eclipse"]:
+			return true
+	return false
+
+
 static func wanted_assets(fx = null, only_factions: Array = [], only_loadout: Array = []) -> Array:
+	if fx != null and "quality" in fx and fx.quality == "low":
+		return []
 	var explicit := not only_factions.is_empty() or not only_loadout.is_empty()
 	var has_ships: bool = fx != null and ("ships" in fx) and not (fx.ships as Dictionary).is_empty()
 	if not explicit and not has_ships:
@@ -382,7 +403,7 @@ static func wanted_assets(fx = null, only_factions: Array = [], only_loadout: Ar
 	var facs := {}
 	var has_shield := false
 	var has_smoke := false
-	var has_combustion_ordnance := false
+	var has_exhaust := false
 	var has_kinetic := false
 	var has_energy := false
 	var has_heavy_muzzle := false
@@ -407,8 +428,7 @@ static func wanted_assets(fx = null, only_factions: Array = [], only_loadout: Ar
 				has_heavy_muzzle = true
 			if wkind in ["lance", "bio"] or wid in ["laser", "turbo", "hturbo", "ion", "lance", "shard", "pulsar", "nlance", "doom", "bioplasma", "gauss"]:
 				has_energy = true
-			if wkind == "torp" and wf in ["sunward", "hullbreakers"]:
-				has_combustion_ordnance = true
+		has_exhaust = _needs_exhaust(facs.keys(), only_loadout)
 	else:
 		for s in (fx.ships as Dictionary).values():
 			if s == null:
@@ -417,6 +437,9 @@ static func wanted_assets(fx = null, only_factions: Array = [], only_loadout: Ar
 				continue
 			var raw_f: Variant = s.get("faction", "") if s is Dictionary else (s.faction if "faction" in s else "")
 			var f := FactionIds.canon(str(raw_f))
+			if not has_exhaust:
+				var guns: Variant = s.get("warm_weapons", []) if s is Dictionary else s.get_meta("warm_weapons", [])
+				has_exhaust = _needs_exhaust([f], guns)
 			if not f.is_empty():
 				facs[f] = true
 				if f in SHIELDED_FACTIONS:
@@ -428,8 +451,6 @@ static func wanted_assets(fx = null, only_factions: Array = [], only_loadout: Ar
 		var fstr := str(f)
 		if LOOK.smoke(fstr) > 0.0:
 			has_smoke = true
-		if fstr in ["sunward", "hullbreakers"]:
-			has_combustion_ordnance = true
 		if fstr in ["sunward", "hullbreakers", "meridian"]:
 			has_kinetic = true
 			has_heavy_muzzle = true
@@ -445,7 +466,7 @@ static func wanted_assets(fx = null, only_factions: Array = [], only_loadout: Ar
 	if has_shield:
 		out.append("shield_impact_ripple")
 		out.append("shield_break_shatter")
-	if has_combustion_ordnance:
+	if has_exhaust:
 		out.append("wpn_trail_exhaust_plume")
 	if has_smoke:
 		out.append("heavy_hit_breach_plume")

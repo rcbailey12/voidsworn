@@ -20,6 +20,7 @@ const IDLE := preload("res://fx/fx_idle.gd")
 const STATUS_TICK := preload("res://fx/fx_status_tick.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const SHIP_VIEW := preload("res://render/ship_view.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")
 const HT := preload("res://render/hull_table.gd")
 const SURFACE := preload("res://render/look_hull_surface.gd")   # issue 4355
 const WEAP := preload("res://fx/fx_weapons.gd")
@@ -59,6 +60,7 @@ var hull: HULL
 var dead = false:
 	set(value):
 		if value and not dead:
+			_stop_drive_light()
 			_shed_intact_skin()   # issue 4355: before the death reads any surface
 		dead = value
 var gone = false
@@ -68,6 +70,11 @@ var busy_until = -1.0
 var engine_level = 1.0
 var _eng_cur = 1.0
 var _eng_node: MeshInstance3D = null
+var _drive_light: Dictionary = {}
+var _drive_offset := Vector3.ZERO
+var _drive_cool_s := 0.0
+var _drive_left := 0.0
+var _drive_heat := 0.0
 var _eng_mat: ShaderMaterial
 var _eng_rib_mat: ShaderMaterial
 var _eng_gate_written := -1.0
@@ -590,6 +597,7 @@ func remove_collider() -> void:
 
 
 func _hide_attachments() -> void:
+	_stop_drive_light()
 	remove_collider()
 	_clear_wing_smoke()
 	for node in [_dmg_root, _eng_node, _shield_mi, _shield_refract_mi]:
@@ -801,6 +809,8 @@ static func throat_card_d(shape: String, r: float, inner_r: float, nz_w: float, 
 func _build_engines(fx) -> void:
 	if is_instance_valid(_eng_node):
 		_eng_node.queue_free()
+	_drive_offset = Vector3.ZERO
+	_drive_cool_s = SHIP_VIEW.THRUST.of(faction)["cool_s"]
 	var b = POOLS.Batch.new()
 	var rb = POOLS.Batch.new()
 	var eng: Color = fac["engine"]
@@ -835,6 +845,7 @@ func _build_engines(fx) -> void:
 		var np: Vector3 = nz["p"]
 		var r: float = nz["r"]
 		var nd: Vector3 = nz.get("d", Vector3(-1, 0, 0))
+		_drive_offset += np + nd * 1.5   # just aft of the working bells, facing the stern armour
 		var shape: String = str(nz.get("shape", default_shape))
 		if not hull.nozzles_from_kit:
 			shape = default_shape
@@ -897,6 +908,13 @@ func _build_engines(fx) -> void:
 	holder.name = "fx_engines"
 	_attach(holder)
 	_eng_node = holder
+	if _nozzle_layout.is_empty():
+		_stop_drive_light()
+	else:
+		_drive_offset /= float(_nozzle_layout.size())
+		if not _drive_light.is_empty():
+			_drive_light["node"] = holder
+			_drive_light["off"] = _drive_offset
 	b_main.build(_eng_mat, holder, "fx_eng_cores")
 	rb_main.build(_eng_rib_mat, holder, "fx_eng_plumes")
 	if sick_nozzle >= 0:
@@ -910,6 +928,47 @@ func _build_engines(fx) -> void:
 	else:
 		_sick_mat = null
 		_sick_rib_mat = null
+
+
+func _stop_drive_light() -> void:
+	if not _drive_light.is_empty():
+		_drive_light["on"] = false   # _update_lights compacts it out so calm frames can skip the pool
+		_drive_light = {}
+
+
+func _step_drive_light(fx, dt: float, burning: bool) -> void:
+	if dead or fx.quality == "low" or _nozzle_layout.is_empty() or not is_instance_valid(_eng_node) \
+			or not _eng_node.is_visible_in_tree() or (_rift_start >= 0.0 and (_rift_in or fx.now >= _rift_start)):
+		_stop_drive_light()
+		return
+	if burning:
+		# Keep the visible heat on relight, then limit the fall while the nozzle catches up.
+		var carry := 0.0
+		if not _drive_light.is_empty():
+			carry = _drive_heat - dt / _drive_cool_s
+			if _drive_left < _drive_cool_s:
+				carry = _drive_heat * smoothstep(0.0, _drive_cool_s, _drive_left)
+		_drive_heat = maxf(carry, clampf((_eng_cur - IDLE_GLOW) / 1.1, 0.0, 1.0))
+		_drive_left = _drive_cool_s
+		if _drive_light.is_empty():
+			if _drive_heat <= 0.0:
+				return
+			# Count only on ignition. Cooling drives still occupy one of the two slots.
+			var live := 0
+			for src: Dictionary in fx._lsrc:
+				if src.get("drive", false) and src["on"] and is_instance_valid(src["node"]):
+					live += 1
+					if live >= 2:
+						return
+			_drive_light = fx.light_source(_eng_node, _drive_offset, fac["engine"], 0.0, 0.0, 18.0, 0.0)
+			_drive_light["drive"] = true
+	else:
+		_drive_left -= dt
+		if _drive_left <= 0.0:
+			_stop_drive_light()
+			return
+	var power := 2.0 * _drive_heat * smoothstep(0.0, _drive_cool_s, _drive_left)
+	_drive_light["base"] = power * (fx.CALM_LIGHT_K if fx.reduce_flashing else 1.0)
 
 
 func _build_trails(fx) -> void:
@@ -1016,6 +1075,10 @@ func update(fx, dt: float) -> void:
 		want = _eng_cur
 	# rise gently, drop fast: a burn's plume cuts off within about 0.1 s instead of fading over half a second (G2)
 	_eng_cur = lerpf(_eng_cur, want, clampf(dt * (4.0 if want > _eng_cur else (30.0 if dead else 14.0)), 0.0, 1.0))
+	# Like the wake, use this frame's motion. _moving holds on for 0.4 s after the stop.
+	var burning: bool = engine_level > 1.05 or (moved > 1e-4 and engine_level > 0.35)
+	if burning or not _drive_light.is_empty():
+		_step_drive_light(fx, dt, burning)
 	if _eng_mat != null:
 		var g := clampf(_eng_cur, 0.0, 2.0)
 		if fx.now < _stutter_until:
@@ -2437,6 +2500,133 @@ func hit_react(fx, impulse: float, lp: Vector3, ldir: Vector3, source := "hull",
 	_brk_at = fx.now + REACT_ONSET[wi] + 0.05
 
 
+# Issue 4951: one absolute-clock stroke. World-space muzzles were booked in the
+# starting pose, so finish the lean before ignition and stay there through the salvo.
+class FireBrace:
+	var start: float
+	var lock_at: float
+	var last: float
+	var peak: float
+	var release: float
+	var settle: float
+	var overshoot: float
+	var initial := Transform3D.IDENTITY
+	var lean := Transform3D.IDENTITY
+	var kick := Transform3D.IDENTITY
+	var returning := false
+
+	# Absolute session times can make smoothstep treat both endpoints as equal.
+	func _ramp(a: float, b: float, t: float) -> float:
+		return smoothstep(0.0, 1.0, clampf((t - a) / (b - a), 0.0, 1.0)) if b > a else 0.0
+
+	func at(t: float) -> Transform3D:
+		if t < lock_at:
+			if returning:
+				return lean.interpolate_with(initial, _ramp(start, lock_at, t))
+			var apex := lerpf(start, lock_at, 0.74)
+			var amount := _ramp(start, apex, t) * (1.0 - _ramp(apex, lock_at, t))
+			return initial.interpolate_with(lean, amount)
+		if t <= last:
+			return initial
+		if t < peak:
+			return initial.interpolate_with(kick, _ramp(last, peak, t))
+		if t <= release:
+			return kick
+		var u := (t - release) / settle
+		var stroke: float
+		if overshoot == 0.0:
+			# Ease the remaining fraction down to zero over the full settle time.
+			stroke = smoothstep(0.0, 1.0, 1.0 - u)
+		else:
+			stroke = lerpf(1.0, -overshoot, _ramp(0.0, 0.74, u)) + overshoot * _ramp(0.74, 1.0, u)
+		return Transform3D(Basis.IDENTITY, kick.origin * stroke)
+
+
+var _brace: FireBrace
+
+
+# A follow-up can be booked even before the first gun finishes leaning.
+# Project fixed shots onto the shared firing pose without moving the pivot.
+func lock_muzzles(t: float, mounts: Array) -> void:
+	if _brace == null or t >= _brace.lock_at or not is_instance_valid(hull_pivot):
+		return
+	var pose := _brace.at(t)
+	if pose.is_equal_approx(_brace.initial):
+		return
+	var angles := hull_pivot.rotation - pose.basis.get_euler() + _brace.initial.basis.get_euler()
+	var locked := Transform3D(Basis.from_euler(angles) * Basis.from_scale(hull_pivot.scale),
+			hull_pivot.position - pose.origin + _brace.initial.origin)
+	var delta := root.global_transform * locked * hull_pivot.global_transform.affine_inverse()
+	for mount: Dictionary in mounts:
+		mount.p = delta * (mount.p as Vector3)
+		if (mount.get("aim_from", Vector3.INF) as Vector3).is_finite():
+			mount.aim_from = delta * (mount.aim_from as Vector3)
+		for key: String in ["n", "f", "mouth_forward"]:
+			if mount.has(key):
+				mount[key] = (delta.basis * (mount[key] as Vector3)).normalized()
+
+
+func brace_volley(fx, line: Vector3, first: float, last: float, beam_end: float, guided: bool, light: bool, kick_scale: float) -> void:
+	if not is_instance_valid(hull_pivot) or dead or gone or fx.reduce_motion or _reduce_motion() or kick_scale <= 0.0:
+		return
+	var dir := root.global_basis.inverse() * line
+	dir.y = 0.0
+	if dir.is_zero_approx():
+		return
+	dir = dir.normalized()
+	var profile: Dictionary = SHIP_VIEW.THRUST.POSE.get(FactionIds.canon(faction), SHIP_VIEW.THRUST.POSE.sunward)
+	var two_hex := HT.two_hex(hull.fx_class)
+	var capital: bool = weight >= 3 or two_hex or death_tier == "capital"
+	var stroke := 0.006 if light else (0.015 if two_hex else 0.025)
+	var b := FireBrace.new()
+	b.start = fx.now
+	b.initial = _brace.at(b.start) if _brace != null else Transform3D.IDENTITY
+	b.lean = b.initial
+	if not light:
+		var heel := clampf(1.25 * float(profile.lean), 1.0, 1.2 if capital else 1.5)
+		b.lean = Transform3D(Basis(Vector3.UP.cross(dir), deg_to_rad(heel)), dir * hull.L * 0.01 * float(profile.lean))
+	b.kick.origin = -dir * hull.L * stroke * kick_scale
+	# Leave a clear frame for the shell flash. Beam charge follows the live muzzle.
+	b.lock_at = maxf(b.start, first - (0.0 if beam_end > 0.0 else 0.021))
+	b.last = last
+	var rise := 0.09 if guided else 1.0 / 15.0
+	# The kick starts strictly after the last shot. A paced follow-up through
+	# that instant shares the original muzzle lock and the largest stroke.
+	if _brace != null and b.start <= _brace.last:
+		b.lock_at = minf(b.lock_at, _brace.lock_at)
+		b.last = maxf(b.last, _brace.last)
+		beam_end = maxf(beam_end, _brace.release)
+		if _brace.kick.origin.length_squared() >= b.kick.origin.length_squared():
+			b.lean = _brace.lean
+			b.kick = _brace.kick
+			rise = _brace.peak - _brace.last
+		if b.start < _brace.lock_at and (b.start > _brace.start or _brace.returning):
+			# Ease out of an interrupted lean without winding up a second time.
+			b.returning = true
+			b.lean = b.initial
+			b.initial = _brace.initial
+	b.peak = b.last + rise
+	b.release = maxf(b.peak, beam_end)
+	var duration := 0.4 if weight <= 1 else (0.65 if weight == 2 else 0.9)
+	b.settle = clampf(duration * float(profile.settle), 0.4, 0.9)
+	b.overshoot = float(profile.overshoot)
+	_brace = b
+
+
+func _apply_pivot(fx, angles: Vector3) -> void:
+	var offset := _pd + _rift_offset
+	if _brace != null:
+		if dead or fx.reduce_motion or _reduce_motion() or fx.now >= _brace.release + _brace.settle:
+			_brace = null
+		else:
+			var pose := _brace.at(fx.now)
+			angles += pose.basis.get_euler()
+			offset += pose.origin
+	hull_pivot.rotation = angles + Vector3(_list, 0.0, 0.0)
+	hull_pivot.position = offset
+	_pose_at = 0
+
+
 static func _brake(v: float, b: float, h: float) -> float:
 	if absf(v) <= b * h:
 		return 0.0
@@ -2445,6 +2635,8 @@ static func _brake(v: float, b: float, h: float) -> float:
 
 func _react_step(fx, dt: float) -> void:
 	if not _reacting:
+		if _brace != null:
+			_apply_pivot(fx, Vector3.ZERO)
 		return
 	var wi := clampi(weight, 0, 4)
 	# Issue 1467: integrate the whole frame in steps of at most 1/30 s, each on its own clock, so a slow frame keeps
@@ -2516,8 +2708,7 @@ func _react_apply(fx, wi: int) -> void:
 		_reacting = false
 		_show_rcs = false
 	if hull_pivot != null:
-		hull_pivot.rotation = angles + Vector3(_list, 0.0, 0.0)
-		hull_pivot.position = _pd + _rift_offset
+		_apply_pivot(fx, angles)
 	else:
 		# Bare hulls use the root. Subtract the applied yaw to keep their drift in the base heading.
 		var base_yaw := root.rotation.y - _app_yaw

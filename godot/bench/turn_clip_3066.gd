@@ -15,6 +15,7 @@ extends SceneTree
 #   godot --path godot --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080
 #     --script res://bench/turn_clip_3066.gd -- --out <dir> --tag "HEAD 1234abcd" [--routes a,b] [--cams 170,26]
 #     [--seconds 9] [--numbers]
+# Issue 4999: --routes drive --faction meridian (any fleet). One hex out of gas beside a rock and a parked hull.
 # --routes ram_fc,ram_cc,ram_bf --faction sunward [--broadside] saves the four marked frames at 60 Hz.
 const HT := preload("res://render/hull_table.gd")
 const BATTLE := preload("res://scenes/battle/battle.gd")
@@ -30,6 +31,7 @@ const ROUTES := {
 	"ram_fc": {"steps": ["A", "A", "A"], "ship": "Frigate", "target": "Cruiser"},
 	"ram_cc": {"steps": ["A", "A", "A"], "ship": "Cruiser", "target": "Cruiser"},
 	"ram_bf": {"steps": ["A", "A", "A"], "ship": "Battleship", "target": "Frigate"},
+	"drive": {"steps": ["A"], "ship": "cruiser"},
 	"start60": {"steps": ["T", "A", "A", "A"], "ship": "cruiser"},
 	"end60": {"steps": ["A", "A", "A", "T"], "ship": "cruiser"},
 	"both60": {"steps": ["T", "A", "A", "T"], "ship": "cruiser"},
@@ -99,11 +101,16 @@ func _run() -> void:
 	var out := str(args.get("out", "user://turn_clip_3066"))
 	DirAccess.make_dir_recursive_absolute(out)
 	var routes := str(args.get("routes", DEFAULT_ROUTES)).split(",")
+	args["drive_faction"] = SV.FactionIds.canon(str(args.get("faction", "sunward")).to_lower())
+	if routes.has("drive") and SV.HT.code_for(args["drive_faction"], "Cruiser").is_empty():
+		printerr("TURN3066 FAIL unknown drive faction")
+		quit(1)
+		return
 	var cams := str(args.get("cams", "170,26")).split(",")
 	var seconds := float(args.get("seconds", "9"))
 	battle = BATTLE.new()
 	if drawn:
-		await _setup_view()
+		await _setup_view(routes.has("drive"))
 	else:
 		board = BOARD.new()
 	battle.board = board
@@ -137,7 +144,7 @@ func _run() -> void:
 	quit(code)
 
 
-func _setup_view() -> void:
+func _setup_view(drive: bool) -> void:
 	vp = SubViewport.new()
 	vp.size = Vector2i(W, H)
 	vp.msaa_3d = Viewport.MSAA_4X
@@ -178,12 +185,20 @@ func _setup_view() -> void:
 	board.grid_button_enabled = false
 	world.add_child(board)
 	board.build(rules)
+	var terrain := {}
+	if drive:
+		terrain = {"0,-1": "rock", "0,0": "neb"}
+		var neighbour := SV.new()
+		world.add_child(neighbour)
+		neighbour.setup({"id": "parked", "fac": "sunward", "cls": "Cruiser", "tpl": "penitent",
+			"side": "player", "facing": 0, "q": 0, "r": 1}, board.hex_world(0, 1))
+		neighbour.set_process(false)
 	# the battle's world: sky with the Hollow Sun, planet, lights and grade, as battle.gd builds it
 	if ResourceLoader.exists("res://world/world.gd"):
 		wld = load("res://world/world.gd").new()
 		wld.name = "World"
 		world.add_child(wld)
-		wld.build({"map": {}, "terrain": {}, "units": [{"q": -3, "r": -2}, {"q": 3, "r": 2}], "round": 1},
+		wld.build({"map": {}, "terrain": terrain, "units": [{"q": -3, "r": -2}, {"q": 3, "r": 2}], "round": 1},
 			{"biome": {"rock": "stone", "planet": 4}, "fac": "hullbreakers", "hex_world": board.hex_world, "camera": cam,
 			"environment": env, "quality": "max", "seed": 7, "key_light": key, "sky_stage": 1})
 		var t0 := Time.get_ticks_msec()
@@ -228,7 +243,6 @@ func _path(name: String) -> Array:
 		out.append(st)
 	return out
 
-
 func _ram_spec(cls: String) -> Dictionary:
 	var fac := HT.FactionIds.canon(args.get("faction", "sunward"))
 	if HT.code_for(fac, cls).is_empty():   # fleets without battleships receive a Sunward charge
@@ -242,12 +256,16 @@ func _ram_spec(cls: String) -> Dictionary:
 			return {"fac": fac, "cls": cls, "size": row.size, "code": HT.code_for(fac, cls), "tpl": tpl}
 	return {}
 
-
 func _fly(route: String, r_cam: float, seconds: float, out: String) -> Dictionary:
 	var path := _path(route)
 	var ram: bool = ROUTES[route].has("target")
 	var ship: Dictionary = _ram_spec(ROUTES[route].ship) if ram else SHIPS[ROUTES[route]["ship"]]
-	var u := {"id": "v3066", "fac": ship.get("fac", "sunward"), "cls": ship.cls, "tpl": ship.tpl, "code": ship.code, "facing": 0,
+	var faction: String = args["drive_faction"] if route == "drive" else ship.get("fac", "sunward")
+	if route == "drive":
+		ship = ship.duplicate()
+		ship.code = SV.HT.code_for(faction, "Cruiser")
+		ship.tpl = ""
+	var u := {"id": "v3066", "fac": faction, "cls": ship.cls, "tpl": ship.tpl, "code": ship.code, "facing": 0,
 		"size": ship.size, "q": 0, "r": 0, "side": "player", "hp": 100, "maxHp": 100, "squadron": false}
 	seed(2070)
 	var sv = SV.new()

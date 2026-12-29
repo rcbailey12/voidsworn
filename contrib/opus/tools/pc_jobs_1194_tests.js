@@ -283,108 +283,173 @@ function lookupCases(run, base, label) {
   const pyGood = python('py_good', good, 0);
   const pyBadFfmpeg = python('py_bad_ffmpeg', bad, 0);
   const pyNoPil = python('py_no_pil', null, 1);
-  let n = 0;
-  const go = (tools, env) => {
-    const out = path.join(dir, 'out' + (++n));
-    const r = run([out, tools], env);
-    const txt = fs.existsSync(path.join(out, 'preflight.txt')) ? read(path.join(out, 'preflight.txt')) : '';
-    const cmd = fs.existsSync(path.join(out, 'tools.cmd')) ? read(path.join(out, 'tools.cmd')) : '';
-    return { code: r.status, txt, cmd, all: label + ' ' + r.stdout + r.stderr + txt };
-  };
+  const specs = [
+    { tools: 'ffmpeg pil', env: { PIL_PYTHON: pyGood } },
+    { tools: 'ffmpeg', env: { FFMPEG_EXE: good, PIL_PYTHON: pyGood } },
+    { tools: 'ffmpeg', env: { FFMPEG_EXE: bad, PIL_PYTHON: pyGood } },
+    { tools: 'ffmpeg', env: { PIL_PYTHON: pyBadFfmpeg } },
+    { tools: 'pil', env: { PIL_PYTHON: pyNoPil } },
+    { tools: 'ffmpeg pil', env: {} },
+    { tools: 'ffmpeg', env: { FFMPEG_EXE: silent } },
+  ].map((s, i) => ({ ...s, out: path.join(dir, 'out' + (i + 1)) }));
+  const raw = typeof run.batch === 'function'
+    ? run.batch(specs.map(s => ({ tail: [s.out, s.tools], env: s.env })))
+    : specs.map(s => run([s.out, s.tools], s.env));
+  const res = specs.map((s, i) => {
+    const r = raw[i];
+    const txt = fs.existsSync(path.join(s.out, 'preflight.txt')) ? read(path.join(s.out, 'preflight.txt')) : '';
+    const cmd = fs.existsSync(path.join(s.out, 'tools.cmd')) ? read(path.join(s.out, 'tools.cmd')) : '';
+    return { code: r.status, txt, cmd, all: label + ' ' + (r.stdout || '') + (r.stderr || '') + txt };
+  });
   // a fake python whose imageio_ffmpeg answer points at a fake ffmpeg is found and named
-  let r = go('ffmpeg pil', { PIL_PYTHON: pyGood });
+  let r = res[0];
   assert.equal(r.code, 0, r.all);
   assert(r.txt.includes(`found ffmpeg: ${good} (imageio_ffmpeg via ${pyGood})`), r.all);
   assert(r.txt.includes(`found pil: ${pyGood} (PIL_PYTHON)`), r.all);
   assert(r.cmd.includes(`set "JW_FFMPEG=${good}"`) && r.cmd.includes(`set "JW_PIL=${pyGood}"`), r.all);
   // FFMPEG_EXE still wins first
-  r = go('ffmpeg', { FFMPEG_EXE: good, PIL_PYTHON: pyGood });
+  r = res[1];
   assert.equal(r.code, 0, r.all);
   assert(r.txt.includes(`found ffmpeg: ${good} (FFMPEG_EXE)`), r.all);
   // a fake ffmpeg whose -version fails is skipped, and the next source is used
-  r = go('ffmpeg', { FFMPEG_EXE: bad, PIL_PYTHON: pyGood });
+  r = res[2];
   assert.equal(r.code, 0, r.all);
   assert(r.txt.includes(`skipped ffmpeg: ${bad}`) && r.txt.includes(`found ffmpeg: ${good} (imageio_ffmpeg via ${pyGood})`), r.all);
   // a Python that names a broken ffmpeg gives nothing: skipped, then MISSING with exit 2
-  r = go('ffmpeg', { PIL_PYTHON: pyBadFfmpeg });
+  r = res[3];
   assert.equal(r.code, 2, r.all);
   assert(r.txt.includes(`skipped ffmpeg: ${bad}`) && r.txt.includes('MISSING ffmpeg: set FFMPEG_EXE or install it'), r.all);
   // a Python without Pillow does not count for pil
-  r = go('pil', { PIL_PYTHON: pyNoPil });
+  r = res[4];
   assert.equal(r.code, 2, r.all);
   assert(r.txt.includes('MISSING pil: set PIL_PYTHON or install it') && !r.txt.includes('found pil'), r.all);
   // nothing found: the old lines, exit 2
-  r = go('ffmpeg pil', {});
+  r = res[5];
   assert.equal(r.code, 2, r.all);
   assert(r.txt.includes('MISSING ffmpeg: set FFMPEG_EXE or install it') && r.txt.includes('MISSING pil: set PIL_PYTHON or install it'), r.all);
   assert(r.txt.includes('STOPPED: missing tools: ffmpeg, pil'), r.all);
-  r = go('ffmpeg', { FFMPEG_EXE: silent });
+  r = res[6];
   assert.equal(r.code, 2, r.all);
   assert(r.txt.includes('(-version did not return an ffmpeg version)'), r.all);
   pass(`${label}: preflight finds ffmpeg through a Python's imageio_ffmpeg and names the source, skips an ffmpeg whose -version fails, still says MISSING (exit 2)`);
+}
+function runPsBatch(exe, flags, cases, baseEnv, baseDir) {
+  const dir = fs.mkdtempSync(path.join(baseDir, 'psbatch-'));
+  const specFile = path.join(dir, 'spec.json');
+  const outFile = path.join(dir, 'out.json');
+  const driver = path.join(dir, 'driver.ps1');
+  fs.writeFileSync(specFile, JSON.stringify({ cases }));
+  fs.writeFileSync(driver, [
+    'param([string]$SpecFile, [string]$OutFile)',
+    '$spec = ConvertFrom-Json ([IO.File]::ReadAllText($SpecFile))',
+    '$results = @()',
+    'foreach ($c in @($spec.cases)) {',
+    '  $saved = @{}',
+    '  if ($c.env) {',
+    '    foreach ($p in $c.env.PSObject.Properties) {',
+    '      $saved[$p.Name] = [Environment]::GetEnvironmentVariable($p.Name)',
+    '      [Environment]::SetEnvironmentVariable($p.Name, [string]$p.Value)',
+    '    }',
+    '  }',
+    '  try {',
+    '    $global:LASTEXITCODE = 0',
+    '    if ($c.kind -eq "parse") {',
+    '      $bad = 0; $lines = @()',
+    '      foreach ($f in @($c.files)) {',
+    '        $e = $null; $null = [System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e)',
+    '        foreach ($x in $e) { $lines += "$f $($x.Extent.StartLineNumber): $($x.Message)"; $bad++ }',
+    '      }',
+    '      $results += @{ status = $bad; stdout = ($lines -join "`n"); stderr = "" }',
+    '    } elseif ($c.kind -eq "doctor") {',
+    '      $out = (& $c.script -SampleSeconds ([int]$c.sampleSeconds) -Root $c.root 6>&1 2>&1 | Out-String)',
+    '      $results += @{ status = [int]$LASTEXITCODE; stdout = $out; stderr = "" }',
+    '    } else {',
+    '      $argv = @($c.args)',
+    '      $out = (& $c.script @argv 6>&1 2>&1 | Out-String)',
+    '      $results += @{ status = [int]$LASTEXITCODE; stdout = $out; stderr = "" }',
+    '    }',
+    '  } catch {',
+    '    $results += @{ status = 1; stdout = ""; stderr = $_.Exception.Message }',
+    '  } finally {',
+    '    foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }',
+    '  }',
+    '}',
+    '[IO.File]::WriteAllText($OutFile, (ConvertTo-Json -InputObject @{ results = @($results) } -Depth 4 -Compress))',
+  ].join('\n'));
+  const r = spawnSync(exe, [...flags, '-File', driver, specFile, outFile], {
+    encoding: 'utf8', windowsHide: true, timeout: 240000, env: { ...process.env, ...baseEnv }
+  });
+  assert.equal(r.status, 0, r.error?.message || (r.stdout + r.stderr));
+  const parsed = JSON.parse(fs.readFileSync(outFile, 'utf8')).results;
+  return Array.isArray(parsed) ? parsed : [parsed];
 }
 // ---------------------------------------------------------------- PowerShell 7 (GitHub's Linux runners have pwsh)
 const hasPwsh = process.platform !== 'win32' && !spawnSync('pwsh', ['-v'], { encoding: 'utf8' }).error;
 if (hasPwsh) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'pc1194-pwsh-'));
-  const parse = spawnSync('pwsh', ['-NoProfile', '-Command', `$bad = 0; foreach ($f in $env:PARSE_FILES.Split([char]124)) { $e = $null; $null = [System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e); foreach ($x in $e) { Write-Output "$f $($x.Extent.StartLineNumber): $($x.Message)"; $bad++ } }; exit $bad`,
-    ], { encoding: 'utf8', env: { ...process.env, PARSE_FILES: ['lane_tools_refresh.ps1', 'pc_doctor.ps1', 'runner_common.ps1', 'run_timeout.ps1'].map(n => path.join(PC, n)).join('|') } });
-  assert.equal(parse.status, 0, parse.stdout + parse.stderr);
-  const ps = (args, env = {}) => spawnSync('pwsh', ['-NoProfile', '-File', ...args], { encoding: 'utf8', env: { ...process.env, USERPROFILE: temp, ...env } });
-  const out = path.join(temp, 'out');
+  const common = path.join(PC, 'runner_common.ps1');
+  const out1 = path.join(temp, 'out1'), out2 = path.join(temp, 'out2'), out3 = path.join(temp, 'out3');
   const fakeGodot = path.join(temp, 'godot');
   fs.writeFileSync(fakeGodot, 'fake');
-  let r = ps([path.join(PC, 'runner_common.ps1'), 'preflight-tools', out, 'godot'], { GODOT_EXE: fakeGodot });
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert(read(path.join(out, 'tools.cmd')).includes(`set "JW_GODOT=${fakeGodot}"`));
-  r = ps([path.join(PC, 'runner_common.ps1'), 'preflight-tools', out, 'godot blender'], { GODOT_EXE: fakeGodot, BLENDER_EXE: path.join(temp, 'none') });
-  assert.equal(r.status, 2, r.stdout + r.stderr);
-  assert(read(path.join(out, 'preflight.txt')).includes('MISSING blender: set BLENDER_EXE or install it'));
-  r = ps([path.join(PC, 'runner_common.ps1'), 'preflight-tools', out, 'paint']);
-  assert.equal(r.status, 2, 'an unknown tool name fails');
-  const hashOut = path.join(temp, 'hash');
-  fs.mkdirSync(hashOut);
-  const good = path.join(temp, 'good.txt');
+  const hashDirs = [1, 2, 3, 4, 5, 6].map(i => { const d = path.join(temp, 'hash' + i); fs.mkdirSync(d); return d; });
   const sum = n => crypto.createHash('sha256').update(fs.readFileSync(path.join(PC, n))).digest('hex');
+  const good = path.join(temp, 'good.txt');
   fs.writeFileSync(good, pins.map(n => sum(localPin(n)) + '  ' + n).join('\n') + '\n');
-  r = ps([path.join(PC, 'runner_common.ps1'), 'hashcheck', hashOut, PC, good, 'strict']);
-  assert.equal(r.status, 0, r.stdout + r.stderr);
   const bad = path.join(temp, 'bad.txt');
   // every guarded file listed (a partial manifest stops earlier), run_timeout.ps1 with a wrong hash
   fs.writeFileSync(bad, pins.map(n => (n === 'run_timeout.ps1' ? '0'.repeat(64) : sum(localPin(n))) + '  ' + n).join('\n') + '\n');
-  r = ps([path.join(PC, 'runner_common.ps1'), 'hashcheck', hashOut, PC, bad, 'strict']);
-  assert.equal(r.status, 14, r.stdout + r.stderr);
-  assert(read(path.join(hashOut, 'result.txt')).includes('STOPPED: the watchdog or slot files differ from ' + bad + ': run_timeout.ps1'), read(path.join(hashOut, 'result.txt')));
-  r = ps([path.join(PC, 'runner_common.ps1'), 'hashcheck', hashOut, PC, bad]);
-  assert.equal(r.status, 0, 'without strict a difference only warns');
-  r = ps([path.join(PC, 'runner_common.ps1'), 'hashcheck', hashOut, PC, path.join(temp, 'none.txt'), 'strict']);
-  assert.equal(r.status, 14, 'strict: a missing manifest stops');
   const partial = path.join(temp, 'partial.txt');
   fs.writeFileSync(partial, sum('tmo.bat') + '  tmo.bat\n');
-  r = ps([path.join(PC, 'runner_common.ps1'), 'hashcheck', hashOut, PC, partial, 'strict']);
-  assert.equal(r.status, 14, 'strict: a partial manifest stops');
-  assert(read(path.join(hashOut, 'result.txt')).includes('leaves out: ' + pins.slice(1).join(', ')), read(path.join(hashOut, 'result.txt')));
   const empty = path.join(temp, 'empty.txt');
   fs.writeFileSync(empty, '');
-  r = ps([path.join(PC, 'runner_common.ps1'), 'hashcheck', hashOut, PC, empty, 'strict']);
-  assert.equal(r.status, 14, 'strict: an empty manifest stops');
   const vt = path.join(temp, 'vt');
   fs.mkdirSync(vt);
   fs.writeFileSync(path.join(vt, 'gpu_slot_1'), JSON.stringify({ token: 't', issue: 'issue-1194 pwsh', pid: 999999, mode: 'shared', weight: 2,
     started: new Date(Date.now() - 7200000).toISOString(), startTime: '1', exe: 'pwsh' }) + '\n');
   fs.writeFileSync(path.join(vt, 'gpu_slot_2'), 'not json');
-  r = ps([path.join(PC, 'pc_doctor.ps1'), '-SampleSeconds', '1', '-Root', vt]);
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert(/gpu_slot_1: issue-1194 pwsh, shared weight 2, age 2\.0 h/.test(r.stdout) && /watchdog: PID 999999 GONE/.test(r.stdout), r.stdout);
-  assert(/gpu_slot_2: CORRUPT/.test(r.stdout) && read(path.join(vt, 'gpu_slot_2')) === 'not json', r.stdout);
+  // Issue 4991: run the 11 pwsh parse/preflight/hashcheck/doctor cases in one pwsh session instead of 11 cold boots.
+  const batch = runPsBatch('pwsh', ['-NoProfile'], [
+    { kind: 'parse', files: ['lane_tools_refresh.ps1', 'pc_doctor.ps1', 'runner_common.ps1', 'run_timeout.ps1'].map(n => path.join(PC, n)) },
+    { script: common, args: ['preflight-tools', out1, 'godot'], env: { GODOT_EXE: fakeGodot } },
+    { script: common, args: ['preflight-tools', out2, 'godot blender'], env: { GODOT_EXE: fakeGodot, BLENDER_EXE: path.join(temp, 'none') } },
+    { script: common, args: ['preflight-tools', out3, 'paint'] },
+    { script: common, args: ['hashcheck', hashDirs[0], PC, good, 'strict'] },
+    { script: common, args: ['hashcheck', hashDirs[1], PC, bad, 'strict'] },
+    { script: common, args: ['hashcheck', hashDirs[2], PC, bad] },
+    { script: common, args: ['hashcheck', hashDirs[3], PC, path.join(temp, 'none.txt'), 'strict'] },
+    { script: common, args: ['hashcheck', hashDirs[4], PC, partial, 'strict'] },
+    { script: common, args: ['hashcheck', hashDirs[5], PC, empty, 'strict'] },
+    { kind: 'doctor', script: path.join(PC, 'pc_doctor.ps1'), sampleSeconds: 1, root: vt },
+  ], { USERPROFILE: temp }, temp);
+  assert.equal(batch[0].status, 0, batch[0].stdout + batch[0].stderr);
+  assert.equal(batch[1].status, 0, batch[1].stdout + batch[1].stderr);
+  assert(read(path.join(out1, 'tools.cmd')).includes(`set "JW_GODOT=${fakeGodot}"`));
+  assert.equal(batch[2].status, 2, batch[2].stdout + batch[2].stderr);
+  assert(read(path.join(out2, 'preflight.txt')).includes('MISSING blender: set BLENDER_EXE or install it'));
+  assert.equal(batch[3].status, 2, 'an unknown tool name fails');
+  assert.equal(batch[4].status, 0, batch[4].stdout + batch[4].stderr);
+  assert.equal(batch[5].status, 14, batch[5].stdout + batch[5].stderr);
+  assert(read(path.join(hashDirs[1], 'result.txt')).includes('STOPPED: the watchdog or slot files differ from ' + bad + ': run_timeout.ps1'), read(path.join(hashDirs[1], 'result.txt')));
+  assert.equal(batch[6].status, 0, 'without strict a difference only warns');
+  assert.equal(batch[7].status, 14, 'strict: a missing manifest stops');
+  assert.equal(batch[8].status, 14, 'strict: a partial manifest stops');
+  assert(read(path.join(hashDirs[4], 'result.txt')).includes('leaves out: ' + pins.slice(1).join(', ')), read(path.join(hashDirs[4], 'result.txt')));
+  assert.equal(batch[9].status, 14, 'strict: an empty manifest stops');
+  assert.equal(batch[10].status, 0, batch[10].stdout + batch[10].stderr);
+  assert(/gpu_slot_1: issue-1194 pwsh, shared weight 2, age 2\.0 h/.test(batch[10].stdout) && /watchdog: PID 999999 GONE/.test(batch[10].stdout), batch[10].stdout);
+  assert(/gpu_slot_2: CORRUPT/.test(batch[10].stdout) && read(path.join(vt, 'gpu_slot_2')) === 'not json', batch[10].stdout);
   {
     // pwsh found by absolute path through a PATH that holds only a link to it, so no host python or ffmpeg is seen
     const which = spawnSync('sh', ['-c', 'command -v pwsh'], { encoding: 'utf8' });
     const bin = path.join(temp, 'isolated_bin');
     fs.mkdirSync(bin);
     fs.symlinkSync(fs.realpathSync(which.stdout.trim()), path.join(bin, 'pwsh'));
-    lookupCases((tail, extra) => spawnSync(path.join(bin, 'pwsh'), ['-NoProfile', '-File', path.join(PC, 'runner_common.ps1'), 'preflight-tools', ...tail],
-      { encoding: 'utf8', env: { ...process.env, USERPROFILE: temp, LOCALAPPDATA: temp, PATH: bin, FFMPEG: '', FFMPEG_EXE: '', PIL_PYTHON: '', ...extra } }), temp, 'pwsh');
+    const pwshRunner = {
+      batch: specs => runPsBatch(path.join(bin, 'pwsh'), ['-NoProfile'],
+        specs.map(s => ({ script: common, args: ['preflight-tools', ...s.tail], env: s.env })),
+        { USERPROFILE: temp, LOCALAPPDATA: temp, PATH: bin, FFMPEG: '', FFMPEG_EXE: '', PIL_PYTHON: '' }, temp)
+    };
+    lookupCases(pwshRunner, temp, 'pwsh');
   }
   pass('pwsh: the scripts parse, the preflight finds and misses tools (exit 2), strict hashcheck stops (exit 14), the doctor reads claims');
 } else if (process.platform !== 'win32') console.log('SKIP pwsh runs: no PowerShell 7 on this machine');
@@ -476,8 +541,11 @@ function job(name, body, extra = {}) {
   const isolated = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'pc1352-'));
   const emptyBin = path.join(isolated, 'empty_bin');
   fs.mkdirSync(emptyBin);
-  lookupCases((tail, extra) => spawnSync(psExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(PC, 'runner_common.ps1'), 'preflight-tools', ...tail],
-    { encoding: 'utf8', windowsHide: true, timeout: 240000, env: { ...process.env, USERPROFILE: path.join(isolated, 'profile'), LOCALAPPDATA: isolated, PATH: emptyBin, FFMPEG: '', FFMPEG_EXE: '', PIL_PYTHON: '', ...extra } }), isolated, 'Windows PowerShell 5.1');
+  lookupCases({
+    batch: specs => runPsBatch(psExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass'],
+      specs.map(s => ({ script: path.join(PC, 'runner_common.ps1'), args: ['preflight-tools', ...s.tail], env: s.env })),
+      { USERPROFILE: path.join(isolated, 'profile'), LOCALAPPDATA: isolated, PATH: emptyBin, FFMPEG: '', FFMPEG_EXE: '', PIL_PYTHON: '' }, isolated)
+  }, isolated, 'Windows PowerShell 5.1');
 }
 
 // Issue 1352 (Astra pre-merge audit of PR 1806): one deadline for a probe, and paths that reach the job unchanged.

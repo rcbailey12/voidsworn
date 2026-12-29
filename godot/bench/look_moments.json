@@ -129,6 +129,36 @@
    "key": 4
   },
   {
+   "id": "w_torp_hege_hull",
+   "group": "weapon on hull",
+   "label": "Module torpedo (Meridian Directorate) on a hull",
+   "att": ["hegemony", "Destroyer"],
+   "tgt": ["deathless", "Cruiser"],
+   "do": "volley", "kind": "torp", "weapon": "torp", "slot": 2,
+   "on": "hull", "focus": "target",
+   "windows": [["impact", -0.07, 12]], "key": 4
+  },
+  {
+   "id": "w_torp_chor_hull",
+   "group": "weapon on hull",
+   "label": "Seed-pod torpedo (Chorus) on a hull",
+   "att": ["chorus", "Destroyer"],
+   "tgt": ["deathless", "Cruiser"],
+   "do": "volley", "kind": "torp", "weapon": "torp", "slot": 2,
+   "on": "hull", "focus": "target",
+   "windows": [["impact", -0.07, 12]], "key": 4
+  },
+  {
+   "id": "w_torp_deat_hull",
+   "group": "weapon on hull",
+   "label": "Shade torpedo (Eclipse) on a hull",
+   "att": ["deathless", "Destroyer"],
+   "tgt": ["deathless", "Cruiser"],
+   "do": "volley", "kind": "torp", "weapon": "torp", "slot": 1,
+   "on": "hull", "focus": "target",
+   "windows": [["impact", -0.07, 12]], "key": 4
+  },
+  {
    "id": "w_hturbo_hege_hull",
    "group": "weapon on hull",
    "label": "plasma (hegemony) on a hull",
@@ -543,6 +573,20 @@
     ]
    ],
    "key": 4
+  },
+  {
+   "id": "w_sq_guns_void_hull", "group": "weapon on hull",
+   "label": "fighter wing guns (voidsworn) on a hull",
+   "att": ["voidsworn", "Squadron"], "tgt": ["deathless", "Cruiser"],
+   "do": "volley", "kind": "sq", "weapon": "guns", "on": "hull",
+   "focus": "midpoint", "windows": [["impact", -0.16, 8]], "key": 4
+  },
+  {
+   "id": "w_sq_bombs_void_hull", "group": "weapon on hull",
+   "label": "bomber wing bombs (voidsworn) on a hull",
+   "att": ["voidsworn", "Squadron"], "tgt": ["deathless", "Cruiser"],
+   "do": "volley", "kind": "sq", "weapon": "bombs", "on": "hull",
+   "focus": "midpoint", "windows": [["impact", -0.22, 8]], "key": 4
   },
   {
    "id": "w_hbattery_void_shield",
@@ -2683,6 +2727,48 @@
    "cameras": [26],
    "windows": [["event", 0.0, 36]],
    "key": 2
+  },
+  {
+   "id": "brace_4951_sunward_battery", "group": "Fire brace 4951",
+   "label": "Sunward battleship heavy battery (Anticipation | Execution | Recovery)", "att": ["sunward", "Battleship"], "tgt": ["eclipse", "Cruiser"],
+   "tgt_at": [-34, 68], "cam_az": 45, "do": "volley", "kind": "battery", "weapon": "hbattery", "shots": 1,
+   "focus": "attacker", "strict": true, "windows": [["event", 0.13333, 1], ["event", 0.26667, 1], ["event", 0.7, 1]], "key": 1
+  },
+  {
+   "id": "brace_4951_sunward_lance", "group": "Fire brace 4951",
+   "label": "Sunward lance cruiser", "att": ["sunward", "Cruiser"], "tgt": ["eclipse", "Cruiser"],
+   "do": "volley", "kind": "lance", "weapon": "lance", "shots": 1, "slot": 2,
+   "focus": "attacker", "strict": true, "windows": [["event", 0.23333, 1], ["event", 0.5, 1], ["impact", 1.07, 1]], "key": 1
+  },
+  {
+   "id": "brace_4951_meridian", "group": "Fire brace 4951",
+   "label": "Meridian heavy plasma battery", "att": ["meridian", "Battleship"], "tgt": ["eclipse", "Cruiser"],
+   "do": "volley", "kind": "battery", "weapon": "hturbo", "shots": 1, "slot": 0,
+   "focus": "attacker", "strict": true, "windows": [["event", 0.1, 1], ["event", 0.26667, 1], ["event", 0.63333, 1]], "key": 1
+  },
+  {
+   "id": "brace_4951_hullbreakers", "group": "Fire brace 4951",
+   "label": "Hullbreaker rockets", "att": ["hullbreakers", "Cruiser"], "tgt": ["eclipse", "Cruiser"],
+   "do": "volley", "kind": "torp", "weapon": "torp", "shots": 1, "slot": 2,
+   "focus": "attacker", "strict": true, "windows": [["event", 0.33333, 1], ["event", 0.56667, 1], ["event", 0.96667, 1]], "key": 1
+  },
+  {
+   "id": "brace_4951_glasswrights", "group": "Fire brace 4951",
+   "label": "Glasswright pulsar lance", "att": ["glasswrights", "Cruiser"], "tgt": ["eclipse", "Cruiser"],
+   "do": "volley", "kind": "lance", "weapon": "pulsar", "shots": 1, "slot": 0,
+   "focus": "attacker", "strict": true, "windows": [["event", 0.23333, 1], ["event", 0.5, 1], ["impact", 0.82, 1]], "key": 1
+  },
+  {
+   "id": "brace_4951_chorus", "group": "Fire brace 4951",
+   "label": "Chorus bioplasma", "att": ["chorus", "Cruiser"], "tgt": ["eclipse", "Cruiser"],
+   "do": "volley", "kind": "bio", "weapon": "bioplasma", "shots": 1, "slot": 2,
+   "focus": "attacker", "strict": true, "windows": [["event", 0.23333, 1], ["event", 0.4, 1], ["event", 0.8, 1]], "key": 1
+  },
+  {
+   "id": "brace_4951_eclipse", "group": "Fire brace 4951",
+   "label": "Eclipse doom arc", "att": ["eclipse", "Cruiser"], "tgt": ["sunward", "Cruiser"],
+   "do": "volley", "kind": "lance", "weapon": "doom", "shots": 1, "slot": 2,
+   "focus": "attacker", "strict": true, "windows": [["event", 0.3, 1], ["event", 0.56667, 1], ["impact", 1.07, 1]], "key": 1
   }
  ]
 }

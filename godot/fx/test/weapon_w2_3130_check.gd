@@ -516,7 +516,7 @@ func _check_mesh_rounds_and_light_variety() -> void:
 	# Light weapons (las, auto) stay in W2 crisp layered streak style without heavy shell meshes; las adds ionized wake.
 	for light_row in [["battery", "turret", "sunward"], ["battery", "autocannon", "meridian"]]:
 		fx.dstate["w2_rounds"] = []
-		var rib_before: int = fx.pools["rib"].emitted
+		var wake_before: int = fx.pools["laser_wake"].emitted
 		var flash_before: int = fx.flash_log.size()
 		var res := fx.volley_at(Vector3(-30, 0, 0), light_row[0], Vector3(30, 0, 0),
 			{"weapon_id": light_row[1], "faction": light_row[2], "shots": [true]})
@@ -526,7 +526,7 @@ func _check_mesh_rounds_and_light_variety() -> void:
 			"%s %s stays crisp layered streak (no heavy 3D shell mesh)" % [light_row[2], light_row[1]])
 		_check(fx.flash_log.size() == flash_before, "%s %s light muzzle spends zero flash budget" % [light_row[2], light_row[1]])
 		if light_row[1] == "turret":
-			_check(fx.pools["rib"].emitted > rib_before, "las emits brief ionized persistence after-streak")
+			_check(fx.pools["laser_wake"].emitted > wake_before, "las emits brief ionized persistence after-streak")
 		var saw_lw := false
 		for child in fx.get_children():
 			if child is MeshInstance3D and String(child.name).begins_with("fx_weapon_lw_muzzle_"):

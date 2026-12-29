@@ -39,9 +39,11 @@ func setup(label: Control, detail: String, k: float) -> void:
 
 
 func _ready() -> void:
+	_whole = self
 	var ancestor := get_parent()
 	while ancestor != null and not ancestor is ScrollContainer:
-		if ancestor.get_meta("press_act", "") == "eventChoice": _whole = ancestor
+		if ancestor is Control and ancestor.get_meta("press_act", "") == "eventChoice":
+			_whole = ancestor as Control
 		ancestor = ancestor.get_parent()
 	_scroll = ancestor as ScrollContainer
 	_refresh()
@@ -69,18 +71,25 @@ func _process(_delta: float) -> void:
 		_tip.hide()
 		return
 	var bounds := get_viewport_rect().grow(-_gap)
+	var has_scroll := is_instance_valid(_scroll) and _scroll.is_inside_tree()
+	var scroll_rect := _scroll.get_global_rect() if has_scroll else Rect2()
 	var row := get_global_rect()
-	if _scroll != null:
-		row = row.intersection(_scroll.get_global_rect())
+	if has_scroll:
+		row = row.intersection(scroll_rect)
 	_tip.visible = row.has_area()
 	if not _tip.visible: return
-	var clear := row if _whole == self else _whole.get_global_rect().intersection(_scroll.get_global_rect())
-	var pos := Vector2(row.position.x if _whole == self else clear.position.x - _gap, clear.end.y + _gap)   # clear of the figures of the next choice
-	if _scroll != null and _scroll.get_global_rect().end.x + _tip.size.x + 4 * _gap <= bounds.end.x:
-		pos = Vector2(_scroll.get_global_rect().end.x + 4 * _gap, row.position.y)
+	var whole_valid := _whole != self and is_instance_valid(_whole) and _whole.is_inside_tree()
+	var clear := row
+	if whole_valid:
+		var whole_rect := _whole.get_global_rect()
+		clear = whole_rect.intersection(scroll_rect) if has_scroll else whole_rect
+	var pos := Vector2(row.position.x if not whole_valid else clear.position.x - _gap, clear.end.y + _gap)   # clear of the figures of the next choice
+	if has_scroll and scroll_rect.end.x + _tip.size.x + 4 * _gap <= bounds.end.x:
+		pos = Vector2(scroll_rect.end.x + 4 * _gap, row.position.y)
 	elif pos.y + _tip.size.y > bounds.end.y:
 		pos.y = clear.position.y - _gap - _tip.size.y
-	elif _whole != self and pos.y + _tip.size.y > _scroll.get_global_rect().end.y: pos.x -= 2 * _gap   # clear of the widest confirm button
+	elif has_scroll and whole_valid and pos.y + _tip.size.y > scroll_rect.end.y:
+		pos.x -= 2 * _gap   # clear of the widest confirm button
 	_tip.global_position = pos.clamp(bounds.position, bounds.end - _tip.size).round()
 
 

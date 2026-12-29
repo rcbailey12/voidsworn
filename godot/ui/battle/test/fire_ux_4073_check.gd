@@ -367,8 +367,8 @@ func _check_armed_prompt(h) -> void:
 		var ruler: Rect2 = h.ledger.weapons_r
 		var row := Rect2(ruler.position.x, h.ledger.sheet_r.position.y, ruler.size.x, ruler.position.y - h.ledger.sheet_r.position.y)   # over the ruler
 		check(head.size() == 1 and str(head[0].t) == "Lance battery armed" and head[0].col == GS.MAP_EMBER
-			and line.size() == 1 and str(line[0].t) == "Click a red-ringed enemy to aim it" and not str(line[0].t).ends_with("..."),
-			"%s: over an open move plan the prompt says the gun is armed and to click a red-ringed enemy (%s / %s)" % [
+			and line.size() == 1 and str(line[0].t) == "Click enemy in arc to aim" and not str(line[0].t).ends_with("..."),
+			"%s: over an open move plan the prompt says the gun is armed and to click an enemy in arc (%s / %s)" % [
 				tag, str(head[0].t) if not head.is_empty() else "none", str(line[0].t) if not line.is_empty() else "none"])
 		check(not head.is_empty() and not line.is_empty() and row.encloses(_rect(head[0])) and row.encloses(_rect(line[0]))
 			and items.filter(func(it): return str(it.role) == "key").map(func(it): return str(it.t)) == ["1"] and items.any(func(it): return str(it.t) == "All Guns"),
@@ -392,7 +392,7 @@ func _check_armed_prompt(h) -> void:
 		h.ledger.ensure_layout()
 		var reset: Array = h.ledger.hits.filter(func(x): return x.act == "arm" and row.encloses(x.r))
 		check(h.ledger.items.any(func(it): return it.t == "Aft battery armed")
-			and h.ledger.items.any(func(it): return it.t == "Click a red-ringed enemy to aim it")
+			and h.ledger.items.any(func(it): return it.t == "Click enemy in arc to aim")
 			and h.ledger.items.any(func(it): return it.t == "All Guns")
 			and not h.ledger.items.any(func(it): return it.role == "key" and it.t == "7")
 			and reset.size() == 1 and reset[0].arg == 6 and "7" not in reset[0].tip,
@@ -620,7 +620,7 @@ func _check_live() -> void:
 		check(_overlaps(deck_items) == 0, "live armed: zero overlaps among the deck's words (%d)" % _overlaps(deck_items))
 		var reset: Array = b.hud.ledger.hits.filter(func(hit): return hit.act == "arm" and hit.r.end.y <= b.hud.ledger.weapons_r.position.y)
 		check(reset.size() == 1 and b.hud.ledger.items.any(func(it): return it.t == gun_n + " armed")
-			and b.hud.ledger.items.any(func(it): return it.t == "Click a red-ringed enemy to aim it"),
+			and b.hud.ledger.items.any(func(it): return it.t == "Click enemy in arc to aim"),
 			"live armed: the prompt and All guns stand over the ruler, with the move still planned")
 		if not reset.is_empty():
 			b.hud.ledger._gui_input(_click(reset[0].r.get_center()))

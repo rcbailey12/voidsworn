@@ -2435,6 +2435,7 @@ const KEY_SNAP := 0.0001
 static func _key_surf(sd: Dictionary) -> Dictionary:
 	var d := sd.duplicate()
 	d.erase("mat")
+	d.erase("stand")   # issue 4952: where the surface's stand-in is kept, which never changes the cut
 	if d.get("xf") is Transform3D:
 		var t: Transform3D = d["xf"]
 		d["xf"] = [t.basis.x.snapped(Vector3.ONE * KEY_SNAP), t.basis.y.snapped(Vector3.ONE * KEY_SNAP),
@@ -2628,11 +2629,16 @@ static func _session_cut(inputs: Dictionary) -> CutWork:
 # the key is "", so that cut never touches the disk). The worker makes the key and reads or writes the entry; the main
 # thread sees a finished CutWork either way. Nothing here draws from fx.rng (the cut never does), so a hit leaves the
 # battle's random stream as a cold cut does.
-static func _disk_key(work: CutWork) -> String:
-	if session_cut_off or not work.cover_cut or not work.disk_ok or work.build_live_meshes or not work.lods_skipped() \
-			or not CUT_CACHE.enabled():
+static func _disk_key(work: CutWork, abort: CutAbort = null) -> String:
+	if not _disk_wanted(work):
 		return ""
-	return CUT_CACHE.key_for(disk_inputs(_cut_key(work.inputs)))
+	var hashed := disk_inputs(_cut_key(work.inputs), abort)
+	return "" if hashed.is_empty() else CUT_CACHE.key_for(hashed)
+
+
+static func _disk_wanted(work: CutWork) -> bool:
+	return not session_cut_off and work.cover_cut and work.disk_ok and not work.build_live_meshes and work.lods_skipped() \
+		and CUT_CACHE.enabled()
 
 
 # What the disk key hashes besides the cache's version, the engine and the cut code: the session store's key (the inputs
@@ -2641,30 +2647,80 @@ static func _disk_key(work: CutWork) -> String:
 # (fx_destruct_proxy.gd, VS_DESTRUCT_PROXY): the same hull splits another way with it off, so an entry cut with the proxy
 # never serves a launch without it, or the reverse (Arm B on issue 3990). Read on the cut worker, as the cut's own
 # PROXY.wants is.
-static func disk_inputs(cut_key: Dictionary) -> Dictionary:
-	return {"cut": cut_key, "proxy": PROXY.enabled(), "breakup": BREAKUP.REVISION}
+# Issue 4968: each surface goes in as its own hash, so a battle left part way hashes no further one. {} then, and for a
+# surface that is not plain data: no key.
+static func disk_inputs(cut_key: Dictionary, abort: CutAbort = null) -> Dictionary:
+	var cut := cut_key.duplicate()
+	var prints := PackedStringArray()
+	var surfs: Array = cut_key.get("surfs", [])
+	for sd: Dictionary in surfs:
+		var stopped: bool = not is_same(abort, null) and abort.cancelled()
+		var surf_print := "" if stopped else CUT_CACHE.key_for(sd)
+		if surf_print.is_empty():
+			return {}
+		prints.append(surf_print)
+	cut["surfs"] = prints
+	return {"cut": cut, "proxy": PROXY.enabled(), "breakup": BREAKUP.REVISION}
 
 
-# A hit publishes the stored pieces with this battle's materials, as the session store does, and reports true. A miss
-# or a bad entry reports false and the cut runs.
-static func _disk_cut(work: CutWork, abort: CutAbort, key: String) -> bool:
-	var stored := CUT_CACHE.read(key)
+# Issue 4968 (PT10 G6-5): one cut's disk look-up, and the batch it is the only item of when it runs beside the cut.
+class DiskLook extends RefCounted:
+	var key := ""
+	var stored := {}
+	var batch := CutBatch.new()
+
+
+# The key, then the stored pieces with this battle's materials, as the session store gives them. A miss or a bad entry
+# leaves stored empty. Only the key's time is written on the work: the cut may be running on it.
+static func _look_on_disk(work: CutWork, abort: CutAbort, look: DiskLook) -> void:
+	var start := Time.get_ticks_usec()
+	look.key = _disk_key(work, abort)
+	work.note_ms("key_ms", start)
+	if look.key.is_empty() or abort.cancelled():   # a battle left while the key was made reads nothing
+		return
+	var stored := CUT_CACHE.read(look.key)
+	if not stored.is_empty():
+		var mats := _cut_mats(work.inputs)
+		stored["pieces"] = _swap_piece_mats(stored["pieces"], mats, false) if int(stored["mat_count"]) == mats.size() else null
+		if is_same(stored["pieces"], null):
+			CUT_CACHE.note("rejects")
+			stored = {}
+	if stored.is_empty():
+		CUT_CACHE.note("cold")
+	look.stored = stored
+
+
+# Runs once: on the helper lane, or on the cut's own worker after the cut if the pool never began it. It hands its lane
+# back itself, so the cut's batches can have it. A hit stops this cut alone, never the battle's others.
+static func _look_beside(_item: int, work: CutWork, abort: CutAbort, look: DiskLook) -> void:
+	if not abort.cancelled():
+		_look_on_disk(work, abort, look)
+		if not look.stored.is_empty():
+			work.own_abort.cancel()
+	free_cut_lane()
+
+
+# One cut lane for the look-up, or false: then it comes first. A live fight must have a CPU slot to spare too, or the
+# helper could not begin and a stored cut would only turn up after a whole new one.
+static func _take_look_lane(share_lanes: bool) -> bool:
+	if cut_serial or WorkerThreadPool.get_caller_task_id() < 0 or OS.get_environment("VS_DESTRUCT_LANES") == "0":
+		return false
+	var cpu := UPLOAD_GATE.cpu_stats()   # slots held, urgent waits, peak
+	var crowded: bool = UPLOAD_GATE.live() and (cpu.x >= UPLOAD_GATE.held_limit() or cpu.y > 0)
+	return not crowded and _reserve_cut_lanes(1, share_lanes) > 0
+
+
+# A hit publishes the stored pieces and reports true. Nothing else may still run on the work.
+static func _take_disk_cut(work: CutWork, abort: CutAbort, stored: Dictionary) -> bool:
 	if stored.is_empty():
 		return false
-	var mats := _cut_mats(work.inputs)
-	if int(stored["mat_count"]) != mats.size():
-		CUT_CACHE.note("rejects")
-		return false
-	var pieces = _swap_piece_mats(stored["pieces"], mats, false)
-	if pieces == null:
-		CUT_CACHE.note("rejects")
-		return false
+	work.forget_cut_times()
 	work.split_route = stored["route"]
 	work.proxy_surfaces_cut = int(stored["proxy_surfaces_cut"])
 	work.cut_usec = int(stored["cut_usec"])
 	work.hulls_usec = int(stored["hulls_usec"])
 	work.disk_hit = true
-	if abort.publish_base(work, pieces, [] as Array[ArrayMesh]):
+	if abort.publish_base(work, stored["pieces"], [] as Array[ArrayMesh]):
 		abort.publish_lods(work, [], [] as Array[ArrayMesh], 0)   # as a cold cover cut ends: LODs skipped, "cut ready"
 	return true
 
@@ -2693,6 +2749,8 @@ static func park_clean_cut(fx, s) -> void:
 	stock.erase(key)
 	if stock.size() >= fx.STAGE_CUT_STOCK_LIMIT:
 		stock.erase(stock.keys()[0])
+	for sd: Dictionary in job.get("surfs", []):
+		sd.erase("stand")   # issue 4952: a kept cut holds no hull mesh between battles
 	stock[key] = job
 	s.remove_meta("cut_job")
 
@@ -2744,6 +2802,9 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		if is_instance_valid(pose["mi"]):
 			death_poses[pose["mi"]] = pose["pose"]
 	var covered: bool = under_cover and fx.stage_hull_stock and s.hull.authored and not s.dead and death_poses.is_empty()
+	var worn := {}   # issue 4952: the pose the first wound reads each mesh in
+	for row: Dictionary in (s._orig if s.damage_revision == 0 else []):
+		worn[row["mid"]] = row["xf"]
 	for mesh_i in s.meshes.size():
 		var m = s.meshes[mesh_i]
 		if not is_instance_valid(m): continue   # a ship part freed under a live ship (1204 bot runs)
@@ -2756,6 +2817,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 			continue
 		# A deferred cut must not bake in the jolt or roll that the death animation already applies.
 		var xf: Transform3D = hull_inv * death_poses[mi] if death_poses.has(mi) else inv * mi.global_transform
+		var wound_xf: Transform3D = worn.get(mi.get_instance_id(), xf)
 		if covered:
 			xf = s.cover_frame(mi, xf)
 		for si in mi.mesh.get_surface_count():
@@ -2772,6 +2834,9 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 						sd["fixture_lens"] = true
 			if _keep_wreck_paint(s.faction) and not sd["interior"]:
 				sd["source_slot"] = Vector2i(mesh_i, si)
+			# Issue 4952: a pristine outer surface shares the wounds' stand-in (_cut_surface); a wounded hull's cut keeps its own.
+			if s.damage_revision == 0 and not sd["interior"] and mi.mesh is ArrayMesh and not BREACH.is_moving_damage_mesh(s, mi):
+				sd["stand"] = {"mesh": mi.mesh, "si": si, "xf": wound_xf}
 			# issue 600: the hull plating surface (<code>_hull, RECIPE.md stage 7) tears with the insides under it; only the
 			# parts surfaces carry machines
 			if s.hull.authored and src_mat != null and String(src_mat.resource_name).ends_with("_hull"): sd["skin"] = true
@@ -2876,7 +2941,8 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 			cut.skip_lods()
 		if urgent:
 			cut.hurry()
-		# A speculative live refresh need not compete with rendering and physics on their high-priority lanes.
+		# A speculative live refresh need not compete with rendering and physics on their high-priority lanes. This is the
+		# geometry's: an opening cut's disk look-up may still take one lane (issue 4968, _take_look_lane).
 		cut.use_helpers = urgent or (not refresh and not opening)
 		_init_dirs()
 		RUPTURE.interior_of(s.faction)
@@ -3009,17 +3075,28 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool, worker_m
 	var makes_meshes := work.build_live_meshes and _makes_meshes_here(worker_meshes)
 	var tc := Time.get_ticks_usec()
 	# Issue 3990: a pristine load-cover cut may be on disk from an earlier launch. The key hashes the hull's geometry, so
-	# it is made here on the worker, never on the main thread.
-	var disk_key := _disk_key(work)
-	if not disk_key.is_empty() and _disk_cut(work, abort, disk_key):
-		return
-	if not disk_key.is_empty():
-		CUT_CACHE.note("cold")
+	# it is made here on the worker, never on the main thread. Issue 4968: with a cut lane free (VS_DESTRUCT_LANES=0: never)
+	# a helper makes it while this worker cuts, also for an opening cut, whose geometry keeps to this thread. A hit stops
+	# the cut through `stop`. With no lane the look-up comes first.
+	var look := DiskLook.new()
+	var look_item := _look_beside.bind(work, abort, look)
+	var look_task: Array[int] = []
+	var stop := abort
+	if _disk_wanted(work):
+		if not job.has("labels") and _take_look_lane(share_lanes):
+			stop = CutAbort.new(abort)
+			work.own_abort = stop
+			var help := func() -> void: look.batch.help(look_item, 1, true)
+			look_task.append(WorkerThreadPool.add_task(help, true, "death cut disk look-up"))
+		else:
+			_look_on_disk(work, abort, look)
+			if _take_disk_cut(work, abort, look.stored):
+				return
 	work.set_stage("cut")
 	if job.has("wreck_skin"):
 		var maps: Vector2 = job["cut_texel_maps"]
 		var job_surfs: Array = job["surfs"]
-		var density := SECTION._hull_texel_density(job_surfs, maps.x, abort)
+		var density := SECTION._hull_texel_density(job_surfs, maps.x, stop)
 		job = job.merged({"cut_uv_scale": maxf(SECTION._section_texel_scale(float(job["L"])), 1.02 * density / maxf(maps.y, 1.0))})
 	var pieces: Array = []
 	if job.has("labels"):
@@ -3035,10 +3112,16 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool, worker_m
 				_trace_tell(pieces)
 				for pc: Dictionary in pieces: pc.erase("_seal")
 	if pieces.is_empty():
-		pieces = _cut(job, abort, share_lanes, work)
+		pieces = _cut(job, stop, share_lanes, work)
+	var cut_usec := Time.get_ticks_usec() - tc
+	if not look_task.is_empty():
+		# Run it here only if the pool never began it: the write below needs its key.
+		_run_cut_batch(look_item, 1, 0, "death cut disk look-up", look.batch, look_task)
+		if _take_disk_cut(work, abort, look.stored):
+			return
 	if abort.cancelled():
 		return
-	work.cut_usec = Time.get_ticks_usec() - tc
+	work.cut_usec = cut_usec
 	var th := Time.get_ticks_usec()
 	work.set_stage("piece hulls and sites")
 	_piece_hulls(pieces, abort)
@@ -3069,6 +3152,7 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool, worker_m
 				return
 			base_meshes.append(mesh)
 	# Capture plain data under sole ownership. Only Pass 4 publishes before packing and writing.
+	var disk_key := look.key
 	var disk_payload := _disk_payload(work, pieces) if not disk_key.is_empty() else {}
 	var background := not disk_payload.is_empty() and CUT_CACHE.pass4_enabled()
 	var disk_bytes := PackedByteArray()
@@ -3177,6 +3261,8 @@ static func finish_precompute(fx, s, hurry := true) -> bool:
 			job["seeds"] = cut.inputs["seeds"]
 		job["cut_usec"] = cut.cut_usec
 		job["hulls_usec"] = cut.hulls_usec
+		for timer: String in CutWork.SUB_TIMERS:
+			job[timer] = cut.get(timer)
 		if worker_done and not cut.opening_meshes.is_empty():
 			job["prepared_meshes"] = cut.opening_meshes
 		if worker_done and cut.task >= 0 and not job.get("session_cut", false):
@@ -4316,8 +4402,9 @@ class CutBatch extends RefCounted:
 	var helpers := 0
 	var helper_items := 0
 
-	func help(work: Callable, count: int) -> void:
-		var slot := UPLOAD_GATE.cpu_slot(false, Callable(), Callable(), false)
+	# With no CPU slot free a helper gives up at once. wait (issue 4968): it asks again until the batch is over.
+	func help(work: Callable, count: int, wait := false) -> void:
+		var slot := UPLOAD_GATE.cpu_slot(false, over if wait else Callable(), Callable(), wait)
 		if slot < 0: return
 		lock.lock()
 		if closed:
@@ -4343,6 +4430,12 @@ class CutBatch extends RefCounted:
 			if i >= count:
 				return
 			work.call(i)
+
+	func over() -> bool:
+		lock.lock()
+		var done := closed
+		lock.unlock()
+		return done
 
 	func close() -> void:
 		lock.lock()
@@ -4375,13 +4468,12 @@ static func take_cut_helper_work() -> Dictionary:
 	return out
 
 
-static func _run_cut_batch(work: Callable, count: int, lanes: int, label: String) -> void:
+# Issue 4968: batch and jobs carry on one already begun (a cut's disk look-up).
+static func _run_cut_batch(work: Callable, count: int, lanes: int, label: String, batch := CutBatch.new(), jobs: Array[int] = []) -> void:
 	# A task join inside Godot's pool can run queued low-priority work on this stack, bypassing its cap.
 	# The parent claims work too. Once all items are claimed, wait only for helpers already running.
-	var batch := CutBatch.new()
 	# Keep the batch alive in queued callables so late helpers can still see it is closed.
 	var help := func() -> void: batch.help(work, count)
-	var jobs: Array[int] = []
 	for i in mini(lanes, count - 1):
 		jobs.append(WorkerThreadPool.add_task(help, true, label))
 	batch.run(work, count)
@@ -4487,6 +4579,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	var overlap := authored and parallel and not has_open_bay_skin and pieces.size() > 1
 	var cut_faction: String = str(job.get("faction", ""))
 	var open_bay := has_open_bay_skin and (cut_faction == "sunward" or cut_faction == "meridian") and not plan.is_empty()
+	var clock: CutWork = CutWork.new() if is_same(progress, null) else progress   # issue 4968: the sub-timers' only sink
 	var envelope_start := Time.get_ticks_usec()
 	var envelope: TriangleMesh = SECTION._section_envelope(pieces, abort) if authored and not overlap and not open_bay else null
 	var seal_start := Time.get_ticks_usec()
@@ -4539,9 +4632,12 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	# borders two pieces, while a rim the source mesh already had open (a dieted plate's underside, a nozzle mouth) borders
 	# one. Only boundary edges are counted, so this costs next to nothing beside the seal itself.
 	lanes = _reserve_cut_lanes(pieces.size(), share_lanes) if parallel and pieces.size() > 1 else 0
+	var edges_start := Time.get_ticks_usec()
 	if lanes == 0:
 		if overlap:
 			envelope = SECTION._section_envelope(pieces, abort)
+			clock.envelope_usec = Time.get_ticks_usec() - edges_start
+			edges_start = Time.get_ticks_usec()
 		for pc: Dictionary in pieces:
 			if not is_same(abort, null) and abort.cancelled(): return []
 			CAPS._seal_edges(pc, abort)
@@ -4559,12 +4655,15 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 				if not is_same(progress, null):
 					progress.envelope_usec = Time.get_ticks_usec() - start
 			else:
-				CAPS._seal_edges(pieces[i - 1], abort), pieces.size() + 1, lanes, "death cut edges")
+				CAPS._seal_edges(pieces[i - 1], abort)
+				clock.note_ms("seal_edges_ms", edges_start), pieces.size() + 1, lanes, "death cut edges")
 		envelope = fitted[0]
 	else:
 		_run_cut_batch(func(i: int) -> void:
 			var pc_i: Dictionary = pieces[i]
 			CAPS._seal_edges(pc_i, abort), pieces.size(), lanes, "death cut edges")
+	if lanes == 0 or not overlap:   # beside the envelope each piece has noted its own end, as this one can be the envelope's
+		clock.note_ms("seal_edges_ms", edges_start)
 	if not is_same(abort, null) and abort.cancelled(): return []
 	# The edge batch handed its lanes back, so the loops reserve their own (Artoo on PR 2427).
 	lanes = _reserve_cut_lanes(pieces.size(), share_lanes) if parallel and pieces.size() > 1 else 0
@@ -4575,6 +4674,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 		for key: AABB in ends.values():
 			sides[key] = int(sides.get(key, 0)) + 1
 	if bool(job.get("seam_tell", false)): _trace_tell(pieces)
+	var loops_start := Time.get_ticks_usec()
 	if lanes == 0:
 		for pc: Dictionary in pieces:
 			if not is_same(abort, null) and abort.cancelled(): return []
@@ -4583,8 +4683,9 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 		_run_cut_batch(func(i: int) -> void:
 			var pc_i: Dictionary = pieces[i]
 			CAPS._seal_loops(pc_i, abort, envelope, sides), pieces.size(), lanes, "death cut seals")
-	if not is_same(progress, null):
-		progress.seal_usec = Time.get_ticks_usec() - seal_start
+	clock.seal_usec = Time.get_ticks_usec() - seal_start
+	clock.seal_envelope_ms = float(clock.envelope_usec) / 1000.0
+	clock.note_ms("seal_loops_ms", loops_start)
 	return pieces
 
 
@@ -4987,6 +5088,8 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 		open_wounds = job["open_wounds"]
 	var labelled := not tri_piece.is_empty() or whole_piece >= 0
 	var route_plan := plan
+	# Issue 4952: the surface as PROXY.stocked takes it. Empty: the stand-in is the cut's own.
+	var shared: Dictionary = (sd["stand"] as Dictionary).merged({"arrays": arr, "at": xf}) if sd.has("stand") else {}
 	var nv: int = v.size()
 	if not plan.is_empty():
 		if sd.has("anchor"):
@@ -5012,7 +5115,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			# Issue 2966 r8 / 4103: whole-part and whole-quad open-bay tearing for Sunward and Meridian.
 			var whole_f: bool = open_bay_faction
 			var pre_margin: float = maxf(float(plan["L"]) * SMALL_PART_WELD, 1e-6) * 2.0 if inside and whole_f else 0.0
-			var pre_rf: PackedInt32Array = PROXY.plan_pieces(vl, idx, sp, _piece_at, pre_margin, PLAN.Points.new(sp) if PLAN.perf6 else null)
+			var pre_rf: PackedInt32Array = PROXY.plan_pieces(vl, idx, sp, _piece_at, pre_margin, PLAN.Points.new(sp) if PLAN.perf6 else null, shared, helpers)
 			var defer_skin := helpers and not inside and not labelled and idx.size() / 3 >= CUT_BLOCK_TRIS * 2
 			route_plan = sp
 			var rf := _refine(sp, vl, arr, idx, float(plan["L"]) * (REFINE_EPS if inside else REFINE_EPS_SKIN), inside, abort, whole_f, pre_rf, defer_skin)
@@ -5023,12 +5126,13 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			idx = rf["idx"]
 			tri_piece = rf["piece"]
 			nv = vl.size()
+			shared = {}   # split along the tears: no longer the source surface
 	var classify_start := Time.get_ticks_usec()
 	var liners: Array[LinerWound] = []
 	if is_sunward_liner:
 		for e: BREACH.Ent in open_wounds:
 			if e.has_cut(): liners.append(LinerWound.new(e))
-	var pre: PackedInt32Array = PROXY.plan_pieces(vl, idx, plan, _piece_at, 0.0, PLAN.Points.new(plan) if PLAN.perf6 else null) if not plan.is_empty() and tri_piece.is_empty() and whole_piece < 0 else PackedInt32Array()
+	var pre: PackedInt32Array = PROXY.plan_pieces(vl, idx, plan, _piece_at, 0.0, PLAN.Points.new(plan) if PLAN.perf6 else null, shared, helpers) if not plan.is_empty() and tri_piece.is_empty() and whole_piece < 0 else PackedInt32Array()
 	var nt := idx.size() / 3
 	var blocks := ceili(float(nt) / CUT_BLOCK_TRIS) if helpers and not labelled and nt >= CUT_BLOCK_TRIS * 2 else 1
 	var lanes := _reserve_cut_lanes(blocks - 1, true) if blocks > 1 else 0

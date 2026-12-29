@@ -106,9 +106,11 @@ func _check_hull() -> void:
 		"the back-face liner is glossy at the opening (roughness %s, guide 0.22)" % (back_rough.get_string(2) if back_rough != null else "missing"))
 	# The soot fall-off a non-glass faction still uses is untouched.
 	_check(code.contains("float fx_matte = max(fx_soot, fx_buckle * 0.75);"), "other factions keep their matte soot round a hole")
-	# Every StandardMaterial3D adapts to EXTERIOR (which draws a coat); a source without CLEARCOAT drops GLASS_COAT_LINE.
-	_check(code.contains(HULL.GLASS_COAT_LINE) == HULL.EXTERIOR.contains("CLEARCOAT"),
-		"the glass coat raise is written where EXTERIOR draws a coat")
+	# Coated materials keep GLASS_COAT_LINE; uncoated sources (including default EXTERIOR) drop it (issue 4979).
+	var uncoat_dmg := HULL.damage_material(StandardMaterial3D.new(), Transform3D.IDENTITY, {"count": 0}, 24.0)
+	_check(code.contains(HULL.GLASS_COAT_LINE) and not HULL.EXTERIOR.contains("CLEARCOAT")
+		and not uncoat_dmg.shader.code.contains(HULL.GLASS_COAT_LINE),
+		"the glass coat raise is written on coated sources and omitted on uncoated EXTERIOR")
 	var plain_src := "shader_type spatial;\nvoid vertex() {}\nvoid fragment() { ALBEDO = vec3(0.5); ROUGHNESS = 0.4; METALLIC = 0.0; SPECULAR = 0.5; EMISSION = vec3(0.0); }\n"
 	var plain_code := HULL._damage_code(plain_src)
 	_check(not plain_code.contains(HULL.GLASS_COAT_LINE),
