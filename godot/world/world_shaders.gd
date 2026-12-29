@@ -71,6 +71,46 @@ float ring_fbm_flow(float base_ang, float omega, float flow_t, float k, float y)
 	float inv_std = inversesqrt(max(w0 * w0 + w1 * w1, 0.5));
 	return clamp(0.5 + (mix(s0, s1, w1) - 0.5) * inv_std, 0.0, 1.0);
 }
+vec3 apply_outer_cap(vec3 col, float r, vec3 cap, out float fade_out) {
+	fade_out = 1.0;
+	if (cap.z <= 0.0 || cap.y <= cap.x) { return col; }
+	fade_out = 1.0 - smoothstep(cap.x, cap.y, r);
+	float enter = cap.x > 0.0 ? smoothstep(max(cap.x - 1.5, 0.0), cap.x, r) : 1.0;
+	float peak = max(col.r, max(col.g, col.b));
+	return col * mix(1.0, peak > 1e-4 ? min(1.0, cap.z / peak) : 1.0, enter) * fade_out;
+}
+"""
+
+# Map-only Hollow Sun crown stage profile shared by LENS (High/Max) and map3d_shaders.gd BH_LENSED (Low/Compatibility).
+const MAP_CROWN_LIB := """
+vec2 hs_map_crown(int st, float u, float side, float elev, float sp) {
+	float up_e = smoothstep(0.05, 0.62, elev);
+	float dn_e = smoothstep(0.10, 0.72, -elev);
+	if (st == 1) {
+		float d_hi = (u - 0.10) / 0.10; float d_lo = (u - 0.08) / 0.08;
+		return vec2((exp(-d_hi * d_hi) * smoothstep(0.16, 0.76, elev) + exp(-d_lo * d_lo) * dn_e * 0.25) * (0.75 + 0.35 * sp), 0.68);
+	}
+	if (st == 2) {
+		float arch_u = 0.12 + 0.34 * (1.0 - side * side);
+		float d_arch = (u - arch_u) / (0.14 + 0.08 * (1.0 - side * side));
+		float bent = exp(-d_arch * d_arch) * up_e;
+		float d_lo = (u - 0.15) / 0.12;
+		return vec2((bent * 1.12 + (1.0 - smoothstep(0.06, arch_u + 0.06, u)) * up_e * 0.30 + exp(-d_lo * d_lo) * dn_e * 0.45) * (0.58 + 0.64 * sp), clamp(bent * 0.32, 0.0, 0.35));
+	}
+	float d_base = (u - 0.15) / 0.14; float gap_x = (side - 0.04) / 0.22;
+	float la = (side + 0.46) / 0.28; float lr = (u - (0.54 + 0.10 * sp)) / 0.20;
+	float ra = (side - 0.42) / 0.22; float rr_s = (u - (0.42 + 0.08 * sp)) / 0.16;
+	float shoulders = (exp(-la * la - lr * lr) + exp(-ra * ra - rr_s * rr_s) * 1.14) * smoothstep(0.05, 0.45, elev) * (0.48 + 0.88 * sp);
+	float d_lo = (u - 0.16) / 0.13;
+	float env = (exp(-d_base * d_base) * up_e * (1.0 - 0.44 * exp(-gap_x * gap_x)) + exp(-d_lo * d_lo) * dn_e * 0.56) * (0.55 + 0.70 * sp) + shoulders * 0.95;
+	return vec2(env, clamp(shoulders * 0.40, 0.0, 0.55));
+}
+vec3 hs_map_crown_rgb(int st, vec3 c, float u, float side, float elev, float sp, float band) {
+	vec2 crown = hs_map_crown(st, u, side, elev, sp);
+	vec3 hot_tint = st == 1 ? vec3(1.0, 0.96, 0.90) * 1.75 : vec3(1.0, 0.88, 0.66) * (1.85 - 0.6 * u);
+	vec3 rgb = mix(c, hot_tint, crown.y) * (band * crown.x);
+	return rgb * min(1.0, 1.86 / max(max(rgb.r, max(rgb.g, rgb.b)), 1e-4));
+}
 """
 
 # High gas uses the same hash at the same lattice corners and the same easing.
@@ -109,6 +149,7 @@ uniform vec3 cool = vec3(0.55, 0.12, 0.04);
 uniform float front_only = 0.0;
 uniform vec3 hole_center = vec3(0.0);
 uniform float inner = 0.0;     // 1: draw only the inner, dense part (the outer part is DISC_SOFT)
+uniform vec3 outer_cap = vec3(0.0);
 """ + RING_NOISE + """
 varying vec3 vL;
 varying vec3 vW;
@@ -164,12 +205,14 @@ void fragment() {
 #ifdef DISC_SOFT
 	if (u0 < 0.6) { discard; }
 	float body = dens / max(ramp, 1e-3);
-	ALBEDO = c * body * gain;
-	ALPHA = clamp(ramp * smoothstep(0.04, 0.5, body), 0.0, 1.0);
+	float cap_fade = 1.0;
+	ALBEDO = apply_outer_cap(c * body * gain, rr, outer_cap, cap_fade);
+	ALPHA = clamp(ramp * smoothstep(0.04, 0.5, body), 0.0, 1.0) * cap_fade;
 #else
 	if (inner > 0.5 && u0 > 0.64) { discard; }
 	if (dens < 0.035) { discard; }
-	ALBEDO = c * dens * gain;
+	float cap_fade = 1.0;
+	ALBEDO = apply_outer_cap(c * dens * gain, rr, outer_cap, cap_fade);
 #endif
 }
 """
@@ -198,6 +241,7 @@ uniform float seed = 0.0;
 uniform vec3 hot = vec3(1.0, 0.85, 0.65);
 """ + RING_NOISE + """
 uniform vec3 cool = vec3(0.6, 0.16, 0.05);
+uniform vec3 outer_cap = vec3(0.0);
 varying vec3 vL;
 varying vec3 vW;
 void vertex() { vL = VERTEX; vW = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
@@ -217,7 +261,8 @@ void fragment() {
 	vec3 c = mix(hot, cool, smoothstep(0.1, 0.9, u)) * (2.0 - 1.5 * u);
 	vec3 tang = normalize((MODEL_MATRIX * vec4(-q.y, 0.0, q.x, 0.0)).xyz);
 	c *= 1.0 + 0.6 * dot(tang, V);
-	ALBEDO = plasma_color(c) * dens * gain * (0.35 + 0.65 * graz);
+	float cap_fade = 1.0;
+	ALBEDO = apply_outer_cap(plasma_color(c) * dens * gain * (0.35 + 0.65 * graz), r, outer_cap, cap_fade);
 }
 """
 
@@ -249,7 +294,9 @@ uniform float use_local_t = 0.0;
 uniform float local_t = 0.0;
 // issue 3217: the world size of the disc's opaque part (DISC with inner = 1 stops at u = 0.64 of r_in..r_out)
 uniform float disc_r_solid = 2.9;
-""" + RING_NOISE + """
+uniform int map_stage = 0;
+uniform float calm = 0.0;
+""" + RING_NOISE + MAP_CROWN_LIB + """
 varying vec2 vUv;
 varying vec4 vCenterClip;
 varying float vHalf;
@@ -461,12 +508,18 @@ void fragment() {
 	c *= 1.0 + 0.45 * beam;
 	c = mix(c, c * vec3(0.85, 0.97, 1.2), clamp(beam, 0.0, 1.0) * 0.35);
 	c = mix(c, c * vec3(1.1, 0.8, 0.65), clamp(-beam, 0.0, 1.0) * 0.35);
+	vec3 arc_col = plasma_color(c) * arc * arc_gain;
+	if (map_stage > 0) {
+		float side_s = clamp(dot(pd, ax2), -1.0, 1.0) * (dopR < 0.0 ? -1.0 : 1.0);
+		arc_col = plasma_color(hs_map_crown_rgb(map_stage, c, u, side_s, clamp(dot(pd, up2), -1.0, 1.0), sp, band)) * arc_gain;
+	}
 	// the shadow and the photon ring: thin, sharp, hugging the shadow, a little brighter on the approaching side
 	float sh = 1.0 - smoothstep(0.98, 1.02, ts);
 	float r1 = (ts - 1.02) / 0.011;   // signed: squared by hand, never pow()
 	float r2 = (ts - 1.06) / 0.05;
 	float ring = (exp(-r1 * r1) * 3.2 * (1.0 + 0.25 * beam) + exp(-r2 * r2) * 0.35) * photon;
-	vec3 lensed = mix(col, vec3(0.0), sh) + (plasma_color(c) * arc * arc_gain + ring_col * ring) * (0.95 + 0.05 * sin(t * 0.7));
+	float breath = calm > 0.5 ? 0.95 : (0.95 + 0.05 * sin(t * 0.7));
+	vec3 lensed = mix(col, vec3(0.0), sh) + (arc_col + ring_col * ring) * breath;
 	col = mix(lensed, col, front);
 	ALBEDO = col;
 	// issue 3217: fade out well inside the quad (r = 1 is its inscribed circle) so no edge of it can show

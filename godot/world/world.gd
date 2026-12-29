@@ -1706,6 +1706,7 @@ static func set_hollow_sun_accessibility(body: Dictionary, motion: bool, flashin
 	if lm is ShaderMaterial and is_instance_valid(lm):
 		var flash_k := 0.88 if flashing else 1.0
 		(lm as ShaderMaterial).set_shader_parameter("spin_dir", -1.0 if base_spin < 0.0 else 1.0)
+		(lm as ShaderMaterial).set_shader_parameter("calm", 1.0 if (motion or flashing) else 0.0)
 		(lm as ShaderMaterial).set_shader_parameter("arc_gain", _effective_arc_gain(float(mats.get("base_arc_gain", 1.15)), flashing, dawn_k))
 		(lm as ShaderMaterial).set_shader_parameter("photon", float(mats.get("base_photon", 1.0)) * flash_k)
 	var low_lm: Variant = mats.get("low_lens", null)
@@ -1776,6 +1777,15 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 	var haze_gain := float(opts.get("haze_gain", 0.35))
 	var base_arc_gain := float(opts.get("arc_gain", 1.15))
 	var base_photon := float(opts.get("photon", 1.0))
+	var map_stage := clampi(int(opts.get("map_stage", 0)), 0, 3)
+	var raw_cap: Variant = opts.get("outer_cap", Vector3.ZERO)
+	var outer_cap: Vector3 = raw_cap if raw_cap is Vector3 else Vector3.ZERO
+	var disc_cap := outer_cap
+	var haze_cap := Vector3.ZERO
+	if outer_cap.z > 0.0 and not low:
+		disc_cap = Vector3(outer_cap.x, outer_cap.y, outer_cap.z * 0.6)
+		haze_cap = Vector3(outer_cap.x, outer_cap.y, outer_cap.z * 0.2)
+	var calm := 1.0 if (reduce_motion or reduce_flashing) else 0.0
 	var seg := int(opts.get("disc_seg", 192))
 	var rings := int(opts.get("disc_rings", 16))
 	var disc := MeshInstance3D.new()
@@ -1790,6 +1800,7 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 	dm.set_shader_parameter("gain", disc_gain)
 	dm.set_shader_parameter("inner", 1.0)
 	dm.set_shader_parameter("remnant", remnant)
+	dm.set_shader_parameter("outer_cap", disc_cap)
 	if use_local_t:
 		dm.set_shader_parameter("use_local_t", 1.0)
 		dm.set_shader_parameter("local_t", local_t)
@@ -1803,7 +1814,7 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 	var dm2 := ShaderMaterial.new()
 	var dsh2: Shader = SKEEP.of(HS_SKY.shared_disc_shader(WS.disc_soft()))   # issue 1434/2662: shared Hollow Sun library
 	dm2.shader = dsh2
-	for pn in ["r_in", "r_out", "spin", "spin_phase", "gain", "remnant"]:
+	for pn in ["r_in", "r_out", "spin", "spin_phase", "gain", "remnant", "outer_cap"]:
 		dm2.set_shader_parameter(pn, dm.get_shader_parameter(pn))
 	if use_local_t:
 		dm2.set_shader_parameter("use_local_t", 1.0)
@@ -1829,6 +1840,7 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 			hm.set_shader_parameter("spin_phase", 0.0)
 			hm.set_shader_parameter("gain", haze_gain)
 			hm.set_shader_parameter("remnant", remnant)
+			hm.set_shader_parameter("outer_cap", haze_cap)
 			hm.set_shader_parameter("seed", 3.7 * float(k + 1))
 			if use_local_t:
 				hm.set_shader_parameter("use_local_t", 1.0)
@@ -1864,6 +1876,8 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 		lm.set_shader_parameter("spin", spin)
 		lm.set_shader_parameter("spin_dir", -1.0 if base_spin < 0.0 else 1.0)
 		lm.set_shader_parameter("spin_phase", 0.0)
+		lm.set_shader_parameter("map_stage", map_stage)
+		lm.set_shader_parameter("calm", calm)
 		if use_local_t:
 			lm.set_shader_parameter("use_local_t", 1.0)
 			lm.set_shader_parameter("local_t", local_t)
