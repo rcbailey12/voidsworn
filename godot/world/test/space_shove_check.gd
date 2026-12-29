@@ -174,7 +174,7 @@ func _combat(enabled: bool) -> Array:
 	if enabled: fx.set_shove_limit(4)
 	var trace := []
 	var target := fx.ship("T")
-	for event in ["autocannon", "hbattery", "torp", "lance", "ram", "shield", "section", "core"]:
+	for event: String in ["autocannon", "hbattery", "torp", "lance", "ram", "shield", "section", "core"]:
 		fx.space_shoves.clear()
 		var due: float = fx.now
 		match event:
@@ -199,7 +199,7 @@ func _combat(enabled: bool) -> Array:
 				while fx.now < until:
 					fx.step(1.0 / 30.0)
 		trace.append([fx.now, fx.rng.state])
-		var expected := enabled and event != "autocannon"
+		var expected: bool = enabled and event != "autocannon"
 		_check(fx.space_shoves.size() == int(expected), event + " emits once only when eligible")
 		if not fx.space_shoves.is_empty():
 			var p := fx.space_shoves[0]
