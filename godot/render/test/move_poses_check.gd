@@ -4,6 +4,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const SV := preload("res://render/ship_view.gd")
 const FX := preload("res://fx/fx.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
+const CLIP := preload("res://bench/turn_clip_3066.gd")
 const FLEETS := ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]
 const UNIT := 0.56
 const EPS := 0.00001
@@ -98,6 +99,55 @@ func _flight(faction: String, fps: int, samples: Array[Vector2], calm := false) 
 	_check(_read(sv) == Vector2.ZERO, tag + "settled")
 	plan.free()
 	sv.free()
+
+
+# Use the filmed route through the battle adapter. Hand-authoring a pivot
+# between the two legs would bypass the powered retrace that flipped twice.
+func _reverse(battle, unit: Dictionary) -> void:
+	var sv := _view(unit.fac)
+	sv.u = unit
+	var path := CLIP.route_path("reverse")
+	var plan: Dictionary = battle._glide_plan_data(sv, unit, path, false)
+	sv.play_glide(plan.steps, plan.unit_s, plan.opts)
+	var previous := sv.cur_yaw
+	var drawn := previous
+	var peak := 0.0
+	var sweep := 0.0
+	var farthest := 0.0
+	for frame in ceili((sv.path_dur + 1.0) * 60.0):
+		sv._process(1.0 / 60.0)
+		var bow := sv.hull.global_basis.x
+		var heading := atan2(-bow.z, bow.x)
+		var step := absf(angle_difference(previous, sv.cur_yaw))
+		peak = maxf(peak, maxf(step, absf(angle_difference(drawn, heading))))
+		sweep += step
+		farthest = maxf(farthest, sv.position.x)
+		previous = sv.cur_yaw
+		drawn = heading
+	var tag := "%s reverse " % unit.fac
+	_check(rad_to_deg(peak) < 3.5, tag + "peak root or hull step %.3f deg at 60 Hz" % rad_to_deg(peak))
+	_check(absf(sweep - PI) < EPS and absf(angle_difference(sv.cur_yaw, SV.yaw_of(3))) < EPS, tag + "one half turn")
+	_check(farthest > 1.9 * battle.board.HW and sv.position.is_equal_approx(battle.board.hex_world(1, 0)), tag + "out and back")
+	_check(not sv.busy() and _read(sv) == Vector2.ZERO, tag + "settled")
+	sv.free()
+
+
+func _reverse_fleets() -> void:
+	var rules := SV.HT.RULES.new()
+	var error := rules.load_tables(SV.HT.RULES.TABLES_PATH)
+	if not error.is_empty():
+		_check(false, error)
+		return
+	var battle := CLIP.BATTLE.new()
+	battle.board = CLIP.BOARD.new()
+	var flown := {}
+	for unit: Dictionary in rules.HULLS.values():
+		if unit.get("cls") == "Cruiser" and unit.fac in FLEETS and not flown.has(unit.fac):
+			_reverse(battle, unit)
+			flown[unit.fac] = true
+	_check(flown.size() == FLEETS.size(), "reverse covers all six cruisers")
+	battle.board.free()
+	battle.free()
 
 
 func _peaks(faction: String, mass: float) -> Vector3:
@@ -293,6 +343,7 @@ func _move_then_fire() -> void:
 func _run() -> void:
 	var orphans := Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)
 	_interruptions()
+	_reverse_fleets()
 	var styles := {}
 	for faction: String in FLEETS:
 		var samples: Array[Vector2] = []

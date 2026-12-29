@@ -3798,6 +3798,10 @@ func _gl_follow(yaw: float, dist: float, tm: float) -> float:
 	if Vector2(tg.x, tg.z).length_squared() < 1e-8:
 		return yaw
 	var a := angle_difference(yaw, atan2(-tg.z, tg.x))
+	# A powered leg can retrace its own hexes. Arc speed stays positive even
+	# when the tangent points astern. Fade steering from one facing off to
+	# abeam so only the timed spin turns the nose while backing up.
+	w *= 1.0 - smoothstep(PI / 3.0, PI / 2.0, absf(a))
 	return yaw + (a - clampf(a, -deg_to_rad(2.0), deg_to_rad(2.0))) * w
 
 

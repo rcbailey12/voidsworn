@@ -226,7 +226,7 @@ func _setup_view(drive: bool) -> void:
 	layer.add_child(label)
 
 
-func _path(name: String) -> Array:
+static func route_path(name: String) -> Array:
 	var q := 0
 	var r := 0
 	var f := 0
@@ -259,7 +259,7 @@ func _fleet_spec(cls: String) -> Dictionary:
 	return {}
 
 func _fly(route: String, r_cam: float, seconds: float, out: String) -> Dictionary:
-	var path := _path(route)
+	var path := route_path(route)
 	var ram: bool = ROUTES[route].has("target")
 	var ship: Dictionary = _fleet_spec(ROUTES[route].ship) if ram else SHIPS[ROUTES[route]["ship"]]
 	if route in ["start60", "one_hex60", "reverse"] and args["drive_faction"] != "sunward":
