@@ -208,9 +208,9 @@ function evaluate(data) {
     alert('FRICTION_SPIKE', `${spikes.slice(0, 3).map(({ type, times, lost }) => `${type} ${times}x ${Math.round(lost / 100)}m`).join(', ')} in ${LIMITS.frictionHours}h. Propose one fix.`);
   }
 
-  const summary = `main ${main.red ? 'red' : 'green'} at ${main.latest.head_sha.slice(0, 9)}, ${pulls.length} open PRs, ${ready.length} ready, review_debt=${debt}${debt > LIMITS.debtResume ? ` (a running brake holds until ${LIMITS.debtResume})` : ''}, ` +
+  const summary = (data.missed ? `PARTIAL, new rows that joined while it read and are not in this: ${data.missed} | ` : '') + `main ${main.red ? 'red' : 'green'} at ${main.latest.head_sha.slice(0, 9)}, ${pulls.length} open PRs, ${ready.length} ready, review_debt=${debt}${debt > LIMITS.debtResume ? ` (a running brake holds until ${LIMITS.debtResume})` : ''}, ` +
     `runner wait p90 ${waits.length ? `${Math.round(slow)}s` : 'none'} over ${waits.length} jobs, ${friction.rows.length} friction entries in ${LIMITS.frictionHours}h` +
-    (friction.broken ? `, ${friction.broken} broken lines` : '') + (data.missed ? `, rows that a moving list may lack: ${data.missed}` : '');
+    (friction.broken ? `, ${friction.broken} broken lines` : '');
   return { alerts, summary, debt };
 }
 
@@ -257,24 +257,25 @@ function reader(get) {
 
 async function live(get = ghGet, now = Date.now()) {
   const read = reader(get);
-  // Every row of a list that GitHub counts, over all its pages. A row that joins or leaves between two pages moves the count, so the list repeats
-  // one and misses one. A list that matches the largest count of its pages is whole. Any other is read again, and the rows of all reads are put
-  // together by id. After the last read they are good enough only when the count itself was seen to move, and that read lacks no more rows than it
-  // moved (issue 4984). Rows of an earlier read cannot fill that gap, because they may have left since. The digest names it. A steady count that the rows do not meet, no count, or a
-  // list at the cut, where GitHub can count 0, is an error: a slow job in the gap would look like a quiet queue.
+  // Every row of a list that GitHub counts, over all its pages. A list with as many rows as the largest count of its pages is whole. Any other is
+  // read again, and the rows of all reads are put together by id. A row that joins while the pages are read lifts the count, repeats a row on the
+  // next page and is missed itself (issue 4984). That is the one gap that passes, after the last read: every page is as long as its own count says,
+  // none is missing, the count only rose, and it rose by at least as many rows as are missing. So those joined seconds ago, and the digest names
+  // them. Anything else is an error, because a slow job in the gap would look like a quiet queue: a row that left hides an older one, a page is
+  // short or not there, the list has more rows than its count, or it is at the cut, where GitHub can count 0.
   let missed = 0;
   const every = async (route, key) => {
-    const seen = new Map(), counts = [];
+    const seen = new Map();
     for (let tries = 1; ; tries++) {
       const pages = await read(route, true), rows = new Map(pages.flatMap(page => page[key]).map(row => [row.id, row]));
-      const count = Math.max(...pages.map(page => page.total_count));
+      const counts = pages.map(page => page.total_count), count = Math.max(...counts);
       if (rows.size === count) return [...rows.values()];
       for (const [id, row] of rows) seen.set(id, row);
-      counts.push(...pages.map(page => page.total_count));
       if (tries < READS) continue;
-      const gap = count - rows.size, low = Math.min(...counts), moved = Math.max(...counts) - low;
-      if (!(moved > 0 && low > 0 && gap <= Math.min(moved, DRIFT) && Math.max(count, seen.size) < CUT)) throw new Error(`GitHub counts ${count} ${key} and lists ${rows.size}`);
-      missed += Math.max(gap, 0);
+      const size = pages[0]?.[key].length, gap = count - rows.size, full = counts.at(-1) <= pages.length * size &&
+        pages.every((page, i) => page[key].length === Math.min(size, counts[i] - i * size) && !(counts[i] < counts[i - 1]));
+      if (!(full && gap <= Math.min(count - counts[0], DRIFT) && count < CUT)) throw new Error(`GitHub counts ${count} ${key} and lists ${rows.size}`);
+      missed += gap;
       return [...seen.values()];
     }
   };
