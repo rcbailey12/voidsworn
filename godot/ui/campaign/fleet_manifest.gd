@@ -501,7 +501,7 @@ func hold(ship: Dictionary) -> void:
 		b.pressed.connect(func(): state["mode"] = ""; C.act("equip", str(i) + ":" + ship["uid"])); v.add_child(b)
 
 func doctrine() -> void:
-	var v = chooser("Fleet doctrine"); var fa = View.faction_action(C)
+	var v = chooser("Faction action"); var fa = View.faction_action(C)
 	if fa.is_empty(): v.add_child(body("No faction action available.")); return
 	v.add_child(body(str(fa["n"]).to_upper(), 32, GS.TEXT, GS.sheet_name())); v.add_child(body(fa["d"]))
 	var asked := str(state.get("spend_graft", ""))
@@ -509,7 +509,7 @@ func doctrine() -> void:
 	state.erase("spend_graft")   # the hold changed under the question
 	v.add_child(body(fa["cost"], 18, GS.TEXT))
 	if fa["armed"]: v.add_child(body("Armed for the next battle."))
-	var b = Button.new(); b.text = "Used This Sector" if fa["used"] else "Use Doctrine"
+	var b = Button.new(); b.text = "Used This Sector" if fa["used"] else "Use Faction Action"
 	b.disabled = not C.verbCanUse(); style_link(b); b.alignment = HORIZONTAL_ALIGNMENT_LEFT; b.set_meta("faction_action", true)
 	var graft := _graft_spent()
 	if graft != "": b.pressed.connect(func(): state["spend_graft"] = graft; refresh())

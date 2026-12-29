@@ -245,7 +245,7 @@ static func route_hunter(C) -> Dictionary:
 	var fleet := str(C.FACTIONS[N["fac"]]["n"])
 	if C.jt(N.get("dead")): return {"name": fleet, "pills": [["", "No Hunter this sector", &"good"]], "detail": "", "pursuit": ""}
 	var gate: bool = C.hunterBossOnly(N)
-	var detail := "%s came back and waits beside the flagship." if gate else "%s. You fight one Hunter in every sector, before the rest stop."
+	var detail := "%s came back and waits beside the flagship." if gate else "%s. You fight one Hunter in every sector, before the repair dock."
 	if not gate and int(C.RUN.get("stats", {}).get("battles", 0)) >= 1:
 		detail += " Winning fills the Hunter clock and can bring it sooner."
 	return {"name": fleet, "detail": detail % C.hunterFull(N), "pursuit": hunter_pursuit(C),

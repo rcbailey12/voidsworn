@@ -418,8 +418,8 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 		"tow":
 			# Issue 4054 B6: the hull she actually arrives with, as campaign.gd tows her (35% of her fresh maximum).
 			var th := tow_hull(str(w.get("tpl", "")))
-			b.tooltip_text = ("Joins your fleet at 35%% hull (%s / %s). Patch her up at a shipyard." % [C.numstr(th.x), C.numstr(th.y)]) if th.y > 0.0 \
-				else "Joins your fleet at 35% hull. Patch her up at a shipyard."
+			b.tooltip_text = ("Joins your fleet at 35%% hull (%s / %s). Repair it at a shipyard." % [C.numstr(th.x), C.numstr(th.y)]) if th.y > 0.0 \
+				else "Joins your fleet at 35% hull. Repair it at a shipyard."
 	b.tooltip_text = ("%s (%s). %s" % [pick_title, {"mod": "R", "cred": "C", "tow": "T"}[kind], b.tooltip_text]).strip_edges()
 	b.pressed.connect(choose.bind(kind))
 	return b
@@ -525,7 +525,7 @@ func _tow_preview(w: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void
 	stats.append(C.numstr(C.z0(hull.get("slots"))) + (" refit slot" if int(C.z0(hull.get("slots"))) == 1 else " refit slots"))
 	low.add_child(ui.lbl(" · ".join(stats), 17, ui.BONE2))
 	low.get_child(0).name = "TowStats"
-	low.tooltip_text = str(hull.get("n", "")) + ". She joins at 35% hull; patch her up at a shipyard."
+	low.tooltip_text = str(hull.get("n", "")) + ". Joins at 35% hull. Repair it at a shipyard."
 
 
 # Issue 4054 B6: (arriving hull, full hull) for a towed wreck, read-only: campaign.gd's tow makes newShip(tpl), which
