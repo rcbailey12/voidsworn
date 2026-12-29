@@ -27,7 +27,8 @@ const System := preload("res://ui/campaign/map3d_system.gd")
 const MapSH := preload("res://ui/campaign/map3d_shaders.gd")
 
 const FACTIONS := ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]
-const EXPECTED_HULKS: Array[String] = ["B20_11", "B21_11", "C14s_23", "D20_23", "H8_23", "I11_37", "I15_11", "V15_37"]
+const EXPECTED_HULKS := {"B20_11": "chorus", "B21_11": "chorus", "C14s_23": "hullbreakers", "D20_23": "eclipse",
+	"H8_23": "meridian", "I11_37": "glasswrights", "I15_11": "glasswrights", "V15_37": "sunward"}
 const DONOR_GLOW_SHADER := "shader_type spatial;\nuniform vec4 tint : source_color = vec4(0.9, 0.8, 0.6, 1.0);\nvoid fragment() {\n\tALBEDO = tint.rgb; METALLIC = 0.9; ROUGHNESS = 0.1; SPECULAR = 0.9;\n\tRIM = 1.0; CLEARCOAT = 1.0; BACKLIGHT = vec3(0.8, 0.4, 0.2); SSS_STRENGTH = 0.6; EMISSION = vec3(5.0);\n}\n"
 const HULK_SCENE := "res://dead_wreck_4136_hull.tscn"   # never written: the packed stand-in takes over the path
 const RIMS := LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER
@@ -470,6 +471,7 @@ func _donor_materials(fac: String) -> Array[Material]:
 
 
 func _check_donor_hulk(code: String, fac: String, band: Vector2) -> String:
+	var orphans0 := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 	var sources := _donor_materials(fac)
 	var before := sources.map(func(src): return _state(src))
 	var mesh := ArrayMesh.new()
@@ -508,6 +510,7 @@ func _check_donor_hulk(code: String, fac: String, band: Vector2) -> String:
 					bad.append("shader surface %d incomplete blackout" % s)
 	if seen != 4: bad.append("checked %d/4 surfaces" % seen)
 	_free_wreck(hulk)
+	if int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) > orphans0: bad.append("leaked orphan node")
 	for i in sources.size():
 		if _state(sources[i]) != before[i]: bad.append("live source %d mutated" % i)
 	return "; ".join(bad)
@@ -539,9 +542,8 @@ func _hole_hulk() -> void:
 	donors.sort()
 	A4P._man = {"ships": ships}
 	var all_facs := A4P.HULKS.size() == FACTIONS.size() and FACTIONS.all(func(f): return A4P.HULKS.has(f))
-	_report(all_facs and dups == 0 and donors.size() == 8 and donors == EXPECTED_HULKS
-		and str(donor_owner.get("B21_11", "")) == "chorus" and str(donor_owner.get("I15_11", "")) == "glasswrights",
-		"A4P.HULKS covers all 8 derelict donors across 6 factions including Wave 4A cruisers B21_11 and I15_11 (%s)" % str(donors))
+	_report(all_facs and dups == 0 and donors.size() == EXPECTED_HULKS.size() and donor_owner == EXPECTED_HULKS,
+		"A4P.HULKS maps all 8 derelict donors across 6 factions to their exact expected owners including Wave 4A cruisers B21_11 and I15_11 (%s)" % str(donor_owner))
 	var cells: Array = []
 	for q in range(-2, 3):
 		for r in range(-2, 3):
@@ -549,11 +551,15 @@ func _hole_hulk() -> void:
 				cells.append([q, r])
 	cells.append_array([[3, -1], [3, -2], [-3, 2], [-3, 3]])   # a ragged edge past the round core
 	for code: String in donors:
+		var expected_fac := str(EXPECTED_HULKS.get(code, ""))
 		var fac := A4P.hulk_faction(code)
 		var band := DEAD.hulk_band(fac)
-		var want_band := DEAD.CHORUS_HULK_BAND if fac == "chorus" else DEAD.HULK_BAND
-		_report(fac == str(donor_owner[code]) and band == want_band and band.x > 0.0 and band.y > band.x,
-			"%s resolves faction %s and valid hulk band %s" % [code, fac, str(band)])
+		var want_band := DEAD.CHORUS_HULK_BAND if expected_fac == "chorus" else DEAD.HULK_BAND
+		_report(expected_fac != "" and str(donor_owner.get(code, "")) == expected_fac and fac == expected_fac
+			and band == want_band and band.x > 0.0 and band.y > band.x,
+			"%s resolves expected faction %s (got %s) and valid hulk band %s" % [code, expected_fac, fac, str(band)])
+		var check_fac := expected_fac if expected_fac != "" else fac
+		var check_band := want_band if expected_fac != "" else band
 		var rng := RandomNumberGenerator.new()
 		rng.seed = hash(code)
 		var hulk := BV.broken_hulk(code, rng)
@@ -568,7 +574,7 @@ func _hole_hulk() -> void:
 				sizes.append(box.size.x * box.size.y * box.size.z)
 				along.append((piece.transform * box).get_center().x)
 				for i in piece.mesh.get_surface_count():
-					var why := _cold(piece.get_active_material(i), fac, band)
+					var why := _cold(piece.get_active_material(i), check_fac, check_band)
 					if why != "":
 						bad = why
 			if sizes.size() < 3 or sizes.size() > 5:
@@ -578,9 +584,9 @@ func _hole_hulk() -> void:
 			elif along.max() - along.min() < BV.HULK_HOLE_MAX_LEN * 0.5:
 				bad = "a heap, not a ship"
 			_free_wreck(hulk)
-		_report(bad == "", "%s %s breaks into %d uneven cold pieces laid out along the ship %s" % [fac, code, sizes.size(), bad])
-		var donor_bad := _check_donor_hulk(code, fac, band)
-		_report(donor_bad == "", "%s %s A4P.hulk blacks out live, ORM, emissive/glass/sac and shader surfaces %s" % [fac, code, donor_bad])
+		_report(bad == "", "%s %s breaks into %d uneven cold pieces laid out along the ship %s" % [check_fac, code, sizes.size(), bad])
+		var donor_bad := _check_donor_hulk(code, check_fac, check_band)
+		_report(donor_bad == "", "%s %s A4P.hulk blacks out live, ORM, emissive/glass/sac and shader surfaces %s" % [check_fac, code, donor_bad])
 	var board: Node3D = BV.new()
 	root.add_child(board)
 	board.build({"map": {"holes": [{"kind": "hulk", "cells": cells}]}}, _hw)
