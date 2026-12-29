@@ -4827,6 +4827,7 @@ void fragment() {
 """
 
 # One ballistic head and its deposited, cooling history. a3.z is flight time.
+# Positive a4.y is a tail-only packet's cooling time, with a3.w its still flow phase.
 # The R271 tracer supersedes the old two-frame/26 px rule for kind 5 only.
 const NULL_SLUG := """
 shader_type spatial;
@@ -4836,16 +4837,18 @@ uniform float gate = 1.0;
 uniform sampler2D w2_flow : repeat_enable, filter_linear_mipmap;
 varying vec4 vTrace;
 varying vec4 vTint;
-varying vec3 vShape;
+varying vec4 vShape;
+varying float vPhase;
 void vertex() {
 	vec4 a0 = CUSTOM0; vec4 a1 = CUSTOM1; vec4 a2 = CUSTOM2; vec4 a3 = CUSTOM3; vec4 a4 = vec4(UV, UV2);
+	bool tail_only = a4.y > 0.0;
 	float age = scene_t - a0.w;
 	if (age > -0.0001) { age = max(age, 0.0); }
-	vTrace = vec4(0.0); vTint = vec4(0.0); vShape = vec3(0.0);
-	if (age < 0.0 || age >= a1.w || gate <= 0.0) {
+	vTrace = vec4(0.0); vTint = vec4(0.0); vShape = vec4(0.0); vPhase = a3.w;
+	if (age < 0.0 || age >= a1.w || gate <= 0.0 || (tail_only && (a3.x < 0.01 || a3.z <= 0.0))) {
 		""" + HIDE + """
 	} else {
-		float flight = max(a3.z, a4.x < 0.0 ? 0.0001 : 0.016667);
+		float flight = tail_only ? a3.z : max(a3.z, a4.x < 0.0 ? 0.0001 : 0.016667);
 		float head_s = clamp(age / flight, 0.0, 1.0);
 		vec3 dir = snorm(a1.xyz);
 		vec3 seg_tail = (MODEL_MATRIX * vec4(a0.xyz, 1.0)).xyz;
@@ -4854,24 +4857,21 @@ void vertex() {
 		float du_t = frame_world(1.0, max(-(VIEW_MATRIX * vec4(seg_tail, 1.0)).z, 0.01), PROJECTION_MATRIX, 1080.0);
 		float du_h = frame_world(1.0, max(-(VIEW_MATRIX * vec4(head, 1.0)).z, 0.01), PROJECTION_MATRIX, 1080.0);
 		// A tiny head quad exists even at t=0, rooted flush at the muzzle (per-end depth avoids muzzle bloat).
-		vec3 tail = seg_tail - wd * du_t * 8.0;
-		vec3 front = head + wd * du_h * 10.0;
+		vec3 tail = tail_only ? seg_tail : seg_tail - wd * du_t * 8.0;
+		vec3 front = tail_only ? head : head + wd * du_h * 10.0;
 		vec3 base_p = mix(tail, front, VERTEX.x);
 		float du = mix(du_t, du_h, VERTEX.x);
 		vec3 side = snorm(cross(wd, CAMERA_POSITION_WORLD - base_p));
-		float width = max(a3.y, du * 16.0);
+		float width = max(a3.y, du * (tail_only ? 5.0 : 16.0));
 		vec3 p = base_p + side * VERTEX.y * width;
 		POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(p, 1.0);
-		float along = mix(-du_t * 8.0, a3.x * head_s + du_h * 10.0, VERTEX.x) / max(a3.x, 0.001);
-		vTrace = vec4(along, VERTEX.y * width / max(du, 0.00001), age, flight);
-		vShape = vec3(head_s, a3.x / max(du, 0.00001), -a4.x);
+		float along = tail_only ? VERTEX.x * head_s : mix(-du_t * 8.0, a3.x * head_s + du_h * 10.0, VERTEX.x) / max(a3.x, 0.001);
+		vTrace = vec4(along, tail_only ? VERTEX.y : VERTEX.y * width / max(du, 0.00001), age, flight);
+		vShape = vec4(head_s, a3.x / max(du, 0.00001), -a4.x, a4.y);
 		vTint = vec4(a2.rgb, a2.a * gate);
 	}
 }
-void fragment() {
-	float s = vTrace.x; float y = vTrace.y; float age = vTrace.z; float flight = vTrace.w;
-	if (vShape.z > 0.0 && s > 1.0) { discard; }
-	float lag = max(age - s * flight, 0.0);
+vec4 gauss_light(float s, float y, float age, float flight, float lag) {
 	float end_age = max(age - flight, 0.0);
 	// Pixel-scaled muzzle anchor so gauss shots emerge strictly flush from the barrel mouth at every range.
 	float muzzle_px = s * vShape.y;
@@ -4899,8 +4899,26 @@ void fragment() {
 	vec3 violet = vTint.rgb;
 	vec3 colour = violet * (streak * 3.0 + wake * ions * 0.18);
 	colour += vec3(0.92, 0.86, 1.0) * (head * 5.5 + streak * 1.3);
-	ALBEDO = colour * fx_gain * min(vTint.a / 3.0, 1.0);
-	ALPHA = clamp(max(head, max(streak, wake * 0.15)), 0.0, 1.0);
+	return vec4(colour * fx_gain * min(vTint.a / 3.0, 1.0), clamp(max(head, max(streak, wake * 0.15)), 0.0, 1.0));
+}
+void fragment() {
+	float s = vTrace.x; float y = vTrace.y; float age = vTrace.z; float flight = vTrace.w;
+	float lag = age - s * flight;
+	if (vShape.w > 0.0) {
+		if (s < 0.0 || s > vShape.x || lag < 0.0 || lag >= vShape.w) { discard; }
+		// Lock the authored ion strands to passage time, with no scrolling or second head.
+		vec4 flow = texture(w2_flow, vec2(s * flight * 5.0 + vPhase, y + 0.5));
+		float mask = mix(flow.b, flow.r, 0.35) * (1.0 - smoothstep(0.0, 0.5, abs(y)));
+		float cooling = 1.0 - smoothstep(0.0, vShape.w, lag);
+		float gain = mix(1.0, 0.55 * smoothstep(0.0, 0.025, lag), fx_calm);
+		ALBEDO = vTint.rgb * vTint.a * fx_gain * gain * mask;
+		ALPHA = cooling * mask;
+	} else {
+		if (vShape.z > 0.0 && s > 1.0) { discard; }
+		vec4 light = gauss_light(s, y, age, flight, max(lag, 0.0));
+		ALBEDO = light.rgb;
+		ALPHA = light.a;
+	}
 }
 """
 

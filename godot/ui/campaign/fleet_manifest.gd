@@ -147,8 +147,9 @@ func build() -> void:
 		if group.is_empty(): continue
 		var tight := manifest_w < 310.0   # issue 4597 (P1-11): a 5:4 or 4:3 column has no room for both on one line
 		var heading = Control.new(); heading.custom_minimum_size.y = ui.px(66 if tight else 40); list.add_child(heading)
-		head(("Damaged" if group == damaged else "Full hull") + "  " + str(group.size()), Rect2(22, 0, manifest_w, 36), 28, heading)
-		words("Command points", Rect2(22.0 if tight else manifest_w - 148.0, 36.0 if tight else 4.0, 148, 28), 17, GS.TEXT2, null, heading)
+		head(("Damaged" if group == damaged else "Full hull") + "  " + str(group.size()), Rect2(22, 0, manifest_w - 22.0, 36), 28, heading)
+		var cp_head := words("Command points", Rect2(22.0 if tight else manifest_w - 148.0, 36.0 if tight else 4.0, 148, 28), 17, GS.TEXT2, null, heading)
+		if not tight: cp_head.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		for ship in group: row(ship, group == damaged, list)
 	if C.RUN["fleet"].is_empty():
 		var empty_lbl := words("No ships in the fleet.", Rect2(72, 216 + extra_y, manifest_w, 40))
@@ -179,9 +180,10 @@ func row(ship: Dictionary, damaged: bool, parent: Control) -> void:
 	var hull = C.HULLS[ship["tpl"]]; var derived = C.derive(ship)
 	var name_w = GS.sheet_name().get_string_size(str(ship["name"]).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, ui.px(28)).x / k
 	var cls_w = GS.sheet_body().get_string_size(hull["n"], HORIZONTAL_ALIGNMENT_LEFT, -1, ui.px(17)).x / k
-	var cp_x := manifest_w - 34
+	var cp_w := 40.0
+	var cp_x := manifest_w - cp_w
 	var start := clampf(manifest_w * 0.22, 82, 138)
-	var available := cp_x - start - 12
+	var available := maxf(40.0, cp_x - start - 12)
 	var wrap_class: bool = name_w + cls_w + 24 > available
 	var name_height := maxf(38, ceilf(GS.sheet_name().get_multiline_string_size(str(ship["name"]).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, available * k, ui.px(28)).y / k) + 4)
 	# issue 4597: in a narrow column a long class name takes two lines, and the row grows with it
@@ -208,7 +210,8 @@ func row(ship: Dictionary, damaged: bool, parent: Control) -> void:
 	picture(ship, Rect2(22, 5, start - 32, 40), b)
 	head(ship["name"], Rect2(start, 0, available if wrap_class else name_w + 2, name_height), 28, b)
 	words(hull["n"], Rect2(start if wrap_class else start + 18 + name_w, name_height - 4 if wrap_class else 9, available if wrap_class else cls_w + 3, 26), 17, GS.TEXT2, null, b)
-	words(C.numstr(hull["cp"]), Rect2(cp_x, 9, 40, 28), 17, GS.TEXT2, GS.num(), b)
+	var cp_lbl := words(C.numstr(hull["cp"]), Rect2(cp_x, 9, cp_w, 28), 17, GS.TEXT2, GS.num(), b)
+	cp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	if damaged:
 		var y = name_height + cls_height
 		var hull_col := GS.hull_tint(float(ship["hp"]), float(derived["maxHp"]), GS.TEXT2)   # issue 3352 run 4: the battle HUD's warning line

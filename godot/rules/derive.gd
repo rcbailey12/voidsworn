@@ -86,6 +86,15 @@ static func boon_fx(id: Variant, m: float, on_unknown: Callable = Callable()) ->
 		"d_burnswarm": return {"sqIgnite": 0.3}
 		"d_hunter": return {"momCrit": 25.0}
 		"d_inferno": return {"broadIgnite": 0.4, "fireLong": 1.0, "fireDmg": 4.0}
+		"d_ironbrood": return {"lineGuard": 0.15, "hullRegenPct": 0.05}
+		"d_deadlock": return {"stillCrit": 25.0, "longAim": 2.0}
+		"d_arcswarm": return {"sqIon": 0.75, "arcShort": 12.0}
+		"d_arcram": return {"ramArc": 20.0, "burnEv": 15.0}
+		"d_arcflash": return {"breakBoom": 15.0, "fireDmg": 6.0}
+		"d_predator": return {"sqCrit": 25.0, "feast": 0.06}
+		"d_apexrush": return {"ramHeal": 0.12, "speed": 1.0}
+		"d_solarlance": return {"lanceIgnite": 1.0, "huntPct": 0.25}
+		"d_burnrun": return {"momIgnite": 0.5, "momPct": 0.05}
 		"i_wall": return {"wallBrace": 1.0, "wallPlus": 0.1 * (m - 1.0)}
 		"s_chain": return {"chainSh": m / 3.0}
 		"h_brood": return {"broodTithe": 1.0, "broodRepair": 0.1 * (m - 1.0)}

@@ -2,6 +2,7 @@ extends SceneTree
 # Refs #1791. Cache the painted outpost GLB as gen/ships/station_outpost.scn (the board's small-station scene), then read
 # back what the 1-hex hole and the 3-hex teaching cluster use. T2's own cache is never touched. Args: <glb path>.
 const PROPS = preload("res://assets/ships/a4_props.gd")
+const T2 = preload("install.gd")
 
 func _init() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -28,19 +29,14 @@ func _init() -> void:
 					image.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_GENERIC)
 				textures[key] = ImageTexture.create_from_image(image)
 			material.set(prop, textures[key])
+	T2.add_lods(state)
 	var node := doc.generate_scene(state)
 	if node == null: quit(1); return
 	node.set_meta("outpost_export_sha256", FileAccess.get_sha256(args[0]))
-	var packed := PackedScene.new()
-	if packed.pack(node) != OK: quit(1); return
+	var levels: int = T2.lod_levels(node)
 	var path: String = PROPS.OUTPOST_PATH
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
-	if FileAccess.file_exists(path):
-		var kept := path + ".before_" + str(Time.get_unix_time_from_system())
-		if DirAccess.copy_absolute(ProjectSettings.globalize_path(path), ProjectSettings.globalize_path(kept)) != OK:
-			printerr("OUTPOST INSTALL FAILED: could not keep the old cache"); quit(1); return
-	if ResourceSaver.save(packed, path, ResourceSaver.FLAG_COMPRESS) != OK:
-		printerr("OUTPOST INSTALL FAILED: cache write"); quit(1); return
+	var problem: String = T2.save_cache(node, path, path + ".before_" + str(Time.get_unix_time_from_system()))
+	if problem != "": printerr("OUTPOST INSTALL FAILED: ", problem); quit(1); return
 	node.free()
 	# read back both small spots: the one-hex hole and a three-hex teaching cluster
 	# cells are hex centres round the cluster centre, as the board passes them (pointy-top hexes, corner radius 10)
@@ -58,7 +54,7 @@ func _init() -> void:
 				var material := child.get_active_material(i) as BaseMaterial3D
 				if material == null or (material.albedo_texture == null and not material.emission_enabled):
 					printerr("OUTPOST INSTALL FAILED: unpainted surface"); quit(1); return
-		print("OUTPOST ", spot, ": scale ", snappedf(float(readback.get_meta("station_scale")), 0.001), "; ", triangles, " triangles")
+		print("OUTPOST ", spot, ": scale ", snappedf(float(readback.get_meta("station_scale")), 0.001), "; ", triangles, " triangles; ", levels, " LOD levels")
 		readback.free()
 	if not ResourceLoader.exists(PROPS.T2_PATH):
 		print("OUTPOST note: no station_T2 cache here, so the big-spot readback is skipped")

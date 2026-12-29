@@ -9,8 +9,9 @@ extends RefCounted
 # material without it (props, stations, VS_VISUAL_PILOT_B=0) keeps main's exact numbers.
 #
 # Never write TANGENT or BINORMAL here. Godot's own material swaps them for a triplanar frame that folds flat on a 45 degree
-# bevel. It has no anisotropy, so nothing shows; EXTERIOR writes ANISOTROPY, whose highlight divides by that frame, and the
-# hulls burst into white bloom on the RTX 5080. The mesh's own UV frame is the one the normal and bent normal maps were baked in.
+# bevel. With no anisotropy nothing shows. EXTERIOR writes ANISOTROPY only for a source that asks for it (fx_hull.gd _aniso_code,
+# issue 4971); there the highlight divides by that frame, and hulls burst into white bloom on the RTX 5080. The mesh's own UV
+# frame is the one the normal and bent normal maps were baked in.
 #
 # wrap() turns a fitted hull BaseMaterial3D into that ShaderMaterial at run time (no rebake). The wrapper keeps its source as
 # "fx_hull_source", the same mark a damage surface uses, so every reader that unwraps a wound unwraps an intact hull too.
@@ -32,7 +33,8 @@ const LOOK_METAS := ["look_hull", "look_rim_soft", "look_rim_none"]   # read off
 # the grain, so it fades by itself as the grain averages out with distance (mip maps) and never shimmers.
 # grain: the tile's linear mean and spread (measured on the shipped tiles), then a flat roughness shift.
 # coat: strength, coat roughness. band: baked roughness where the coat is full and where it is gone, then the same for
-# baked AO (gone, full). cut: the share of the coat lost on bare metal and in the grain's pits.
+# baked AO (gone, full). cut: the share of the coat lost on bare metal and in the grain's pits. authored_band: band for an authored
+# hull (issue 4977). Painted pearl runs 0.35 to 0.46, past the old band's end; matte ribs and lead start at 0.71 and stay bare.
 # The bands come from area-weighted samples of the shipped hulls: Glasswright facets sit at 0.14 to 0.39, all others wider.
 const PROFILES := {
 	"sunward": {"rough": [0.66, 1.10, 0.050, 0.055], "grain": [0.789, 0.160, 0.0]},   # brushed, forged iron
@@ -40,7 +42,7 @@ const PROFILES := {
 	"meridian": {"rough": [0.58, 1.15, 0.028, 0.015], "grain": [0.912, 0.091, 0.0],     # ceramic against enamel
 		"coat": [0.28, 0.22], "band": [0.42, 0.58, 0.55, 0.88], "cut": [1.0, 0.35]},
 	"glasswrights": {"rough": [0.29, 1.35, 0.030, 0.0], "grain": [0.980, 0.039, 0.0],          # glossy facets, matte ribs
-		"coat": [0.26, 0.18], "band": [0.22, 0.32, 0.45, 0.80], "cut": [0.0, 0.40]},
+		"coat": [0.26, 0.18], "band": [0.22, 0.32, 0.45, 0.80], "authored_band": [0.30, 0.50, 0.45, 0.80], "cut": [0.0, 0.40]},
 	"chorus": {"rough": [0.55, 1.05, 0.040, 0.0], "grain": [0.767, 0.089, 0.010],       # dry chitin, a sheen on open ridges
 		"coat": [0.09, 0.42], "band": [0.30, 0.48, 0.78, 0.98], "cut": [0.0, 0.70]},
 	"eclipse": {"rough": [0.55, 1.22, 0.034, 0.025], "grain": [0.928, 0.078, 0.0],    # faceted obsidian
@@ -286,6 +288,8 @@ static func params(mat: Material, grain_mean := -1.0) -> Dictionary:
 	var band: Array = p.get("band", [0.0, 1.0, 0.0, 1.0])
 	var cut: Array = p.get("cut", [0.0, 0.0])
 	var extras := _extras(m)
+	if extras.get("authored_look", 0) == 1:
+		band = p.get("authored_band", band)
 	var strength := clampf(float(extras.get("coat", coat_k)), 0.0, 1.0) if coat_k > 0.0 else 0.0
 	var floor_ao := float(m.get_meta("look_ao_floor", 0.0)) if m.ao_enabled and not m is ORMMaterial3D else 0.0
 	var hybrid := is_hybrid(m)
@@ -336,13 +340,16 @@ static func refit(worn: Material, src: BaseMaterial3D) -> void:
 	worn.set_meta(META_FIT, src.uv2_scale)
 
 
-# What may change on a source after it was wrapped, all but the fit (META_FIT): the bent normal map, the light, the authored coat
-# and the micro-materials (issue 4396: the opt-in, and which arrays it was bound to). Also the pilot itself: a hybrid hull is
-# wrapped with it on or off, and the two are not the same material.
+# What may change on a source after it was wrapped, all but the fit (META_FIT): the bent normal map, the light, the authored coat,
+# the switches and values of rim, anisotropy, backlight and clearcoat (issue 4977), and the micro-materials (issue 4396: the
+# opt-in, and which arrays it was bound to). Also the pilot itself: a hybrid hull is wrapped with it on or off, and the two are
+# not the same material.
 static func _stamp(m: BaseMaterial3D) -> int:
 	var micro := _micro(m) if _opts_in(m) else []
 	return hash([enabled(), stage1(), m.normal_scale, m.roughness, m.metallic, m.metallic_specular, m.rim, m.ao_light_affect,
 		m.albedo_color, m.emission_enabled, m.emission_energy_multiplier, m.emission,
+		m.rim_enabled, m.rim_tint, m.anisotropy_enabled, m.anisotropy, m.backlight_enabled, m.backlight,
+		m.clearcoat_enabled, m.clearcoat, m.clearcoat_roughness, _extras(m).get("authored_look", 0) == 1,
 		m.bent_normal_texture.get_instance_id() if m.bent_normal_enabled and m.bent_normal_texture != null else 0,
 		m.get_meta("look_ao_floor", 0.0), _extras(m).get("coat"), _extras(m).get("coat_rough"),
 		_extras(m).get(MICRO_KEY), micro.map(func(t: Texture2DArray) -> int: return t.get_instance_id())])

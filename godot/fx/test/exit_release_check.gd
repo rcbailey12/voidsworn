@@ -7,11 +7,13 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #   2. a released fx takes no new cuts (precompute does nothing on it);
 #   3. quit drains: FX.clear_static (static_caches clear_all, main.quit_clean) waits for every retired job;
 #   4. a real A16 blast cut submitted just before the scene change: the caller's time is printed and checked, and the
-#      cut is reaped later (the same set-up as cold_kill_check.gd and Astra's measurement).
+#      cut is reaped later (the same set-up as cold_kill_check.gd and Astra's measurement);
+#   5. plain jobs still in the line at the scene change or the stage's reset hold their abort and see it cancelled (5021).
 # The ship: the installed res://assets/ships/C19_51/C19_51.glb, else the unpainted fixture.
 const FX := preload("res://fx/fx.gd")
 const ROOT := preload("res://tools/ci/world_root.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const GATE := preload("res://fx/fx_upload_gate.gd")
 const FIXTURE := "res://fx/test/fixtures/C19_51_unbaked.glb.gz"
 const INSTALLED := "res://assets/ships/C19_51/C19_51.glb"
 const CALLER_LIMIT_MS := 200.0
@@ -68,6 +70,53 @@ func _round(world: Node3D) -> Node3D:
 	_cur = Node3D.new()
 	world.add_child(_cur)
 	return _cur
+
+
+static func _abort_state(abort: WeakRef) -> String:
+	var held: DEATH.CutAbort = abort.get_ref()
+	return "freed" if held == null else ("cancelled" if held.cancelled() else "not cancelled")
+
+
+# Issue 5021: a plain job's Callable of its abort's own method kept no reference, so the abort went with the fx under the
+# workers still asking it ("Bad address index"). That needs luck; this does not. The low-priority lanes are held, so every
+# job starts after its battle is gone, and another battle's fight has every CPU slot, so a job that cannot see its cancel
+# waits for one instead of ending.
+func _check_plain_jobs(world: Node3D, way: String) -> void:
+	var fx = _fx(_round(world))
+	var hold := Semaphore.new()
+	var lanes: Array[int] = []
+	for i in DEATH.low_lanes():
+		lanes.append(WorkerThreadPool.add_task(func() -> void: hold.wait()))
+	GATE.refill(1)
+	GATE._cpu_active = GATE.held_limit()
+	var ended := Semaphore.new()
+	for i in 8:
+		fx.submit_death_cut(func() -> void: ended.post())
+	var abort: WeakRef = weakref(fx.cut_abort)
+	if way == "reset":
+		fx.reset_encounter()
+	else:
+		_leave(world, fx)
+	var state := _abort_state(abort)
+	check(state == "cancelled" and FX.retired_count() == 8, "%s: 8 jobs in the line hold their abort (%s, %d retired)" % [way, state, FX.retired_count()])
+	for lane in lanes:
+		hold.post()
+	for lane in lanes:
+		WorkerThreadPool.wait_for_task_completion(lane)
+	var limit := Time.get_ticks_msec() + 3000
+	while FX.retired_count() > 0 and Time.get_ticks_msec() < limit:
+		await process_frame
+	var stuck := FX.retired_count()
+	GATE._cpu_active = 0
+	GATE.open(1)   # lets go any job that missed its cancel
+	FX.drain_retired()
+	var ran := 0
+	while ended.try_wait():
+		ran += 1
+	check(stuck == 0 and ran == 8, "%s: each job sees the cancel and ends with no CPU slot free (%d stuck, %d ran)" % [way, stuck, ran])
+	check(_abort_state(abort) == "freed", "%s: the abort goes with the last of them" % way)
+	if way == "reset":
+		_leave(world, fx)
 
 
 func _run() -> void:
@@ -158,6 +207,9 @@ func _run() -> void:
 		frames += 1
 	print("EXIT_RELEASE a16 cut reaped after %d frames, %.0f ms" % [frames, float(Time.get_ticks_usec() - t_reap) / 1000.0])
 	check(FX.retired_count() == 0, "the A16 cut is reaped on later frames")
+	# 5. plain jobs that start only after their battle is gone
+	await _check_plain_jobs(world, "leave")
+	await _check_plain_jobs(world, "reset")
 	world.queue_free()
 	await process_frame
 	FX.clear_static()

@@ -263,10 +263,10 @@ const BOARD_PASS = /^Board \(review\): CODE PASS at [a-f0-9]{40}\s*$/;
 const BY_BOARD = /^\W*(?:\d+[.)]\W*)?(?:(?:\w+\/)?board\b(?![\w./-]*\.(?:gd|c?js|ps1|py|md|json|txt|png|tscn)\b)|the board\b(?:(?: blind)? review\b| ?\([^)]*\)| R\d+\b)* ?(?:[^\w\s]|$)|the board\b.*\bCODE PASS\b)/i;
 const BOARD_POSTS = new RegExp(`^Board \\(review\\): (?:${NOT_CODE.join('|')}) at [a-f0-9]{40}\\s*$`);
 // "alone" is false when something stands above the line. Then it is an example and no exact Board line.
-function verdictsIn(raw, alone) {
+function verdictsIn(raw, alone, more) {
   const line = plain(raw).trimEnd(), m = HEADER.exec(line), name = m?.[2].toLowerCase(), signed = SIGNERS.get(name), voice = VOICES.get(name);
   const holds = word => (voice ? [voice] : [...new Set([...line.matchAll(NAMES)].map(found => VOICES.get(found[1].toLowerCase())))]).map(signer => [signer, word]);
-  const word = HOLD.exec(line)?.[0].toUpperCase();
+  const word = HOLD.test(line) ? HOLD.exec(SIGNED.test(line) ? line : plain(ownWords(raw, more)))?.[0].toUpperCase() : undefined;
   // The account belongs to the Board, so a hold that no reviewer signed is the Board's too, whoever else it names.
   if (word) return SIGNED.test(line) ? holds(word) : [['board', word], ...holds(word).filter(([signer]) => signer !== 'board')];
   if (STRUCK.test(raw)) return holds('STRUCK OUT');
@@ -540,6 +540,91 @@ function onlyShown(line) {
     return TALKED_OF.test(after) && !(/[.!?]\W*$/.test(line.slice(from, end)) && /^\s+[A-Z]/.test(after));   // a sentence of its own, and then the next one
   };
 }
+const asQuotes = line => line.replace(SPAN, (all, ticks, inside) => ' '.repeat(ticks.length - 1) + '\u201c' + inside.replace(/[\u201c\u201d]/g, "'") + '\u201d' + ' '.repeat(ticks.length - 1));
+// Issue 4984: a first line without the hold words that it only shows, in quotation marks or as code. The words right beside one have to say so: "the
+// phrase `HOLD`", "tests cover `HOLD`", "`HOLD` is a word". So does a call such as `cancelled()`. Any other quoted word may be an order,
+// and so may every one in a sentence with a verdict, a gate or a person in it.
+const LISTED_BEFORE = /(?:["\u201c][^"\u201c\u201d]*["\u201d][\s,/*_]*(?:(?:and|or)\s+[*_]*)?)+$/i, SHOWS = new RegExp(raw`\b(?:(?:the|these|for|of|a)\s+(?:words?|wording|phrases?|strings?)|words?\s+(?:such\s+as|like)|(?:trips?|tripped|fires?|fired)\s+on|match(?:es|ed)|print(?:s|ed)|quot(?:es|ed)|asserts?` +
+  raw`|(?:tests?|checks?|rows?|cases?|fixtures?|suites?|patterns?|reader|parser|scanner|lists?)\s+(?:(?:now|also|still|both|only)\s+)*(?:cover(?:s|ed|ing)?|includ(?:es?|ing)|names?|handl(?:es?|ing)|detects?|catch(?:es)?)|(?:tests?|fixtures?|patterns?)\s+(?:for|of))[\s*_]*$`, 'i');
+const SHOWN_AS = /^\W*(?:(?:is|was)\s+(?:only\s+|just\s+)?|as\s+)an?\s+(?:word|phrase|string|pattern|example|quotation)\b/i, CALL = /^\u201c[\w.]+\([^\s\u201d]*\u201d$/;
+function ownWords(line, more = '') {
+  if (line.length > 5000) return line;
+  let label = '';
+  for (let next; (next = ARTOO.exec(line.slice(label.length))); ) label += next[0];
+  if (label) return label + ordersOnly(ownWords(line.slice(label.length)), more);
+  const text = asQuotes(line), shown = onlyShown(text), ends = breaks(text);
+  let out = '', end = 0;
+  for (const { 0: quote, index } of text.matchAll(IN_QUOTES)) {
+    const next = index + quote.length, before = text.slice(Math.max(0, index - 160), index).replace(LISTED_BEFORE, '');
+    const around = text.slice(ends.findLast(end => end <= index), ends.find(end => end >= next)).replace(IN_QUOTES, ' ');
+    if (RULES_ON.test(around) || ASKED.test(around) || !shown(index + 1, index + 1) || !(SHOWS.test(before) || SHOWN_AS.test(text.slice(next, next + 40)) || CALL.test(quote))) continue;
+    out += line.slice(end, index) + ' x ';
+    end = next;
+  }
+  return out + line.slice(end);
+}
+// Artoo writes evidence under its own label (RULEBOOK 2.7), a whole paragraph on the first line: "Most craft never carry that key" held PRs 4972 and
+// 4973 as the Board. Under the label every hold word still holds, as it does without one, unless it has one of the SHAPES of evidence: an ordinary
+// subject does it to an ordinary object, or it describes a thing. A new shape needs proof, and a phrase that nobody thought of holds. No shape fits
+// where the clause names the merge, a pass, the Board or a reviewer (RULES_ON), asks or says what "this" is (ASKED), or has no subject, and none is about a
+// change, a head, a look and the like (THINGS). The lines below the first are read as in any other comment.
+const ARTOO = /^[*_#\s]*Artoo(?:['\u2019]s review\b| \(technical review\))([^:]{0,160}):/i;
+const RULES_ON = new RegExp(raw`\b(?:(?:re-?)?merg\w*|land(?:s|ed|ing)?|prs?|pull\s+requests?|pass(?:es|ed|ing)?|approv\w*|verdicts?|sign-?\s?offs?|(?:re-?)?review\w*|audit\w*|go-?ahead|green\s?-?light|clearances?|permissions?|rulings?|decisions?|gates?|looks?|consent|endors\w*|support\w*|ryan|chair|forward|${ANY_SEAT})\b`, 'i');
+const ASKED = /\b(?:i|we|you|me|us|my|mine|our|must|should|please|mark(?:s|ed)?|recommend\w*|vot(?:e[sd]?|ing)|advi[cs]e\w*|needs?|wants?|insist\w*|wait|stop|pause|nothing|nobody|until|till|pending|unless|do\s+not|don['\u2019]?t|keep|teams?|leads?|owners?|users?|testers?)\b|\b(?:this|it|that|there|here)(?:\s+(?:is|was|are|stays?|remains?|gets?)\b|['\u2019]s\b)/i;
+const LITTLE = raw`the|an?|this|that|these|those|it|its|i|we|you|they|them|their|our|my|your|us|me|he|she|his|her|and|or|but|so|then|than|if|when|while|where|which|who|what|how|why|because|since|as|of|in|on|at|to|for|from|with|by|about|after|before|until|till|unless|without|within|into|over|under|up|down|off|out|again|still|yet|now|here|there|not|no|nor|never|always|only|just|also|too|very|please|be|is|are|was|were|been|being|am|has|have|had|do|does|did|can|could|may|might|must|shall|should|will|would|cannot|lets?|keep|put|both|all|any|each|every|one|two|three|other|another|such|same|more|most|less|few|many|much|some|green|red|yes|ok|okay|(?:every|any|some|no)(?:thing|one|body)|firm|hard|soft|strong|strict|full|formal|final|explicit|temporary|technical|flat|outright|clear|total|complete|wait|stop|stay|pause|pending|awaiting|status|state|decision|outcome|call|\w+ly`;
+const THINGS = raw`changes?|patch(?:es)?|diffs?|heads?|branch(?:es)?|commits?|candidates?|exports?|bakes?|playtest\w*|pilots?|batch(?:es)?|releases?|rounds?|rollouts?|deploy\w*|launch\w*|shipping|looks?|art|visuals?|work|fix(?:es)?|results?|proofs?|receipts?|evidence|captures?|timings?|numbers?|reports?|ci|r\d+|#\d+`;
+const START_OF = raw`(?<![\w'\u2019-])`, NOUN = raw`(?!(?:${LITTLE}|${THINGS})(?![\w-]))[a-z0-9][\w./#-]*`, SUBJECT = new RegExp(START_OF + NOUN, 'i');
+// The words between a subject and its verb. No two of them can match the same text ("only" is one of \w+ly), or a long row of them takes forever.
+const HELPS = raw`(?:(?:now|still|already|also|always|then|therefore|itself|themselves|\w+ly|can|could|may|might|must|should|will|would|does|do|did|not|never)\s+)*`, THE = raw`\b(?:the|an?|that|those|these|its|their|any|every|each)\s+(?:${NOUN}['\u2019]?\s+){0,2}`;
+const DOER = new RegExp(raw`${START_OF}${NOUN}\s+${HELPS}$`, 'i'), OF_IT = raw`(?!(?:[\w./#-]+\s+){0,2}(?:${THINGS})(?![\w-]))${NOUN}`, DONE_TO = new RegExp(raw`^\s+(?:(?:the|an?|that|those|these|this|its|their|all|any|every|each|both|two)\s+)*${OF_IT}`, 'i');
+const RUN = raw`(?:runs?|jobs?|checks?|shards?|workers?|workflows?|lanes?|loads?|requests?|timers?|tweens?|tasks?|threads?|tests?|shots?|hits?|miss(?:es)?)`;
+const PROGRAM = raw`(?:\w+[._][a-z]\w*(?:\(\))?(?::[\d\u2013-]+)?|(?:${RUN}|readers?|writers?|parsers?|guards?|lints?|loaders?|helpers?|scripts?|fixtures?|engines?|servers?|sessions?|logout|login)(?:\s+\d+)?)`;
+// [the hold word, what stands before it in its clause, what stands after it]. No form of "hold" or "block" is here: only the meaning tells "the loop
+// blocks the tree" from "the crash blocks the wake", so all of them hold.
+const SHAPES = [
+  // "the logout revokes the token", "shard 3 rejects the raw image"
+  [/^(?:cancel|reject|revoke)s$/i, new RegExp(raw`${START_OF}${PROGRAM}\s+${HELPS}$`, 'i'), DONE_TO],
+  // "most craft never carry that key", "the fixture does not carry the two scripts"
+  [/^(?:not|never|n.t)\b.*\bcarr/i, new RegExp(raw`${START_OF}${NOUN}\s+(?:does\s+|did\s+)?$`, 'i'), DONE_TO],
+  // "the buffers no longer match"
+  [/^no longer$/i, DOER, new RegExp(raw`^\s+(?!(?:counts?|appl(?:y|ies)|stands?|holds?|valid|good|safe|true|works?|fine|ready|current|covers?|proves?|backs?|qualif\w+|agrees?)\b)${NOUN}(?![\w./#-])(?!(?:\s+[\w-]+){0,3}\s+(?:${THINGS}|it|this|them)\b)`, 'i')],
+  // "the run was cancelled by the queue", "it orders the cancelled miss before the hit", "not an invalid path", "before cancelling the battle"
+  [/^cancell?ed$/i, new RegExp(raw`${START_OF}${RUN}\s+(?:is|are|was|were|gets?|got)\s+(?:(?:already|then|also|\w+ly)\s+)*$`, 'i'), /^(?:\s+(?:by|on|in|when|while|after|before|and|as)\b|\.?$)/i],
+  [/^(?:cancell?ed|invalid)$/i, new RegExp(THE + '$', 'i'), new RegExp(raw`^\s+${OF_IT}(?:\s+${NOUN})?(?![\w./#-])\s*(?:$|[.,;(]|(?:\w+ly\s+|right\s+)?(?:before|after|in|on|at|of|from)\b)`, 'i')],
+  [/^cancell?ing$/i, /\b(?:before|after|while|without|instead\s+of)\s+$/i, DONE_TO],
+];
+// "No remaining merge hold from those findings.", "I would not hold this PR on the removed filter.": a whole sentence that says this and nothing else. Any
+// other word in it, such as a condition, a time or a person, and it holds: "If row 4 were green, I would not hold this PR." So it does after a question
+// or a piece like "If green.", and with more to come: "No merge hold. For now."
+const DEPENDS = raw`if|and|or|so|then|yet|again|other|once|when\w*|while|after|until|till|unless|but|only|before|pending|as|were|had|should|without|with|on|for|from|at|by|to|in|where|who\w*|which|because|since|though|although|provid\w*|except\w*|given|assum\w*|besides|barring|apart|aside|subject|condition\w*|cases?|later|tomorrow|next|long\w*|beyond|minus|save|alone|first|today|noon|soon|however|forever|anymore|overnight|maybe|perhaps|false|wrong|\w+(?:day|time)s?|weeks?|months?|hours?`;
+const ABOUT = raw`(?:this|that|those|these|the)(?:\s+(?!(?:${DEPENDS})(?![\w-]))${NOUN}){1,2}`;
+const NO_HOLD = new RegExp(raw`^\s*(?:(?:verified\s+)?at\s+[0-9a-f]{7,40}\s*:\s*)?(?:(?:this\s+does(?:\s+not|n['\u2019]t)\s+block|(?:there\s+is\s+)?no\s+need\s+to\s+hold|i\s+would\s+not\s+hold)\s+(?:this\s+pr|the\s+merge)(?:\s+on\s+${ABOUT})?\s*\.?\s*$` +
+  raw`|(?:there\s+is\s+)?no\s+(?:(?:remaining|new|merge)\s+){1,3}hold(?:\s+from\s+(?:those\s+findings|${ABOUT}\s+findings?))?\s*\.?\s*$)`, 'i');
+const PIECE = new RegExp(raw`[?!;]\s*$|(?:^|:)(?:[^\w:]*(?:${DEPENDS})\b[^,:]*|\s*(?:[^\s:]+\s+){0,2}[^\s:]+\s*)$`, 'i'), GOES_ON_TO = /^\W*(?:$|i\s+did(?:\s+not|n['\u2019]t)\s+(?:re-?)?run\b|(?:the\s+)?original\s+finding\b|artoo['\u2019]s\s+review\b)/i;
+const EACH_HOLD = new RegExp(HOLD.source, 'gi'), CLAUSE_END = /[,;:()](?=\s|$)|\s-(?=\s)/g;
+const IN_REPO = /(?<![\w/.-])(?:contrib|docs|tools|godot)\/[\w./-]*\.[a-z]\w*/g;
+function ordersOnly(line, more) {
+  // Link addresses, paths and branches are no words, and neither is a name from the code with a noun on both sides: _paint_hold_cap. NOT_READY,
+  // hold_ship and do_not_merge are.
+  let out = line.replace(/\]\(https?:[^\s()]*\)/g, ']').replace(IN_REPO, 'x').replace(/(?<![\w/.])[a-z\d]*_[a-z\d_]*(?![\w/])/g, name => {
+    const words = name.replace(/_/g, ' '), sides = words.replace(EACH_HOLD, '|').split('|');
+    return !RULES_ON.test(words) && sides.length > 1 && sides.every(side => SUBJECT.test(side)) ? 'x' : name;
+  });
+  const cut = (from, to) => { out = out.slice(0, from) + 'x'.padEnd(to - from) + out.slice(to); }, view = (from, to) => out.slice(from, to).replace(/[*_`[\]]/g, ' ');
+  const text = view(), ends = breaks(text);
+  ends.slice(1).forEach((to, i) => {
+    const from = ends[i], said = text.slice(from, to);
+    if (NO_HOLD.test(said) && !RULES_ON.test(said.replace(/\b(?:this\s+pr|the\s+merge|merge\s+hold)\b/i, '')) && !PIECE.test(text.slice(ends[i - 1] ?? from, from)) && [text.slice(to), more].every(rest => GOES_ON_TO.test(rest))) cut(from, to);
+  });
+  for (const { 0: word, index } of text.matchAll(EACH_HOLD)) {
+    const from = ends.findLast(end => end <= index), to = ends.find(end => end > index), next = index + word.length, now = view(from, to), at = index - from;
+    // The clause of the word, or the whole sentence when the clause has no subject of its own.
+    const marks = [...now.matchAll(CLAUSE_END)].map(mark => mark.index), start = marks.findLast(mark => mark < at) + 1 || 0, before = now.slice(start, at), after = now.slice(next - from).trimEnd();
+    const clause = SUBJECT.test(before) ? now.slice(start, marks.find(mark => mark >= next - from) ?? now.length) : now;
+    if (SHAPES.some(([is, left, right]) => is.test(word) && left.test(before.slice(-200)) && right.test(after.slice(0, 200))) && !RULES_ON.test(clause) && !ASKED.test(clause)) cut(index, next);
+  }
+  return out;
+}
 // The [start, end] of every sentence that is about another PR: it opens with "For PR #999," or "PR #999:" and says nothing of this one.
 const A_PR = raw`(?:(?:the\s+)?(?:(?:prs?|pull\s+requests?|issues?)\s*#?|#)\d+\b|(?:the\s+other|that)\s+(?:pr|pull\s+request)\b(?!\s*#?\d)(?:\s*\(#?\d+\))?)(?!['\u2019]s)`, PRS = raw`${A_PR}(?:(?:\s*(?:,|&|\band\b|\bor\b))+\s*(?:${A_PR}|\d+\b))*`;
 const ELSEWHERE = new RegExp(raw`^\W*(?:(?:and|but|so|also|then|now|still|note|update|please|same)\b\W*)*(?:(?:for|on|in|about|re|regarding|as\s+(?:for|to)|over\s+(?:on|in))\b[\s:]*(${PRS})(?:\s+only\b)?\s*(?:[,:(-]|please\b)|(${PRS})(?:\s+only\b)?\s*:)`, 'i'), HERE = /\b(?:this\s+(?:pr|pull\s+request|one|head|branch|commit|change|merge|batch|pass|verdict|approval|review)|here|both|too|as\s+well)\b/i;
@@ -667,7 +752,7 @@ function unwrapped(shownLines, own) {
   return out.map((line, i) => {
     if (i <= top || line.length > 5000 || !line.includes('`')) return line;
     // Each span as a quotation of the same length, to ask whether it is an example.
-    const shown = onlyShown(line.replace(SPAN, (all, ticks, inside) => ' '.repeat(ticks.length - 1) + '\u201c' + inside.replace(/[\u201c\u201d]/g, "'") + '\u201d' + ' '.repeat(ticks.length - 1)));
+    const shown = onlyShown(asQuotes(line));
     return line.replace(SPAN, (all, ticks, inside, at) => stopsAlone(inside, own) && shown(at + ticks.length, at + ticks.length) ? ' x ' : all);
   });
 }
@@ -890,15 +975,15 @@ function newest(comments, passCounts, holdCounts, own, heads) {
     }
     if (alone) continue;
     // A Chair ruling on the Chair gate is no Board hold. Anything else the Chair says there is one.
-    const chair = CHAIR.test(top), ruled = chair && chairRules(lines, first);
-    let verdicts = ruled || advisoryNote(lines[first] ?? '') ? [] : lines.slice(0, first + 1).flatMap(line => verdictsIn(line, !first));
+    const chair = CHAIR.test(top), ruled = chair && chairRules(lines, first), more = lines.slice(first + 1).find(line => /\w/.test(line));
+    let verdicts = ruled || advisoryNote(lines[first] ?? '') ? [] : lines.slice(0, first + 1).flatMap(line => verdictsIn(line, !first, more));
     if (chair && !ruled && !verdicts.length) verdicts.push(['board', 'UNCLEAR VERDICT']);
     let elsewhere = [];
     // A pass counts on the commit its text pins, and a review only on the commit GitHub took it on. A hold counts on both.
     const pin = long ? null : pinnedSha(tag ? [...lines, tag.line] : lines), at = held => holdCounts({ ...held, ids: on ? [...held.ids, on] : held.ids });
     if (verdicts.every(([, said]) => said === 'CODE PASS') && !(verdicts.length && first) && !ORDER.test(lines[first] ?? '')) {
       // A hold in either reading counts. The language of a fence above the first words is not one of them.
-      const text = lines.map((line, i) => i < first && FENCE.test(line) ? line.replace(/[^`~]/g, '') : ruled && i === first ? settled(line) : line).join('\n');
+      const text = lines.map((line, i) => i < first && FENCE.test(line) ? line.replace(/[^`~]/g, '') : i !== first ? line : ruled ? settled(line) : ownWords(line, more)).join('\n');
       const under = [visible(text), ...(/[<&]/.test(text) ? [visible(text, ' ')] : [])].flatMap(shown => {
         const top = shown.findIndex(line => /[a-z0-9]/i.test(line)) + 1, ours = own.map(String);
         // The line of a pass stands by itself. Any other first line can run on.

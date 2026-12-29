@@ -400,6 +400,7 @@ section('probe command', () => {
 
 // ---- the live read, with a stand-in for GitHub
 
+const dice = seed => sides => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) % sides; };
 const before = minutes => new Date(Date.now() - minutes * 60e3).toISOString();
 const liveRun = (id, minutes, more) => ({ ...run(0), id, created_at: before(minutes), updated_at: before(minutes - 8), ...more });
 let jobId = 0;
@@ -484,7 +485,8 @@ async function liveLaws(probe) {
     assert.match(healed.text, /\nQUEUE_STARVED: runner wait p90 180s over 15 jobs in 2h/);
     assert.equal(torn.code, 1, workflow + ': ' + torn.text);
     assert.match(torn.text, /^STATUS: UNKNOWN [^\n]*GitHub counts 102 workflow_runs and lists 101\n$/);
-    for (const { asked } of [once, stays]) assert.equal(asked.filter(route => route === asked.find(first => first.includes(`/${workflow}.yml/`))).length, 2, 'one more read and no third');
+    // One read that is torn, and two that agree.
+    for (const [{ asked }, reads] of [[once, 3], [stays, 5]]) assert.equal(asked.filter(route => route === asked.find(first => first.includes(`/${workflow}.yml/`))).length, reads, 'no read too many');
   }
 
   // 1,001 runs that still go. The list ends at 1,000, every page counts 0, and the run that is missing has 15 jobs that wait.
@@ -497,8 +499,96 @@ async function liveLaws(probe) {
     assert.match(cut.text, /^STATUS: UNKNOWN [^\n]*GitHub counts 0 workflow_runs and lists 1000\n$/);
     assert.equal(healed.code, 2, workflow + ': ' + healed.text);
     assert.match(healed.text, /\nQUEUE_STARVED: runner wait p90 180s over 15 jobs in 2h/);
-    for (const { asked } of [once, stays]) assert.equal(asked.filter((route, i) => asked.indexOf(route) !== i).length, 1, 'one more read and no third');
+    for (const [{ asked }, more] of [[once, 2], [stays, 4]]) assert.equal(asked.filter((route, i) => asked.indexOf(route) !== i).length, more, 'no read too many');
   }
+
+  // Issue 4984: queued runs, read by read, where the numbers fit and the run with the 15 jobs that wait is not on any page. The first review: the second
+  // page is not there, and only the count moves. The second: with 201 runs, the first one leaves after page one and an old one goes again, so number
+  // 101 slips over the seam, and before page three a new one joins or none does. A page can also hold one run twice.
+  const queue = count => Array.from({ length: count }, (_, i) => i + 1), slow = 101;
+  const slipped = joins => read => {
+    const now = [...queue(201).map(id => id === 1 ? 1000 + read : id)], pages = [[now.length, now.slice(0, 100)]];
+    now.shift(); now.push(2000 + read); pages.push([now.length, now.slice(100, 200)]);
+    if (joins) now.unshift(3000 + read);
+    return [...pages, [now.length, now.slice(200, 300)]];
+  };
+  for (const [why, reads, says] of [
+    ['a page that is not there', read => [[[102, 101, 101][read - 1] ?? 101, queue(100)]], 'GitHub counts 101 workflow_runs and lists 100'],
+    ['a run that slips over the seam while one joins', slipped(true), 'GitHub counts 202 workflow_runs and lists 201'], ['a run that slips over the seam while the count stands still', slipped(false), 'the list of workflow_runs changed on every read'],
+    ['a page with one run twice', () => [[101, [...queue(99), 99]], [101, [100]]], 'GitHub counts 101 workflow_runs and lists 100'], ['a page with one run twice, and all of them by number', () => [[2, [1, 1, 2]]], 'GitHub counts 2 workflow_runs and lists 2'],
+  ]) {
+    const { get } = github({ jobs: { [slow]: waited(15, 180) } }), state = { status: 'queued', conclusion: null };
+    let tries = 0;
+    const said = await digest(async (route, pages) => /\/checks\.yml\/runs\?status=queued/.test(route) ? reads(++tries).map(([total_count, ids]) => ({ total_count, workflow_runs: ids.map(id => liveRun(id, 130, state)) })) : get(route, pages));
+    assert.deepEqual([said.code, tries], [1, 5], why + ': ' + said.text);
+    assert.match(said.text, new RegExp(`^STATUS: UNKNOWN [^\\n]*${says}\\n$`), why);
+  }
+  const { get: calm } = github({ jobs: { [slow]: waited(15, 180) } }), still = await digest(async (route, pages) => /\/checks\.yml\/runs\?status=queued/.test(route) ? [[201, queue(100)], [201, queue(200).slice(100)], [201, [201]]].map(([total_count, ids]) => ({ total_count, workflow_runs: ids.map(id => liveRun(id, 130, { status: 'queued', conclusion: null })) })) : calm(route, pages));
+  assert.match(still.text, /\nQUEUE_STARVED: runner wait p90 180s over 15 jobs in 2h/, 'the same list, when it stands still');
+
+  // What GitHub answers for one list, read by read, as [count, ids] of each page. One page is one answer, and several need two reads that agree.
+  const some = (from, to) => Array.from({ length: Math.abs(to - from) + 1 }, (_, i) => from < to ? from + i : from - i);
+  const listed = async pagesOf => {
+    const { get } = github({}), asked = [];
+    let tries = 0;
+    await probe.live(async (route, pages) => {
+      if (/\/checks\.yml\/runs\?created=/.test(route)) { assert.ok(++tries <= 5, 'no sixth read'); return pagesOf(tries).map(([total_count, ids]) => ({ total_count, workflow_runs: ids.map(id => ({ ...liveRun(id, 40), id: 70000 + id })) })); }
+      if (/runs\/7\d{4}\/jobs/.test(route)) asked.push(Number(route.match(/runs\/(\d+)/)[1]) - 70000);
+      return get(route, pages);
+    });
+    return [asked.sort((a, b) => a - b), tries];
+  };
+  const torn = [[2, [2, 1]], [3, [2, 1]]], calmer = [[3, [3, 2]], [3, [1]]], other = [[3, [4, 2]], [3, [1]]];
+  for (const [why, reads, want] of [
+    ['one page is one answer', [[[2, [2, 1]]]], [[1, 2], 1]], ['no rows', [[[0, []]]], [[], 1]], ['two pages, read twice', [calmer], [[1, 2, 3], 2]],
+    ['a row joins between two pages, and is there in the next reads', [torn, calmer], [[1, 2, 3], 3]], ['it is there when one page holds them all', [torn, [[3, [3, 2, 1]]]], [[1, 2, 3], 2]],
+    ['a torn read with the same rows does not count', [[[3, [3, 2]], [4, [1]]], calmer], [[1, 2, 3], 3]], ['the last two reads agree', [torn, calmer, other, calmer, calmer], [[1, 2, 3], 5]], ['a torn read between two that agree', [calmer, torn, calmer, torn, calmer], 'the list of workflow_runs changed on every read'],
+    ['no two reads in a row agree', [calmer, other, calmer, other, calmer], 'the list of workflow_runs changed on every read'], ['a row joins during every read', [torn], 'GitHub counts 3 workflow_runs and lists 2'],
+    ['another count on each page', [[[4, [4, 3]], [3, [2, 1]], [4, []]]], 'GitHub counts 4 workflow_runs and lists 4'], ['a count that fits the first page alone', [[[3, [3, 2]], [2, [1]]]], 'GitHub counts 3 workflow_runs and lists 3'],
+    ['a row twice in place of an old one', [[[4, [4, 3]], [4, [3, 1]]]], 'GitHub counts 4 workflow_runs and lists 3'], ['a row that leaves hides an older one', [[[4, [4, 3]], [3, [1]]]], 'GitHub counts 4 workflow_runs and lists 3'],
+    ['a short page', [[[3, [3, 2]], [3, []]]], 'GitHub counts 3 workflow_runs and lists 2'], ['more rows than the count', [[[2, [3, 2, 1]]]], 'GitHub counts 2 workflow_runs and lists 3'], ['a steady count and a missing row', [[[3, [2, 1]]]], 'GitHub counts 3 workflow_runs and lists 2'],
+    ['pages that count 0', [[[0, [2, 1]]]], 'GitHub counts 0 workflow_runs and lists 2'], ['no count', [[[undefined, [2, 1]]]], 'GitHub counts NaN workflow_runs and lists 2'], ['no page', [[]], 'GitHub counts -Infinity workflow_runs and lists 0'],
+  ]) {
+    const read = listed(tries => reads[Math.min(tries, reads.length) - 1]);
+    if (typeof want === 'string') await assert.rejects(read, new RegExp(want + '$'), why);
+    else assert.deepEqual(await read, want, why);
+  }
+  // Tier 2 (RULEBOOK 2.10): random lists against what was really there. Rows join at the front, leave from anywhere and go back in at any place, between
+  // pages and between reads. Some are counted and never listed, and pages get lost. A list that passes holds every row that was there all through its
+  // last read. One that stood still for two reads in a row, or fits on one page, always passes.
+  const r = dice(4984), tally = { passed: 0, moved: 0, refused: 0 };
+  for (let i = 0; i < 300; i++) {
+    const rows = some(5 + r(14), 1), hidden = r(6) ? 0 : 1 + r(3), size = 3 + r(5), busy = r(4) * 12, drops = r(6) === 0, calm = [];
+    const why = `random list ${i}: ` + JSON.stringify({ rows: rows.length, hidden, size, busy, drops });
+    let next = 100, all = [], moves = 0;
+    const move = () => {
+      if (r(100) >= busy) return;
+      const kind = r(4);
+      if (kind) moves++;
+      if (kind === 1 || kind === 3) rows.unshift(next++);
+      if (kind >= 2 && rows.length > 4) { const [gone] = rows.splice(r(rows.length), 1); all = all.filter(id => id !== gone); }
+      if (kind === 2) rows.splice(r(2) ? rows.length : r(rows.length), 0, next++);
+    };
+    const got = await listed(() => {
+      move();
+      const pages = [], before = moves;
+      let lost = false;
+      all = [...rows];
+      for (let from = 0; from < rows.length; from += size) {
+        if (from) { move(); move(); }
+        if (from && drops && !r(3)) lost = true; else pages.push([rows.length + hidden, rows.slice(from, from + size)]);
+      }
+      calm.push(!hidden && !lost && [before === moves, before, moves]);
+      return pages;
+    }).catch(error => { assert.match(error.message, /^(?:GitHub counts \d+ workflow_runs and lists \d+|the list of workflow_runs changed on every read)$/, why); });
+    tally[!got ? 'refused' : moves ? 'moved' : 'passed']++;
+    if (got) assert.ok(!hidden && all.every(id => got[0].includes(id)), why + JSON.stringify({ got, all }));
+    else assert.ok(!calm.some((now, k) => now && now[0] && (rows.length <= size || (calm[k + 1]?.[0] && calm[k + 1][1] === now[2]))), why);
+  }
+  assert.ok(Math.min(...Object.values(tally)) >= 40, 'enough lists of each kind: ' + JSON.stringify(tally));
+  // A PR that slips to the next page is listed twice and still owes its reviews once.
+  const twice = await probe.live(github({ open: [{ ...openPull, id: 48 }, { ...openPull, id: 48 }] }).get);
+  assert.equal(twice.pulls.length, 1, 'one PR for one id');
 
   // R603: the lists cover the last two hours and every run that still goes, however old it is, in three reads for each workflow. A run that ended
   // before them is not read, and one that is in two lists counts once.
@@ -516,7 +606,7 @@ async function liveLaws(probe) {
   const older = github({ main: [liveRun(1, 40), liveRun(2, 400, going), liveRun(3, 200, { status: 'queued', conclusion: null }), liveRun(4, 400, { updated_at: before(130) })], branches: [liveRun(5, 60, { conclusion: 'cancelled' })],
     jobs: { 1: waited(1, 5), 2: [...waited(2, 5, { first: true }), ...waited(3, 5)], 3: waited(4, 0, { status: 'queued', conclusion: null, runner_name: null, created_at: before(190) }), 4: waited(5, 5), 5: waited(6, 5) } });
   const data = await probe.live(older.get);
-  assert.deepEqual(older.asked.flatMap(route => route.match(/(?<=runs\/)\d+(?=\/jobs)/) || []).sort(), ['1', '2', '3', '5'], 'which runs have jobs of these hours');
+  assert.deepEqual(older.asked.flatMap(route => route.match(/(?<=runs\/)\d+(?=\/jobs)/) || []).sort(), ['1', '2', '3', '5', '5'], 'which runs have jobs of these hours, and the two pages of run 5 are read twice');
   assert.equal(data.jobs.length, 1 + 5 + 4 + 6, 'both attempts of the rerun');
   assert.ok(older.asked.every(route => route.startsWith('repos/rcbailey12/voidsworn/')));
   // A red nightly or manual sweep counts, also when many newer runs push it off the first page.
@@ -628,8 +718,11 @@ const LIVE_FAULTS = [
   ['now - LIMITS.queueHours * HOUR).toISOString()', 'now - 24 * HOUR).toISOString()'], [", 'status=in_progress', 'status=queued']", ", 'status=queued']"], [", 'status=in_progress', 'status=queued']", ", 'status=in_progress']"], ['[`created=%3E%3D${since}`, ', '['],
   ['.filter(({ head }) => head.repo?.full_name === REPO)', ''],
   // Then those of the second and third review: the smallest count, and more rows than the count.
-  ['Math.max(...pages', 'Math.min(...pages'], ['Math.max(...pages.map(page => page.total_count))', 'pages[0].total_count'],
-  ['if (last) throw new Error(`GitHub counts ${count} ${key} and lists ${rows.size}`)', 'if (last) return [...rows.values()]'], ['let last = false;', 'let last = true;'], ['rows.size === count', 'rows.size >= count'], ['rows.size === count', 'rows.size >= count && pages.length'], ['rows.size === count', 'rows.size <= count'], ['rows.size === count', 'true'],
+  ['Math.max(...counts)', 'Math.min(...counts)'], ['counts.every(', 'counts.some('], ['counts.every(count => count === ids.length)', 'Math.max(...counts) === ids.length'], ['counts.every(count => count === ids.length)', 'counts.every(count => count >= ids.length)'],
+  ['counts.every(count => count === ids.length)', 'counts.every(count => count <= ids.length)'], [' && counts.every(count => count === ids.length)', ''], ['pages.length > 0 && ', ''],
+  // Issue 4984: a list that moves taken for a whole one, a row twice, and too few or too many reads.
+  ['READS = 5', 'READS = 4'], ['READS = 5', 'READS = 6'], ['ids.length === rows.length && ', ''], ['whole && (pages.length === 1 || ids.join() === last)', 'whole'], ['pages.length === 1 || ', ''], ['pages.length === 1 || ', 'pages.length <= 2 || '],
+  ['last = whole ? ids.join() : undefined;', 'last = ids.join();'], ['last = whole ? ids.join() : undefined;', 'last ??= ids.join();'], ['last = whole ? ids.join() : undefined;', 'if (whole) last = ids.join();'], ['if (tries === READS) throw', 'if (tries === READS) return rows; else if (!tries) throw'], ['row.id ?? row, row', 'row, row'],
   ['[...new Map(lists.flat().map(run => [run.id, run])).values()]', 'lists.flat()'], ['pages.flatMap(page => page[key])', 'pages[0][key]'],
   ['jobs?filter=all&', 'jobs?'], ['[...newest, ...nightly, ...manual]', '[...newest, ...manual]'], ['[...newest, ...nightly, ...manual]', '[...newest, ...nightly]'],
   ['labels: names(labels), changed_files, mergeable,', 'labels: names(labels), mergeable,'], ['files?per_page=100`, true)', 'files?per_page=100`)'], ['issues.filter(issue => !issue.pull_request)', 'issues'],

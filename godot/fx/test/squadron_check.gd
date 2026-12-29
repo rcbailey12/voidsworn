@@ -131,11 +131,23 @@ func _run() -> void:
 			check(fx.dstate.craft_runs[0].node.craft[0].get_child(0).name == model, "launch uses the same model as the wing")
 			fx.step(4.0)
 			var weapon := "sporeb" if faction == "chorus" or kind == "spore" else ("bombs" if kind == "bomber" else "guns")
+			for pk in ["stk", "smk", "spr"]: fx.pools[pk].flush()
 			fx.volley_at(Vector3.ZERO, "sq", Vector3(40, 0, 0), {"faction": faction, "weapon_id": weapon, "shots": [false]})
 			check(fx.dstate.craft_runs.size() == 3, "weapon pass uses three model craft")
 			check(fx.dstate.craft_runs[0].node.faction == faction, "weapon pass keeps point-volley faction")
 			check(fx.dstate.craft_runs[0].node.craft[0].name == faction + "_" + ("spore" if weapon == "sporeb" else kind), "weapon pass uses correct template")
 			check(fx.dstate.craft_runs[0].node.craft[0].get_child(0).name == model, "weapon pass uses the same model as the wing")
+			var min_born := INF
+			for cr: Dictionary in fx.dstate.craft_runs:
+				min_born = minf(min_born, float(cr["t0"]))
+				if cr.has("shots"):
+					for sh: Dictionary in cr["shots"]:
+						check(float(sh["at"]) >= float(cr["t0"]) - 1e-5, "fitted craft never fires before birth " + faction + kind)
+			var p_key := "smk" if weapon == "bombs" else ("spr" if weapon == "sporeb" else "stk")
+			var p_pool = fx.pools[p_key]
+			for pi in int(p_pool.n_pending):
+				var t_birth: float = float(p_pool.pending[pi * int(p_pool.vpp) * 20 + 7])
+				check(t_birth >= min_born - 1e-5, "weapon pass never fires before craft birth " + faction + kind)
 			fx.step(3.0)
 			check(fx.dstate.craft_runs.is_empty(), "weapon craft released")
 			sv.dead = true

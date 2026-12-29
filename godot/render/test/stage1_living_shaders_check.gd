@@ -460,7 +460,8 @@ func _check_text() -> void:
 		for role in ["hull", "parts"]:
 			_trial(null)
 			var off := [_intact(faction, role), _damaged(faction, role), _damaged(faction, role, true)]
-			var foggy := HULL.intact_code(false)
+			var off_src := SURF.source_of(off[0]) as BaseMaterial3D
+			var foggy := HULL.intact_code(false, HULL.feature_mask(off_src, SURF.params(off_src)))
 			if not (off[0] as ShaderMaterial).shader.code in [foggy, foggy.replace("shader_type spatial;", "shader_type spatial;\nrender_mode fog_disabled;")]: clean += faction + " intact "
 			for mat: ShaderMaterial in off:
 				if mat.shader.code.contains("stage_"): clean += "%s %s " % [faction, role]

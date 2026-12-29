@@ -66,6 +66,15 @@ class CutWork extends RefCounted:
 	var seal_usec := 0
 	var hulls_usec := 0
 	var mesh_usec := 0
+	# Issue 4968 (PT10 G6-5): where a cold cut's time goes, in ms, also on the ship's cut job. The key and the envelope can run
+	# beside other steps, so these never add up to cut_usec. 0: that step never ran for these pieces.
+	const SUB_TIMERS: Array[String] = ["key_ms", "seal_edges_ms", "seal_envelope_ms", "seal_loops_ms", "longest_surface_ms"]
+	var key_ms := 0.0
+	var seal_edges_ms := 0.0
+	var seal_envelope_ms := 0.0
+	var seal_loops_ms := 0.0
+	var longest_surface_ms := 0.0
+	var own_abort: CutAbort   # issue 4968: stops this cut alone, once its stored pieces turn up. Null: no look-up ran beside it
 	var _progress_lock := Mutex.new()
 	var _stage := "cut queued"
 	var _base_ready := false
@@ -116,7 +125,23 @@ class CutWork extends RefCounted:
 		surface_usec["refine"] = int(surface_usec["refine"]) + refine
 		surface_usec["classify"] = int(surface_usec["classify"]) + classify
 		surface_usec["pack"] = int(surface_usec["pack"]) + pack
+		longest_surface_ms = maxf(longest_surface_ms, float(refine + classify + pack) / 1000.0)
 		_progress_lock.unlock()
+
+	# The time since start, from any lane. The last lane to finish a step sets it.
+	func note_ms(timer: String, start: int) -> void:
+		var ms := float(Time.get_ticks_usec() - start) / 1000.0
+		_progress_lock.lock()
+		set(timer, maxf(float(get(timer)), ms))
+		_progress_lock.unlock()
+
+	# Stored pieces replace a cut stopped part way, so its times go. The key's stays: it was made for them.
+	func forget_cut_times() -> void:
+		surface_usec = {"refine": 0, "classify": 0, "pack": 0}
+		envelope_usec = 0
+		seal_usec = 0
+		for timer: String in SUB_TIMERS.slice(1):
+			set(timer, 0.0)
 
 	func set_stage(value: String) -> void:
 		_progress_lock.lock()
@@ -156,6 +181,10 @@ class CutWork extends RefCounted:
 class CutAbort extends RefCounted:
 	var _lock := Mutex.new()
 	var _cancelled := false
+	var _battle: CutAbort   # issue 4968: a cut's own abort also stops with its battle's, and never cancels that one
+
+	func _init(battle: CutAbort = null) -> void:
+		_battle = battle
 
 	func cancel() -> void:
 		_lock.lock()
@@ -166,12 +195,20 @@ class CutAbort extends RefCounted:
 		_lock.lock()
 		var stopped := _cancelled
 		_lock.unlock()
-		return stopped
+		return stopped or (not is_same(_battle, null) and _battle.cancelled())
+
+	# Issue 5021: the stop question for a queued job. This Callable holds the abort to the end of the job, as CutTurn.run
+	# holds its turn (issue 4335). One of cancelled itself keeps no reference: the abort was freed under the worker asking.
+	func stop_check() -> Callable:
+		return is_cancelled.bind(self)
+
+	static func is_cancelled(abort: CutAbort) -> bool:
+		return abort.cancelled()
 
 	# A cancellation during the final mesh upload must win before the base becomes visible.
 	func publish_base(work: CutWork, pieces: Array, meshes: Array[ArrayMesh]) -> bool:
 		_lock.lock()
-		var publish := not _cancelled
+		var publish := not cancelled()   # its battle's cancel counts too
 		if publish:
 			work.publish_base(pieces, meshes)
 		_lock.unlock()
@@ -180,6 +217,6 @@ class CutAbort extends RefCounted:
 	# The last LOD upload can outlive cancellation. Keep the published base untouched.
 	func publish_lods(work: CutWork, levels: Array, meshes: Array[ArrayMesh], elapsed: int) -> void:
 		_lock.lock()
-		if not _cancelled:
+		if not cancelled():
 			work.publish_lods(levels, meshes, elapsed)
 		_lock.unlock()

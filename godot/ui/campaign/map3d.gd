@@ -2658,6 +2658,9 @@ func _node_at(sp: Vector2) -> String:
 var _card_key := ""
 var _card_layout_dirty := true
 var _hot_by_key := false
+var _key_suppress_hover := false
+var _last_mouse_pos := Vector2.INF
+var _key_mouse_pos := Vector2.INF
 var _words: Array = []        # where the map's words were drawn last frame: the tip card keeps off them when it can
 var _caption_hits := {}
 var _icon_hits := {}
@@ -2722,6 +2725,24 @@ func _set_hot(h: String) -> void:
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if next else Control.CURSOR_ARROW
 	if is_instance_valid(ui) and ui.has_method("map_hot_changed"): ui.map_hot_changed(h)   # the matching route row lights
 
+func _is_stationary_route_hover(id: String) -> bool:
+	if not _key_mouse_pos.is_finite(): return false
+	var vp_now := get_viewport()
+	if vp_now == null: return false
+	var hovered := vp_now.gui_get_hovered_control()
+	if not hovered is BaseButton: return false
+	var rows: Variant = ui.get("_rows") if ui != null else null
+	if rows is Array and not (rows as Array).is_empty():
+		for row: Variant in (rows as Array):
+			if row is Dictionary and str((row as Dictionary).get("id", "")) == id:
+				var btn: Variant = (row as Dictionary).get("btn")
+				if not (btn is Control) or not (hovered == btn or (btn as Control).is_ancestor_of(hovered)):
+					return false
+				var c := btn as Control
+				return c.get_global_rect().has_point(c.get_canvas_transform().affine_inverse() * _key_mouse_pos)
+		return false
+	return hovered.get_global_rect().has_point(hovered.get_canvas_transform().affine_inverse() * _key_mouse_pos)
+
 # Issue 4012: a route row on the rail is pointed at or focused: its stop, lane and ways on light on the map, as if the
 # pointer rested on the stop (no tip card: the row's own hover explains it). "" lets go, only of a row's own preview.
 func preview_route(id: String) -> void:
@@ -2729,8 +2750,16 @@ func preview_route(id: String) -> void:
 	if id == "":
 		if _hot_by_row: _set_hot("")
 		return
+	if _hot_by_key and _key_suppress_hover and has_focus() and _is_stationary_route_hover(id):
+		if ui != null:
+			var row_tips: Variant = ui.get("_row_tips")
+			if is_instance_valid(row_tips): row_tips.dismiss()
+			if ui.has_method("map_hot_changed"): ui.map_hot_changed(_hot)
+		return
 	if not _nodes.has(id): return
 	_hot_by_key = false
+	_key_suppress_hover = false
+	_key_mouse_pos = Vector2.INF
 	_set_hot(id)
 	_hot_by_row = true
 
@@ -2744,6 +2773,8 @@ func _ghost_ids() -> Dictionary:
 	return out
 
 func clear_keyboard_preview() -> void:
+	_key_suppress_hover = false
+	_key_mouse_pos = Vector2.INF
 	if not _hot_by_key: return
 	_hot_by_key = false
 	_set_hot("")
@@ -2776,6 +2807,53 @@ func _clamp_pan() -> void:
 	var lim = (_outer_radius() + 6.0) * (1.25 - _uz_t * 0.6)
 	if _pan_t.length() > lim: _pan_t = _pan_t.normalized() * lim
 	if _uz_t >= 0.999: _pan_t = _pan_t.limit_length(_outer_radius() * 0.5)
+func _focus_blocks_keys() -> bool:
+	var vp_now := get_viewport()
+	if vp_now == null: return false
+	var focus_owner := vp_now.gui_get_focus_owner()
+	return focus_owner is LineEdit or focus_owner is TextEdit or focus_owner is CodeEdit
+
+func _handle_map_key(e: InputEventKey) -> bool:
+	if not e.pressed or e.ctrl_pressed or e.alt_pressed or e.meta_pressed or _focus_blocks_keys():
+		return false
+	var code := int(e.keycode) if e.keycode != KEY_NONE else int(e.physical_keycode)
+	match code:
+		KEY_HOME:
+			reset_view()
+			return true
+		KEY_EQUAL, KEY_PLUS, KEY_KP_ADD:
+			zoom_by(0.88)
+			return true
+		KEY_MINUS, KEY_KP_SUBTRACT:
+			zoom_by(1.0 / 0.88)
+			return true
+		KEY_RIGHT, KEY_DOWN, KEY_LEFT, KEY_UP:
+			if _kb_order.is_empty(): return false
+			var cur := _kb_order.find(_hot) if _hot != "" else -1
+			if cur < 0:
+				var picked_val: Variant = ui.get("picked") if ui != null else null
+				var p0: String = str(picked_val) if picked_val != null else ""
+				cur = _kb_order.find(p0)
+				_kb = maxi(0, cur)
+			else:
+				_kb = (cur + (1 if code in [KEY_RIGHT, KEY_DOWN] else -1) + _kb_order.size()) % _kb_order.size()
+			var target: String = str(_kb_order[_kb])
+			if not _key_suppress_hover:
+				if _last_mouse_pos.is_finite():
+					_key_mouse_pos = _last_mouse_pos
+				else:
+					var vp_k := get_viewport()
+					_key_mouse_pos = vp_k.get_mouse_position() if vp_k != null else Vector2.INF
+			_hot_by_key = true; _hot_by_row = false; _key_suppress_hover = true
+			if is_visible_in_tree() and not has_focus(): grab_focus()
+			if ui != null:
+				var row_tips: Variant = ui.get("_row_tips")
+				if is_instance_valid(row_tips): row_tips.dismiss()   # a route row's open card goes: only one box may show
+			_set_hot(target)
+			if _avail().has(target) and ui != null and ui.has_method("pick_route"): ui.pick_route(target)
+			return true
+	return false
+
 func _gui_input(e: InputEvent) -> void:
 	if loading or _flying or backdrop or _controls_covered(): return
 	if e is InputEventMouse and e.position.x < _sheet_edge():
@@ -2787,7 +2865,7 @@ func _gui_input(e: InputEvent) -> void:
 		if _drag:
 			var a = _ground(_drag_at); var b = _ground(e.position); _drag_at = e.position
 			pan_by(a - b); accept_event(); return
-		_hot_by_key = false; _hot_by_row = false; _set_hot(_node_at(e.position))
+		_hot_by_key = false; _hot_by_row = false; _key_suppress_hover = false; _key_mouse_pos = Vector2.INF; _set_hot(_node_at(e.position))
 	elif e is InputEventMouseButton:
 		if e.button_index in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 			_drag = e.pressed; _drag_at = e.position; accept_event()
@@ -2800,42 +2878,39 @@ func _gui_input(e: InputEvent) -> void:
 			if id != "" and _avail().has(id):
 				accept_event()
 				_hot_by_key = false
+				_key_suppress_hover = false
+				_key_mouse_pos = Vector2.INF
 				_set_hot(id)
 				Kit.play("ui_confirm" if e.double_click else "ui_click")
 				if ui.has_method("pick_route"): ui.pick_route(id)
 				if e.double_click: fly_to(id)
 			elif id == "" and e.double_click: reset_view()
 	elif e is InputEventKey and e.pressed:
-		match e.keycode:
-			KEY_HOME: reset_view(); accept_event(); return
-			KEY_EQUAL, KEY_PLUS, KEY_KP_ADD: zoom_by(0.88); accept_event(); return
-			KEY_MINUS, KEY_KP_SUBTRACT: zoom_by(1.0 / 0.88); accept_event(); return
-		if e.keycode in [KEY_RIGHT, KEY_DOWN, KEY_LEFT, KEY_UP]:   # the arrow keys walk every stop still ahead: a next jump is picked, any other shows its tip
-			if _kb_order.is_empty(): return
-			var cur = _kb_order.find(_hot) if _hot != "" else -1
-			if cur < 0:
-				var p0 = str(ui.picked) if ui.get("picked") != null else ""
-				cur = _kb_order.find(p0)
-				_kb = max(0, cur)
-			else: _kb = (cur + (1 if e.keycode in [KEY_RIGHT, KEY_DOWN] else -1) + _kb_order.size()) % _kb_order.size()
-			_hot_by_key = true; _hot_by_row = false
-			if is_instance_valid(ui.get("_row_tips")): ui._row_tips.dismiss()   # a route row's open card goes: only one box may show
-			_set_hot(_kb_order[_kb]); accept_event()
-			if _avail().has(_hot) and ui.has_method("pick_route"): ui.pick_route(_hot)
-		elif e.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+		if _handle_map_key(e as InputEventKey):
+			accept_event(); return
+		if e.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 			accept_event()
 			if _hot_by_key and _hot != "" and not _avail().has(_hot): return
 			if not e.echo: ui._confirm_map_jump()
 func _input(e: InputEvent) -> void:
-	if e is InputEventMouseButton and not e.pressed and e.button_index in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
+	if e is InputEventMouse:
+		_last_mouse_pos = (e as InputEventMouse).position
+	if e is InputEventMouseMotion or (e is InputEventMouseButton and (e as InputEventMouseButton).pressed):
+		_key_suppress_hover = false
+		_key_mouse_pos = Vector2.INF
+	if e is InputEventMouseButton and not (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 		_drag = false
-	# Consume the skip before a side-panel button can start another action.
-	if not _flying or not is_visible_in_tree() or _controls_covered(): return
-	var click = e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT
-	var key = e is InputEventKey and e.pressed and not e.echo and e.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]
-	if click or key:
+	if not is_visible_in_tree() or _controls_covered(): return
+	if _flying:
+		# Consume the skip before a side-panel button can start another action.
+		var click := e is InputEventMouseButton and (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT
+		var key := e is InputEventKey and (e as InputEventKey).pressed and not (e as InputEventKey).echo and (e as InputEventKey).keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]
+		if click or key:
+			get_viewport().set_input_as_handled()
+			_finish_flight()
+		return
+	if not loading and not backdrop and e is InputEventKey and _handle_map_key(e as InputEventKey):
 		get_viewport().set_input_as_handled()
-		_finish_flight()
 
 func fly_to(id: String) -> void:
 	if loading and not _flying and not backdrop:

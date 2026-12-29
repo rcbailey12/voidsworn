@@ -645,7 +645,7 @@ func _check_deck(h) -> void:
 			if live:   # over the ruler, as wide as it is
 				var ruler: Rect2 = h.ledger.weapons_r
 				seat = Rect2(ruler.position.x, h.ledger.sheet_r.position.y, ruler.size.x, ruler.position.y - h.ledger.sheet_r.position.y)
-			check(prompt.map(func(it): return it.t) == ["Heavy sear flank battery armed", "Click a red-ringed enemy to aim it"]
+			check(prompt.map(func(it): return it.t) == ["Heavy sear flank battery armed", "Click enemy in arc to aim"]
 				and items.filter(func(it): return it.role == "key").map(func(it): return it.t) == ["6"] and _overlaps(_text_rects(items)) == 0
 				and _text_rects(prompt).all(func(r): return seat.encloses(r) and not h.ledger.weapons_r.intersects(r)),
 				"%s: the armed gun and aim prompt fit in their own place and clear of every weapon" % tag)
@@ -1088,7 +1088,7 @@ func _check_live_battle() -> void:
 	check(b.plan == plan_before and b.armed == armed_before and b.aims.is_empty(), "live: a weapon-row hover changes no plan, aim or armed gun")
 	b.hud.action.emit("arm", gun)
 	var prompt: Array = _deck_items(b.hud).filter(func(it): return it.role in ["armed", "armed_hint"]).map(func(it): return it.t)
-	check(b.armed == gun and b.plan == plan_before and prompt == [str(gw.name) + " armed", "Click a red-ringed enemy to aim it"]
+	check(b.armed == gun and b.plan == plan_before and prompt == [str(gw.name) + " armed", "Click enemy in arc to aim"]
 		and _deck_items(b.hud).filter(func(it): return it.role == "key").map(func(it): return it.t) == [str(gun + 1)],
 		"live: arming a row over a move shows the gun, its number and the aim instruction, even with tips off")
 	b._on_key(KEY_1 + gun)

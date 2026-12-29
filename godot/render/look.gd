@@ -248,6 +248,10 @@ const V2 := {
 		# 0.95) with the Directorate's rim, specular and AO floor. A tuning value for the PC look, RULEBOOK 0.4.
 		"station": [1.0, 0.62, 0.72, 0.60],
 	},
+	# Issue 4977: the specular gain an authored hull (authored_look 1) takes instead of read[2]. At 1.0 the glTF's 0.5 reflects 4
+	# percent head on; read[2] left Glasswright glass and pearl at 0.23 percent. Chorus and the station are not listed and keep
+	# read[2]. No authored hull takes the read[3] floor: its AO light is as painted. Tuning values for the PC look (RULEBOOK 0.4).
+	"authored_spec": {"voidsworn": 0.90, "hegemony": 0.90, "corsair": 0.90, "ithar": 1.0, "deathless": 0.90},
 	# pearl_glow_cap: the 3062 timing bench measures it lifted (mode pearl_free, tune v2 pearl_glow_cap 8.0); a cap on
 	# glow costs no frame time, so it stays only for a look reason Neon names (R556)
 	"pearl_glow_cap": 0.86, "chorus_membrane_glow": 0.12,
@@ -276,7 +280,7 @@ const V2 := {
 		# issue 3018 run 2: authored_coat 0 keeps the coat off hulls whose paint stack bakes its own roughness (Neon look
 		# r1b: the scalar coat ignored the satin ORM and drew wet-plastic streaks and blue-white latex on the shadow flank)
 		"chorus": {"coat": 0.35, "coat_rough": 0.35, "authored_coat": 0.0, "back": [0.30, 0.10, 0.08]},
-		"ithar": {"coat": 0.08, "coat_rough": 0.42, "metal_k": 0.60},
+		"ithar": {"coat": 0.08, "coat_rough": 0.42, "metal_k": 0.60},   # metal_k: legacy hulls only (issue 4977)
 		"deathless": {"coat": 0.25, "coat_rough": 0.2},
 	},
 }
@@ -714,7 +718,8 @@ static func _pbr_channels(m: BaseMaterial3D, faction: String, authored := false)
 	if own_coat:
 		coat = float(extras["coat"])
 		coat_rough = float((extras as Dictionary).get("coat_rough", coat_rough))
-	m.metallic *= float(p.get("metal_k", 1.0))
+	if not authored:   # issue 4977: authored silver keeps the metal it was painted with
+		m.metallic *= float(p.get("metal_k", 1.0))
 	if float(p.get("aniso", 0.0)) > 0.0:
 		m.anisotropy_enabled = true
 		m.anisotropy = float(p["aniso"])
@@ -992,8 +997,9 @@ const POST_FX_APPROVED := ["LUT", "DOF", "SSR", "SHOCKWAVE"]
 const POST_FX_ON := POST_FX_APPROVED
 
 
-const ROUGHNESS_LIMITER_AMOUNT := 0.45
-const ROUGHNESS_LIMITER_LIMIT := 0.25
+# Issue 4977: the engine's own numbers. Max ran 0.45 and 0.25, which made tight polished bevels duller there than on High.
+const ROUGHNESS_LIMITER_AMOUNT := 0.25
+const ROUGHNESS_LIMITER_LIMIT := 0.18
 
 
 static func apply_roughness_limiter(active: bool) -> void:
@@ -1035,8 +1041,10 @@ const BATTLE_LUTS := {
 # Issue 3062 (R555, R556: measure then raise): the 3062 timing bench measures SSR on every faction and at 64 steps
 # (bench/battle_post_fx_bench.gd modes ssr_all and ssr_64, through tune "ssr_hulls" and "ssr_steps"); the measured ms
 # and VRAM go beside these two lines, and whatever fits 12.5 ms and 16 GB stays.
-const SSR_HULLS := ["ithar", "deathless"]
-const MAX_SSR_STEPS := 32
+# Issue 4977: so every metal and glass fleet reflects on Max, at 64 steps. Each measured 0.19 ms p50 over the baseline
+# (contrib/neon/reviews/look_3062_light_r2.md). Chorus stays out.
+const SSR_HULLS := ["voidsworn", "hegemony", "corsair", "ithar", "deathless"]
+const MAX_SSR_STEPS := 64
 const CINEMA_SSR_ENTER_R := 60.0
 const CINEMA_SSR_EXIT_R := 68.0
 
@@ -1118,12 +1126,9 @@ static func cinema_ssr_close(cam_r: float, was_close: bool) -> bool:
 	return cam_r < CINEMA_SSR_EXIT_R if was_close else cam_r < CINEMA_SSR_ENTER_R
 
 
-static func ssr_hulls(cinema := false, close_focus := false) -> Array:
-	if tune.has("ssr_hulls"):
-		return tune["ssr_hulls"]
-	if cinema and close_focus:
-		return ["ithar", "deathless", "hegemony"]
-	return SSR_HULLS
+# The close Cinema view once added Meridian. It is always listed now (issue 4977), so the two view flags change nothing.
+static func ssr_hulls(_cinema := false, _close_focus := false) -> Array:
+	return tune.get("ssr_hulls", SSR_HULLS)
 
 
 static func ssr_steps() -> int:
@@ -1144,8 +1149,8 @@ static func battle_ssr(env: Environment, quality: String, units: Array, cinema :
 		rendering_method: Callable = RenderingServer.get_current_rendering_method) -> void:
 	if env == null:
 		return
-	var use_ssr: bool = post_fx_enabled("SSR", display_name, rendering_method) and ssr_candidate(quality, units, cinema, close_focus) \
-		and ProjectSettings.get_setting("rendering/environment/screen_space_reflection/half_size", true)
+	# The half_size project setting (on by default) only picks the resolution, never whether SSR runs (issue 4977).
+	var use_ssr: bool = post_fx_enabled("SSR", display_name, rendering_method) and ssr_candidate(quality, units, cinema, close_focus)
 	if use_ssr != env.ssr_enabled:
 		env.ssr_enabled = use_ssr
 	if use_ssr and env.ssr_max_steps != ssr_steps():
@@ -1158,8 +1163,8 @@ static func ssr_candidate(quality: String, units: Array, cinema := false, close_
 	var hulls: Array = []
 	for f in ssr_hulls(cinema, close_focus):
 		hulls.append(FactionIds.stem(f))   # R590: the list and the tune may name stems or game ids
-	# Issue 4337 (Pilot A): keep Max-quality half-res 32-step SSR steady across the entire battle so killing or routing
-	# the last Glasswright/Eclipse ship never flips SSR off mid-battle; authored hull roughness stays untouched.
+	# Issue 4337 (Pilot A): keep Max-quality SSR steady across the entire battle so killing or routing
+	# the last ship that reflects never flips SSR off mid-battle; authored hull roughness stays untouched.
 	for unit in units:
 		if FactionIds.stem(unit.get("fac", "")) in hulls and not unit.get("squadron", false):
 			return true
@@ -1363,7 +1368,7 @@ static func _is_sunward_open_bay_interior(m: BaseMaterial3D, faction: String) ->
 # Bump LOOK_BAKE_VER whenever the baked material contract changes; tuning changes in READ/V2/FLOOK
 # shift look_config_hash() without touching raw .png files that are absent from exported Voidsworn.pck
 # (detail PNG edits are hashed offline in build_assets.gd:_expected_look_sig()).
-const LOOK_BAKE_VER := 1
+const LOOK_BAKE_VER := 2   # 2: authored metal, specular and AO light (issue 4977)
 static var _config_hash_cache := {}   # not GPU: faction stem -> sha256 prefix string
 
 
@@ -1381,6 +1386,7 @@ static func look_config_hash(faction: String) -> String:
 		"read": READ.get(stem, {}),
 		"hull_fix": FLOOK.of(stem).get("hull_fix", [0.1, 0.25, 1.0]),
 		"v2_read": (V2["read"] as Dictionary).get(stem, []),
+		"authored_spec": (V2["authored_spec"] as Dictionary).get(stem, -1.0),
 		"v2_emit": (V2["emit"] as Dictionary).get(stem, 1.0),
 		"v2_pbr": (V2["pbr"] as Dictionary).get(stem, {}),
 		"ao_floor": V2["ao_floor"],
@@ -1710,7 +1716,11 @@ static func _hull_apply(m: BaseMaterial3D, faction: String, detail_override: Arr
 	var extras = m.get_meta("extras", {})
 	var ex: Dictionary = extras if extras is Dictionary else {}
 	var v2 := ship_look_v2_enabled()
+	var authored: bool = ex.get("authored_look", 0) == 1
 	var response: Array = ((v2_of("read") as Dictionary).get(faction, []) as Array).duplicate() if v2 else []
+	var gains: Dictionary = v2_of("authored_spec")
+	if authored and response.size() >= 3 and gains.has(faction):   # issue 4977; before Arm B, which sets its own
+		response[2] = gains[faction]
 	if pilot_arm() == "B" and faction == "hegemony" and response.size() >= 3:
 		response[2] = 1.0
 	if ex.has("rim_soft"):
@@ -1731,12 +1741,11 @@ static func _hull_apply(m: BaseMaterial3D, faction: String, detail_override: Arr
 		if fleet_lighting_enabled():
 			m.ao_light_affect = maxf(m.ao_light_affect, 0.72)
 		return
-	var authored: bool = ex.get("authored_look", 0) == 1
 	if fleet_lighting_enabled():
 		var ao_light: float = r.get("ao_light", m.ao_light_affect)
-		if authored:
+		if authored:   # issue 4977: as authored, with no floor over it, so baked shade never dims the sun on metal
 			ao_light = float(ex.get("ao_light", ao_light))
-		if not response.is_empty():
+		elif not response.is_empty():
 			ao_light = maxf(ao_light, float(response[3]))
 		m.ao_light_affect = ao_light
 	if v2:

@@ -41,7 +41,6 @@ func _run() -> void:
 	var reference := BUILD.toksvig_mips(orm, relief)
 	_check(reference.get_data()[reference.get_mipmap_offset(1) + 1] > 100, "fixture has real normal variance")
 	reference.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC)
-	var expected := reference.get_data().slice(reference.get_mipmap_offset(1))
 	var full_paint := b._compress(paint.duplicate()).get_image()
 	var full_normal := b._compress(relief.duplicate(), true).get_image()
 	for pool in [null, {}]:
@@ -60,18 +59,25 @@ func _run() -> void:
 				_check(albedo.get_data() == full_paint.get_data() and normal.get_data() == full_normal.get_data(), "unchanged hull bytes")
 			if role[1] == 2048:
 				_check(full_paint.get_data_size() + full_normal.get_data_size() - albedo.get_data_size() - normal.get_data_size() == 2 * 4096 * 16, "BC7 + BC5 drop one level each")
-			_check(data.get_width() == mini(2048, role[1]) and data.has_mipmaps(), "ORM cap")
-			if role[1] >= 2048:
-				_check(data.get_data() == expected, "every BC7 byte from full Toksvig mip 1 onward")
+			_check(data.get_size() == normal.get_size() and data.has_mipmaps(), "ORM matches normal footprint")
+			var mip := 0 if role[1] == 4096 else (1 if role[1] == 2048 else 2)
+			_check(data.get_data() == reference.get_data().slice(reference.get_mipmap_offset(mip)),
+				"%s keeps every BC7 byte from Toksvig mip %d onward" % [mat.resource_name, mip])
 			light.decompress()
-			_check(light.get_size() == Vector2i(1024, 4) and absf(light.get_pixel(0, 0).srgb_to_linear().r - 0.0625) < 0.005, "one lit texel per 4x4 keeps its energy")
+			var side := 2 if role[1] >= 2048 else 1
+			_check(light.get_size() == Vector2i(1024, 4) * side, mat.resource_name + " emission cap")
+			var energy := 0.0
+			for y in side:
+				for x in side:
+					energy += light.get_pixel(x, y).srgb_to_linear().r
+			_check(absf(energy / (side * side) - 0.0625) < 0.005, "one lit texel per source 4x4 keeps its energy")
 	var small := StandardMaterial3D.new()
 	for label: String in ["inside_panels_0", "interior", "H10_23_glow"]:
 		small.resource_name = label
 		_check(BUILD.ship_map_cap(small, "albedo_texture") == 1024, label)
 	small.resource_name = "H10_23_hull"
 	for prop: String in ["metallic_texture", "ao_texture", "roughness_texture"]:
-		_check(BUILD.ship_map_cap(small, prop) == 2048, prop)
+		_check(BUILD.ship_map_cap(small, prop) == 4096, prop)
 	small.set_meta("extras", {"ps_inside": 1})
 	_check(BUILD.ship_map_cap(small, "normal_texture") == 1024, "Stage 7 room metadata")
 	small.resource_name = "E15_inside_fixture"
@@ -108,6 +114,9 @@ func _refresh(b: BUILD, paint: Texture2D) -> void:
 	var old: Dictionary = b.manifest.ships.G7
 	b.ship_tex_ver = BUILD.SHIP_TEX_VER
 	_check(not b._row_current("G7"), "switching caps invalidates uncapped scene")
+	old.tex_v = 1
+	_check(not b._row_current("G7"), "previous 2K ORM policy is stale")
+	b.manifest.ship_tex_v = 1
 	old.erase("tex_v")
 	_check(not b._row_current("G7"), "pre-policy scene is stale")
 	b.manifest.next_ship = "ZZZ"
@@ -143,4 +152,4 @@ func _anchors() -> void:
 				size = mini(size, BUILD.ship_map_cap(mat, prop))
 				after += Image.create_empty(size, size, true, fmt).get_data_size()
 		print("%s Pass 8 BC bytes: %d -> %d, saved %d" % [code, before, after, before - after])
-		_check(before - after == (142606336 if twin else 104857600), code + " VRAM reduction")
+		_check(before - after == (112 if twin else 84) * 1024 * 1024, code + " parts, room, glow and emission savings")

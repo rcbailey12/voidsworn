@@ -185,10 +185,10 @@
       "scenario_sha256": "a9d071f640990f0b8e4dd9a3d922149f7e26c7006978c7c06752c7bfb1cff096"
     },
     "s27": {
-      "sha256": "32d3ab0ea3ffe9dde23da1cc691db37995c423aa97de882be95c4090e9886eb2",
-      "bytes": 25826028,
+      "sha256": "dfc3806fb9edc149ee5a8d4d5688b0cd5453b989991c797ef3e2ef660761e842",
+      "bytes": 9246303,
       "archive": "s27.jsonl.br",
-      "records": 318,
+      "records": 172,
       "scenario_sha256": "4e6d3b226bec9238d0596c4991f6d06e7cbf4ecc8a5973a46bcdf81ea31abaea"
     },
     "s28": {

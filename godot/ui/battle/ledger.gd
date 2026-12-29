@@ -660,7 +660,7 @@ func _lay_out() -> void:
 	if ask.get("kind") == "skill_target":
 		_rect(Rect2(Vector2.ZERO, vs), GS.INK)
 		_prompt(left, top_y, minf(px(420), usable * 0.45))
-		_fleet_rail(left, top_y + px(210), rail_w, vs.y - top_y - px(230))
+		rail_r = _fleet_rail(left, top_y + px(210), rail_w, vs.y - top_y - px(230))
 		_hover = hit_at(get_local_mouse_position()) if is_inside_tree() else -1
 		_dirty = false
 		return
@@ -1847,9 +1847,9 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 		Vector2(roundf(toggle_r.get_center().x - px(tog_ic) * 0.5), roundf(tcy - px(tog_ic) * 0.5)), tog_ic, TEXT2)
 
 
-# Issue 4073: the armed-gun prompt, a recessed well of two lines. "<Gun> armed" in ember with the gun's number and
-# "All Guns" on the right (a click there, or the key, arms every gun again), then what to do: "Click a red-ringed enemy to aim
-# it". Never "click again": a second click on an aimed enemy fires.
+# Issue 4073 / 4990: the armed-gun prompt, a recessed well of two lines. "<Gun> armed" in ember with the gun's number
+# and "All Guns" on the right (a click there, or the key, arms every gun again), then what to do: "Click enemy in arc to
+# aim". Never "click again": a second click on an aimed enemy fires.
 func _armed_row(r: Rect2, a: Dictionary) -> void:
 	_panel(r, "well")
 	var in_x := r.position.x + px(12)
@@ -1858,7 +1858,7 @@ func _armed_row(r: Rect2, a: Dictionary) -> void:
 	var gap := px(2)
 	var y1 := roundf(r.position.y + (r.size.y - lh * 2.0 - gap) * 0.5)
 	var y2 := y1 + lh + gap
-	var hint := "Click a red-ringed enemy to aim it"
+	var hint := "Click enemy in arc to aim"
 	var word := "All Guns"
 	var word_w := _width(word, f_med, 17)
 	var key := _weapon_key(int(a.i))
@@ -2685,7 +2685,8 @@ func dark_at(p: Vector2) -> float:
 func _has_point(p: Vector2) -> bool:
 	ensure_layout()
 	# The range deck reserves the band for the camera only. Each group blocks its own clicks.
-	var solid: bool = not range_deck or ask.get("kind") == "skill_target"
+	# skill_target draws only its prompt and fleet rail (both in blockers); sheet_r is hidden there.
+	var solid: bool = not range_deck and ask.get("kind") != "skill_target"
 	if (not playing and solid and sheet_r.has_point(p)) or log_r.has_point(p) or hit_at(p) >= 0:
 		return true
 	for b in blockers:
