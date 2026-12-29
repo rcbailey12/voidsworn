@@ -9,6 +9,8 @@ const Campaign := preload("res://campaign/campaign.gd")
 const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
 const Tips := preload("res://ui/campaign/campaign_tips.gd")
 const Yard := preload("res://ui/campaign/shipyard.gd")
+const YardPortrait := preload("res://ui/campaign/shipyard_portrait.gd")
+const ShipyardDiagram := preload("res://ui/theme/shipyard_diagram.gd")
 const SYTheme := preload("res://ui/theme/shipyard_theme.gd")
 const BattleAPI := preload("res://rules/battle_api.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
@@ -259,6 +261,9 @@ func _run() -> void:
 	check(active_card_btn != null and active_card_btn.get_theme_stylebox("focus") is StyleBoxEmpty,
 		"Active fleet card has no stark white focus box doubling over its ember border")
 
+	# 6. Verify Spec M2 shared-variant pin recovery through live derive + pins_of + pin_layout
+	_verify_shared_variant_pins()
+
 	ui.queue_free()
 	await _frames()
 	preload("res://render/static_caches.gd").clear_all()
@@ -374,6 +379,114 @@ func _verify_ship(yard: Yard, ship: Dictionary, spec: Dictionary) -> void:
 	check(tiles.get("COMMAND", "") == C.numstr(hull_tbl["cp"]), "%s COMMAND tile equals rules (%s)" % [tpl, tiles.get("COMMAND", "")])
 	if spec.has("expect_armor"):
 		check(tiles.get("ARMOR", "") == spec["expect_armor"], "%s ARMOR tile is exact %s (got %s)" % [tpl, spec["expect_armor"], tiles.get("ARMOR", "")])
+
+
+func _verify_shared_variant_pins() -> void:
+	var cases := [
+		{
+			"tpl": "i_song_w",
+			"points": {
+				"0_pulsar_F": [[0.985, 0.269]],
+				"1_pulsar_F": [[0.985, 0.73]],
+				"2_turret_T": [[0.639, 0.5]],
+			},
+			"recovered": {1: [Vector2(0.639, 0.5)]},
+		},
+		{
+			"tpl": "c_hulk_g",
+			"points": {
+				"0_turret_T": [[0.817, 0.604], [0.817, 0.562]],
+				"1_turret_T": [[0.313, 0.509], [0.313, 0.469]],
+			},
+			"recovered": {2: [Vector2(0.817, 0.604), Vector2(0.817, 0.562), Vector2(0.313, 0.509), Vector2(0.313, 0.469)]},
+		},
+		{
+			"tpl": "h_vanguard_g",
+			"points": {
+				"0_turbo_T": [[0.717, 0.262], [0.717, 0.223]],
+				"1_turbo_T": [[0.717, 0.777], [0.717, 0.738]],
+				"2_ion_F": [[0.961, 0.5]],
+			},
+			"recovered": {3: [Vector2(0.961, 0.5)]},
+		},
+		{
+			"tpl": "vs_penitent_l",
+			"points": {
+				"0_battery_P": [[0.604, 0.226], [0.518, 0.222], [0.432, 0.217], [0.346, 0.211]],
+				"1_battery_S": [[0.604, 0.774], [0.518, 0.778], [0.432, 0.783], [0.346, 0.789]],
+				"2_lance_F": [[0.915, 0.5]],
+			},
+			"recovered": {
+				0: [Vector2(0.915, 0.5)],
+				2: [
+					Vector2(0.604, 0.226), Vector2(0.518, 0.222), Vector2(0.432, 0.217), Vector2(0.346, 0.211),
+					Vector2(0.604, 0.774), Vector2(0.518, 0.778), Vector2(0.432, 0.783), Vector2(0.346, 0.789),
+				],
+			},
+		},
+		{
+			"tpl": "b_razor_e",
+			"points": {
+				"0_tendril_T": [[0.661, 0.059], [0.661, 0.941], [0.474, 0.135], [0.473, 0.9], [0.304, 0.218], [0.304, 0.797]],
+				"1_tendril_F": [[0.917, 0.341]],
+				"2_bioplasma_F": [[0.917, 0.668]],
+			},
+			"recovered": {1: [Vector2(0.917, 0.668)]},
+		},
+	]
+	var box := Rect2(Vector2.ZERO, Vector2(1148.0, 972.0))
+	for spec: Dictionary in cases:
+		var tpl: String = str(spec["tpl"])
+		var hull := Node3D.new()
+		var pts_map: Dictionary = spec["points"]
+		for label: String in pts_map:
+			var coords: Array = pts_map[label]
+			for ci in coords.size():
+				var uv: Array = coords[ci]
+				var marker := Node3D.new()
+				marker.name = "hp_w%s_%d" % [label, ci]
+				marker.position = Vector3((float(uv[0]) - 0.5) * 20.0, 1.0, (float(uv[1]) - 0.5) * 10.0)
+				hull.add_child(marker)
+		var weapons: Array = C.derive(C.newShip(tpl))["weapons"]
+		var pins := YardPortrait.pins_of(hull, Vector3.ZERO, 20.0, 0.5, weapons)
+		var outline := YardPortrait.pins_of(null, Vector3.ZERO, 1.0, 0.5, weapons)
+		hull.free()
+		var recovered: Dictionary = spec["recovered"]
+		for slot: int in recovered:
+			var want: Array = recovered[slot]
+			var got: Array = pins.get(slot, [])
+			var same_want: bool = got.size() == want.size()
+			if same_want:
+				for wi in want.size():
+					if not (got[wi] as Vector2).is_equal_approx(want[wi] as Vector2):
+						same_want = false
+						break
+			var in_bounds := not got.is_empty()
+			for p: Vector2 in got:
+				if p.x < 0.01 or p.x > 0.99 or p.y < 0.01 or p.y > 0.99:
+					in_bounds = false
+					break
+			var out_pins: Array = outline.get(slot, [])
+			var same_outline: bool = got.size() == out_pins.size()
+			if same_outline:
+				for oi in out_pins.size():
+					if not (got[oi] as Vector2).is_equal_approx(out_pins[oi] as Vector2):
+						same_outline = false
+						break
+			check(same_want and in_bounds and not same_outline,
+				"%s slot %d recovers real non-outline pins %s (got %s)" % [tpl, slot, want, got])
+		var has_col: bool = weapons.any(func(g: Dictionary) -> bool: return not (str(g["arc"]) in ["P", "S"]))
+		var ship_rect := ShipyardDiagram.bay_ship(box.size, has_col, 1.0)
+		var rows := ShipyardDiagram.pin_layout(weapons, pins, box, ship_rect, 1.0)
+		check(rows.size() == weapons.size(), "%s pin_layout returns %d rows (got %d)" % [tpl, weapons.size(), rows.size()])
+		for i in rows.size():
+			var card_i: Rect2 = rows[i]["card"]
+			check(box.encloses(card_i) and not card_i.intersects(ship_rect),
+				"%s pin_layout card %d fits inside bay clear of ship (%s)" % [tpl, i, card_i])
+			for j in i:
+				var card_j: Rect2 = rows[j]["card"]
+				check(not card_i.intersects(card_j),
+					"%s pin_layout cards %d and %d do not overlap (%s vs %s)" % [tpl, j, i, card_j, card_i])
 
 
 func _arc_degree_mismatch(dw: Dictionary, arc: String, chaser: bool) -> String:
