@@ -43,11 +43,15 @@ func _run() -> void:
 		kit.close()
 		quit(int(said != ""))
 		return
-	var seeds := 240 if wide else 40
+	var off: int = KIT.seed_offset(args)
+	if off > 0:
+		print("seed_offset=%d" % off)
+	var seeds: int = 240 if wide else 40
 	for n in range(1, seeds + 1):
+		var eff: int = n + off
 		# Spread the paired lines over all three starting hulls and both turn modes.
-		var paired := n % 9 in [1, 5, 6]
-		if kit.hunt("paired" if paired else "single", n, _generate(n), _line.bind(n, paired)):
+		var paired: bool = eff % 9 in [1, 5, 6]
+		if kit.hunt("paired" if paired else "single", eff, _generate(eff), _line.bind(eff, paired)):
 			# Count each seed once, never its comparison run or the shrinker's probes.
 			for key in coverage:
 				kit.count(key, coverage[key])

@@ -19,6 +19,7 @@ const { REPO } = require('../ci/pr_preflight');
 const { classifyDiff } = require('../ci/review_tier');
 const { verdictsAt, looseAt, timeline, round4ChairGate } = require('./review_verdict');
 const { TELEMETRY, FRICTION_FILE, TYPES } = require('./log_friction');
+const { isBoardLog } = require('../../contrib/opus/tools/board_logs');
 
 const DIGEST_FILE = path.join(TELEMETRY, 'accel_digest.md');
 const MINUTE = 60e3, HOUR = 60 * MINUTE;
@@ -147,6 +148,43 @@ function readFriction(text, now) {
   return { rows, broken };
 }
 
+// ---- read-only merge_bypass check (issue 5114, 4A-NOW)
+
+const DOC_LANDING = /^(?:docs|\.claude\/rules|\.agents\/skills|\.claude\/skills)\/.+\.md$/i;
+const MERGE_RECEIPT = /^(?:Neon|Board|Codex) \(review\): (?:MERGE|APPROVE) at [a-f0-9]{40}\b/i;
+const VERDICT_RUN = /^<!-- review_verdict run [a-f0-9-]{8,} -->$/i;
+
+const commitFiles = files => (files || []).flatMap(f => typeof f === 'string' ? [f] : [f?.filename, f?.previous_filename].filter(Boolean));
+const isBookkeeping = files => files.length > 0 && files.every(file => isBoardLog(file) || file === 'HANDOFF.md' || file === 'contrib/opus/FINDINGS.md' || DOC_LANDING.test(file));
+const prNumberOf = message => {
+  const first = String(message || '').split(/\r?\n/)[0].trim();
+  const match = /\(#([1-9]\d*)\)$/.exec(first) || /^Merge pull request #([1-9]\d*)\b/.exec(first);
+  return match ? Number(match[1]) : null;
+};
+function hasVerdictReceipt(posts) {
+  return (posts || []).some(post => {
+    if (post?.user?.login !== OWNER || post?.state === 'DISMISSED') return false;
+    const body = String(post.body || '').trim();
+    return Boolean(body) && (MERGE_RECEIPT.test(body) || VERDICT_RUN.test(body.split(/\r?\n/).at(-1).trim()));
+  });
+}
+function mergeBypasses(commits) {
+  if (!Array.isArray(commits)) return [];
+  const hits = [];
+  for (const commit of commits) {
+    if (!commit || typeof commit !== 'object') continue;
+    if (isBookkeeping(commitFiles(commit.files))) continue;
+    const sha = String(commit.sha || '').slice(0, 9) || 'unknown';
+    const parents = Array.isArray(commit.parents) ? commit.parents.length : Number(commit.parents || 0);
+    const pr = Number.isInteger(commit.pr) ? commit.pr : prNumberOf(commit.message ?? commit.commit?.message);
+    if (parents > 1) hits.push(`${pr ? `#${pr}@` : ''}${sha} (${parents} parents)`);
+    else if (pr && commit.comments !== null && commit.reviews !== null && !hasVerdictReceipt([...(commit.comments || []), ...(commit.reviews || [])])) {
+      hits.push(`#${pr}@${sha} missing review_verdict.js receipt`);
+    }
+  }
+  return hits;
+}
+
 // ---- the six limits, most urgent first
 
 function evaluate(data) {
@@ -208,6 +246,11 @@ function evaluate(data) {
     alert('FRICTION_SPIKE', `${spikes.slice(0, 3).map(({ type, times, lost }) => `${type} ${times}x ${Math.round(lost / 100)}m`).join(', ')} in ${LIMITS.frictionHours}h. Propose one fix.`);
   }
 
+  const bypasses = mergeBypasses(data.main_commits);
+  if (bypasses.length) {
+    alert('merge_bypass', `${bypasses.slice(0, 4).join(', ')}${bypasses.length > 4 ? ` and ${bypasses.length - 4} more` : ''} landed on main without squash review_verdict.js receipt. Read only: report to Chair.`);
+  }
+
   const summary = `main ${main.red ? 'red' : 'green'} at ${main.latest.head_sha.slice(0, 9)}, ${pulls.length} open PRs, ${ready.length} ready, review_debt=${debt}${debt > LIMITS.debtResume ? ` (a running brake holds until ${LIMITS.debtResume})` : ''}, ` +
     `runner wait p90 ${waits.length ? `${Math.round(slow)}s` : 'none'} over ${waits.length} jobs, ${friction.rows.length} friction entries in ${LIMITS.frictionHours}h` +
     (friction.broken ? `, ${friction.broken} broken lines` : '');
@@ -255,6 +298,25 @@ function reader(get) {
   };
 }
 
+async function readMainCommits(get, read) {
+  let list;
+  try { list = await get(`repos/${REPO}/commits?sha=main&per_page=15`, false); } catch { return undefined; }
+  if (!Array.isArray(list)) return undefined;
+  return Promise.all(list.map(async c => {
+    const sha = c.sha, parents = (c.parents || []).map(p => p.sha ?? p);
+    const message = String(c.commit?.message ?? c.message ?? '').split(/\r?\n/)[0];
+    const pr = prNumberOf(message);
+    const rawFiles = Array.isArray(c.files) ? c.files : await read(`commits/${sha}`).then(d => d?.files || []).catch(() => []);
+    const files = commitFiles(rawFiles);
+    if (isBookkeeping(files) || parents.length > 1 || !pr) return { sha, parents, message, pr, files, comments: [], reviews: [] };
+    const [comments, reviews] = await Promise.all([
+      read(`issues/${pr}/comments?per_page=100`, true).catch(() => null),
+      read(`pulls/${pr}/reviews?per_page=100`, true).catch(() => null),
+    ]);
+    return { sha, parents, message, pr, files, comments, reviews };
+  }));
+}
+
 async function live(get = ghGet, now = Date.now()) {
   const read = reader(get);
   // Every row of a list that GitHub counts, over all its pages. One page is one answer. Several are not: a row that joins, leaves or goes back into the
@@ -296,8 +358,10 @@ async function live(get = ghGet, now = Date.now()) {
       return { number, draft, base: { ref: base.ref }, head: { ref: head.ref, sha: head.sha }, labels: names(labels), changed_files, mergeable, files,
         checks: checks.check_runs, comments, reviews };
     }))]);
+  const main_commits = await readMainCommits(get, read);
   return { now: new Date(now).toISOString(), main_runs: [...newest, ...nightly, ...manual], jobs: jobs.flat(), pulls,
-    issues: issues.filter(issue => !issue.pull_request).map(({ number, labels }) => ({ number, labels: names(labels) })) };
+    issues: issues.filter(issue => !issue.pull_request).map(({ number, labels }) => ({ number, labels: names(labels) })),
+    ...(main_commits !== undefined ? { main_commits } : {}) };
 }
 
 function readLog(file) {
@@ -333,5 +397,5 @@ async function main(argv, get = ghGet) {
   return code;
 }
 
-module.exports = { LIMITS, evaluate, digest, live, main, mainState, queueWaits, p90, readFriction };
+module.exports = { LIMITS, evaluate, digest, live, main, mainState, queueWaits, p90, readFriction, mergeBypasses, hasVerdictReceipt, isBookkeeping };
 if (require.main === module) main(process.argv.slice(2)).then(code => { process.exitCode = code; });

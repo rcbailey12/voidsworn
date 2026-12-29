@@ -61,6 +61,7 @@ var R:   # the kit loads fresh rules after an error
 	get: return K.R
 var probe := {}   # the gun for the questions about dodging and blows
 var bad := 0
+var _seed_offset: int = 0
 var owners := {}   # a mark's name -> the side it belongs to
 var marks := {}   # side and ship id -> all it carries, and the marks of the other side among that. The next battle gives the same ids out again
 
@@ -75,6 +76,8 @@ func _init() -> void:
 		var said: String = K.run(func(ops: Array) -> String: return player(one["case"]).call(one["case"], int(one.get("seed", 0)), ops), KIT.unpack(one.get("ops", "")))
 		print("clean: this line breaks no law" if said == "" else "BROKEN " + said)
 		K.close(); quit(1 if said != "" else 0); return
+	_seed_offset = KIT.seed_offset(one)
+	if _seed_offset > 0: print("seed_offset=%d" % _seed_offset)
 	section("the kit catches each kind of planted bad state, shrinks a line and replays a seed", c_kit)
 	section("every admiral skill against the boss Commands, with and without your own Command", c_skills)
 	section("30 battles between all six factions, 12 of them real boss fights, and %d lines against a burning boss" % BURNING_LINES, c_battles)
@@ -375,6 +378,7 @@ func c_kit() -> String:
 		R.hook_cb = func(what, u): if what == acts[kind] and u is Dictionary and u["side"] == "enemy": K.B["cmdUsed"] = true
 		var said := play_battle("battle", 36, [["own", 0, 0]] + KIT.line(3, [[kind, 1]], 40)); R.hook_cb = null
 		if KIT.law_of(said) != "S5" or not "enemy" in said: return "an enemy %s spent your Command, and the suite says \"%s\"" % [kind, said]
+	if KIT.seed_offset({"seed-offset": "100"}) != 100 or KIT.seed_offset({"seed-offset": "0"}) != 0 or KIT.seed_offset({"seed-offset": "-5"}) != 0 or KIT.seed_offset({"seed-offset": "bad"}) != 0: return "seed_offset validation failed"
 	return ""
 
 func state_fault(was: Dictionary, pulsed := {}) -> String:
@@ -620,16 +624,21 @@ func ask_all() -> String:   # each kind of gun, from their two ships in turn, at
 
 # ---------------- 3 whole battles ----------------
 func c_battles() -> String:
+	var stride: int = _seed_offset * 48
 	for seed_n in 48:   # every second plain pairing, to save time: each faction is three times yours and three times theirs. And all the real boss fights
-		if seed_n >= 36 or seed_n % 2 == 1: hunt("battle", seed_n, KIT.line(seed_n, KIT.ORDERS, BATTLE_STEPS))
-	for i in BURNING_LINES: hunt("battle", 36 + i % 12, [["burn", 0, 0]] + KIT.line(2000 + i, KIT.BURNING, BURNING_STEPS))
+		if seed_n >= 36 or seed_n % 2 == 1:
+			var eff: int = seed_n + stride
+			hunt("battle", eff, KIT.line(eff, KIT.ORDERS, BATTLE_STEPS))
+	for i in BURNING_LINES:
+		var eff: int = 36 + i % 12 + stride
+		hunt("battle", eff, [["burn", 0, 0]] + KIT.line(2000 + i + stride, KIT.BURNING, BURNING_STEPS))
 	return K.floors({"enemy shot": 56, "enemy move": 16, "enemy turn": 6, "enemy ram": 2, "wings launched, enemy": 3, "wings launched, player": 5, "your wing shot": 2, "enemy brace": 1, "enemy AI ability": 4, "your shot": 53, "your move": 19, "your ram": 4,
 		"your ability reload": 1, "your ability surge": 2, "your ability reclaim": 2, "your ability regrow": 1, "round": 64, "break": 13, "shots at a last point of hull": 7,
 		"boss set burning": 12, "burning boss without shields": 35, "enemy shots asked about": 540}.merged(each({"boss Command, ": 2, "steps on a burning boss, ": 24}, R.BOSS_CMD.keys()))
 		.merged(each({"your Command, ": 2}, commands())).merged(each({"enemy ability ": 1}, ["blink", "evasive", "focus", "frenzy", "nova", "overburn", "phase", "surge"])))
 
 func play_battle(_case: String, seed_n: int, ops: Array) -> String:
-	K.deal(K.battle(seed_n), seed_n >= 36); var was: Dictionary = K.photo()
+	K.deal(K.battle(seed_n), seed_n % 48 >= 36); var was: Dictionary = K.photo()
 	var pulsed := {}   # Only an enemy Ion blast can put Dazzled on your ships. Its round stays on the ship after expiry.
 	for n in ops.size():
 		var op: Array = ops[n]; var before := yours(); var did: String = K.act(op)

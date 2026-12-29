@@ -38,6 +38,7 @@ var B: Dictionary:
 var alt: bool:
 	get: return api._alt
 var bad := 0
+var _seed_offset: int = 0
 var trail := []   # your last moves and turns, as [ship id, the print from before it]
 var turns := {}   # ship id -> the turns it started this round
 var fallen := {}   # ship id -> true while it is a wreck
@@ -57,6 +58,8 @@ func _init() -> void:
 		var said: String = K.run(func(ops: Array) -> String: return play(one["case"], int(one.get("seed", 0)), ops), KIT.unpack(one.get("ops", "")))
 		print("clean: this line breaks no law" if said == "" else "BROKEN " + said)
 		K.close(); quit(1 if said != "" else 0); return
+	_seed_offset = KIT.seed_offset(one)
+	if _seed_offset > 0: print("seed_offset=%d" % _seed_offset)
 	section("each law names the one bad state that breaks it, and a seed always plays the same", c_laws)
 	section("%d battles of %d calls, Alternating and Classic" % [BATTLES, STEPS], c_battles)
 	section("%d fleets whose reserve has no room to come back" % HOLDERS.size(), c_blocked)
@@ -96,7 +99,10 @@ func play(case: String, seed_n: int, ops: Array) -> String:
 	return way_on()
 
 func c_battles() -> String:
-	for seed_n in BATTLES: K.hunt("battle", seed_n, KIT.line(seed_n + 200, ORDERS, STEPS), func(line: Array) -> String: return play("battle", seed_n, line))
+	var stride: int = _seed_offset * 48
+	for seed_n in BATTLES:
+		var eff: int = seed_n + stride
+		K.hunt("battle", eff, KIT.line(eff + 200, ORDERS, STEPS), func(line: Array) -> String: return play("battle", eff, line))
 	return K.floors({"refused calls": 300, "prompts": 60, "stale answers": 40, "made-up answers": 20, "moves taken back": 40, "Classic turns": 60, "battles that ended": 12, "deaths of the acting ship": 30, "enemies that died while queued": 10,
 		"turns of a wreck with others behind it": 5, "Commands": 60, "late orders": 150, "calls for the other mode": 40, "orders after which nothing can be taken back": 200, "ships that ended with nothing left": 5,
 		"undos that were not allowed": 200, "may answers, taken": 20, "may answers, not offered": 15, "role answers, taken": 12, "role answers, not offered": 4, "rolechange answers, taken": 5})
