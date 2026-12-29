@@ -73,23 +73,19 @@ func _player_settings() -> Dictionary:
 	var shell: Node = tree.root.get_node_or_null("Main") if tree != null and tree.root != null else null
 	return shell.settings if shell != null and "settings" in shell and shell.settings is Dictionary else {}
 
-
 func _podium_quality() -> String:
 	if RenderingServer.get_current_rendering_method() == "gl_compatibility": return "low"
 	var preset := str(_player_settings().get("quality", "max")).to_lower()
 	return preset if preset in ["low", "medium", "high", "max"] else "max"
-
 
 func _sync_c37_sky_px() -> void:
 	if _gantry or _env == null or _env.sky == null or not (_env.sky.sky_material is ShaderMaterial) or not is_instance_valid(_camera): return
 	var vp_h := float(_vp.size.y) if is_instance_valid(_vp) and _vp.size.y > 0 else size.y
 	(_env.sky.sky_material as ShaderMaterial).set_shader_parameter("px", deg_to_rad(_camera.fov) / maxf(vp_h, 720.0))
 
-
 func _apply_c37_quality(quality: String, calm: bool) -> void:
 	var hi_q := quality in ["high", "max"]
-	if is_instance_valid(_vp):
-		_vp.msaa_3d = Viewport.MSAA_4X if hi_q else (Viewport.MSAA_2X if quality == "medium" else Viewport.MSAA_DISABLED)
+	if is_instance_valid(_vp): _vp.msaa_3d = Viewport.MSAA_4X if hi_q else (Viewport.MSAA_2X if quality == "medium" else Viewport.MSAA_DISABLED)
 	if _env != null:
 		_env.glow_enabled = hi_q
 		if hi_q:
@@ -109,8 +105,7 @@ func refresh_quality() -> void:
 	var q := _podium_quality()
 	if _gantry:
 		if _env != null and is_instance_valid(_key) and is_instance_valid(_fill): _apply_bay_quality(q); _apply_bay_lighting(_bay_fac)
-	else:
-		_apply_c37_quality(q, bool(_player_settings().get("reduce_flashing", false)))
+	else: _apply_c37_quality(q, bool(_player_settings().get("reduce_flashing", false)))
 
 
 func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
@@ -1128,8 +1123,7 @@ func _add_bay_spotlights(bay: Node3D, ship_center: Vector3, k: float, spot_side:
 		lamp.spot_attenuation = 0.8
 		lamp.shadow_enabled = _bay_spot_shadows_on()
 		lamp.shadow_caster_mask = 1   # layer 1 (docked hull) only; bay kit on BAY_FRAME_LAYER never occludes its own work lamps
-		lamp.shadow_bias = 0.05
-		lamp.shadow_normal_bias = 1.0
+		lamp.shadow_bias = 0.05; lamp.shadow_normal_bias = 1.0
 		var from: Vector3 = bay.transform * positions[idx]
 		lamp.transform = Transform3D(Basis.looking_at((ship_center - from).normalized(), Vector3.UP), from)
 

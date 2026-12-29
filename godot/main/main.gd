@@ -1341,6 +1341,13 @@ func _campaign_save_quit() -> void:
 		campaign.C.act("saveQuit")
 
 
+func _sync_campaign_map_after_pause() -> void:
+	if _pause_open() or not is_instance_valid(campaign) or not is_instance_valid(campaign.ui): return
+	var ui: Node = campaign.ui
+	if "_dirty" in ui: ui.set("_dirty", true)
+	var map_node: Variant = ui.get("map3d")
+	if is_instance_valid(map_node) and map_node is CanvasItem and (map_node as CanvasItem).visible and map_node.has_method("sync"): map_node.sync()
+
 # The map's danger bands follow Enemy AI (issue 1336); graphics and comfort changes refresh mounted 3D campaign views.
 func _campaign_setting_changed(key: String) -> void:
 	if not is_instance_valid(campaign) or not is_instance_valid(campaign.ui): return
@@ -1351,23 +1358,34 @@ func _campaign_setting_changed(key: String) -> void:
 		var map_node: Variant = ui.get("map3d")
 		if is_instance_valid(map_node):
 			if key == "quality":
+				var mq_changed := false
+				if ui.has_method("_load_map_quality"):
+					var uis = ui.get_script()
+					var pq: Variant = uis.read_map_prefs().get("quality") if uis != null and ui.has_method("set_map_quality") else null
+					var mq := str(pq) if pq in ["high", "low"] else ("low" if str(settings.get("quality", "max")).to_lower() == "low" else "high")
+					mq_changed = str(ui.get("map_quality")) != mq
+					if mq_changed: ui.set("map_quality", mq)
+					if "quality" in map_node: map_node.set("quality", mq)
+					if "_ui_quality" in map_node: map_node.set("_ui_quality", mq)
 				if map_node.has_method("_apply_quality") and (not map_node.has_method("released_for_battle") or not bool(map_node.released_for_battle())):
 					map_node._apply_quality()
-				if map_node.has_method("sync"): map_node.sync()
-			elif map_node.has_method("_sync_accessibility"):
-				map_node._sync_accessibility()
-		var seen := {}
+				if map_node is CanvasItem and (map_node as CanvasItem).visible and map_node.has_method("sync"):
+					if _pause_open() and pause_menu.has_signal("closed"):
+						if not pause_menu.closed.is_connected(_sync_campaign_map_after_pause):
+							pause_menu.closed.connect(_sync_campaign_map_after_pause, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
+					else:
+						if mq_changed and "_dirty" in ui: ui.set("_dirty", true)
+						map_node.sync()
+			elif map_node.has_method("_sync_accessibility"): map_node._sync_accessibility()
 		var pods: Array = [ui.get("podium")]
-		if ui.has_meta(&"_shipyard_podium_hold"):
-			var hold: Variant = ui.get_meta(&"_shipyard_podium_hold")
-			if hold != null and "podium" in hold: pods.append(hold.podium)
+		var hold: Variant = ui.get_meta(&"_shipyard_podium_hold") if ui.has_meta(&"_shipyard_podium_hold") else null
+		if hold != null and "podium" in hold: pods.append(hold.podium)
 		var pbox: Variant = ui.get("page_box")
 		if is_instance_valid(pbox) and pbox is Node: pods.append_array((pbox as Node).find_children("*", "Control", true, false))
+		var seen := {}
 		for pod in pods:
-			if is_instance_valid(pod) and pod.has_method("refresh_quality"):
-				var pid := (pod as Object).get_instance_id()
-				if not seen.has(pid):
-					seen[pid] = true; pod.refresh_quality()
+			if is_instance_valid(pod) and pod.has_method("refresh_quality") and not seen.has((pod as Object).get_instance_id()):
+				seen[(pod as Object).get_instance_id()] = true; pod.refresh_quality()
 
 
 # Esc that no screen wanted: only an idle map or shipyard leaves it unhandled (a battle opens its own menu, and every
@@ -1741,8 +1759,7 @@ func _drain_showcase_prefetches(keep: bool) -> void:
 			var res := _collect_prefetch(p, st)
 			if res != null:
 				_showcase_kept.append(res)
-			if sv != null:
-				sv.untrack_external_load(p)
+			if sv != null: sv.untrack_external_load(p)
 	_showcase_prefetches = still_loading
 	if not keep:
 		_showcase_kept.clear()
@@ -1753,7 +1770,6 @@ func _showcase_prefetch_cap() -> int:
 	if sv != null: return int(sv.prefetch_cap())
 	var threads := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
 	return 0 if threads == 0 else clampi((maxi(1, OS.get_processor_count()) if threads < 0 else threads) / 2, 1, 8)
-
 
 func _showcase_in_flight(pending: Array[String]) -> int:
 	var sv = _sv_if_cached()
@@ -1841,8 +1857,7 @@ func _prefetch_showcase_resources(paths: Array[String], gen: int, t0_id: int) ->
 
 
 func _showcase_quality() -> String:
-	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
-		return "low"
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility": return "low"
 	return "max" if str(settings.get("quality", "max")) == "max" else "high"
 
 
@@ -1928,13 +1943,11 @@ func _start_showcase() -> void:
 		move_child(sc, 0)
 		if want_q == "max":
 			sc.args["quality"] = "max"
-			if sc.has_method("_apply_quality"):
-				sc._apply_quality("max")
+			if sc.has_method("_apply_quality"): sc._apply_quality("max")
 			if "env" in sc and sc.env is Environment:
 				var kl := sc.get("key_light") as DirectionalLight3D
 				LOOK.apply(sc.env, kl, sc.get("fill_light") as DirectionalLight3D, {"quality": "max", "cinema": false})
-				if kl != null:
-					kl.directional_shadow_max_distance = 600.0
+				if kl != null: kl.directional_shadow_max_distance = 600.0
 		showcase_stage_slices += 1
 		await get_tree().process_frame
 		if not _showcase_alive(gen, t0_id) or not is_instance_valid(sc) or sc != showcase:
@@ -2017,8 +2030,7 @@ func restart_showcase() -> void:
 	var active: Node = showcase if is_instance_valid(showcase) else (_staging_showcase if is_instance_valid(_staging_showcase) else null)
 	if active != null and _showcase_wanted():
 		var cur_q: String = str(active.args.get("quality", "high")) if "args" in active and active.args is Dictionary else _showcase_quality()
-		if cur_q == _showcase_quality():
-			return
+		if cur_q == _showcase_quality(): return
 	_cancel_showcase_staging()
 	if showcase != null and is_instance_valid(showcase):
 		if showcase.has_method("stop_build"):

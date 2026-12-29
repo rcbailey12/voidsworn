@@ -18,8 +18,7 @@ static func preview_environment() -> Environment:
 	return env
 
 static func _portrait_msaa(parent: Node = null) -> Viewport.MSAA:
-	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
-		return Viewport.MSAA_DISABLED
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility": return Viewport.MSAA_DISABLED
 	var tree: SceneTree = parent.get_tree() if parent != null and parent.is_inside_tree() else Engine.get_main_loop() as SceneTree
 	var q := "max"
 	if tree != null and tree.root != null:

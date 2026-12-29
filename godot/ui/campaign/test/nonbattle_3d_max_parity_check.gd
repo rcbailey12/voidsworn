@@ -42,6 +42,20 @@ class MockCampaignHost extends Node:
 	func ai_level() -> String: return "standard"
 
 
+class MockPauseMenu extends CanvasLayer:
+	signal closed
+	func close() -> void:
+		if is_queued_for_deletion(): return
+		visible = false
+		queue_free()
+		closed.emit()
+
+
+class MockPodiumHold extends RefCounted:
+	var podium: Control
+	func _init(p: Control) -> void: podium = p
+
+
 class TestMain extends MAIN:
 	var allow_showcase := false
 	var rebuilds := 0
@@ -334,6 +348,55 @@ func _check_shipyard_bay() -> void:
 	w_leg.queue_free()
 	await process_frame
 
+	# R2 Blocker 3 (Codex #2): Shipyard Bay opened on Low and switched live to Max upgrades full sky state to match a fresh Max bay.
+	var bay_from_low := PODIUM.new()
+	bay_from_low.size = Vector2(960, 720)
+	root.add_child(bay_from_low)
+	bay_from_low._init_bay(run, "low")
+	if bay_from_low._bay_world != null:
+		await bay_from_low._bay_world.wait_ready()
+	var sky_low: Sky = bay_from_low._env.sky
+	var smat_low: ShaderMaterial = sky_low.sky_material as ShaderMaterial if sky_low != null else null
+	var disc_low: Variant = smat_low.get_shader_parameter("hs_disc_tex") if smat_low != null else null
+	var gal_low: Variant = smat_low.get_shader_parameter("gal_tex") if smat_low != null else null
+	var low_bake_key := str(bay_from_low._bay_world.sky_bake_key)
+	bay_from_low._apply_bay_quality("max")
+	if bay_from_low._bay_world != null:
+		await bay_from_low._bay_world.wait_ready()
+
+	var bay_fresh := PODIUM.new()
+	bay_fresh.size = Vector2(960, 720)
+	root.add_child(bay_fresh)
+	bay_fresh._init_bay(run, "max")
+	if bay_fresh._bay_world != null:
+		await bay_fresh._bay_world.wait_ready()
+
+	var smat_up: ShaderMaterial = bay_from_low._env.sky.sky_material as ShaderMaterial if bay_from_low._env.sky != null else null
+	var smat_fr: ShaderMaterial = bay_fresh._env.sky.sky_material as ShaderMaterial if bay_fresh._env.sky != null else null
+	var disc_up: Variant = smat_up.get_shader_parameter("hs_disc_tex") if smat_up != null else null
+	var disc_fr: Variant = smat_fr.get_shader_parameter("hs_disc_tex") if smat_fr != null else null
+	var gal_up: Variant = smat_up.get_shader_parameter("gal_tex") if smat_up != null else null
+	var gal_fr: Variant = smat_fr.get_shader_parameter("gal_tex") if smat_fr != null else null
+	var up_bake_key := str(bay_from_low._bay_world.sky_bake_key)
+	var fr_bake_key := str(bay_fresh._bay_world.sky_bake_key)
+	var up_rad: int = bay_from_low._env.sky.radiance_size if bay_from_low._env.sky != null else -1
+	var fr_rad: int = bay_fresh._env.sky.radiance_size if bay_fresh._env.sky != null else -1
+	_check(bay_from_low._env.sky == sky_low
+		and up_rad == fr_rad
+		and _param_i(smat_up, "hs_quality") == _param_i(smat_fr, "hs_quality")
+		and (_compat or (disc_low == null and disc_up != null and disc_up == disc_fr))
+		and gal_up != null and gal_up == gal_fr and (_compat or gal_up != gal_low)
+		and is_equal_approx(_param_f(smat_up, "hs_spin_speed"), _param_f(smat_fr, "hs_spin_speed"))
+		and is_equal_approx(_param_f(smat_up, "gas_detail_k"), _param_f(smat_fr, "gas_detail_k"))
+		and _param_i(smat_up, "gas_detail_octs") == _param_i(smat_fr, "gas_detail_octs")
+		and up_bake_key == fr_bake_key and (_compat or up_bake_key != low_bake_key),
+		"Shipyard Bay opened on Low and switched live to Max matches fresh Max bay sky (rad=%d==%d disc=%s gal=%s spin=%.3f==%.3f bake=%s)" % [
+			up_rad, fr_rad, str(disc_up != null and disc_up == disc_fr), str(gal_up == gal_fr),
+			_param_f(smat_up, "hs_spin_speed"), _param_f(smat_fr, "hs_spin_speed"), str(up_bake_key == fr_bake_key)])
+	bay_from_low.queue_free()
+	bay_fresh.queue_free()
+	await process_frame
+
 
 func _check_title_backdrop() -> void:
 	# Direct world.build title_backdrop Max vs High sky parity + preserved half-size planet map.
@@ -575,7 +638,9 @@ func _check_map3d(settings_host: SettingsHost) -> void:
 
 
 func _check_campaign_settings_refresh() -> void:
-	# Blocker 5: changing Graphics / Reduce Flashing in Main refreshes mounted Map3D, Shipyard Bay and C37 Podium immediately.
+	# Live Graphics / Reduce Flashing refresh for Map3D, Shipyard Bay and C37 Podium, including R2 blockers:
+	# (1) hidden map in Shipyard and PauseMenu over Map never raise the layer-100 loading cover over Settings,
+	# (2) explicit "Map detail: High" survives Graphics Low while inherited Low upgrades live to Max.
 	var tm := TestMain.new()
 	tm.name = "Main"
 	tm.settings["quality"] = "max"
@@ -584,6 +649,10 @@ func _check_campaign_settings_refresh() -> void:
 	var c := CAMPAIGN.new()
 	if not c.load_tables().is_empty():
 		tm.queue_free(); await process_frame; return
+	var prev_prefs: String = CAMPAIGN_UI.prefs_path
+	var map_prefs_tmp := "user://nonbattle_5009_map_prefs_%d.json" % OS.get_process_id()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(map_prefs_tmp))
+	CAMPAIGN_UI.prefs_path = map_prefs_tmp
 	c.persist_on = false; c.fixed_clock = true; c.seed_rng(5009); c.newRun("vex", "sunward")
 	var ui := CAMPAIGN_UI.new()
 	root.add_child(ui)
@@ -608,25 +677,36 @@ func _check_campaign_settings_refresh() -> void:
 	host.ui = ui; host.C = c
 	root.add_child(host)
 	tm.campaign = host
+	var want_rad: int = Sky.RADIANCE_SIZE_128 if _compat else Sky.RADIANCE_SIZE_512
 
+	# R2 Blocker 1A (Claude #1): in Shipyard (map3d hidden), changing Graphics under PauseMenu refreshes Bay & Podium
+	# without starting a hidden map rebuild or spawning the layer-100 loading cover over Settings.
+	chart.visible = false
+	var pm_yard := MockPauseMenu.new()
+	tm.add_child(pm_yard)
+	tm.pause_menu = pm_yard
 	tm.settings["quality"] = "low"
 	tm._campaign_setting_changed("quality")
-	var low_sync_ok := await _wait_map(chart)
-	_check(low_sync_ok and chart._effective_quality() == "low" and not chart.env.ssao_enabled and not chart._mini_key.shadow_enabled
-		and chart.env.sky.radiance_size == Sky.RADIANCE_SIZE_128
+	_check(not chart.loading and not is_instance_valid(chart._cover)
+		and ui.map_quality == "low" and chart._effective_quality() == "low"
+		and not chart.env.ssao_enabled and not chart._mini_key.shadow_enabled
 		and bay._bay_quality == "low" and bay._env.sky.radiance_size == Sky.RADIANCE_SIZE_128 and _spot_shadows(bay).all(func(on: bool) -> bool: return not on)
 		and c37._env.sky.radiance_size == Sky.RADIANCE_SIZE_128 and not c37._env.glow_enabled and not c37._key.shadow_enabled,
-		"Main quality change to Low immediately refreshes mounted Map3D, Shipyard Bay and Flagship Podium")
+		"Shipyard quality change to Low refreshes Bay and Podium without raising hidden map loading cover")
+	pm_yard.close()
+	tm.pause_menu = null
+	await process_frame
+	await process_frame
+	_check(not chart.loading and not is_instance_valid(chart._cover),
+		"closing Shipyard PauseMenu keeps hidden map idle until returning to the map")
 
+	# Restore Max while map stays hidden (C37 + Bay immediate upgrade + reduce_flashing).
 	tm.settings["quality"] = "max"
 	tm._campaign_setting_changed("quality")
-	var max_sync_ok := await _wait_map(chart)
-	var want_rad: int = Sky.RADIANCE_SIZE_128 if _compat else Sky.RADIANCE_SIZE_512
-	_check(max_sync_ok and chart._effective_quality() == ("low" if _compat else "max") and chart.env.ssao_enabled == (not _compat) and chart._mini_key.shadow_enabled == (not _compat)
-		and chart.env.sky.radiance_size == want_rad
+	_check(not chart.loading and not is_instance_valid(chart._cover)
 		and bay._bay_quality == ("low" if _compat else "max") and bay._env.sky.radiance_size == want_rad and _spot_shadows(bay).all(func(on: bool) -> bool: return on == (not _compat))
 		and c37._env.sky.radiance_size == want_rad and c37._env.glow_enabled == (not _compat) and c37._key.shadow_enabled == (not _compat),
-		"Main quality change back to Max immediately restores mounted Map3D, Shipyard Bay and Flagship Podium")
+		"Shipyard quality change back to Max immediately restores Bay and Flagship Podium")
 
 	var norm_i := float(c37._env.glow_intensity)
 	var norm_t := float(c37._env.glow_hdr_threshold)
@@ -635,6 +715,77 @@ func _check_campaign_settings_refresh() -> void:
 	_check(true if _compat else (c37._env.glow_intensity < norm_i and c37._env.glow_hdr_threshold > norm_t),
 		"Main reduce_flashing change immediately softens mounted Flagship Podium glow")
 
+	# Move bay under _shipyard_podium_hold on ui.root so CampaignUI map redraws do not free the test bay fixture.
+	bay.reparent(ui.root)
+	var bay_hold := MockPodiumHold.new(bay)
+	ui.set_meta(&"_shipyard_podium_hold", bay_hold)
+
+	# Drop to Low while hidden, then return to Map and verify the map catches up cleanly to Low once shown.
+	tm.settings["quality"] = "low"
+	tm._campaign_setting_changed("quality")
+	_check(not chart.loading and not is_instance_valid(chart._cover),
+		"second hidden-map quality change still raises no loading cover")
+	chart.visible = true
+	chart.sync()
+	var catchup_low_ok := await _wait_map(chart)
+	_check(catchup_low_ok and chart._effective_quality() == "low"
+		and chart.env.sky.radiance_size == Sky.RADIANCE_SIZE_128
+		and not chart.env.ssao_enabled and not chart._mini_key.shadow_enabled,
+		"returning from Shipyard to Map catches up cleanly to the new Low quality")
+
+	# R2 Blocker 1B: open PauseMenu over visible Map defers map sync until PauseMenu closes (no layer-100 cover over Settings).
+	var pm_map := MockPauseMenu.new()
+	tm.add_child(pm_map)
+	tm.pause_menu = pm_map
+	tm.settings["quality"] = "max"
+	tm._campaign_setting_changed("quality")
+	_check(not chart.loading and not is_instance_valid(chart._cover)
+		and chart.env.sky.radiance_size == Sky.RADIANCE_SIZE_128
+		and ui.map_quality == "high" and chart._effective_quality() == ("low" if _compat else "max"),
+		"Map quality change while PauseMenu is open defers map rebuild until menu closes")
+	pm_map.close()
+	tm.pause_menu = null
+	await process_frame
+	await process_frame
+	var after_pause_ok := await _wait_map(chart)
+	_check(after_pause_ok and chart.env.sky.radiance_size == want_rad
+		and chart.env.ssao_enabled == (not _compat) and chart._mini_key.shadow_enabled == (not _compat)
+		and bay._bay_quality == ("low" if _compat else "max"),
+		"closing Map PauseMenu rebuilds visible Map3D once at Max and keeps Bay synced")
+
+	# R2 Blocker 2A (Claude #2 & Codex #1): explicit "Map detail: High" survives switching Graphics to Low.
+	ui.set_map_quality("high")
+	await process_frame
+	await _wait_map(chart)
+	tm.settings["quality"] = "low"
+	tm._campaign_setting_changed("quality")
+	var keep_hi_ok := await _wait_map(chart)
+	_check(keep_hi_ok and ui.map_quality == "high"
+		and chart._effective_quality() == ("low" if _compat else "high")
+		and chart.vp.msaa_3d == (Viewport.MSAA_2X if _compat else Viewport.MSAA_4X)
+		and chart.vp.positional_shadow_atlas_size == (0 if _compat else 4096)
+		and not chart.env.ssao_enabled and not chart._mini_key.shadow_enabled
+		and bay._bay_quality == "low",
+		"explicit Map detail High survives switching Graphics to Low while Shipyard Bay drops to Low")
+
+	# R2 Blocker 2B (Claude #2 & Codex #1): campaign opened on inherited Low upgrades Map3D live to Max when Graphics switches to Max.
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(map_prefs_tmp))
+	tm.settings["quality"] = "low"
+	ui.map_quality = "low"
+	chart.set_quality("low")
+	await _wait_map(chart)
+	tm.settings["quality"] = "max"
+	tm._campaign_setting_changed("quality")
+	var up_map_ok := await _wait_map(chart)
+	_check(up_map_ok and ui.map_quality == "high"
+		and chart._effective_quality() == ("low" if _compat else "max")
+		and chart.env.sky.radiance_size == want_rad
+		and chart.env.ssao_enabled == (not _compat) and chart._mini_key.shadow_enabled == (not _compat),
+		"campaign opened on inherited Low upgrades Map3D live to Max when Graphics switches to Max")
+
+	ui.remove_meta(&"_shipyard_podium_hold")
+	CAMPAIGN_UI.prefs_path = prev_prefs
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(map_prefs_tmp))
 	ui.queue_free(); host.queue_free(); tm.queue_free()
 	await process_frame; await process_frame
 

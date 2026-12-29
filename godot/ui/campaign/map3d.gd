@@ -252,9 +252,8 @@ func _effective_quality() -> String:
 	if quality == "max": return "max"
 	if quality == "high":
 		var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
-		if shell != null and "settings" in shell and shell.settings is Dictionary:
-			var sq := str(shell.settings.get("quality", "")).to_lower()
-			if sq in ["low", "max"]: return sq
+		if shell != null and "settings" in shell and shell.settings is Dictionary and str(shell.settings.get("quality", "")).to_lower() == "max":
+			return "max"
 	return quality
 
 func _sync_mini_shadow_distance() -> void:

@@ -685,8 +685,7 @@ func build_gallery(env: Environment, cam: Camera3D, opts: Dictionary) -> void:
 # ---------------------------------------------------------------- sky
 
 func _resolve_sky_quality(q: String) -> String:
-	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
-		return "low"
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility": return "low"
 	var req := q.to_lower()
 	return req if req in ["low", "medium", "high", "max"] else "high"
 
@@ -696,14 +695,14 @@ func build_hollow_sun_backdrop(env: Environment, center: Vector3, scale_factor: 
 	quality = _resolve_sky_quality(q)
 	setting = SKY.setting({}, "sunward", "open", true, 7)
 	_make_sky(env, false)
-	if env != null and env.sky != null:
-		env.sky.radiance_size = SKY.battle_radiance_size(quality)
+	if env != null and env.sky != null: env.sky.radiance_size = SKY.battle_radiance_size(quality)
 	_dead_star_body = dead_star(center, scale_factor)
 
 
 # The six gantries supply their own faction light. Keep one cool, dim sky
 # behind them, independent of the enemy and biome. The sun still follows campaign progress.
 const BAY_SKY_GAIN := 0.32
+var _bay_sky_cfg := {}
 
 
 func build_bay_sky(env: Environment, run: Dictionary, sun_dir: Vector3, viewport_height: float, q := "high") -> void:
@@ -713,22 +712,21 @@ func build_bay_sky(env: Environment, run: Dictionary, sun_dir: Vector3, viewport
 	_yaw = 0.0
 	_baker = BAKER.service(get_tree())
 	_make_sky(env)
-	if env != null and env.sky != null:
-		env.sky.radiance_size = SKY.battle_radiance_size(quality)
+	if env != null and env.sky != null: env.sky.radiance_size = SKY.battle_radiance_size(quality)
 	_dim_visible_sky(env, BAY_SKY_GAIN)
-	_configure_sky({"stage": sky_stage(run.get("sector", 1)), "companion": "P1", "star_style": "STB", "quality": quality, "hs_dir_world": sun_dir,
-		"viewport_height": viewport_height, "force_on_deadstar": true})
+	_bay_sky_cfg = {"stage": sky_stage(run.get("sector", 1)), "companion": "P1", "star_style": "STB", "quality": quality, "hs_dir_world": sun_dir,
+		"viewport_height": viewport_height, "force_on_deadstar": true}
+	_configure_sky(_bay_sky_cfg)
 
 
 func set_bay_sky_quality(q: String) -> void:
+	var prev_q := quality
 	quality = _resolve_sky_quality(q)
-	if _sky_env != null and _sky_env.sky != null:
-		_sky_env.sky.radiance_size = SKY.battle_radiance_size(quality)
-	if _sky_mat != null and _sky_mat.shader != null and _sky_mat.shader.code == SKY.SKY_PREVIEW:
-		var low := quality == "low"
-		_sky_mat.set_shader_parameter("hs_quality", 0 if low else 2)
-		_sky_mat.set_shader_parameter("gas_detail_k", (0.20 if quality == "max" else 0.14) if not low else 0.0)
-		_sky_mat.set_shader_parameter("gas_detail_octs", 2 if quality == "max" else 1)
+	if _sky_env != null and _sky_env.sky != null: _sky_env.sky.radiance_size = SKY.battle_radiance_size(quality)
+	if quality == prev_q or _sky_mat == null or _bay_sky_cfg.is_empty(): return
+	_bay_sky_cfg["quality"] = quality
+	_configure_sky(_bay_sky_cfg)
+	if _baker != null and not _sky_lamps.is_empty(): _bake_sky(_sky_lamps)
 
 
 # Issue 4282: dim the sky on screen only. Environment.background_energy_multiplier would dim the hulls' reflections twice
@@ -934,7 +932,7 @@ func _load_sky(lamps: Array) -> void:
 	if ephemeral and not _ephemeral_bakes.has(req_key):
 		_ephemeral_bakes.append(req_key)
 	var img: Image = await _baker.result(req_key)
-	if not is_inside_tree() or img == null or not is_instance_valid(mat) or mat != _sky_mat:
+	if not is_inside_tree() or img == null or not is_instance_valid(mat) or mat != _sky_mat or req_key != sky_bake_key:
 		if ephemeral:
 			BAKER.evict_ephemeral(req_key)
 		return
