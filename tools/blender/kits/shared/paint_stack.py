@@ -172,7 +172,23 @@ def fill_unbaked(im, fill):
 
 
 def save(im, out, name):
-    im.filepath_raw = os.path.join(out, name + '.png'); im.file_format = 'PNG'; im.save(); im.pack()
+    path = os.path.join(out, name + '.png')
+    if getattr(im, 'is_float', False):
+        # Issue 5018: keep 16-bit PNG precision for float-buffer bakes (Cycles normals)
+        # so Stage 7 can apply deterministic 1-LSB TPDF dither before 8-bit PNG export.
+        cs = im.colorspace_settings.name
+        writer = bpy.data.scenes.new('ps_png16_writer')
+        try:
+            writer.view_settings.view_transform = 'Raw'
+            settings = writer.render.image_settings
+            settings.file_format = 'PNG'; settings.color_mode = 'RGB'; settings.color_depth = '16'
+            im.save_render(path, scene=writer)
+        finally:
+            bpy.data.scenes.remove(writer)
+        im.filepath_raw = path; im.file_format = 'PNG'; im.source = 'FILE'; im.reload()
+        im.colorspace_settings.name = cs; im.pack()
+        return
+    im.filepath_raw = path; im.file_format = 'PNG'; im.save(); im.pack()
 
 
 def np_image(name, arr, colour=True):
@@ -1446,7 +1462,7 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
             save(im, out, im.name); imgs[kind] = im
         for m in ml: _emit_switch(m, None)
         atlas = 'hull' if group == 'H' else 'parts'
-        im = new_image(f'{cell}_{atlas}_normal', R, colour=False, fill=(.5, .5, 1, 1))
+        im = new_image(f'{cell}_{atlas}_normal', R, colour=False, fill=(.5, .5, 1, 1), float_buffer=True)
         _target(ml, im); INFO[f'bake_{group}_normal_s'] = bake(J, 'NORMAL', margin, bool(pad)); save(im, out, im.name); imgs['normal'] = im
         maps[group] = imgs
         for o in objs: o.hide_render = hid[o.name]
