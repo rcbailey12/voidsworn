@@ -1630,10 +1630,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			fx.shake(tf, 0.08, from)
 		"guns", "bombs", "sporeb":
 			tf = T0 + beat * 0.15
-			ti = _strafe(fx, lk, from, to, tf, col, fac, ka, kt, i, faction, rhythm, spread, tg.get("pass", null), contact, hull_delay)
-			if A != null and A.squadron and A.root.has_method("hold_wing_orbit"):
-				var tail: Dictionary = fx.dstate["craft_runs"].back()
-				A.root.hold_wing_orbit(float(tail.t0) + float(tail.life))
+			ti = _strafe(fx, lk, from, to, tf, col, fac, ka, kt, i, faction, rhythm, spread, tg.get("pass", null), contact, hull_delay, n, A)
 		_:
 			tf = T0 + 0.3
 			ti = T0 + 0.3
@@ -4263,7 +4260,34 @@ static func _flak(fx, lk: String, from: Vector3, dir: Vector3, to: Vector3, tf: 
 # fly_to: where the run flies over (a miss passes beside the hull, tg["pass"]); to: where the craft aim. A miss's
 # aim point runs on past the hull and, from wing height, ends below the plane, so the dive never bottoms out on it
 # (Fable review of PR 1874, finding 1).
-static func _strafe(fx, lk: String, from: Vector3, to: Vector3, t0: float, col: Color, fac: Dictionary, ka: float, kt: float, i: int, faction := "sunward", rhythm: RandomNumberGenerator = null, spread := 1.0, fly_to: Variant = null, contact := false, hull_delay := 0.0) -> float:
+const CRAFT_POOL_CAP := 12
+const _CRAFT_RUN_CLEAR := ["gun", "body", "focus", "track", "owner"]
+const _CRAFT_POOL_KEYS := ["craft_runs", "craft_pool", "craft_pool_stats", "craft_run_gen"]
+
+static func _strafe_share(owner_root, shot_idx: int, total_shots: int) -> Vector2i:
+	var flock = owner_root.get("hull") if is_instance_valid(owner_root) else null
+	var craft = flock.get("craft") if is_instance_valid(flock) else null
+	var wing_n: int = craft.size() if craft is Array else 0
+	if wing_n <= 0 or total_shots <= 1: return Vector2i(3, 0)
+	var base: int = wing_n / total_shots
+	var extra: int = wing_n % total_shots
+	return Vector2i(mini(base + (1 if shot_idx < extra else 0), 3), (base * shot_idx + mini(shot_idx, extra)) % 3)
+
+static func _strafe_burst_times(burst: Array, timp: float, delay: float, born: float, run_end: float, impact_at: float) -> Array[float]:
+	var times: Array[float] = []
+	for pulse: Dictionary in burst: times.append(timp - 0.35 + float(pulse["phase"]) * 0.08 + delay)
+	var latest := minf(impact_at, run_end)
+	if times.is_empty() or (times[0] >= born and times[-1] < latest - 0.005): return times
+	var avail := latest - born
+	var start_t := born if avail <= 0.0 else born + minf(0.015, avail * 0.12)
+	var room := 0.0 if avail <= 0.0 else maxf(latest - minf(0.03, avail * 0.35) - start_t, 0.0)
+	var raw0 := times[0]; var span := maxf(times[-1] - raw0, 0.0)
+	var sc := 0.0 if avail <= 0.0 else (minf(1.0, room / span) if span > 1e-6 else 1.0)
+	for k in times.size(): times[k] = start_t + (times[k] - raw0) * sc
+	return times
+
+
+static func _strafe(fx, lk: String, from: Vector3, to: Vector3, t0: float, col: Color, fac: Dictionary, ka: float, kt: float, i: int, faction := "sunward", rhythm: RandomNumberGenerator = null, spread := 1.0, fly_to: Variant = null, contact := false, hull_delay := 0.0, total_shots := 1, attacker = null) -> float:
 	var aim: Vector3 = to
 	if fly_to is Vector3:
 		to = fly_to
@@ -4295,20 +4319,33 @@ static func _strafe(fx, lk: String, from: Vector3, to: Vector3, t0: float, col: 
 	var impact_at: float = timp + (0.3 if lk == "bombs" else 0.1) + hull_delay
 	if rhythm == null:
 		rhythm = _volley_rng(fx)
+	var raw_root = attacker.get("root") if attacker != null and bool(attacker.get("squadron")) else null
+	var owner_root = raw_root if is_instance_valid(raw_root) else null
+	var share := _strafe_share(owner_root, i, total_shots)
+	var first_t0 := INF; var last_t1 := -INF
 	var formation := _volley_pattern(rhythm, 3)
+	var peak_delay: float = float(formation[2]["phase"]) * 0.04
+	var delay_scale := minf(1.0, maxf(impact_at - t0 - 0.05, 0.0) / peak_delay) if peak_delay > 1e-6 else 1.0
 	for c in 3:
-		var delay: float = float(formation[c]["phase"]) * 0.04
+		# craft fire: miniature tracers, bombs or spore sacs
+		var burst := _volley_pattern(rhythm, 3)
+		if share.x <= 0 or (share.x < 3 and posmod(c - share.y, 3) >= share.x):
+			if lk == "bombs" or lk == "sporeb": fx.rng.randf()
+			continue
+		var delay: float = float(formation[c]["phase"]) * 0.04 * delay_scale
 		var off = side * (c - 1) * 1.2 * spread + Vector3(0, (c % 2) * 0.6, 0)
 		var kind := "spore" if faction == "chorus" or lk == "sporeb" else ("bomber" if lk == "bombs" else "fighter")
 		var run := _craft_run(fx, faction, kind, start + off, end + off, t0 + delay, life, HT.craft_length(), dive, aim)
-		# craft fire: miniature tracers, bombs or spore sacs
-		var burst := _volley_pattern(rhythm, 3)
+		if owner_root != null: run["owner"] = weakref(owner_root)
+		var r_end: float = float(run["t0"]) + float(run["life"])
+		first_t0 = minf(first_t0, float(run["t0"])); last_t1 = maxf(last_t1, r_end)
+		var times := _strafe_burst_times(burst, timp, delay, float(run["t0"]), r_end, impact_at)
 		for s in 3:
 			var pulse: Dictionary = burst[s]
-			var tsh = timp - 0.35 + float(pulse["phase"]) * 0.08 + delay
-			var ps = _dive_pos(start + off, end + off, dive, clampf((tsh - t0 - delay) / life, 0.0, 1.0))
+			var tsh: float = times[s]
+			var ps = _dive_pos(start + off, end + off, dive, clampf((tsh - float(run["t0"])) / float(run["life"]), 0.0, 1.0))
 			var speed := 50.0 if lk == "bombs" else (45.0 if lk == "sporeb" else 260.0)
-			var ft: float = impact_at - tsh if contact else ps.distance_to(aim) / speed
+			var ft: float = maxf(impact_at - tsh, 1e-4) if contact else maxf(ps.distance_to(aim) / speed, 0.01)
 			var velocity: Vector3 = (aim - ps) / maxf(ft, 0.0001)
 			var stop: float = impact_at if contact else 0.0
 			match lk:
@@ -4324,6 +4361,9 @@ static func _strafe(fx, lk: String, from: Vector3, to: Vector3, t0: float, col: 
 							"length": 3.5 * ka, "width": 0.35 * ka * float(pulse["size"])})
 					else:
 						fx.flight_streak(ps, tsh, ft, col, 8.0 * float(pulse["power"]), 3.5 * ka, 0.35 * ka * float(pulse["size"]), BOLT_SHELL, velocity, 0.0, 0.0, 0.0, 0.0, stop)
+	if owner_root != null and last_t1 > -INF:
+		if owner_root.has_method("hide_wing_craft"): owner_root.hide_wing_craft(first_t0, last_t1, fx.now)
+		elif owner_root.has_method("hold_wing_orbit"): owner_root.hold_wing_orbit(last_t1)
 	return impact_at
 
 
@@ -4368,21 +4408,71 @@ static func _dive_len(a: Vector3, b: Vector3, dive: Dictionary) -> float:
 	return d
 
 
+static func _craft_stat(fx, field: String) -> void:
+	var s: Dictionary = fx.dstate.get_or_add("craft_pool_stats", {"builds": 0, "reuses": 0, "recycles": 0, "frees": 0})
+	s[field] = int(s.get(field, 0)) + 1
+
+static func _free_craft_node(node) -> void:
+	if is_instance_valid(node) and not node.is_queued_for_deletion():
+		if node.has_meta("craft_gun"): node.remove_meta("craft_gun")
+		node.queue_free()
+
+static func _recycle_craft_run(fx, r: Dictionary) -> void:
+	r["gen"] = -1
+	if r.has("shots"): (r["shots"] as Array).clear()
+	for k in _CRAFT_RUN_CLEAR: r.erase(k)
+	var node = r.get("node", null)
+	if not is_instance_valid(node) or node.is_queued_for_deletion(): return
+	var key := String(r.get("pool_key", ""))
+	var stock: Array = fx.dstate.get_or_add("craft_pool", {}).get_or_add(key, []) if not key.is_empty() else []
+	if not key.is_empty() and stock.has(node): return
+	if not key.is_empty() and stock.size() < CRAFT_POOL_CAP:
+		node.rearm(node.length, 0.0); node.active = false
+		stock.append(node); _craft_stat(fx, "recycles")
+	else:
+		_free_craft_node(node); _craft_stat(fx, "frees")
+
+static func _release_craft_pool(fx) -> void:
+	for r: Dictionary in (fx.dstate["craft_runs"] if fx.dstate.has("craft_runs") else []):
+		r["gen"] = -1
+		var owner = (r["owner"] as WeakRef).get_ref() if r.get("owner", null) is WeakRef else null
+		if is_instance_valid(owner) and owner.has_method("restore_wing_craft"): owner.restore_wing_craft()
+		if r.has("shots"): (r["shots"] as Array).clear()
+		_free_craft_node(r.get("node", null))
+	for stock in (fx.dstate["craft_pool"] if fx.dstate.has("craft_pool") else {}).values():
+		for node in stock: _free_craft_node(node)
+	for k in _CRAFT_POOL_KEYS: fx.dstate.erase(k)
+
+
 static func _craft_run(fx, faction: String, kind: String, from: Vector3, to: Vector3, t0: float, life: float, size: float, dive := {}, focus: Variant = null) -> Dictionary:
-	var node := WING.new()
-	node.name = "fx_strike_craft"
-	fx.add_child(node)
-	node.setup(faction, kind, size, 1, t0 * 3.0)
-	node.set_process(false)
-	node.visible = false
+	var key := "%s|%s|%s|%s" % [WING.model_res(faction, kind), WING._model_code(faction, kind), faction, kind]
+	var stock: Array = fx.dstate.get_or_add("craft_pool", {}).get_or_add(key, [])
+	var node: Node3D = null
+	while not stock.is_empty():
+		var cand = stock.pop_back()
+		if is_instance_valid(cand) and not cand.is_queued_for_deletion():
+			node = cand; break
+	if node != null:
+		node.rearm(size, t0 * 3.0); _craft_stat(fx, "reuses")
+	else:
+		node = WING.new(); node.name = "fx_strike_craft"
+		fx.add_child(node); node.setup(faction, kind, size, 1, t0 * 3.0)
+		node.set_process(false); node.visible = false
+		_craft_stat(fx, "builds")
+	var gen: int = int(fx.dstate.get("craft_run_gen", 0)) + 1
+	fx.dstate["craft_run_gen"] = gen
 	var runs: Array = fx.dstate.get("craft_runs", [])
-	var run := {"node": node, "a": from, "b": to, "t0": t0, "life": maxf(life, 0.05), "dive": dive}
+	var run := {"node": node, "a": from, "b": to, "t0": t0, "life": maxf(life, 0.05), "dive": dive, "pool_key": key, "gen": gen}
 	if focus is Vector3 and faction == "glasswrights" and kind == "fighter" and not node.craft.is_empty():
 		var body := node.craft[0] as Node3D
-		var mount := HULL.new()
-		mount._read_turrets(body)
-		if not mount.flex_mounts.is_empty():
-			mount._read_points(body)
+		var cached: Variant = node.get_meta("craft_gun") if node.has_meta("craft_gun") else null
+		var mount = cached if cached is Object else null
+		if not node.has_meta("craft_gun"):
+			var built := HULL.new(); built._read_turrets(body)
+			if not built.flex_mounts.is_empty():
+				built._read_points(body); mount = built
+			node.set_meta("craft_gun", mount if mount != null else false)
+		if mount != null:
 			run.merge({"gun": mount, "body": body, "focus": focus, "aim_next": -INF, "shots": []})
 			if fx.round_log != null: (fx.round_log as Array).append({"run": run})
 	runs.append(run)
@@ -4405,11 +4495,14 @@ static func _craft_focus(run: Dictionary) -> Vector3:
 
 static func _craft_shots(fx, run: Dictionary) -> void:
 	var pending: Array = run["shots"]
+	var run_end: float = float(run["t0"]) + float(run["life"]) if run.has("t0") and run.has("life") else INF
 	for i in range(pending.size() - 1, -1, -1):
 		var shot: Dictionary = pending[i]
 		if fx.now < float(shot["at"]):
 			continue
 		pending.remove_at(i)
+		if fx.now >= run_end:
+			continue
 		var from := _craft_muzzle(run)
 		var to := _craft_focus(run)
 		var stop := float(shot["stop"])
@@ -4424,13 +4517,22 @@ static func _craft_shots(fx, run: Dictionary) -> void:
 				fx.round_log = null
 
 static func _craft_update(fx, dt: float) -> void:
-	var runs: Array = fx.dstate.get("craft_runs", [])
+	if not fx.dstate.has("craft_runs"):
+		return
+	var runs: Array = fx.dstate["craft_runs"]
 	for i in range(runs.size() - 1, -1, -1):
 		var r: Dictionary = runs[i]
+		var wr = r.get("owner", null)
+		var owner = (wr as WeakRef).get_ref() if wr is WeakRef else null
+		if is_instance_valid(owner) and owner.has_method("_sync_wing_craft_visibility"):
+			owner._sync_wing_craft_visibility(fx.now)
+		var node = r.get("node", null)
+		if not is_instance_valid(node) or node.is_queued_for_deletion():
+			runs.remove_at(i)
+			continue
 		var age: float = fx.now - float(r.t0)
-		var node: Node3D = r.node
 		if age > float(r.life) + 0.65:
-			node.queue_free()
+			_recycle_craft_run(fx, r)
 			runs.remove_at(i)
 			continue
 		if age < 0.0: continue
@@ -6842,7 +6944,10 @@ static func launch(fx, cid: String, sid: String) -> void:
 		var t0 := T + LAUNCH_LEAD + i * LAUNCH_GAP
 		# Prepare the hidden model now. Its pose and flight are set before its first visible frame.
 		var run := _craft_run(fx, C.faction, kind, from, to, t0, flight, HT.craft_length())
+		var run_gen: int = int(run["gen"])
 		fx.later(t0, func l_bay_departure() -> void:
+			if fx.closed or int(run.get("gen", -1)) != run_gen:
+				return
 			_refresh_surface_contact(C, mouth)
 			var frame: Transform3D = mouth["surface_frame"]
 			var start: Vector3 = mouth["p"]
@@ -7280,6 +7385,7 @@ static func _update_w2_rounds(fx, _dt: float) -> void:
 
 
 static func _release_w2(fx) -> void:
+	_release_craft_pool(fx)
 	fx.dstate.erase("beam_poses")
 	for pool_key in ["w2_beam_pool", "w2_petal_pool"]:
 		for n in fx.dstate.get(pool_key, []):

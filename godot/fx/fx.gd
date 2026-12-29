@@ -688,7 +688,7 @@ func encounter_nodes() -> Array:
 				stock[body.get_instance_id()] = true
 	for c in get_children():
 		var id := c.get_instance_id()
-		if _stage_kids.has(id) or stock.has(id) or c.has_meta("pic_key") or c == _dim_veil:
+		if _stage_kids.has(id) or stock.has(id) or c.has_meta("pic_key") or c == _dim_veil or c.is_queued_for_deletion():
 			continue
 		out.append(c)
 	if is_instance_valid(phys_root):
@@ -773,7 +773,7 @@ func reset_encounter() -> void:
 
 
 # dstate entries one battle fills (the rest are the session's warm resources: atlases, shaders, stock, pictures)
-const ENCOUNTER_STATE := ["wrecks", "riser_marks", "proj", "ptrails", "thorn_proj", "craft_runs", "anchors", "hit_log", "impact_layer_log",
+const ENCOUNTER_STATE := ["wrecks", "riser_marks", "proj", "ptrails", "thorn_proj", "craft_runs", "craft_pool", "craft_pool_stats", "craft_run_gen", "anchors", "hit_log", "impact_layer_log",
 	"impact_layer_ctx", "pd_puff_ends", "rupture_hull_links", "rupture_links", "rupture_pocket_queue", "power_spent",
 	"power_frame", "heat_pools", "lw_force", "debris_awake", "debris_scan", "debris_speed", "pilot_cards", "volley_serial", "destruction_stock",
 	"body_plate_materials", "missing_volley_ships", "miss_log", "w2_rounds", "w2_beams", "w2_petals",
@@ -5947,6 +5947,8 @@ func remove_ship(id: String, wait_for_damage := false) -> void:
 func _clear_thrust_spark_sink(ship_root) -> void:
 	if is_instance_valid(ship_root) and ship_root.has_method("set_thrust_spark_sink"):
 		ship_root.set_thrust_spark_sink(Callable())
+	if is_instance_valid(ship_root) and ship_root.has_method("restore_wing_craft"):
+		ship_root.restore_wing_craft()
 
 
 func set_engine(id: String, level: float) -> void:
