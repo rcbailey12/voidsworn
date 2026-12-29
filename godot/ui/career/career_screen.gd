@@ -194,10 +194,13 @@ func _build() -> Button:
 	v.add_child(_lifetime())
 	v.add_child(_rule())
 	var sc := ScrollContainer.new()
+	sc.name = "CareerScroll"
 	scroll = sc
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc.follow_focus = true
+	sc.focus_mode = Control.FOCUS_ALL
+	sc.gui_input.connect(_on_scroll_gui_input)
 	v.add_child(sc)
 	body = VBoxContainer.new()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -674,15 +677,97 @@ func _close() -> void:
 	queue_free()
 
 
+func _has_focusable_body_child() -> bool:
+	if not is_instance_valid(body):
+		return false
+	for node: Node in body.find_children("*", "Control", true, false):
+		var ctrl := node as Control
+		if ctrl != null and ctrl.focus_mode != Control.FOCUS_NONE and ctrl.is_visible_in_tree():
+			return true
+	return false
+
+
+func _can_arrow_scroll() -> bool:
+	if not is_instance_valid(scroll):
+		return false
+	if scroll.has_focus():
+		return true
+	var vp: Viewport = get_viewport()
+	var fo: Control = vp.gui_get_focus_owner() if vp != null else null
+	return fo == null and not _has_focusable_body_child()
+
+
+func _scroll_by_key(key: int) -> bool:
+	if not is_instance_valid(scroll):
+		return false
+	var bar: VScrollBar = scroll.get_v_scroll_bar()
+	var max_y: int = maxi(0, int(ceilf(bar.max_value - bar.page))) if bar != null else 0
+	var page_step: int = maxi(px(72.0), int(roundf(scroll.size.y * 0.8)))
+	var line_step: int = maxi(1, px(72.0))
+	match key:
+		KEY_HOME:
+			scroll.scroll_vertical = 0
+			return true
+		KEY_END:
+			scroll.scroll_vertical = max_y
+			return true
+		KEY_PAGEUP:
+			scroll.scroll_vertical = clampi(scroll.scroll_vertical - page_step, 0, max_y)
+			return true
+		KEY_PAGEDOWN:
+			scroll.scroll_vertical = clampi(scroll.scroll_vertical + page_step, 0, max_y)
+			return true
+		KEY_UP:
+			scroll.scroll_vertical = clampi(scroll.scroll_vertical - line_step, 0, max_y)
+			return true
+		KEY_DOWN:
+			scroll.scroll_vertical = clampi(scroll.scroll_vertical + line_step, 0, max_y)
+			return true
+	return false
+
+
+func _on_scroll_gui_input(e: InputEvent) -> void:
+	if is_queued_for_deletion() or not (e is InputEventKey):
+		return
+	var ke := e as InputEventKey
+	if not ke.pressed or ke.ctrl_pressed or ke.alt_pressed or ke.meta_pressed:
+		return
+	if ModalFocus.covered(self) or not is_instance_valid(scroll) or not scroll.has_focus():
+		return
+	var key: int = int(ke.keycode) if ke.keycode != KEY_NONE else int(ke.physical_keycode)
+	if _scroll_by_key(key):
+		scroll.accept_event()
+
+
 func _unhandled_input(e: InputEvent) -> void:
-	if e is InputEventKey and e.pressed and not e.echo:
-		if ModalFocus.covered(self): return   # a dialog opened over Career has the keys
-		var key := (e as InputEventKey).keycode
-		if key == KEY_ESCAPE:
-			get_viewport().set_input_as_handled()
-			Kit.play("ui_cancel")
-			_close()
-		elif key >= KEY_1 and key <= KEY_5:
-			get_viewport().set_input_as_handled()
-			Kit.play("ui_select")
-			set_tab(TABS[key - KEY_1][0])
+	if is_queued_for_deletion() or not (e is InputEventKey):
+		return
+	var ke := e as InputEventKey
+	if not ke.pressed or ke.ctrl_pressed or ke.alt_pressed or ke.meta_pressed:
+		return
+	if ModalFocus.covered(self): return   # a dialog opened over Career has the keys
+	var vp: Viewport = get_viewport()
+	var key: int = int(ke.keycode) if ke.keycode != KEY_NONE else int(ke.physical_keycode)
+	if key == KEY_ESCAPE:
+		if ke.echo:
+			return
+		if vp != null: vp.set_input_as_handled()
+		Kit.play("ui_cancel")
+		_close()
+		return
+	var tab_idx := -1
+	if key >= KEY_1 and key < KEY_1 + TABS.size():
+		tab_idx = key - KEY_1
+	elif key >= KEY_KP_1 and key < KEY_KP_1 + TABS.size():
+		tab_idx = key - KEY_KP_1
+	if tab_idx >= 0:
+		if ke.echo:
+			return
+		if vp != null: vp.set_input_as_handled()
+		Kit.play("ui_select")
+		set_tab(str(TABS[tab_idx][0]))
+		return
+	if (key == KEY_UP or key == KEY_DOWN) and not _can_arrow_scroll():
+		return
+	if _scroll_by_key(key) and vp != null:
+		vp.set_input_as_handled()

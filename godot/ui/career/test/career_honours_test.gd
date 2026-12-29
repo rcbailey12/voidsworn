@@ -95,6 +95,180 @@ func geometry(scr: Control, tag: String) -> void:
 	check(scr.scroll.get_h_scroll_bar().max_value <= scr.scroll.size.x + 1, tag + ": no horizontal scroll")
 
 
+func _tap_key(code: int, ctrl := false, alt := false, meta := false, echo := false) -> void:
+	var down := InputEventKey.new()
+	down.keycode = code as Key
+	down.physical_keycode = code as Key
+	down.pressed = true
+	down.ctrl_pressed = ctrl
+	down.alt_pressed = alt
+	down.meta_pressed = meta
+	down.echo = echo
+	root.push_input(down)
+	await process_frame
+	var up := InputEventKey.new()
+	up.keycode = code as Key
+	up.physical_keycode = code as Key
+	up.pressed = false
+	up.ctrl_pressed = ctrl
+	up.alt_pressed = alt
+	up.meta_pressed = meta
+	root.push_input(up)
+	await process_frame
+
+
+func _keyboard_nav_test() -> void:
+	root.size = Vector2i(1920, 1080)
+	root.content_scale_size = Vector2i.ZERO
+	await settle()
+	var s := Story.new()
+	root.add_child(s)
+	s.C = CampaignState.new()
+	s.career.persist = true
+	s.career.save_path = OS.get_environment("TEMP").path_join("career5090_kb_%d.json" % OS.get_process_id())
+	s.career.P = profile()
+	for i in 24:
+		s.career.P.history.append({
+			"t": 1700000000 + i * 3600,
+			"fac": "sunward",
+			"admiral": "vex",
+			"admiral_name": "Admiral Roderic Vex",
+			"title": "marksman",
+			"title_name": "of the Long Line",
+			"flagship": "Wrath of Vesper",
+			"sector": 3,
+			"battles": 9,
+			"kills": 45,
+			"lost": 1,
+			"mins": 42,
+			"victory": i % 2 == 0,
+		})
+	var before := var_to_bytes(s.career.P)
+	var run_before := var_to_bytes(s.C.RUN)
+	var meta_before := var_to_bytes(s.C.META)
+	var scr = s.open_career()
+	await settle()
+	check(scr != null, "kb: Career opens cleanly")
+	if scr == null:
+		s.queue_free()
+		await settle()
+		return
+	var sc: ScrollContainer = scr.scroll
+	check(sc.focus_mode == Control.FOCUS_ALL and sc.follow_focus, "kb: Career scroll has FOCUS_ALL and follow_focus")
+	# Numpad 1..5 switch every tab and keep focus on the active tab button.
+	for i in scr.TABS.size():
+		await _tap_key(KEY_KP_1 + i)
+		await settle()
+		check(scr.tab == scr.TABS[i][0], "kb: numpad tab %d selects %s" % [i + 1, str(scr.TABS[i][0])])
+		check(root.gui_get_focus_owner() == scr.tab_row.get_node(NodePath(scr.TABS[i][0])), "kb: numpad tab %d keeps tab focus" % (i + 1))
+	# Switch back to records, then verify Ctrl/Alt/Meta modified tab keys and key echo are ignored.
+	await _tap_key(KEY_KP_1)
+	await settle()
+	await _tap_key(KEY_2, true)
+	await _tap_key(KEY_KP_2, true)
+	await _tap_key(KEY_2, false, true)
+	await _tap_key(KEY_2, false, false, true)
+	await _tap_key(KEY_KP_2, false, false, false, true)
+	await settle()
+	check(scr.tab == "records", "kb: Ctrl/Alt/Meta and echo tab presses do not switch tabs")
+	# Switch to overflowing History tab via numpad 4; focused tab keeps Up/Down without jumping scroll.
+	await _tap_key(KEY_KP_4)
+	await settle()
+	var bar: VScrollBar = sc.get_v_scroll_bar()
+	var max_y: int = maxi(0, int(ceilf(bar.max_value - bar.page)))
+	var line_step: int = maxi(1, int(scr.px(72.0)))
+	var page_step: int = maxi(line_step, int(roundf(sc.size.y * 0.8)))
+	check(scr.tab == "history" and max_y > page_step + line_step, "kb: History tab overflows for scroll assertions (max_y=%d)" % max_y)
+	var hist_tab := scr.tab_row.get_node("history") as Control
+	check(root.gui_get_focus_owner() == hist_tab and sc.scroll_vertical == 0, "kb: History tab button starts focused at top")
+	await _tap_key(KEY_LEFT)
+	await settle()
+	check(root.gui_get_focus_owner() == scr.tab_row.get_node("titles") and sc.scroll_vertical == 0, "kb: Left keeps native tab button navigation")
+	hist_tab.grab_focus()
+	await settle()
+	await _tap_key(KEY_UP)
+	await settle()
+	check(sc.scroll_vertical == 0, "kb: Up on focused tab button does not jump scroll")
+	hist_tab.grab_focus()
+	await settle()
+	await _tap_key(KEY_DOWN)
+	await settle()
+	check(sc.scroll_vertical == 0, "kb: Down on focused tab button does not jump scroll")
+	# PageDown/Home still scroll once via _unhandled_input while a tab button holds focus.
+	hist_tab.grab_focus()
+	await settle()
+	await _tap_key(KEY_PAGEDOWN)
+	await settle()
+	check(absi(sc.scroll_vertical - mini(max_y, page_step)) <= 1 and root.gui_get_focus_owner() == hist_tab,
+		"kb: PageDown from focused tab scrolls once and keeps tab focus (got %d, want %d)" % [sc.scroll_vertical, mini(max_y, page_step)])
+	await _tap_key(KEY_HOME)
+	await settle()
+	check(sc.scroll_vertical == 0, "kb: Home from focused tab resets scroll to top")
+	# Focusing scroll enables PageDown, Down, Up, PageUp, End, Home cleanly once per press, ignoring modifiers.
+	sc.grab_focus()
+	await settle()
+	check(sc.has_focus(), "kb: Career scroll accepts keyboard focus")
+	await _tap_key(KEY_PAGEDOWN, true)
+	await _tap_key(KEY_END, false, true)
+	await _tap_key(KEY_DOWN, false, false, true)
+	await settle()
+	check(sc.scroll_vertical == 0, "kb: modified scroll keys are ignored")
+	await _tap_key(KEY_PAGEDOWN)
+	await settle()
+	var after_pgdn: int = sc.scroll_vertical
+	check(absi(after_pgdn - mini(max_y, page_step)) <= 1 and sc.has_focus(),
+		"kb: focused scroll PageDown steps once (got %d, want %d)" % [after_pgdn, mini(max_y, page_step)])
+	await _tap_key(KEY_DOWN)
+	await settle()
+	var after_down: int = sc.scroll_vertical
+	check(after_down - after_pgdn == line_step and sc.has_focus(),
+		"kb: focused scroll Down steps once without double-scroll (delta %d, want %d)" % [after_down - after_pgdn, line_step])
+	await _tap_key(KEY_UP)
+	await settle()
+	var after_up: int = sc.scroll_vertical
+	check(after_up == after_pgdn and sc.has_focus(),
+		"kb: focused scroll Up steps back once and keeps scroll focus (got %d, want %d)" % [after_up, after_pgdn])
+	await _tap_key(KEY_DOWN, false, false, false, true)
+	await settle()
+	check(sc.scroll_vertical == after_up + line_step, "kb: held Down echo scrolls smoothly")
+	await _tap_key(KEY_END)
+	await settle()
+	var after_end: int = sc.scroll_vertical
+	check(after_end > after_down and absi(after_end - max_y) <= 1 and sc.has_focus(),
+		"kb: focused scroll End reaches bottom (got %d, want %d)" % [after_end, max_y])
+	await _tap_key(KEY_PAGEUP)
+	await settle()
+	var after_pgup: int = sc.scroll_vertical
+	check(absi(after_pgup - maxi(0, after_end - page_step)) <= 1 and sc.has_focus(),
+		"kb: focused scroll PageUp steps up once (got %d, want %d)" % [after_pgup, maxi(0, after_end - page_step)])
+	await _tap_key(KEY_HOME)
+	await settle()
+	check(sc.scroll_vertical == 0 and sc.has_focus(), "kb: focused scroll Home returns to top")
+	# On Titles tab, focusable disclosure children keep native Down focus navigation without scroll stealing it.
+	await _tap_key(KEY_KP_3)
+	await settle()
+	var discs: Array = descendants(scr.body, "Button")
+	check(discs.size() >= 2, "kb: Titles tab has focusable disclosure buttons")
+	if discs.size() >= 2:
+		(discs[0] as Control).grab_focus()
+		await settle()
+		await _tap_key(KEY_DOWN)
+		await settle()
+		check(root.gui_get_focus_owner() == discs[1], "kb: Down moves focus between disclosure children instead of being stolen by scroll")
+	# Echo Escape does not close; plain Escape closes cleanly, with zero profile mutation or save writes.
+	await _tap_key(KEY_ESCAPE, false, false, false, true)
+	await settle()
+	check(is_instance_valid(scr) and not scr.is_queued_for_deletion(), "kb: echo Escape does not close Career")
+	check(var_to_bytes(s.career.P) == before and var_to_bytes(s.C.RUN) == run_before and var_to_bytes(s.C.META) == meta_before,
+		"kb: keyboard navigation leaves profile, run and meta unchanged")
+	check(not FileAccess.file_exists(s.career.save_path), "kb: keyboard navigation never writes a save")
+	await _tap_key(KEY_ESCAPE)
+	await settle()
+	check(not is_instance_valid(scr), "kb: plain Escape closes Career")
+	s.queue_free()
+	await settle()
+
+
 func _run() -> void:
 	for sz in [Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]:
 		root.size = sz
@@ -218,5 +392,6 @@ func _run() -> void:
 		reference._close()
 		s.queue_free()
 		await settle()
+	await _keyboard_nav_test()
 	print("career honours: %d checks failed" % fails)
 	quit(1 if fails else 0)
