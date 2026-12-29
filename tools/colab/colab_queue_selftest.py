@@ -1,128 +1,385 @@
 """CPU-only offline tests for the Colab Drive Queue Loop (Issue #5107)."""
-import concurrent.futures, contextlib, io, os, subprocess, sys, tempfile, time, unittest
+import concurrent.futures
+import contextlib
+import io
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
 from unittest.mock import patch
+
 sys.dont_write_bytecode = True
-if (HERE := os.path.dirname(os.path.abspath(__file__))) not in sys.path: sys.path.insert(0, HERE)
-import colab_bake_runner as bake, colab_bake_selftest as bake_test, colab_queue as q  # noqa: E402
-PIN_A, PIN_B, S1, C1, S2, C2 = "a" * 40, "b" * 40, "voidsworn_S10", "V16_37", "voidsworn_S11", "V15_37"
+if str(HERE := Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import colab_bake_runner as bake  # noqa: E402
+import colab_bake_selftest as bake_test  # noqa: E402
+import colab_queue as q  # noqa: E402
+
+PIN_A = "a" * 40
+PIN_B = "b" * 40
+S1, C1 = "voidsworn_S10", "V16_37"
+S2, C2 = "voidsworn_S11", "V15_37"
+S3, C3 = "voidsworn_S8", "V1b_r_23"
+
+
 class QueueTests(unittest.TestCase):
     def setUp(self):
-        self.root, self.inputs = q.Path(self.enterContext(tempfile.TemporaryDirectory())), q.Path(self.enterContext(tempfile.TemporaryDirectory()))
-        for s in (S1, S2): (self.inputs / f"{s}_b0.npz").write_bytes(b"reference")
-        self.out, self.baked = io.StringIO(), []
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.out = io.StringIO()
+        self.baked = []
         self.enterContext(contextlib.redirect_stdout(self.out))
+
+    def _drive(self, name):
+        """Create an isolated temp Drive mount with voidsworn_inputs inside the same mount."""
+        drv = self.root / name
+        inputs = drv / q.INPUTS_DIR
+        inputs.mkdir(parents=True, exist_ok=True)
+        for ship in (S1, S2, S3):
+            (inputs / f"{ship}_b0.npz").write_bytes(f"ref-{ship}".encode())
+        return drv, inputs
+
     def _put(self, drv, jid, ships=S1, pin=PIN_A, purpose="review"):
-        q.replace_json(q.queue_dirs(drv)["pending"] / f"{jid}.json", dict(job_id=jid, faction="voidsworn", ships=ships, purpose=purpose, strict=True, pin=pin))
-        return q.queue_dirs(drv)
-    def _run(self, drv, **kw): return q.run_loop(drv, **{**dict(pin=PIN_A, runner_fn=self.fake_bake, inputs_dir=self.inputs), **kw})
-    def fake_bake(self, _cmd, spec, out_dir, fail_on=None):
-        pin, tgts, br = spec["pin"] or PIN_A, bake.select(spec["faction"], spec["ships"]), spec.get("bake_res")
-        done, blocked, pins = bake.plan(out_dir, pin, tgts, self.inputs, br, spec["purpose"])
-        bake.write_run(out_dir, pin, tgts, done, pins, blocked, br, spec["purpose"])
-        for n, c in ((n, c) for n, c in tgts.items() if n not in done):
-            if fail_on and n == fail_on: raise RuntimeError(f"boom on {n}")
-            f, r = bake_test.Tests.fake_build(None, n, c, self.inputs, q.Path(self.enterContext(tempfile.TemporaryDirectory())))
-            done[n], pins[n] = bake.save_result(out_dir, n, c, pin, "L4", f, r), r
-            self.baked.append((spec["job_id"], n))
-            bake.write_run(out_dir, pin, tgts, done, pins, blocked, br, spec["purpose"])
-    def test_queue_loop_fault_injection_resume_and_resilience(self):
-        d0 = self._put(p0 := self.root / "d0", "prev_1")
-        self.assertTrue(not self._run(p0, dry_run=True)["done"] and "PREVIEW READY prev_1" in self.out.getvalue() and not any(d0["active"].iterdir()))
-        for bad in ("../evil", "a/b", "bad.id"): self.assertRaises(ValueError, q.validate_spec, dict(job_id=bad, faction="voidsworn", ships=S1))
-        with patch.object(q.Path, "is_symlink", autospec=True, side_effect=lambda p: p.stem == "prev_1"): self.assertIsNone(q.claim_next(p0, "s", PIN_A))
+        dirs = q.queue_dirs(drv)
+        spec = dict(job_id=jid, faction="voidsworn", ships=ships, purpose=purpose, strict=True, pin=pin)
+        q.replace_json(dirs["pending"] / f"{jid}.json", spec)
+        return dirs
+
+    def _run(self, drv, inputs=None, **kw):
+        inp = inputs or (drv / q.INPUTS_DIR)
+        runner = kw.pop("runner_fn", lambda cmd, spec, out_dir: self.fake_bake(cmd, spec, out_dir, inp))
+        return q.run_loop(drv, **{**dict(pin=PIN_A, runner_fn=runner, inputs_dir=inp), **kw})
+
+    def fake_bake(self, _cmd, spec, out_dir, inputs, fail_on=None, after_ship=None):
+        pin = spec["pin"] or PIN_A
+        targets = bake.select(spec["faction"], spec["ships"])
+        bake_res = spec.get("bake_res")
+        done, blocked, pins = bake.plan(out_dir, pin, targets, inputs, bake_res, spec["purpose"])
+        if spec.get("strict") and blocked:
+            raise ValueError(f"Blocked targets: {', '.join(blocked)}. Restore inputs before baking.")
+        bake.write_run(out_dir, pin, targets, done, pins, blocked, bake_res, spec["purpose"])
+        for name, code in targets.items():
+            if name in done or name in blocked:
+                continue
+            if fail_on and name == fail_on:
+                raise RuntimeError(f"boom on {name}")
+            scratch = Path(self.enterContext(tempfile.TemporaryDirectory()))
+            files, refs = bake_test.Tests.fake_build(None, name, code, inputs, scratch)
+            bake.check_match(name, pins[name], refs)
+            done[name] = bake.save_result(out_dir, name, code, pin, "L4", files, refs)
+            self.baked.append((spec["job_id"], name))
+            bake.write_run(out_dir, pin, targets, done, pins, blocked, bake_res, spec["purpose"])
+            if after_ship:
+                after_ship(name, out_dir)
+        bake.require(not blocked, f"Incomplete bake: {len(done)}/{len(targets)} complete")
+
+    def test_preview_security_pause_race_and_sharded_views(self):
+        p0, _ = self._drive("d0")
+        d0 = self._put(p0, "prev_1")
+        self.assertEqual(self._run(p0, dry_run=True)["done"], [])
+        self.assertIn("PREVIEW READY prev_1", self.out.getvalue())
+        self.assertEqual(list(d0["active"].iterdir()), [])
+        for bad in ("../evil", "a/b", "bad.id"):
+            self.assertRaises(ValueError, q.validate_spec, dict(job_id=bad, faction="voidsworn", ships=S1))
+        with patch.object(Path, "is_symlink", autospec=True, side_effect=lambda p: p.stem == "prev_1"):
+            self.assertIsNone(q.claim_next(p0, "s", PIN_A))
+
         def on_lock(d, jid, wid, ls, *a, _orig=q._job_lock, **kw):
-            if wid == "B": self.assertEqual(self._run(p0, worker_id="A")["done"], ["prev_1"])
+            if wid == "B":
+                self.assertEqual(self._run(p0, worker_id="A")["done"], ["prev_1"])
             return _orig(d, jid, wid, ls, *a, **kw)
-        with patch.object(q, "_job_lock", side_effect=on_lock): self.assertIsNone(q.claim_next(p0, "B", PIN_A))
-        v1, v2, ids = self.root / "v1", self.root / "v2", [f"sh_{c}" for c in "abcdef"]
-        for v, jid in ((v, j) for v in (v1, v2) for j in ids): self._put(v, jid)
+
+        with patch.object(q, "_job_lock", side_effect=on_lock):
+            self.assertIsNone(q.claim_next(p0, "B", PIN_A))
+
+        v1, inp1 = self._drive("v1")
+        v2, inp2 = self._drive("v2")
+        ids = [f"sh_{c}" for c in "abcdef"]
+        for v in (v1, v2):
+            for jid in ids:
+                self._put(v, jid)
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
-            r1, r2 = [f.result() for f in [pool.submit(self._run, v, max_ships=10, tab_index=i, tab_count=2) for i, v in ((1, v1), (2, v2))]]
-        self.assertTrue(set(r1["done"]).isdisjoint(r2["done"]) and set(r1["done"]) | set(r2["done"]) == set(ids))
-        for drv, jid in ((d, j) for d, r in ((v1, r1), (v2, r2)) for j in r["done"]): bake.verify(drv / q.BAKES_DIR / jid, PIN_A, {S1: C1}, self.inputs)
-        dd = self._put(disc := self.root / "disc", "disc_j", f"{S1},{S2}", "")
+            futs = [pool.submit(self._run, v, max_ships=10, tab_index=i, tab_count=2) for i, v in ((1, v1), (2, v2))]
+            r1, r2 = [f.result() for f in futs]
+        self.assertTrue(set(r1["done"]).isdisjoint(r2["done"]))
+        self.assertEqual(set(r1["done"]) | set(r2["done"]), set(ids))
+        for drv, inp, res in ((v1, inp1, r1), (v2, inp2, r2)):
+            for jid in res["done"]:
+                bake.verify(drv / q.BAKES_DIR / jid, PIN_A, {S1: C1}, inp)
+
+    def test_per_ship_preservation_disconnect_damage_and_changed_reference(self):
+        # (a) Disconnect with ship 2 half-uploaded: rescue on PIN_A bakes ONLY ship 2; PIN_B skips untouched.
+        disc, inp_d = self._drive("disc")
+        dd = self._put(disc, "disc_j", f"{S1},{S2}", "")
         self._put(disc, "fin_old", S1, PIN_A, "final")
-        c_old = {**q._mk_claim("disc_j", "dead", "L4", 60, PIN_A, bake.read(dd["pending"] / "disc_j.json")), "heartbeat_utc": "2020-01-01T00:00:00Z"}
+        c_old = {
+            **q._mk_claim("disc_j", "dead", "L4", 60, PIN_A, bake.read(dd["pending"] / "disc_j.json")),
+            "heartbeat_utc": "2020-01-01T00:00:00Z",
+        }
         q.replace_json(dd["active"] / "disc_j.claim.json", c_old)
-        with contextlib.suppress(RuntimeError): self.fake_bake([], c_old["spec"] | {"pin": PIN_A}, disc / q.BAKES_DIR / c_old["attempt_dir"], fail_on=S2)
+        old_attempt = disc / q.BAKES_DIR / c_old["attempt_dir"]
+        with contextlib.suppress(RuntimeError):
+            self.fake_bake([], c_old["spec"] | {"pin": PIN_A}, old_attempt, inp_d, fail_on=S2)
+        half_s2 = old_attempt / S2
+        half_s2.mkdir(parents=True, exist_ok=True)
+        (half_s2 / ".done.json").write_text("{truncated", encoding="utf-8")
+        (half_s2 / f"{C2}.glb").write_bytes(b"half")
         self.baked.clear()
         r_new = self._run(disc, pin=PIN_B, worker_id="t-new")
         self.assertEqual((r_new["done"], r_new["failed"], sorted(r_new["skipped"])), ([], [], ["disc_j", "fin_old"]))
         self.assertEqual(sorted(self._run(disc, worker_id="t-old")["done"]), ["disc_j", "fin_old"])
-        self.assertEqual(([n for j, n in self.baked if j == "disc_j"], list((disc / q.BAKES_DIR).glob("disc_j.*.tmp"))), ([S2], []))
-        pf = self._put(pfd := self.root / "pf", "pf_j", f"{S1},{S2}", PIN_A)
-        rp = self._run(pfd, runner_fn=lambda c, s, o: self.fake_bake(c, s, o, fail_on=S2))
-        self.assertEqual((rp["failed"], bake.read(pf["failed"] / "pf_j.json")["partial_ships"]), (["pf_j"], [S1]))
-        bake.verify(pfd / q.BAKES_DIR / "pf_j", PIN_A, {S1: C1, S2: C2}, self.inputs, partial=True)
-        kd, po_k = self._put(kill_drv := self.root / "kill", "kill_j"), kill_drv / q.BAKES_DIR / "kill_j"
+        self.assertEqual([n for j, n in self.baked if j == "disc_j"], [S2])
+        self.assertEqual(list((disc / q.BAKES_DIR).glob("disc_j.*.tmp")), [])
+        bake.verify(disc / q.BAKES_DIR / "disc_j", PIN_A, {S1: C1, S2: C2}, inp_d)
+
+        # (b) Damaged ship 2 of 3 before final verify: good ships 1 and 3 are preserved in out_dir.
+        dmg, inp_g = self._drive("dmg")
+        gd = self._put(dmg, "dmg_j", f"{S1},{S2},{S3}", PIN_A)
+
+        def damage_s2(name, out_dir):
+            if name == S3:
+                (out_dir / S2 / f"{C2}.glb").write_bytes(b"corrupted")
+
+        rg = self._run(dmg, runner_fn=lambda c, s, o: self.fake_bake(c, s, o, inp_g, after_ship=damage_s2))
+        self.assertEqual(rg["failed"], ["dmg_j"])
+        self.assertEqual(bake.read(gd["failed"] / "dmg_j.json")["partial_ships"], [S1, S3])
+        self.assertEqual(list((dmg / q.BAKES_DIR).glob("dmg_j.*.tmp")), [])
+        bake.checkpoint(dmg / q.BAKES_DIR / "dmg_j", S1, C1, PIN_A)
+        bake.checkpoint(dmg / q.BAKES_DIR / "dmg_j", S3, C3, PIN_A)
+        bake.verify(dmg / q.BAKES_DIR / "dmg_j", PIN_A, {S1: C1, S2: C2, S3: C3}, inp_g, partial=True)
+
+        # (c) Reference changed for ship 3 after ships 1 and 2 finished: good ships 1 and 2 are preserved.
+        chg, inp_c = self._drive("chg")
+        cd = self._put(chg, "chg_j", f"{S1},{S2},{S3}", PIN_A)
+
+        def mutate_s3_ref(name, _out_dir):
+            if name == S2:
+                (inp_c / f"{S3}_b0.npz").write_bytes(b"changed-reference-bytes")
+
+        rc = self._run(chg, runner_fn=lambda c, s, o: self.fake_bake(c, s, o, inp_c, after_ship=mutate_s3_ref))
+        self.assertEqual(rc["failed"], ["chg_j"])
+        self.assertEqual(bake.read(cd["failed"] / "chg_j.json")["partial_ships"], [S1, S2])
+        self.assertEqual(list((chg / q.BAKES_DIR).glob("chg_j.*.tmp")), [])
+        bake.checkpoint(chg / q.BAKES_DIR / "chg_j", S1, C1, PIN_A)
+        bake.checkpoint(chg / q.BAKES_DIR / "chg_j", S2, C2, PIN_A)
+        bake.verify(chg / q.BAKES_DIR / "chg_j", PIN_A, {S1: C1, S2: C2, S3: C3}, None, partial=True)
+
+    def test_requeue_failed_job_with_new_commit_pin(self):
+        drv, inp = self._drive("requeue")
+        dirs = self._put(drv, "rq_j", f"{S1},{S2}", PIN_A)
+        r1 = self._run(drv, runner_fn=lambda c, s, o: self.fake_bake(c, s, o, inp, fail_on=S2))
+        self.assertEqual((r1["failed"], bake.read(dirs["failed"] / "rq_j.json")["partial_ships"]), (["rq_j"], [S1]))
+        bake.checkpoint(drv / q.BAKES_DIR / "rq_j", S1, C1, PIN_A)
+        # Remove failed receipt and re-queue the same job ID pinned to a new commit PIN_B.
+        (dirs["failed"] / "rq_j.json").unlink()
+        self._put(drv, "rq_j", f"{S1},{S2}", PIN_B)
+        self.baked.clear()
+        r_old = self._run(drv, pin=PIN_A, worker_id="tab-old")
+        self.assertEqual((r_old["done"], list(r_old["skipped"])), ([], ["rq_j"]))
+        r_new = self._run(drv, pin=PIN_B, worker_id="tab-new")
+        self.assertEqual((r_new["done"], r_new["failed"]), (["rq_j"], []))
+        self.assertEqual([n for j, n in self.baked if j == "rq_j"], [S1, S2])
+        bake.verify(drv / q.BAKES_DIR / "rq_j", PIN_B, {S1: C1, S2: C2}, inp)
+
+    def test_heartbeat_claim_not_found_and_takeover_kill(self):
+        kill_drv, inp_k = self._drive("kill")
+        kd = self._put(kill_drv, "kill_j")
+        po_k = kill_drv / q.BAKES_DIR / "kill_j"
         q.replace_json(po_k / "keep.json", {"owner": "succ"})
-        cp_k, lk_k = kd["active"] / "kill_j.claim.json", kd["active"] / "kill_j.takeover.lock"
-        err_r, err_l, orig_r, orig_c, orig_rep, t0 = iter((0, 1)), iter((0, 1)), bake.read, q.create_exclusive_json, q.replace_json, time.monotonic()
-        def flaky_r(p):
-            if p == cp_k and next(err_r, 0): raise OSError("Drive read")
-            return orig_r(p)
-        def flaky_c(p, d):
-            if p == lk_k and next(err_l, 0): raise OSError("Drive lock")
-            return orig_c(p, d)
-        def track_rep(p, d):
-            orig_rep(p, d)
-            if p == cp_k and d.get("worker_id") == "w-lost": orig_rep(cp_k, q._mk_claim("kill_j", "succ", "L4", 600, PIN_A, None))
-        with patch.object(bake, "read", side_effect=flaky_r), patch.object(q, "create_exclusive_json", side_effect=flaky_c), \
+        cp_k = kd["active"] / "kill_j.claim.json"
+        lk_k = kd["active"] / "kill_j.takeover.lock"
+        # Beat 1: lock OSError + claim FileNotFoundError; Beat 2: claim OSError; Beat 3: renew -> successor swap; Beat 4: kill.
+        read_faults = iter((None, FileNotFoundError("blip"), OSError("Drive read")))
+        lock_faults = iter((None, OSError("Drive lock")))
+        orig_r, orig_c, orig_rep = bake.read, q.create_exclusive_json, q.replace_json
+        renewed = []
+
+        def flaky_r(path):
+            if path == cp_k and (exc := next(read_faults, None)) is not None:
+                raise exc
+            return orig_r(path)
+
+        def flaky_c(path, data):
+            if path == lk_k and (exc := next(lock_faults, None)) is not None:
+                raise exc
+            return orig_c(path, data)
+
+        def track_rep(path, data):
+            orig_rep(path, data)
+            if path == cp_k and data.get("worker_id") == "w-lost" and not renewed:
+                renewed.append(1)
+                orig_rep(cp_k, q._mk_claim("kill_j", "succ", "L4", 600, PIN_A, None))
+
+        t0 = time.monotonic()
+        with patch.object(bake, "read", side_effect=flaky_r), \
+             patch.object(q, "create_exclusive_json", side_effect=flaky_c), \
              patch.object(q, "replace_json", side_effect=track_rep), \
              patch.object(q, "_runner_cmd", return_value=[sys.executable, "-c", "import time; time.sleep(30)"]):
-            r_k = q.run_loop(kill_drv, pin=PIN_A, lease_sec=0.3, worker_id="w-lost", inputs_dir=self.inputs)
-        self.assertTrue("HEARTBEAT WARN kill_j" in self.out.getvalue() and time.monotonic() - t0 < 5.0 and not r_k["done"])
-        self.assertEqual((bake.read(po_k / "keep.json")["owner"], bake.read(cp_k)["worker_id"], list(po_k.parent.glob("*.tmp"))), ("succ", "succ", []))
-        ed = self._put(edrv := self.root / "err", "p_err")
-        def fail_pend(p):
-            if p == ed["pending"] / "p_err.json": raise OSError("persistent Drive read error")
-            return orig_r(p)
-        with patch.object(bake, "read", side_effect=fail_pend): re_p = self._run(edrv)
-        self.assertTrue(not re_p["failed"] and (ed["pending"] / "p_err.json").is_file() and not any(ed["failed"].iterdir()))
-        fd = self._put(fdrv := self.root / "fin_err", "fin_e")
+            r_k = q.run_loop(kill_drv, pin=PIN_A, lease_sec=0.3, worker_id="w-lost", inputs_dir=inp_k)
+        self.assertTrue(renewed)
+        self.assertIn("HEARTBEAT WARN kill_j", self.out.getvalue())
+        self.assertLess(time.monotonic() - t0, 5.0)
+        self.assertEqual(r_k["done"], [])
+        self.assertEqual(bake.read(po_k / "keep.json")["owner"], "succ")
+        self.assertEqual(bake.read(cp_k)["worker_id"], "succ")
+        self.assertEqual(list(po_k.parent.glob("*.tmp")), [])
+
+        # Claim FileNotFoundError at finalize: single blip retries & succeeds; persistent preserves finished attempt.
+        fnf_drv, inp_f = self._drive("fnf_fin")
+        fd = self._put(fnf_drv, "fnf_j")
+        cp_f = fd["active"] / "fnf_j.claim.json"
         self.baked.clear()
-        orig_cs = q.claim_state
-        def fail_fin(d, jid, cp, wid, nonce, retries=1):
-            if retries > 1 and any((fdrv / q.BAKES_DIR).glob("fin_e.attempt-*.tmp")): return "unknown"
-            return orig_cs(d, jid, cp, wid, nonce, retries)
-        with patch.object(q, "claim_state", side_effect=fail_fin): rf_e = self._run(fdrv, worker_id="w-fin")
-        self.assertTrue(not rf_e["done"] and not rf_e["failed"] and any((fdrv / q.BAKES_DIR).glob("fin_e.attempt-*.tmp")))
-        q.replace_json(fd["active"] / "fin_e.claim.json", {**bake.read(fd["active"] / "fin_e.claim.json"), "heartbeat_utc": "2020-01-01T00:00:00Z"})
-        self.assertEqual((self._run(fdrv, lease_sec=60, worker_id="w-res")["done"], len(self.baked)), (["fin_e"], 1))
-        bake.verify(fdrv / q.BAKES_DIR / "fin_e", PIN_A, {S1: C1}, self.inputs)
+
+        def persist_fnf(path):
+            if path == cp_f and any((fnf_drv / q.BAKES_DIR).glob("fnf_j.attempt-*.tmp")):
+                raise FileNotFoundError("Drive FUSE ENOENT")
+            return orig_r(path)
+
+        with patch.object(bake, "read", side_effect=persist_fnf):
+            rf = self._run(fnf_drv, worker_id="w-fnf")
+        self.assertEqual((rf["done"], rf["failed"]), ([], []))
+        self.assertTrue(any((fnf_drv / q.BAKES_DIR).glob("fnf_j.attempt-*.tmp")))
+        q.replace_json(cp_f, {**bake.read(cp_f), "heartbeat_utc": "2020-01-01T00:00:00Z"})
+        self.assertEqual((self._run(fnf_drv, lease_sec=60, worker_id="w-res")["done"], len(self.baked)), (["fnf_j"], 1))
+        bake.verify(fnf_drv / q.BAKES_DIR / "fnf_j", PIN_A, {S1: C1}, inp_f)
+
+    def test_reference_io_errors_and_single_drive_call_fault_injection(self):
+        # Reference-file OSError once and twice in a row at final verify -> retries and completes cleanly.
+        orig_digest, orig_read = bake.digest, bake.read
+        for fail_count in (1, 2):
+            drv, inp = self._drive(f"ref_{fail_count}")
+            self._put(drv, "ref_j", f"{S1},{S2}", PIN_A)
+            self.baked.clear()
+            rem = [fail_count]
+
+            def flaky_ref_digest(path):
+                if path.parent == inp and rem[0] > 0 and any((drv / q.BAKES_DIR).glob("ref_j.attempt-*.tmp")):
+                    # Fail only after both ships finished (during final verify).
+                    if any((p / S2 / ".done.json").is_file() for p in (drv / q.BAKES_DIR).glob("ref_j.attempt-*.tmp")):
+                        rem[0] -= 1
+                        raise OSError("Drive reference read error")
+                return orig_digest(path)
+
+            with patch.object(bake, "digest", side_effect=flaky_ref_digest):
+                rr = self._run(drv, worker_id="w-ref")
+            self.assertEqual((rr["done"], rr["failed"], len(self.baked)), (["ref_j"], [], 2))
+            bake.verify(drv / q.BAKES_DIR / "ref_j", PIN_A, {S1: C1, S2: C2}, inp)
+
+        # Persistent reference OSError at final verify -> never fails job and preserves both finished ships for rescue.
+        pdrv, pinp = self._drive("ref_persist")
+        self._put(pdrv, "ref_p", f"{S1},{S2}", PIN_A)
+        self.baked.clear()
+
+        def persist_ref_digest(path):
+            if path.parent == pinp and any((p / S2 / ".done.json").is_file() for p in (pdrv / q.BAKES_DIR).glob("ref_p.attempt-*.tmp")):
+                raise OSError("persistent Drive reference error")
+            return orig_digest(path)
+
+        with patch.object(bake, "digest", side_effect=persist_ref_digest):
+            rp = self._run(pdrv, worker_id="w-p1")
+        self.assertEqual((rp["done"], rp["failed"]), ([], []))
+        self.assertEqual(self._run(pdrv, lease_sec=60, worker_id="w-p2")["done"], ["ref_p"])
+        self.assertEqual(len(self.baked), 2)
+        bake.verify(pdrv / q.BAKES_DIR / "ref_p", PIN_A, {S1: C1, S2: C2}, pinp)
+
+        # Subprocess Drive EIO (real Colab _run_child path) defers safely without failing the job.
+        sdrv, sinp = self._drive("sub_eio")
+        self._put(sdrv, "sub_j")
+        eio_cmd = [sys.executable, "-c", "import sys; print('FAIL [Errno 5] Input/output error'); sys.exit(1)"]
+        with patch.object(q, "_runner_cmd", return_value=eio_cmd):
+            rs = q.run_loop(sdrv, pin=PIN_A, worker_id="w-eio", inputs_dir=sinp)
+        self.assertEqual((rs["done"], rs["failed"]), ([], []))
+        self.assertEqual(list((sdrv / q.QUEUE_DIR / "failed").iterdir()), [])
+
+        # Persistent pending-spec read OSError never fails or erases pending/<job_id>.json.
+        edrv, _ = self._drive("pend_err")
+        ed = self._put(edrv, "p_err")
+
+        def fail_pend(path):
+            if path == ed["pending"] / "p_err.json":
+                raise OSError("persistent pending read error")
+            return orig_read(path)
+
+        with patch.object(bake, "read", side_effect=fail_pend):
+            re_p = self._run(edrv)
+        self.assertEqual(re_p["failed"], [])
+        self.assertTrue((ed["pending"] / "p_err.json").is_file())
+        self.assertEqual(list(ed["failed"].iterdir()), [])
+
+        # Single-Drive-call fault-injection loop with voidsworn_inputs INSIDE the fault-injected Drive mount.
         def run_fault(drv, fail_at):
             cnt = [0]
+
             def wrap(fn):
                 def inner(*a, **kw):
                     if a and str(drv) in str(a[0]):
                         cnt[0] += 1
-                        if cnt[0] == fail_at: raise OSError(f"fault #{fail_at}")
+                        if cnt[0] == fail_at:
+                            raise OSError(f"fault #{fail_at}")
                     return fn(*a, **kw)
                 return inner
-            hooks = ((bake, "read", {}), (bake, "atomic_json", {}), (bake, "publish", {}), (os, "open", {}), (q.Path, "unlink", dict(autospec=True)))
+
+            hooks = (
+                (bake, "read", {}),
+                (bake, "digest", {}),
+                (bake, "atomic_json", {}),
+                (bake, "publish", {}),
+                (os, "open", {}),
+                (Path, "unlink", dict(autospec=True)),
+            )
             with contextlib.ExitStack() as es:
-                for obj, attr, kw in hooks: es.enter_context(patch.object(obj, attr, side_effect=wrap(getattr(obj, attr)), **kw))
-                try: res = self._run(drv, worker_id="w1")
-                except OSError: res = dict(done=[], failed=[])
+                for obj, attr, kw in hooks:
+                    es.enter_context(patch.object(obj, attr, side_effect=wrap(getattr(obj, attr)), **kw))
+                try:
+                    res = self._run(drv, worker_id="w1")
+                except OSError:
+                    res = dict(done=[], failed=[])
             return cnt[0], res
-        self._put(base_f := self.root / "fi0", "fi_j")
+
+        base_f, _ = self._drive("fi0")
+        self._put(base_f, "fi_j")
         total_calls, base_r = run_fault(base_f, 0)
-        self.assertTrue(total_calls >= 10 and base_r["done"] == ["fi_j"])
+        self.assertGreaterEqual(total_calls, 15)
+        self.assertEqual(base_r["done"], ["fi_j"])
         for k in range(1, total_calls + 1):
-            self._put(dk := self.root / f"fi_{k}", "fi_j")
+            dk, inpk = self._drive(f"fi_{k}")
+            self._put(dk, "fi_j")
             self.baked.clear()
             _, r1 = run_fault(dk, k)
             self.assertEqual(list((dk / q.QUEUE_DIR / "failed").iterdir()), [], f"fault #{k} failed good job")
-            if not r1["done"]: self.assertEqual(self._run(dk, lease_sec=60, worker_id="w2")["done"], ["fi_j"], f"fault #{k} rescue")
+            if not r1["done"]:
+                self.assertEqual(self._run(dk, lease_sec=60, worker_id="w2")["done"], ["fi_j"], f"fault #{k} rescue")
             self.assertEqual(len(self.baked), 1, f"fault #{k} rebaked/deleted verified ship")
-            bake.verify(dk / q.BAKES_DIR / "fi_j", PIN_A, {S1: C1}, self.inputs)
-        for jid, shp in (("c1_fail", S1), ("c2_big", f"{S1},{S2}"), ("c3_ok", S1)): cd = self._put(cap_drv := self.root / "cap", jid, shp)
+            bake.verify(dk / q.BAKES_DIR / "fi_j", PIN_A, {S1: C1}, inpk)
+
+    def test_crash_recovery_ship_cap_status_and_cli_exit(self):
+        cap_drv, inp_c = self._drive("cap")
+        for jid, shp in (("c1_fail", S1), ("c2_big", f"{S1},{S2}"), ("c3_ok", S1)):
+            cd = self._put(cap_drv, jid, shp)
         for nm in ("c3_ok.claim.json", "c3_ok.takeover.lock"):
-            (p := cd["active"] / nm).touch()
+            p = cd["active"] / nm
+            p.touch()
             os.utime(p, (1000000, 1000000))
-        rc = self._run(cap_drv, max_ships=1, lease_sec=60, runner_fn=lambda c, s, o: self.fake_bake(c, s, o, fail_on=S1 if s["job_id"] == "c1_fail" else None))
+        rc = self._run(
+            cap_drv,
+            max_ships=1,
+            lease_sec=60,
+            runner_fn=lambda c, s, o: self.fake_bake(c, s, o, inp_c, fail_on=S1 if s["job_id"] == "c1_fail" else None),
+        )
         self.assertEqual((rc["failed"], rc["done"], rc["ships"], list(rc["skipped"])), (["c1_fail"], ["c3_ok"], 1, ["c2_big"]))
         self.assertTrue((cd["pending"] / "c2_big.json").is_file() and not any(cd["active"].iterdir()))
-        (q.queue_dirs(bd := self.root / "bad")["pending"] / "bad_j.json").write_text("{corrupt", encoding="utf-8")
-        self.assertNotEqual(subprocess.run(bake.python(q.__file__, "--run", "--drive-root", bd, "--pin", PIN_A), capture_output=True).returncode, 0)
-if __name__ == "__main__": unittest.main(verbosity=2)
+        # Post-done leftover claim/pending files are excluded from queue_status counts.
+        q.replace_json(cd["active"] / "c3_ok.claim.json", q._mk_claim("c3_ok", "dead", "L4", 60, PIN_A, None))
+        st = q.queue_status(cap_drv)
+        self.assertEqual((st["pending"], st["active"], st["done"], st["failed"]), (["c2_big"], [], ["c3_ok"], ["c1_fail"]))
+
+        bd, _ = self._drive("bad")
+        (q.queue_dirs(bd)["pending"] / "bad_j.json").write_text("{corrupt", encoding="utf-8")
+        proc = subprocess.run(bake.python(q.__file__, "--run", "--drive-root", bd, "--pin", PIN_A), capture_output=True)
+        self.assertNotEqual(proc.returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
