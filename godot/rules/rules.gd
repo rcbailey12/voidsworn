@@ -1186,7 +1186,7 @@ func _finishBattleSetup(enemy_count: int) -> void:
 			not_ported = "No valid map for seed %d" % int(B.seed)
 			B = null
 			return
-	elif jt(B.get("well")) and not MapGen.validate(self):
+	elif jt(_deploy_well()) and not MapGen.validate(self):
 		not_ported = "No valid map for seed %d" % int(B.seed)
 		B = null
 		return
@@ -6617,9 +6617,10 @@ func _deploy_move_skill() -> String:
 
 func _deploy_well() -> Variant:
 	var W: Variant = B.get("well") if B is Dictionary else null
-	if jt(W): return W
+	if W is Dictionary and W.has("q") and W.has("r"): return W
 	var m: Variant = B.get("map") if B is Dictionary else null
-	return m.get("deadstar") if m is Dictionary else null
+	var ds: Variant = m.get("deadstar") if m is Dictionary else null
+	return ds if (ds is Dictionary and ds.has("q") and ds.has("r")) else null
 
 func _deploy_pad_clear(q: int, r: int) -> bool:
 	for d: Vector2i in MapGen._disk(2):

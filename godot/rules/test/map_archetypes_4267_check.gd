@@ -369,6 +369,33 @@ func exercise_finale_well(api) -> void:
 						check(r.pickSkillHex(int(pick_h["q"]), int(pick_h["r"])), flabel + " commit safe hex")
 				_check_finale_well(r, flabel, place_in)
 	check(fb_offsets.size() == 6, "finale fallback covers all 6 well offsets (%d)" % fb_offsets.size())
+	# 4b. Pre-finish m.deadstar fallback in _deploy_well() (B.well == null during auto-deploy on finaleFallback) and malformed guard.
+	r.UID = 1; r.rng.rnd_seed(7)
+	var sw_fb_run: Dictionary = {"admiral": "vaelen", "fac": "glasswrights", "credits": 0.0, "cpCap": 40.0, "sector": 3,
+		"relics": [], "inventory": [], "fleet": [], "boons": [], "patrons": [], "map": {"cond": "ion"},
+		"stats": {"battles": 12.0, "elites": 3.0, "bosses": 2.0, "kills": 30.0}, "fallen": [], "mapHistory": [],
+		"lineage": {"id": "vaelen", "picks": ["vaelen:B:0:1"], "capstone": null}}
+	r.RUN = sw_fb_run
+	for tpl: String in ["i_boss", "i_wisp", "i_wisp"]: (sw_fb_run["fleet"] as Array).append(r.newShip(tpl, false))
+	sw_fb_run["flagUid"] = str((sw_fb_run["fleet"][0] as Dictionary)["uid"])
+	var sw_fb_cfg: Dictionary = {"kind": "boss", "fac": "meridian", "col": 6, "seed": 7, "obj": "rout",
+		"shape": "deadstar", "map": "graveyard", "arena": "round", "dep": "line", "finaleWell": true}
+	r._start_on_layout(sw_fb_cfg, false, 7, MapGen.FALLBACK)
+	_check_finale_well(r, "finale fallback auto-swap deadstar", "graveyard")
+	if r.B != null:
+		var saved_w: Variant = r.B["well"]
+		var saved_ds: Variant = r.B["map"]["deadstar"]
+		r.B["well"] = null
+		check(r._deploy_well() == saved_ds, "_deploy_well reads m.deadstar Dictionary when B.well is null")
+		var d_ship: Dictionary = r.caps("player")[0]
+		var ds_cell: Vector2i = MapGen._cell(saved_ds)
+		var empty_occ: Dictionary = {}
+		check(not r._deploy_foot_ok(d_ship, ds_cell.x - 6, ds_cell.y, 0, empty_occ), "_deploy_foot_ok guards 2-hex bow via m.deadstar before B.well")
+		check(r._deploy_foot_ok(d_ship, ds_cell.x - 7, ds_cell.y, 0, empty_occ), "_deploy_foot_ok accepts safe 2-hex pad via m.deadstar before B.well")
+		r.B["map"]["deadstar"] = "12,10"
+		check(r._deploy_well() == null, "_deploy_well ignores malformed non-Dictionary deadstar")
+		r.B["map"]["deadstar"] = saved_ds
+		r.B["well"] = saved_w
 	# 5. Seed-6 2-hex deployment-in-pull guard (move, skip, and 2-hex swap).
 	var s6: Dictionary = {"seed": 6, "sector": 3, "admiral": "vex", "fac_player": "sunward", "fleet": ["ascendant"],
 		"fac": "meridian", "enemies": ["h_boss", "h_picket"], "kind": "boss", "obj": "rout",
