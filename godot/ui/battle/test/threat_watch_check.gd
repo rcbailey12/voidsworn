@@ -317,15 +317,30 @@ func c_brace() -> void:
 func c_edges() -> void:
 	for alt in [true, false]:
 		deal("sunward", "sunward", 3, {"alt": alt})
+		var opening := facts("read")
+		check(Watch.timing(opening.get("cannon", opening)) == ["NO TARGET", "YET"], "a loaded Daybreak cannot fire an opening shell")
 		warn()
 		var foe: Dictionary = K.boss()
 		foe.abCd = 1
 		var both := facts("read")
 		check(both.rounds == 1 and both.cannon.rounds == int(alt), "only Classic ticks before the next activation")
+		R.B.locked_blast = {"shooter": foe.id, "center": {"q": 12, "r": 8}, "due_round": 4}
+		var locked := facts("read")
+		check(Watch.timing(locked) == Watch.timing(both) and locked.counter == both.counter, "the Command keeps its own clock and counter")
+		check(" ".join(Watch.timing(locked.cannon)) == "BOSS'S NEXT TURN" and locked.cannon.counter == "MOVE CLEAR", "the marked shell has its own clock even before ready")
+		check(facts("plan").threat == locked, "the plan and pill agree on both threats")
+		R.B.erase("locked_blast")
 		foe.abCd = 0
-		foe.braced = true
+		R.giveOrder(foe, "brace")
 		R.B.side = "enemy"
 		check(facts("read").cannon.rounds == 1 and facts("read").when == &"in", "Brace delays only the cannon")
+		if alt:
+			foe.braced = false
+			R.B.tree = [{"k": "firstThroat", "key": "matriarch:C:0:0"}]
+			K.P[0].activated = true
+		R.aiUnit(foe)
+		R.startSideTurn("enemy")
+		check(R.canAbility(foe) and Watch.timing(facts("read").cannon) == ["NO TARGET", "YET"], "after a skip or Brace a loaded Daybreak has no announced shot")
 		foe.dead = true
 		check(facts("read").is_empty(), "death clears both clocks")
 	K.deal({"seed": 3, "admiral": admiral_of("sunward"), "fleet": FLEETS["sunward"], "fac": "meridian", "enemies": FLEETS["meridian"]}); uncrown()

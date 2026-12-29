@@ -22,6 +22,7 @@ func _initialize() -> void:
 	for alt in [false, true]:
 		_ram_trade(alt)
 		_ram_run(alt)
+		_daybreak(alt)
 	_called()
 	_spinal()
 	_overshield()
@@ -163,6 +164,72 @@ func _spinal() -> void:
 # Whether the blast pulls the ship toward the pose it holds now.
 func _drawn(targets: Array) -> bool:
 	return r._ai_bow_score(u, r._ai_approach(u, [], targets, false)) > 0
+
+
+func _daybreak(alt: bool) -> void:
+	_setup(alt, ["ascendant"], ["penitent"], {"kind": "boss", "fac": "sunward", "alt": alt, "noStar": true})
+	p.merge({"q": 12, "armor": 0, "shMax": 0, "fx": {}}, true)
+	r.B.cmdENext = 2
+	api.round_saves = true
+	if alt: api.end_activation(p.id)
+	else: api.end_turn()
+	u.merge({"q": 5, "mp": 0, "turnsLeft": 0, "ab": "nova", "abCd": int(alt), "crit": -1000, "dmg": 1.0, "weapons": []}, true)
+	var events := api.step()
+	api.round_saves = false
+	var shot: Dictionary = api.view().locked_blast
+	var save := api.take_round_snapshot()
+	_check(not shot.is_empty() and not save.is_empty() and save.round == 2, "Daybreak announces a loaded or nearly ready shell before the round save")
+	if shot.is_empty() or save.is_empty(): return
+	_check(shot.shooter == u.id and shot.due_round == 2 and r.hdist(p, shot.center) == 0 and not events.any(func(e): return e.t == "ability" and e.ab == "nova"), "no surprise shell")
+	var decoded: Dictionary = API.Snap.unpack(save.bytes, save.size).root
+	var board: Dictionary = decoded.B
+	for bad in [{"blast_cancellations": {}}, {"units": [p]}, {"units": [u.merged({"dead": true}, true)]}]:
+		decoded.B = board.merged(bad, true)
+		_check(not api._round_snapshot_has_shape(decoded), "Continue needs a living shooter and an array of cancellations")
+	for steps in [0, 1, 2]:
+		var fresh := API.new()
+		fresh.load_rules()
+		_check(fresh.restore_round(save.bytes, save.size, save.fp) == "" and fresh.view().locked_blast == shot and fresh._alt == alt, "Continue preserves the exact blast and turn mode")
+		var ship: Dictionary = fresh.unit(p.id)
+		ship.merge({"cls": "Dreadnought", "facing": 0}, true)
+		if steps > 0:
+			_check(fresh.move(ship.id, {"q": p.q + steps, "r": p.r, "f": 0, "cost": steps}), "a marked ship can move through and out of the blast")
+		if alt: fresh.end_activation(ship.id)
+		else: fresh.end_turn()
+		var fired := fresh.step().filter(func(e): return e.t == "command" or (e.t == "ability" and e.ab == "nova"))
+		var boss: Dictionary = fresh.unit(u.id)
+		_check(fired.size() == 2 and fired[0].t == "command" and fired[1].hex == shot.center and fresh.view().locked_blast.is_empty(), "Wrath then one shell at the original center, even on a clean dodge")
+		_check(ship.hp == p.hp - [40, 20, 0][steps] and boss.abCd == fresh.R.abilityCd(boss) - int(alt), "one hit per long hull, normal cooldown at distance %d" % steps)
+	if alt:
+		r.B.tree = [{"k": "firstThroat", "key": "matriarch:C:0:0"}]
+		p.activated = true
+		r.aiUnit(u)
+		_check(r.B.tr.firstThroatUsed == 1 and api.view().locked_blast == shot, "a skipped activation preserves the mark")
+	var wing := r.makeWing(u, {"q": 10, "r": 8}, "bomber")
+	wing.mp = 3
+	r.sqAct(wing)
+	_check(r.hdist(wing, shot.center) > 1, "a bomber forgoes an adjacent strike inside the blast")
+	var escort := r.makeUnit("enemy", "penitent")
+	r.B.units.append(escort)
+	escort.merge({"q": 13, "r": 8, "facing": 0, "mp": 2, "weapons": []}, true)
+	r.aiUnit(escort)
+	_check(r.hdist(escort, shot.center) > 1 and r.launchHexes(escort).all(func(h): return r.hdist(h, shot.center) > 1), "the escort exits and replacement wings launch clear")
+	escort.merge({"q": 14, "r": 8, "cls": "Dreadnought", "facing": 3}, true)
+	p.r += 3
+	u.merge({"mp": 0, "turnsLeft": 0}, true)
+	r.B.blast_cancellations = {}
+	r.aiUnit(u)
+	_check(u.abCd == 0 and p.hp == 200 and r.B.get("blast_cancellations", [{}])[0].get("reason") == "escort", "a friendly bow cancels despite another valuable center")
+	_check(r.B.has("locked_blast"), "only a new warning can threaten the new center")
+	r.killUnit(u, p)
+	_check(api.view().locked_blast.is_empty(), "death clears Daybreak's mark")
+	_setup(alt, ["ascendant"], ["penitent"], {"kind": "boss", "fac": "sunward"})
+	u.merge({"ab": "nova", "abCd": 0, "hp": 70, "mp": 0, "turnsLeft": 0, "weapons": []}, true)
+	p.merge({"activated": true, "weapons": [_gun("doom").merged({"dmg": 200, "r": 9, "acc": 100}, true)]}, true)
+	r.B.tree = [{"k": "firstThroat", "key": "matriarch:C:0:0"}]
+	r.aiUnit(u)
+	_check(r.B.tr.firstThroatUsed == 1 if alt else u.braced, "Daybreak skips or braces with a loaded cannon")
+	_check(u.get("noNovaTarget", false) and not r.B.has("locked_blast"), "no unannounced shot after a skip or Brace")
 
 
 func _setup_shield(pool: float, skill := "", mastery := 0, boons := []) -> void:
