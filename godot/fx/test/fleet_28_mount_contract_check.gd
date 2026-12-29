@@ -72,33 +72,37 @@ func _build_rig(mounts: Array) -> Dictionary:
 func _check_glb(code: String, pin: Array) -> int:
 	var glb := "res://assets/ships/%s/%s.glb" % [code, code]
 	if not FileAccess.file_exists(glb): return 0
-	var doc := GLTFDocument.new(); var st := GLTFState.new()
-	var sc: Node3D = (doc.generate_scene(st) as Node3D) if doc.append_from_file(ProjectSettings.globalize_path(glb), st) == OK else null
-	_check(sc != null, "%s real glb loads" % code)
-	if sc == null: return 0
-	var gun_re := RegEx.create_from_string("^hp_w(\\d+)_([A-Za-z0-9_]+)_([FTPS])_(\\d+)$"); var tur_re := RegEx.create_from_string("^turret_(\\d+)$")
-	var tur_ex := {}; var gun_n := 0; var glb_sigs := {}; var glb_socks := {}
-	for nd in sc.find_children("turret_*", "Node3D", true, false):
-		var ex: Variant = nd.get_meta("extras", {}); var d: Dictionary = ex as Dictionary if ex is Dictionary else {}
-		if tur_re.search(String(nd.name)) != null or str(d.get("kind", "")) == "turret": tur_ex[nd.get_instance_id()] = d
-	for nd in sc.find_children("hp_w*", "Node3D", true, false):
-		var m := gun_re.search(String(nd.name))
+	var f := FileAccess.open(glb, FileAccess.READ)
+	_check(f != null, "%s real glb opens" % code)
+	if f == null: return 0
+	var magic: int = f.get_32(); f.seek(12); var jlen: int = f.get_32(); var jtype: int = f.get_32()
+	var g: Variant = JSON.parse_string(f.get_buffer(jlen).get_string_from_utf8()) if magic == 0x46546C67 and jtype == 0x4E4F534A else null
+	_check(g is Dictionary and (g as Dictionary).get("nodes") is Array, "%s real glb json parses" % code)
+	if not (g is Dictionary and (g as Dictionary).get("nodes") is Array): return 0
+	var nodes: Array = (g as Dictionary)["nodes"]; var gun_re := RegEx.create_from_string("^hp_w(\\d+)_([A-Za-z0-9_]+)_([FTPS])_(\\d+)$"); var tur_re := RegEx.create_from_string("^turret_(\\d+)$")
+	var parent_of := {}; var tur_ex := {}; var gun_n := 0; var glb_sigs := {}; var glb_socks := {}
+	for i in nodes.size():
+		var nd: Dictionary = nodes[i]; var nm := str(nd.get("name", "")); var ex: Variant = nd.get("extras", {}); var d: Dictionary = ex as Dictionary if ex is Dictionary else {}
+		for c in (nd.get("children", []) as Array): parent_of[int(c)] = i
+		if nm.begins_with("turret_") and (tur_re.search(nm) != null or str(d.get("kind", "")) == "turret"): tur_ex[i] = d
+	for i in nodes.size():
+		var nd: Dictionary = nodes[i]; var m := gun_re.search(str(nd.get("name", "")))
 		if m == null: continue
-		gun_n += 1; var ex: Variant = nd.get_meta("extras", {}); var d: Dictionary = ex as Dictionary if ex is Dictionary else {}
-		var p: Node = nd.get_parent(); var td: Dictionary = {}
-		while p != null and p != sc:
-			if tur_ex.has(p.get_instance_id()): td = tur_ex[p.get_instance_id()]; break
-			p = p.get_parent()
+		gun_n += 1; var ex: Variant = nd.get("extras", {}); var d: Dictionary = ex as Dictionary if ex is Dictionary else {}
+		var p: int = int(parent_of.get(i, -1)); var td: Dictionary = {}
+		while p >= 0:
+			if tur_ex.has(p): td = tur_ex[p]; break
+			p = int(parent_of.get(p, -1))
 		var s := int(d.get("slot", int(m.get_string(1)))); var w := str(d.get("weapon", m.get_string(2))); var arc := str(d.get("arc", m.get_string(3)))
 		var k := "w" if str(td.get("skin_role", "")) == "weapon" else ("s" if td.has("skin_bone") else ("tp" if not td.is_empty() and float(td.get("arc_lo", -180.0)) > 0.0 else ("ts" if not td.is_empty() and float(td.get("arc_hi", 180.0)) < 0.0 else ("t" if not td.is_empty() else ("i" if d.has("iris") and d.has("iris_exit") else ("o" if arc == "T" else "f"))))))
 		glb_sigs["%d|%s|%s|%s" % [s, w, arc, k]] = true; var sock := str(d.get("socket", td.get("socket", "")))
-		if not sock.is_empty(): glb_socks["%d|%s" % [s, sock]] = true
+		if not sock.is_empty(): glb_socks["%d|%s|%s|%s" % [s, w, arc, sock]] = true
 	var pin_sigs := {}; var sock_ok := true
 	for r_v in (pin[2] as Array):
 		var r: Array = r_v; var rk := str(r[3]); var bk := "t" if rk in ["t1", "t2"] else rk
 		pin_sigs["%d|%s|%s|%s" % [int(r[0]), str(r[1]), str(r[2]), bk]] = true
-		if rk in ["t1", "t2"] and not glb_socks.has("%d|%s" % [int(r[0]), rk.to_upper()]): sock_ok = false
-	_check(gun_n == int(pin[0]) and tur_ex.size() == int(pin[1]) and glb_sigs == pin_sigs and sock_ok, "%s real glb matches pinned PARENT_MOUNTS" % code); sc.free(); return 1
+		if rk in ["t1", "t2"] and not glb_socks.has("%d|%s|%s|%s" % [int(r[0]), str(r[1]), str(r[2]), rk.to_upper()]): sock_ok = false
+	_check(gun_n == int(pin[0]) and tur_ex.size() == int(pin[1]) and glb_sigs == pin_sigs and sock_ok, "%s real glb matches pinned PARENT_MOUNTS" % code); return 1
 func _sweep(hull: HULL, tpl: String, weapons: Array, is_parent: bool, found: Dictionary) -> void:
 	for s in weapons.size():
 		var row: Array = weapons[s]; var w := str(row[0]); var arc := str(row[1]); var dirs: Array = ARC_DIRS.get(arc, []); var sig := ""
@@ -134,13 +138,17 @@ func _audit_fleet() -> Vector4i:
 		var pin: Array = PARENT_MOUNTS[code]; var mounts: Array = pin[2]
 		_check(FactionIds.canon(str(m.get("faction", ""))) == fac and str(m.get("cls", "")) == cls and str(m.get("game_ship", "")) == tpl and is_equal_approx(float(m.get("length_world", 0.0)), HT.length_for(code, cls)), "%s manifest identity/length" % code)
 		_check(int(hp.get("core", 0)) == 1 and int(hp.get("engine", 0)) >= 1 and int(hp.get("rcs", 0)) >= 2 and int(hp.get("board", 0)) == 2 and int(hp.get("breach", 0)) >= 1 and int(hp.get("gun", 0)) == int(pin[0]) and int(m.get("turrets", 0)) == int(pin[1]) and (int(h.get("hangar", 0)) == 0 or int(hp.get("bay", 0)) >= 1), "%s manifest hardpoints/counts" % code)
-		var raw_slots := {}
+		var raw_slots := {}; var eff_slots := {}; var rule_slots := {}
 		for mv in mounts:
-			var sp: Array = mv; raw_slots[int(sp[0])] = "%s:%s" % [str(sp[1]), str(sp[2])]
+			var sp: Array = mv; var raw_s := int(sp[0]); var wa := "%s:%s" % [str(sp[1]), str(sp[2])]; var rk := str(sp[3])
+			raw_slots[raw_s] = wa
+			var eff_s: int = HULL.gun_slot(code, {"socket": rk.to_upper()} if rk in ["t1", "t2"] else {}, raw_s)
+			_check(not eff_slots.has(eff_s), "%s duplicate effective slot %d" % [code, eff_s]); eff_slots[eff_s] = wa
 		for s in weapons.size():
-			var wr: Array = weapons[s]; var want_wa := "%s:%s" % [str(wr[0]), str(wr[1])]
+			var wr: Array = weapons[s]; var want_wa := "%s:%s" % [str(wr[0]), str(wr[1])]; rule_slots[s] = want_wa
 			if not raw_slots.has(s): found["%s:%d" % [code, s]] = "raw_missing_slot"
 			elif str(raw_slots[s]) != want_wa: found["%s:%d" % [code, s]] = "raw_mismatch(%s!=%s)" % [str(raw_slots[s]), want_wa]
+		_check(eff_slots == rule_slots, "%s effective slots %s != rules %s" % [code, str(eff_slots), str(rule_slots)])
 		glb_n += _check_glb(code, pin)
 		var rig := _build_rig(mounts); var ship := rig["ship"] as Node3D; var hull := HULL.new(); hull.code = code; hull.analyse(ship, [rig["body"] as MeshInstance3D], 0); _sweep(hull, tpl, weapons, true, found)
 		for sv_item in (by_code.get(code, []) as Array):
