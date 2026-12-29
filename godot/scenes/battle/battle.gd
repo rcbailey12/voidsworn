@@ -4572,6 +4572,9 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			await _play_move(e["unit"], e["path"], true, str(e["target"]))
 			if _stale(gen):
 				return
+			var charging: ShipView = views.get(e["unit"])
+			if is_instance_valid(charging):
+				charging.ram_hit()
 			var struck: Dictionary = VU.get(e["target"], {})
 			var struck_hull := float(_z0(struck.get("maxHp")))
 			sfx.ram(_pos(e["target"]), _unit_fx_band(struck), float(_z0(e.get("dmg"))) / struck_hull if struck_hull > 0.0 else 0.0)
@@ -4917,6 +4920,8 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 		gopts["time_scale"] = mv_speed
 		if movement == "brisk":
 			gopts["duration"] = minf((per * maxf(s, 0.001) + lerpf(MOVE_LEAD[0], MOVE_LEAD[1], float(gopts["mass"]))) * (0.72 if charge else 1.0), MOVE_CAP) / 1000.0
+			if gopts.has("ram_gap"):
+				gopts["duration"] = maxf(0.05, float(gopts["duration"]) - 0.10)
 		sv.calm = reduce_motion
 		live_us = _live_cpu_start()
 		sv.play_glide(plan_data["steps"], plan_data["unit_s"], gopts)
@@ -6891,6 +6896,8 @@ func _start_death(e: Dictionary, batch_view: Dictionary, slow: bool) -> float:
 		death_audio.fx = gfx
 		death_audio.watch(str(id), p)
 		var sound_ship = gfx.ship(str(id)) if gfx.has_method("ship") else null
+		if sound_ship != null and sv is ShipView:
+			sv.ram_death_rebound(sound_ship)
 		# Issue 4746: the score lifts once per capital. A staged death lifts it on its core flash (death_audio.gd). A burnt-out
 		# hulk has no core, so it lifts here. The ship's own mark decides, not the cause: a Chorus hull that burns out ruptures.
 		var staged: bool = sound_ship != null and not bool(sound_ship.get_meta("death_hulk", false))
@@ -8005,6 +8012,7 @@ func _preview_flight(u: Dictionary, path: Array, charge: bool, ram_target := "")
 		data = {"steps": FLIGHT._move_segments(self, sv, path, mass, flip), "mass": mass}
 	else:
 		data = _glide_plan_data(sv, u, path, charge, ram_target)
+		data["opts"].erase("ram_gap")   # no live hull references in the preview cache
 	# The solver inputs include the actual nearby hull and rock boxes, not just a rules version.
 	# A pose, route, Reduce motion or obstacle change can't reuse a stale flight.
 	# issue 2471: the live eased rest pose too, since the glide leaves from where the hull is drawn

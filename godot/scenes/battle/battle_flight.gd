@@ -314,6 +314,52 @@ static func _near_flight_box(p: Vector3, lo: Vector3, hi: Vector3, margin: float
 	return p.x >= lo.x - margin and p.x <= hi.x + margin and p.z >= lo.z - margin and p.z <= hi.z + margin
 
 
+# Project both rims at the live pitch and yaw. The full height bounds keep
+# a tilted horn inside its envelope. Height never steers the charge.
+static func _ram_rim(outline: PackedVector2Array, box: AABB, pose: Transform3D) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	for y: float in [box.position.y, box.end.y]:
+		for p: Vector2 in outline:
+			var v := pose * Vector3(p.x, y, p.y)
+			points.append(Vector2(v.x, v.z))
+	return Geometry2D.convex_hull(points)
+
+
+# The first contact of two convex rims sliding along X is a vertex of
+# either rim meeting an edge of the other at the same Z.
+static func _ram_clearance(a: PackedVector2Array, b: PackedVector2Array) -> float:
+	var gap := INF
+	for side in 2:
+		var edges := a if side == 0 else b
+		var vertices := b if side == 0 else a
+		for i in edges.size() - 1:
+			var p := edges[i]
+			var q := edges[i + 1]
+			if absf(p.y - q.y) < 0.000001:
+				continue
+			for v: Vector2 in vertices:
+				if v.y < minf(p.y, q.y) or v.y > maxf(p.y, q.y):
+					continue
+				var d := v.x - lerpf(p.x, q.x, (v.y - p.y) / (q.y - p.y))
+				gap = minf(gap, d if side == 0 else -d)
+	return maxf(gap - 0.001, 0.0) if gap < ShipView.HT.HEX_ACROSS else 0.0  # Allow for triangle snapping.
+
+
+static func _ram_gap(sv: ShipView, target_ref: WeakRef, finish: Transform3D) -> float:
+	var target := target_ref.get_ref() as ShipView
+	if target == null or target.dead or not is_instance_valid(target.hull) or target.attach == null:
+		return 0.0
+	if not is_instance_valid(sv) or not is_instance_valid(sv.hull) or sv.attach == null:
+		return 0.0
+	var a := ShipView.ram_outline(sv.attach.tm)
+	var b := ShipView.ram_outline(target.attach.tm)
+	if a.is_empty() or b.is_empty():
+		sv._ram_gap = Callable()  # Skip reach for this charge, even if the outline arrives before impact.
+		return 0.0
+	var plate := finish.affine_inverse() * target.transform * target._jet_motion()
+	return _ram_clearance(_ram_rim(a, sv.attach.box, sv._jet_motion()), _ram_rim(b, target.attach.box, plate))
+
+
 # One adapter from the rules route to the rendered preview and the played glide.
 static func _glide_plan_data(b, sv: ShipView, u: Dictionary, path: Array, charge: bool, ram_target := "") -> Dictionary:
 	var sk := _move_mass(b, u)
@@ -337,18 +383,21 @@ static func _glide_plan_data(b, sv: ShipView, u: Dictionary, path: Array, charge
 	for step in steps:
 		if step["kind"] == "move":
 			end = step["p"]
-	var end_yaw := ShipView.yaw_of(path[-1]["f"])
+	var end_yaw := ShipView.yaw_of(path[-1]["f"]) if not path.is_empty() else sv.cur_yaw
 	# issue 2471: the drawn rest pose at the end hex, solved before the band so the band sees where the hull is drawn
 	var rest := {"yaw": 0.0, "shift": Vector3.ZERO, "scale": 1.0} if charge else _solve_rest(b, u, sv, end, end_yaw)
 	if not charge and not obstacles.is_empty():
 		var at := Vector3(end.x, end.y, end.z) + Basis(Vector3.UP, end_yaw) * ((rest["shift"] as Vector3) + sv.foot_shift)   # R497: the drawn centre
 		var end_half := _flight_half(b, sv, 0.0, float(rest.get("scale", 1.0)))   # at the drawn rest scale, like _set_rest_band
 		end_band = ALT_BAND.resting_band(at, end_yaw + float(rest["yaw"]), end_half, sv.hull_lift, ALT_BAND.height(u), obstacles, capital)
-	return {"steps": steps, "unit_s": unit_s, "pace": pace, "opts": {
+	var opts := {
 		"rest_yaw": float(rest["yaw"]), "rest_shift": rest["shift"], "rest_scale": float(rest.get("scale", 1.0)),
 		"mass": sk, "cap": b.MOVE_CAP / 1000.0, "thrusters": jets_only, "nose_first": bool(last.get("nose_first", false)),
 		"corner_pace": corner, "bank_degrees": bank_degrees, "end_band": end_band, "clear_half": half,
-		"obstacles": obstacles, "charge": charge, "wing": wing}}
+		"obstacles": obstacles, "charge": charge, "wing": wing}
+	if charge and not end.is_equal_approx(sv.position) and is_instance_valid(b.views.get(ram_target)):
+		opts["ram_gap"] = _ram_gap.bind(sv, weakref(b.views[ram_target]), Transform3D(Basis(Vector3.UP, end_yaw), end))
+	return {"steps": steps, "unit_s": unit_s, "pace": pace, "opts": opts}
 
 
 # One weighted glide step per ruled turn and hex. Runs longer than one hex
