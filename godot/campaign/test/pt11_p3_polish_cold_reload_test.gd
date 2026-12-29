@@ -49,7 +49,7 @@ func _run() -> void:
 
 
 # ---------------- fixtures ----------------
-func _set(u: Dictionary, q: int, r: int, facing: int, more := {}) -> void:
+func _place(u: Dictionary, q: int, r: int, facing: int, more := {}) -> void:
 	u.merge({"q": q, "r": r, "facing": facing}, true)
 	u.merge(more, true)
 	R.syncShields(u)
@@ -74,8 +74,8 @@ func _line_up() -> void:
 		if R.jt(x.get("isSq")): x["dead"] = true
 		elif x["side"] == "player": P.append(x)
 		else: E.append(x)
-	for i in P.size(): _set(P[i], 6 - i, 8 + 2 * i, 0)
-	for i in E.size(): _set(E[i], 8 + i, 8, 3, {"maxHp": 500.0, "hp": 500.0, "armor": 0.0, "ev": 0.0, "shMax": 500.0, "shp": 0.0, "cov": [1.0, 1.0, 1.0, 1.0]})
+	for i in P.size(): _place(P[i], 6 - i, 8 + 2 * i, 0)
+	for i in E.size(): _place(E[i], 8 + i, 8, 3, {"maxHp": 500.0, "hp": 500.0, "armor": 0.0, "ev": 0.0, "shMax": 500.0, "shp": 0.0, "cov": [1.0, 1.0, 1.0, 1.0]})
 
 
 func _gun(id: String, change := {}) -> Dictionary:
@@ -136,7 +136,7 @@ func _heals() -> void:
 	for hull in [1.0, 500.0]:
 		_battle(["penitent"], 3, {"boons": [{"id": "d_arcflash", "r": 0}]})
 		P[0]["weapons"] = [_gun("autocannon", {"dmg": 10, "shots": 4})]
-		_set(E[0], 8, 8, 3, {"hp": hull, "shp": 2.0})
+		_place(E[0], 8, 8, 3, {"hp": hull, "shp": 2.0})
 		_fire(P[0], E[0])
 		lit.append([R.jt(E[0].get("dead")), R.jt(E[0]["st"].get("fire")), R.events.any(func(ev): return ev.get("t") == "burning" and ev.get("unit") == E[0]["id"])])
 	check(lit == [[true, false, false], [false, true, true]] and _settled(), "Arc Flash: a ship with no hull left never catches fire %s" % [lit])
@@ -177,7 +177,7 @@ func _break(way: String, boons: Array, pool: float, change := {}, more := {}) ->
 				if R.events.any(func(ev): return ev.get("t") == "aoe_blast" and ev.get("kind") == "e_spread"): break
 		"ram", "arc ram": R.ramUnit(u)
 		"nova":
-			_set(u, 3, 8, 0)
+			_place(u, 3, 8, 0)
 			R.useAbility(u, {"hex": {"q": 7, "r": 8}})
 		"ion": R.useAbility(u)
 	return [E[at], E[at + 1]]
@@ -225,7 +225,7 @@ func _break_edges() -> void:
 	# The splash breaks the ship beside the target, and that flash comes back on the target itself.
 	for stand in [false, true]:
 		_battle(["penitent"], 4, {"boons": ZAP})
-		_set(E[1], 9, 8, 3, {"shp": 2.0})
+		_place(E[1], 9, 8, 3, {"shp": 2.0})
 		E[0]["hp"] = 12.0
 		E[0]["fx"] = E[0]["fx"].duplicate()
 		if stand: E[0]["fx"]["lastStand"] = 1.0
@@ -233,9 +233,9 @@ func _break_edges() -> void:
 		_splash(P[0])
 		check(R.jt(E[0].get("dead")) != stand and float(E[0]["hp"]) == float(stand) and _settled(), "the flash from a splash takes the target %s (hull %s)" % ["to its last stand, once" if stand else "too", E[0]["hp"]])
 	_battle(["ascendant", "warden"], 2, {"boons": ZAP})
-	for i in 2: _set(E[i], 8 + i, 12, 3)
-	_set(P[0], 3, 8, 0, {"abCd": 0, "dmg": 1.0, "crit": -999.0})
-	_set(P[1], 7, 9, 0, {"maxHp": 500.0, "hp": 500.0, "shMax": 20.0, "shp": 2.0, "cov": [1.0, 1.0, 1.0, 1.0]})
+	for i in 2: _place(E[i], 8 + i, 12, 3)
+	_place(P[0], 3, 8, 0, {"abCd": 0, "dmg": 1.0, "crit": -999.0})
+	_place(P[1], 7, 9, 0, {"maxHp": 500.0, "hp": 500.0, "shMax": 20.0, "shp": 2.0, "cov": [1.0, 1.0, 1.0, 1.0]})
 	R.useAbility(P[0], {"hex": {"q": 7, "r": 8}})
 	check(float(P[1]["shp"]) == 0.0 and _storm() == [0, 0, 0] and not R.jt(P[1].get("chainCut")), "a friend's shield broken by your own shell sets nothing off")
 	var cooldown := []
@@ -256,7 +256,7 @@ func _reserve_folds() -> void:
 		R.startSideTurn("player")
 		check(not R.jt(late[0].get("treeOff")) and P.all(func(x): return R.jt(x.get("fold")) == (x["id"] == late[0]["id"])), row[0] + ": in round 2 the reserve arrives folded and the others' folds are over")
 		E[0]["weapons"] = [_gun("autocannon", {"dmg": 10, "shots": 4})]
-		_set(late[0], 8, 10, 0)
+		_place(late[0], 8, 10, 0)
 		var hull := float(late[0]["hp"])
 		_fire(E[0], late[0])
 		check(not R.jt(late[0].get("fold")) and float(late[0]["hp"]) == hull, row[0] + ": it dodges one attack")
@@ -271,7 +271,7 @@ func _false_hulls() -> void:
 	for gun in ["autocannon", "torp"]:
 		_battle(["warden"], 2, setup)
 		R.B["cmd"] = {"id": "surge", "round": 1, "tier": 0}
-		_set(P[0], 6, 8, 0, {"maxHp": 9000.0, "hp": 9000.0, "shp": 0.0})
+		_place(P[0], 6, 8, 0, {"maxHp": 9000.0, "hp": 9000.0, "shp": 0.0})
 		E[0]["weapons"] = [_gun(gun, {"shots": 4})]
 		var seen := []
 		for i in 4:
@@ -285,7 +285,7 @@ func _false_hulls() -> void:
 func _fold_rules() -> void:
 	# FOLD-KEEP-R404: an attack that would have missed anyway still spends the fold.
 	_battle(["warden"], 2)
-	_set(P[0], 6, 8, 0, {"maxHp": 900.0, "shp": 0.0})
+	_place(P[0], 6, 8, 0, {"maxHp": 900.0, "shp": 0.0})
 	E[0]["weapons"] = [_gun("autocannon", {"acc": -9999, "shots": 1})]
 	var dice: int = R.rng.rng_s
 	for i in 40:
@@ -423,7 +423,7 @@ func _cold_reload() -> void:
 	api.new_battle(run, {"kind": "battle", "fac": "meridian", "col": 3, "seed": 5051, "obj": "rout", "shape": "open", "map": "open", "dep": "line", "enemies": [{"tpl": "h_picket"}, {"tpl": "h_picket"}, {"tpl": "h_picket"}]})
 	_line_up()
 	E[0]["hp"] = 1.0
-	for i in [1, 2]: _set(E[i], 13 - 2 * i, 6 * i, 3, {"maxHp": 4000.0, "hp": 4000.0, "shp": 60.0})
+	for i in [1, 2]: _place(E[i], 13 - 2 * i, 6 * i, 3, {"maxHp": 4000.0, "hp": 4000.0, "shp": 60.0})
 	# The flagship rams a kill, which braces it and banks the trophy's movement. One enemy answers, and the round is half played.
 	var rammed: bool = api.ram(P[0]["id"])
 	if api.phase == "player" and R.B.get("activeUnit") != null: api.end_activation()
