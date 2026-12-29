@@ -7,7 +7,7 @@ extends SceneTree
 ##      giving >= +2.0 dB cam26 vs cam170 contrast.
 ##   4. 24 Hz battle_sfx HPF, 22 Hz HPF + gentle -4 dB 2.0:1 safety compressor on death bus,
 ##      dry ui/weapons/impacts/engines/ambient buses, and open explosions space reverb.
-##   5. Calibrated sfx and music gain staging (pow(vol, 1.6), EFFECTS_LIFT_DB=0.5, MUSIC_LIFT_DB=4.5) at vol=0.8 and vol=1.0,
+##   5. Calibrated sfx and music gain staging (pow(vol, 1.6), EFFECTS_LIFT_DB=-2.5, MUSIC_LIFT_DB=0.9) at vol=0.8 and vol=1.0,
 ##      trimmed evt_boss_arrival layers (0.85/0.75) with Master limiter safety, and a 120-step seeded property sweep.
 ## Run: godot --headless --path godot --script res://audio/test/audio_calibrated_mix_check.gd
 
@@ -278,8 +278,13 @@ func _check_bus_dsp_and_reverb() -> void:
 
 
 func _check_gain_staging_and_boss_headroom(s: Sfx, m: Music) -> void:
-	_check(is_equal_approx(Sfx.EFFECTS_LIFT_DB, 0.5), "EFFECTS_LIFT_DB calibrated to +0.5 dB (Card 2A)")
-	_check(is_equal_approx(Music.MUSIC_LIFT_DB, 4.5), "Music.MUSIC_LIFT_DB calibrated to +4.5 dB (Card 2A)")
+	_check(is_equal_approx(Sfx.EFFECTS_LIFT_DB, -2.5), "EFFECTS_LIFT_DB calibrated to -2.5 dB (Round 4)")
+	_check(is_equal_approx(Music.MUSIC_LIFT_DB, 0.9), "Music.MUSIC_LIFT_DB calibrated to +0.9 dB (Round 4)")
+	var dry_sfx_gain_08: float = pow(0.8, 1.6) * db_to_linear(Sfx.EFFECTS_LIFT_DB)
+	_check(dry_sfx_gain_08 <= 0.5462,
+		"vol=0.8 live sfxGain stays at or below weapon_loudness.js dry baseline ceiling 0.5462 (got %.4f)" % dry_sfx_gain_08)
+	_check(Music.MUSIC_LIFT_DB <= 0.901,
+		"Music.MUSIC_LIFT_DB stays <= +0.901 dB so all 34 tracks clear -1.0 dBTP at max sliders (got %+.2f dB)" % Music.MUSIC_LIFT_DB)
 	var music_idx: int = AudioServer.get_bus_index("music")
 	s.set_on(true)
 	s.set_effects_volume(1.0)
@@ -291,30 +296,30 @@ func _check_gain_staging_and_boss_headroom(s: Sfx, m: Music) -> void:
 	s.set_volume(0.8)
 	m.set_master(0.8)
 	var want_sfx_08: float = linear_to_db(pow(0.8, 1.6))
-	var want_music_07_08: float = linear_to_db(pow(0.7, 1.6) * pow(0.8, 1.6)) + 4.5
+	var want_music_07_08: float = linear_to_db(pow(0.7, 1.6) * pow(0.8, 1.6)) + 0.9
 	_check(absf(_bus_db("sfx") - want_sfx_08) < 0.02, "vol=0.8 sfx bus sits at %.2f dB (got %.2f dB)" % [want_sfx_08, _bus_db("sfx")])
-	_check(absf(_net_bus_db("battle_sfx") - (want_sfx_08 + 0.5)) < 0.02
-		and absf(_net_bus_db("death") - (want_sfx_08 + 0.5)) < 0.02
+	_check(absf(_net_bus_db("battle_sfx") - (want_sfx_08 - 2.5)) < 0.02
+		and absf(_net_bus_db("death") - (want_sfx_08 - 2.5)) < 0.02
 		and absf(_net_bus_db("ui") - want_sfx_08) < 0.02,
 		"vol=0.8 net bus gains calibrated (battle=%.2f death=%.2f ui=%.2f dB)" % [
 			_net_bus_db("battle_sfx"), _net_bus_db("death"), _net_bus_db("ui")])
 	_check(absf(_bus_db("music") - want_music_07_08) < 0.02 and not AudioServer.is_bus_mute(music_idx),
 		"vol=0.7 master=0.8 music bus sits at %.2f dB unmuted (got %.2f dB)" % [want_music_07_08, _bus_db("music")])
 	var net_music_08: float = _net_bus_db("music")
-	_check(_net_bus_db("weapons") - net_music_08 >= 0.9 and _net_bus_db("engines") - net_music_08 >= -1.1,
-		"vol=0.8 Card 2A effects-to-music bus balance holds (weapons=%+.2f engines=%+.2f dB vs music)" % [
+	_check(_net_bus_db("weapons") - net_music_08 >= 1.5 and _net_bus_db("engines") - net_music_08 >= -0.5,
+		"vol=0.8 Round 4 effects-to-music bus balance holds (weapons=%+.2f engines=%+.2f dB vs music)" % [
 			_net_bus_db("weapons") - net_music_08, _net_bus_db("engines") - net_music_08])
 
 	# Max volume headroom (vol=1.0, music vol=1.0, master=1.0).
 	s.set_volume(1.0)
 	m.set_volume(1.0)
 	m.set_master(1.0)
-	_check(absf(_bus_db("sfx")) < 0.01 and absf(_net_bus_db("battle_sfx") - 0.5) < 0.01
-		and absf(_net_bus_db("death") - 0.5) < 0.01 and absf(_net_bus_db("ui")) < 0.01,
-		"vol=1.0 net gains hold sfx=0.0, battle/death=+0.5, ui=0.0 dB (got %.2f, %.2f, %.2f, %.2f)" % [
+	_check(absf(_bus_db("sfx")) < 0.01 and absf(_net_bus_db("battle_sfx") + 2.5) < 0.01
+		and absf(_net_bus_db("death") + 2.5) < 0.01 and absf(_net_bus_db("ui")) < 0.01,
+		"vol=1.0 net gains hold sfx=0.0, battle/death=-2.5, ui=0.0 dB (got %.2f, %.2f, %.2f, %.2f)" % [
 			_bus_db("sfx"), _net_bus_db("battle_sfx"), _net_bus_db("death"), _net_bus_db("ui")])
-	_check(absf(_bus_db("music") - 4.5) < 0.01 and not AudioServer.is_bus_mute(music_idx),
-		"vol=1.0 master=1.0 music bus sits at +4.50 dB unmuted (got %.2f dB)" % _bus_db("music"))
+	_check(absf(_bus_db("music") - 0.9) < 0.01 and not AudioServer.is_bus_mute(music_idx),
+		"vol=1.0 master=1.0 music bus sits at +0.90 dB unmuted (got %.2f dB)" % _bus_db("music"))
 
 	# Zero and muted silence on music bus: never lifted when muted or at/below 0.001.
 	var floor_db: float = linear_to_db(1e-5)
@@ -463,9 +468,9 @@ func _check_calibrated_property_sweep(s: Sfx, m: Music) -> void:
 		if AudioServer.is_bus_mute(music_idx) != want_music_mute:
 			all_ok = false
 		var want_sfx_db: float = linear_to_db(maxf(pow(v, 1.6), 1e-5))
-		var want_eff_db: float = linear_to_db(maxf(pow(eff, 1.6), 1e-5)) + 0.5
+		var want_eff_db: float = linear_to_db(maxf(pow(eff, 1.6), 1e-5)) - 2.5
 		var want_tac_db: float = linear_to_db(maxf(pow(tac, 1.6), 1e-5))
-		var want_music_db: float = floor_db if want_music_mute else linear_to_db(maxf(pow(m_vol, 1.6) * pow(m_master, 1.6), 1e-5)) + 4.5
+		var want_music_db: float = floor_db if want_music_mute else linear_to_db(maxf(pow(m_vol, 1.6) * pow(m_master, 1.6), 1e-5)) + 0.9
 		if absf(_bus_db("sfx") - want_sfx_db) > 0.02:
 			all_ok = false
 		if absf(_bus_db("battle_sfx") - want_eff_db) > 0.02 or absf(_bus_db("death") - want_eff_db) > 0.02:

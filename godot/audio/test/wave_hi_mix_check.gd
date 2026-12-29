@@ -1319,7 +1319,7 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 	_check(AudioServer.get_bus_effect_count(AudioServer.get_bus_index("engines")) == 0, "engines bus stays dry (no reverb mud)")
 	_check(AudioServer.get_bus_effect_count(AudioServer.get_bus_index("ambient")) == 0, "ambient bus stays dry")
 
-	# Default player gain staging: weapons, impacts, and engines sit cleanly above music and ambient.
+	# Default player gain staging: weapons and impacts sit above music, engines hold calibrated balance, and all clear ambient.
 	s.set_on(true)
 	s.set_volume(0.8)
 	s.set_effects_volume(1.0)
@@ -1336,13 +1336,13 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 	var net_death := _net_bus_db("death")
 	_check(is_equal_approx(net_weapons, net_impacts) and net_weapons >= net_engines,
 		"weapons and impacts match and sit at or above engines (w=%.2f i=%.2f e=%.2f dB)" % [net_weapons, net_impacts, net_engines])
-	# Issue 5048 (Card 2A): calibrated sfx (-3.10 dB) + EFFECTS_LIFT_DB (+0.5 dB) puts weapons/impacts at -2.60 dB
-	# (+0.96 dB over -3.56 dB music with MUSIC_LIFT_DB +4.5 dB) and engines at -4.54 dB (-0.98 dB vs music bus gain)
-	# so live combat effects land ~4.7 LU over music (center of the 3 to 6 LU window).
-	_check(net_weapons - net_music >= 0.9, "weapons bus sits above music bus at Card 2A defaults (%.2f vs %.2f dB)" % [net_weapons, net_music])
-	_check(net_impacts - net_music >= 0.9, "impacts bus sits above music bus at Card 2A defaults (%.2f vs %.2f dB)" % [net_impacts, net_music])
-	_check(net_engines - net_music >= -1.1 and is_equal_approx(net_engines, net_weapons + linear_to_db(float(Sfx.BUSES["engines"]))),
-		"engines bus holds calibrated Card 2A balance beside music at defaults (%.2f vs %.2f dB)" % [net_engines, net_music])
+	# Issue 5048 (Round 4): calibrated sfx (-3.10 dB) + EFFECTS_LIFT_DB (-2.5 dB) puts weapons/impacts at -5.60 dB
+	# (+1.56 dB over -7.16 dB music with MUSIC_LIFT_DB +0.9 dB) and engines at -7.54 dB (-0.38 dB vs music bus gain)
+	# targeting ~5.3 LU combat Effects-over-Music (center of 3 to 6 LU) while keeping dry cues under -1.0 dBTP.
+	_check(net_weapons - net_music >= 1.5, "weapons bus sits above music bus at Round 4 defaults (%.2f vs %.2f dB)" % [net_weapons, net_music])
+	_check(net_impacts - net_music >= 1.5, "impacts bus sits above music bus at Round 4 defaults (%.2f vs %.2f dB)" % [net_impacts, net_music])
+	_check(net_engines - net_music >= -0.5 and is_equal_approx(net_engines, net_weapons + linear_to_db(float(Sfx.BUSES["engines"]))),
+		"engines bus holds calibrated Round 4 balance beside music at defaults (%.2f vs %.2f dB)" % [net_engines, net_music])
 	_check(net_weapons - net_ambient >= 10.0, "weapons and engines clear ambient bed by >= 10 dB (%.2f vs %.2f dB)" % [net_weapons, net_ambient])
 	_check(net_death >= net_weapons, "death bus sits at or above weapons bus (%.2f vs %.2f dB)" % [net_death, net_weapons])
 	# The same master change must reach each path exactly once, including music during a handoff.
@@ -1539,6 +1539,17 @@ func _check_live_mix(s: Sfx, m: Music) -> void:
 		"map and calm stem overlap through the handoff")
 	m._process(Music.FADE_IN)
 	_check(map.is_queued_for_deletion() and m._old.is_empty(), "the old map loop retires")
+	# Issue 5048 (Round 4): keep shield_break inside the combined simultaneous stress mix alongside engines, guns,
+	# ui_alert, music and four boom_l deaths, bounding impacts tightly to the calibrated max_db lift above +3.0 dB.
+	var sb_cue: Dictionary = s.cues["shield_break"]
+	var sb_lead_db: float = linear_to_db(float(sb_cue["g"]) * float((sb_cue["layers"] as Array)[0]["g"]))
+	var sb_band: String = str(WeaponMix.reference_band("shield_break", ""))
+	var sb_trims: Array = sb_cue["take_gain_db"][""][sb_band]["boom_small_metal"] as Array
+	var sb_max_trim_db: float = 0.0
+	for trim_db: Variant in sb_trims:
+		sb_max_trim_db = maxf(sb_max_trim_db, float(trim_db))
+	var sb_lift_db: float = maxf(0.0, sb_lead_db + sb_max_trim_db - 3.0)
+	var stack_cap: float = db_to_linear(sb_lift_db)
 	var meters := {}
 	for bus in ["engines", "weapons", "impacts", "death", "ui", "music", "Master"]:
 		var meter := AudioEffectCapture.new()
@@ -1547,7 +1558,7 @@ func _check_live_mix(s: Sfx, m: Music) -> void:
 		meters[bus] = meter
 	for fac in FACTIONS:
 		s.move_engine(fac, func(): return Vector3.ZERO, fac, 0.75, false)
-	for cue in ["gun_shell", "gun_rail", "gun_las", "hit", "shield"]:
+	for cue in ["gun_shell", "gun_rail", "gun_las", "hit", "shield", "shield_break"]:
 		s.play(cue, {"pos": Vector3.ZERO})
 	s.play("ui_alert")
 	var heavy: Dictionary = s.cues["boom_l"]
@@ -1565,43 +1576,14 @@ func _check_live_mix(s: Sfx, m: Music) -> void:
 		print("Live ", bus, " peak %.2f dBFS" % linear_to_db(peak))
 		if bus == "death":
 			_check(peak > 0.0001 and peak < 4.0, "death bus carries live float signal without blowup under four breaks")
+		elif bus == "impacts":
+			_check(peak > 0.0001 and peak <= stack_cap,
+				"impacts bus with unclipped shield_break stays within calibrated +%.2f dB lift (peak=%.3f <= %.3f)" % [
+					sb_lift_db, peak, stack_cap])
 		else:
 			_check(peak > 0.0001 and peak < 1.0, bus + " has live signal below full scale under fire")
 		if bus == "Master":
 			_check(peak <= db_to_linear(-0.99), "post-limiter mix stays below the -1 dB ceiling")
-	# Issue 5048: ordinary hit + shield stayed strictly < 1.0 above; now bound the stacked hit + shield + shield_break
-	# impacts peak tightly against the calibrated max_db lift over the old +3.0 dB clamp at unity distance.
-	s.stop_all(true)
-	await create_timer(0.05).timeout
-	var sb_cue: Dictionary = s.cues["shield_break"]
-	var sb_lead_db: float = linear_to_db(float(sb_cue["g"]) * float((sb_cue["layers"] as Array)[0]["g"]))
-	var sb_band: String = str(WeaponMix.reference_band("shield_break", ""))
-	var sb_trims: Array = sb_cue["take_gain_db"][""][sb_band]["boom_small_metal"] as Array
-	var sb_max_trim_db: float = 0.0
-	for trim_db in sb_trims:
-		sb_max_trim_db = maxf(sb_max_trim_db, float(trim_db))
-	var sb_lift_db: float = maxf(0.0, sb_lead_db + sb_max_trim_db - 3.0)
-	var stack_cap: float = db_to_linear(sb_lift_db)
-	var imp_meter := AudioEffectCapture.new()
-	imp_meter.buffer_length = 1.0
-	var imp_idx := AudioServer.get_bus_index("impacts")
-	AudioServer.add_bus_effect(imp_idx, imp_meter)
-	var master_meter := AudioEffectCapture.new()
-	master_meter.buffer_length = 1.0
-	AudioServer.add_bus_effect(0, master_meter)
-	for cue in ["hit", "shield", "shield_break"]:
-		s.play(cue, {"pos": Vector3.ZERO})
-	await create_timer(0.35).timeout
-	AudioServer.remove_bus_effect(imp_idx, AudioServer.get_bus_effect_count(imp_idx) - 1)
-	AudioServer.remove_bus_effect(0, AudioServer.get_bus_effect_count(0) - 1)
-	var imp_stack_peak := _peak(imp_meter.get_buffer(imp_meter.get_frames_available()))
-	var master_stack_peak := _peak(master_meter.get_buffer(master_meter.get_frames_available()))
-	print("Live impacts+shield_break peak %.2f dBFS (cap +%.2f dB)" % [linear_to_db(imp_stack_peak), sb_lift_db])
-	_check(imp_stack_peak > 0.0001 and imp_stack_peak <= stack_cap,
-		"impacts stack with unclipped shield_break stays within calibrated +%.2f dB lift (peak=%.3f <= %.3f)" % [
-			sb_lift_db, imp_stack_peak, stack_cap])
-	_check(master_stack_peak > 0.0001 and master_stack_peak <= db_to_linear(-0.99),
-		"impacts stack post-limiter mix stays below the -1 dB ceiling")
 	s.stop_all()
 	camera.free()
 	m.play_map(1)

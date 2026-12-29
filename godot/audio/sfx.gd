@@ -11,11 +11,11 @@ const FactionIds := preload("res://rules/faction_ids.gd")   # R590: cues.json an
 # Panning comes from the ship's place on screen (3D players heard from the camera).
 
 const BUSES := {"weapons": 1.0, "impacts": 1.0, "explosions": 1.0, "ui": 1.0, "ambient": 0.25, "engines": 0.8}
-# Issue 3118 + Issue 5048 (Block 1B + Card 2A): calibrated battle effects lift over music. At default vol=0.8
-# (sfx -3.10 dB) and Effects 1.0, EFFECTS_LIFT_DB = +0.5 dB puts net battle_sfx/death at -2.60 dB (-1.5 dB effects
-# plus +4.5 dB Music.MUSIC_LIFT_DB = 6.0 LU shift -> ~4.7 LU Effects-over-Music, dead center of the 3 to 6 LU target
-# band, full peak cleanly below -2.5 dBTP) and +0.50 dB at vol=1.0.
-const EFFECTS_LIFT_DB := 0.5
+# Issue 3118 + Issue 5048 (Round 4): calibrated battle effects offset against music. At default vol=0.8 (sfx -3.10 dB)
+# and Effects 1.0, EFFECTS_LIFT_DB = -2.5 dB puts net battle_sfx/death at -5.60 dB (sfxGain 0.5247, 0.35 dB below the
+# main -5.25 dB weapon_loudness.js baseline so all dry cues stay <= -1.0 dBTP and <= 3.0 dB target error). Paired with
+# Music.MUSIC_LIFT_DB = +0.9 dB (-5.40 LU vs Block 1B's 10.7 LU), this targets ~5.3 LU Effects-over-Music (3 to 6 LU).
+const EFFECTS_LIFT_DB := -2.5
 const LEVEL_FLOOR_DB := -200.0   # issue 4641: the mixer never writes a true zero, so it can tell a bus somebody else silenced
 const DIST_REF := 190.0         # camera distance at which a positional sound is at full 1.0 level (issue 5048)
 const DIST_CLOSE := 30.0        # close-zoom distance where tactile lift reaches DIST_CLOSE_MAX

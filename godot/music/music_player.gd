@@ -21,9 +21,10 @@ signal sting_finished(kind: String)
 const MANIFEST := "res://music/music.json"
 const STEM_MANIFEST := "res://music/stem_pairs.json"
 const BUS := "music"
-# Issue 5048 (Card 2A): raises music +4.5 dB when active (paired with -1.5 dB EFFECTS_LIFT_DB = 6.0 LU shift -> ~4.7 LU
-# Effects-over-Music, dead center of the 3 to 6 LU combat window). Never applied when muted or at zero.
-const MUSIC_LIFT_DB := 4.5
+# Issue 5048 (Round 4): raises active music +0.9 dB (keeping all 34 tracks including map_s2_2485 at -1.91 dBFS below
+# -1.0 dBTP even at max sliders; paired with EFFECTS_LIFT_DB = -2.5 dB targets ~5.3 LU Effects-over-Music). Never applied
+# when muted or at/below 0.001.
+const MUSIC_LIFT_DB := 0.9
 const SMOOTH := 1.6          # seconds, time constant of the intensity follower
 const FADE_IN := 2.5
 const XFADE := 3.0           # seconds for a map or title change
