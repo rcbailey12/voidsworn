@@ -373,6 +373,7 @@ func sync() -> void:
 				quality = ui_q; _sig = ""
 	var sig := _sector_sig()
 	if sig != _sig:
+		if released_for_battle() and _sig != "": return
 		var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
 		if shell != null and shell.has_method("_pause_open") and bool(shell._pause_open()):
 			if shell.has_method("_defer_campaign_map_sync"): shell._defer_campaign_map_sync()

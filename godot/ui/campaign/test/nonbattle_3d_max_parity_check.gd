@@ -663,7 +663,7 @@ func _check_campaign_settings_refresh() -> void:
 	root.add_child(ui)
 	ui.map_quality = "high"
 	ui.bind(c)
-	if ui.teaching != null: ui.teaching.disabled = true
+	# Keep ui.teaching enabled on this normal-size (1920x1080) first-run map Settings sequence (Artoo #8177369304).
 	var chart: MAP3D = ui.map3d
 	await process_frame
 	chart.sync()
@@ -881,13 +881,52 @@ func _check_campaign_settings_refresh() -> void:
 	await process_frame
 	await process_frame
 	_check(chart.visible and not chart.loading and not is_instance_valid(chart._cover) and chart._load_gen == g_ai
-		and chart.intel != null and chart.intel.ai_level == next_ai,
-		"Enemy AI alone under open PauseMenu refreshes danger bands immediately with zero sector rebuild")
+		and chart.intel != null and chart.intel.ai_level == next_ai
+		and ui.teaching != null and not ui.teaching.disabled,
+		"Enemy AI alone under open PauseMenu refreshes danger bands immediately with zero sector rebuild (teaching enabled)")
 	pm_ai.close()
 	tm.pause_menu = null
 	UI_SCALE.set_player(prev_scale)
 	root.size = prev_root_sz
 	await process_frame
+
+	# R4 invariant (Claude #8177930886): during a live campaign battle (released_for_battle() == true),
+	# changing Graphics + UI scale / viewport resize and closing Settings must not call _load_sector()
+	# or raise the layer-100 loading cover over the battle; returning after battle rebuilds cleanly once.
+	ui.hide_on_battle = true
+	var gen_battle: int = chart._load_gen
+	chart.release_for_battle()
+	c.show_page("battle", {"cfg": {"obj": "rout", "kind": "battle", "fac": str(c.RUN["map"].get("fac", "meridian"))}}, [])
+	await process_frame
+	var pm_battle := MockPauseMenu.new()
+	tm.add_child(pm_battle)
+	tm.pause_menu = pm_battle
+	tm.settings["quality"] = "high"
+	UI_SCALE.set_player(1.2)
+	pm_battle.close()
+	tm.pause_menu = null
+	await process_frame
+	await process_frame
+	var battle_scale_clean := chart.released_for_battle() and chart.visible and not chart.loading and not is_instance_valid(chart._cover) and chart._load_gen == gen_battle
+	root.size = Vector2i(1600, 900)
+	await process_frame
+	await process_frame
+	var battle_fs_clean := chart.released_for_battle() and chart.visible and not chart.loading and not is_instance_valid(chart._cover) and chart._load_gen == gen_battle
+	_check(battle_scale_clean and battle_fs_clean,
+		"Graphics + UI scale / viewport resize during live campaign battle raises zero sector loading cover (scale=%s fs=%s gen=%d==%d)" % [
+			str(battle_scale_clean), str(battle_fs_clean), chart._load_gen, gen_battle])
+	UI_SCALE.set_player(prev_scale)
+	root.size = prev_root_sz
+	chart.restore_after_battle()
+	c.mapScreen()
+	await process_frame
+	var post_battle_ok := await _wait_map(chart)
+	var want_post_gen: int = gen_battle if _compat else gen_battle + 1
+	_check(post_battle_ok and not chart.released_for_battle() and chart.visible and ui.root.visible
+		and chart._load_gen == want_post_gen and chart.env.sky.radiance_size == want_hi_rad
+		and not chart.env.ssao_enabled and not chart._mini_key.shadow_enabled,
+		"returning from battle via restore_after_battle() + mapScreen() catches up cleanly with one rebuild to High (gen=%d==%d rad=%d)" % [
+			chart._load_gen, want_post_gen, chart.env.sky.radiance_size])
 
 	ui.remove_meta(&"_shipyard_podium_hold")
 	CAMPAIGN_UI.prefs_path = prev_prefs
