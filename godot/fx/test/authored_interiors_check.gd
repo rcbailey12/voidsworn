@@ -110,7 +110,7 @@ func _run() -> void:
 		if not dc is Dictionary or int(dc.get("version", 0)) != 1: continue
 		own_seams += (dc.get("seams", []) as Array).size()
 	check(own_seams > 0 and s.hull.seams.size() == own_seams, "every authored seam survived (%d of %d)" % [s.hull.seams.size(), own_seams])
-	var labelled: bool = not s.hull.destruct_v2.is_empty()
+	var labelled: bool = DEATH._uses_label_split(s)
 	var job: Dictionary
 	if labelled:
 		fx.death("authored", "big")
