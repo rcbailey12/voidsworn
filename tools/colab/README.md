@@ -28,6 +28,19 @@ The helper prefers each saved `SHIP_trellis.glb` from `Downloads\voidsworn_test\
 
 For a one-off map size comparison, turn off **STRICT** in cell 3, name the ships in **SHIPS** and set **BAKE_RES** (`--bake-res`) to 1024, 2048, 4096, 8192 or 16384. Leave it blank for the recipe size. To compare Dominion, choose **hegemony** and `hegemony_H10`, use the same main **PIN** for both runs and give 4096 and 8192 separate **RUN_ID** values. Set **BAKE_RES** explicitly for both so both runs are marked in `run_manifest.json` as resolution tests. They are for pictures only. Verification still checks the files, and the publisher refuses them.
 
+## Drive Queue Loop for 1-3 parallel Colab L4 tabs (Issue #5107)
+
+Single-batch mode (`QUEUE_MODE = False`) stays the default in `voidsworn_a100_bulk_bake.ipynb`. To drain multiple ship jobs across 1 to 3 parallel Colab L4 tabs without double-baking:
+
+1. **Queue layout on My Drive (`My Drive/voidsworn_queue/`):**
+   - `pending/<job_id>.json`: validated job spec (`job_id`, `faction`, `ships`, `purpose`, `strict`, `pin`, optional `bake_res`, `created_utc`). Names must match `[A-Za-z0-9_-]{1,64}` and symlinks or path traversal are refused.
+   - `active/<job_id>.claim.json`: exclusive claim/lease created atomically with `O_CREAT | O_EXCL` + `fsync` + ownership verification (`worker_id`, `nonce`, `claimed_utc`, `heartbeat_utc`, `lease_sec`, `gpu`, `job_id`). While baking, the worker refreshes `heartbeat_utc`. If a tab crashes, another tab takes over only after `heartbeat_utc + lease_sec < now` using an atomic `.takeover.lock`.
+   - `done/<job_id>.json`: receipt written after `colab_bake_runner.py` finishes and `verify()` confirms every SHA-256 hash in `My Drive/voidsworn_bakes/<job_id>/`.
+   - `failed/<job_id>.json` and `failed/<job_id>.log`: error record written on failure while cleaning up the active claim so the tab moves immediately to the next pending job.
+2. **In Colab:** Open 1 to 3 L4 tabs with `voidsworn_a100_bulk_bake.ipynb`. Run cells 1 and 2, set `QUEUE_MODE = True` (plus `MAX_SHIPS_PER_TAB` and `LEASE_MINUTES`) in cell 3, preview with cell 4 (`--dry-run`), tick `START_BAKE` in cell 5, and inspect final queue counts in cell 6.
+3. **On Windows 10 (Google Drive for Desktop):** Double-click **DRIVE_QUEUE_HELPER.bat** or run it from PowerShell/cmd (`--status`, `--enqueue`, `--pull`). It uses Python 3.12 (`-I -B`), auto-detects the mounted `My Drive` drive letter dynamically across `D:`..`Z:` (preferring a drive with `voidsworn_queue` or `voidsworn_bakes`, falling back to any `My Drive`, `%USERPROFILE%\Google Drive\My Drive`, or `--drive-root`), verifies finished bakes with `colab_bake_runner.py --verify`, and copies them to `Downloads\voidsworn_bakes_pulled` without ever touching `build\export`, `build\godot`, or `%APPDATA%\Godot\app_userdata\Voidsworn`.
+4. **Offline self-test:** `python tools/colab/colab_queue_selftest.py` (CPU-only, zero Blender or Godot launches).
+
 ## Check the download on Windows
 
 For R547 game views of a checked download, use [the PC Colab review bench](../../docs/playbooks/pc.md#colab-review-bench-issue-3797).
