@@ -105,7 +105,7 @@ func risk(outcome, hp := 1.0) -> float:
 		return (2000 if gamble else 1000 if risky else 0) + (250 if r.get("relic") else 0)
 	if risky and id in ["turtle", "casual", "kite"]:
 		return -1000
-	if id == "aggro": return (120.0 if hp >= 0.40 and (bool(r.get("fight")) or bool(r.get("ambush"))) else 0.0) + (90.0 if bool(r.get("dmgPctUp")) or bool(r.get("power")) or bool(r.get("upgradeOne")) else 0.0)
+	if id == "aggro": return (120.0 if hp >= 0.40 and (r.get("fight") or r.get("ambush")) else 0.0) + (90.0 if r.get("dmgPctUp") or r.get("power") or r.get("upgradeOne") else 0.0)
 	if id == "econ_hoard": return (-500.0 if float(r.get("cost", 0)) > 0.0 else 0.0) + float(r.get("cred", 0))
 	return 0
 

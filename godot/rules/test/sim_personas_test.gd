@@ -146,7 +146,7 @@ func _check_ryan_campaign_policies() -> bool:
 	var cp_node := {"id": "last_yard_test", "type": "shipyard", "stock": {"hulls": ["warden"], "mods": ["prow"], "sold": [], "cap": [], "late": {"relics": ["gunnery"], "bought": [], "cp": false}}}
 	r_cp.shipyardScreen(cp_node)
 	var cp_offers := r_cp.lateShopOffers().filter(func(o): return o.id == "cp")
-	if cp_offers.is_empty() or not bool(cp_offers[0].ok) or str(cp_offers[0].get("warning", "")).is_empty():
+	if cp_offers.is_empty() or not cp_offers[0].get("ok") or str(cp_offers[0].get("warning", "")).is_empty():
 		return false
 	var pol_cp := SimRun.Policy.new(r_cp)
 	for style in ["minmax", "econ_spend", "aggro", "kite", "econ_hoard"]:
@@ -184,6 +184,8 @@ func _check_ryan_campaign_policies() -> bool:
 	if run_h.credits != 350.0 or run_s.credits >= 150.0 or SimRun.Ledger.gap(led_h.book) != 0.0 or SimRun.Ledger.gap(led_s.book) != 0.0:
 		return false
 	# 6. Multi-seed RNG isolation (20 seeds x 7 RYAN_MATRIX) + live campaign runs for all 5 new Ryan personas.
+	if Personas.new("aggro", 5097, false).risk({"fight": "sunward"}, 0.8) != 120.0 or Personas.new("aggro", 5097, false).risk({"cost": 30}, 0.8) != 0.0:
+		return false
 	var rng_before: int = r_cp.rng.rng_s
 	var novice_vals := {}
 	for s in range(5097, 5117):

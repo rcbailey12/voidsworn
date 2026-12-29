@@ -407,7 +407,7 @@ func _persona_shop(node: Dictionary, buy: Callable) -> void:
 	act.call("leaveYard")
 
 
-func _late_cp_ok() -> bool: return campaign.lateShopOffers().any(func(o): return o.id == "cp" and bool(o.ok) and str(o.get("warning", "")).is_empty())
+func _late_cp_ok() -> bool: return campaign.lateShopOffers().any(func(o): return o.id == "cp" and o.get("ok") and str(o.get("warning", "")).is_empty())
 func _yard_score(action: String, arg: String, stock: Dictionary, initial: Array) -> float:
 	var run: Dictionary = campaign.RUN
 	var style := persona.id
