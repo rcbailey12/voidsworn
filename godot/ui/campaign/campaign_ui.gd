@@ -2837,7 +2837,7 @@ const HELP := [
 	["", "Sideslipping diagonally or reversing 1 hex without turning costs 2 movement, and crossing asteroids, wrecks, or enemy hulls costs +1 movement. These are base costs, and each faction bends a flight rule (check the flight readout)."],
 	["", "Click an enemy beyond range to plan a burn into range. Click the aimed enemy again with its card open, choose Burn and Fire, or press {confirm} to play the plan."],
 	["", "Stationary ships give enemies +10 aim, while moving 3+ hexes gives -5 to be hit. Flank batteries deal 10% more damage after moving 2+ hexes (45% for Sunward Crusade)."],
-	["Firing arcs", "Fore guns cover a 120 degree front cone, flank mounts cover 120 degrees to each side, and turrets track 360 degrees. Outline color shows the gun type: red-orange for lances, amber for torpedoes, green for gauss, orange for the rest."],
+	["Firing arcs", "Fore guns cover a 120 degree front cone, flank mounts cover 120 degrees to each side, and turrets track 360 degrees. Your ship's overview outlines show the gun type: red-orange for lances and ion, amber for torpedoes, green for null cannons, orange for the rest."],
 	["", "Click a target to aim every gun in arc from your ghost, or press {weapons} first to aim 1 gun alone. Nothing fires until you commit."],
 	["Priority sections", "Guns target the whole hull by default. Pick PROW, MID, or ENG on the target card to focus hull damage and crits there, or click it again to clear."],
 	["", "The card shows the hit and crit trade. Veteran enemies call Engines on fast runners and Weapons on your heaviest hitter."],

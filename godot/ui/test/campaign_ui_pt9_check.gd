@@ -435,7 +435,7 @@ func _check_hunter_rows() -> void:
 	var met := Briefing.route_hunter(C)
 	var says := func(row: Dictionary) -> Array: return row["pills"].map(func(p): return p[1])
 	check(met["name"] == C.FACTIONS["hullbreakers"]["n"] and says.call(met) == ["1 fight this sector", "On the route"], "this sector's Hunter meets you on the route (%s)" % met)
-	check(met["detail"] == C.hunterFull(C.hunterRead()) + ". You fight one Hunter in every sector, before the repair dock.", "before the first battle the hover leaves the clock out (%s)" % met["detail"])
+	check(met["detail"] == C.hunterFull(C.hunterRead()) + ". You fight one Hunter this sector before the flagship battle.", "before the first battle the hover leaves the clock out (%s)" % met["detail"])
 	var next := Briefing.next_hunter(C, lesson)
 	check(next["label"] == "Next Hunter" and says.call(next) == ["Back in Sector III", "+20% shields"] and next["detail"].contains(learned), "the next Hunter's row says which sector, and what it learned (%s)" % next)
 	C.RUN["hunters"].erase("hullbreakers"); C.RUN["hunter"] = null
