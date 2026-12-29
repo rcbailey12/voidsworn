@@ -434,7 +434,8 @@ func _fx_muzzle_gap() -> void:
 func _soak() -> void:
 	_fresh()
 	cam.global_position = Vector3(0, 220, 120)
-	await create_timer(0.3).timeout
+	await create_timer(maxf(0.3, Sfx.DEATH_BED_STEAL_FADE_S + 0.2)).timeout
+	await process_frame
 	var fx := FX.new()
 	var clock := func(at: float, f: Callable) -> void: fx.later(fx.now + at, f)
 	var base_kids := s.get_child_count()
