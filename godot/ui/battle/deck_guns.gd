@@ -144,7 +144,7 @@ static func _labels(ledger, row: Rect2, w: Dictionary, state: Dictionary, toggle
 	var odds: bool = state.look == &"aim"
 	var font: Font = ledger.f_num if odds else ledger.f_med
 	var fs := 20 if odds else 17
-	var start := x + 294 * k
+	var start := x + 298 * k
 	if state.look == &"arc":
 		ledger.marks.append({"k": "arc_rim", "points": _rim(row.grow(-2.5 * k), k)})
 	if state.look == &"reload":
@@ -152,7 +152,7 @@ static func _labels(ledger, row: Rect2, w: Dictionary, state: Dictionary, toggle
 		start += 23 * k
 	# Keep full 17 px Barlow tracking; switch to a compact tactical label when a wide plate leaves no room.
 	var word: String = state.word
-	var extra: float = ledger._width(word, font, fs) - (pill_x - start - 6 * k)
+	var extra: float = ledger._width(word, font, fs) - (pill_x - start - 4 * k)
 	if extra > 0.0 and COMPACT_LABELS.has(word):
 		word = COMPACT_LABELS[word]
 	ledger._text(start, cy - ledger._text_h(font, fs) * 0.5, word, font, fs,

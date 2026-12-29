@@ -1290,6 +1290,8 @@ func _fleet_tip(row: Dictionary) -> String:
 		tip += " Hull %s / %s." % [Campaign.hull_text(float(row.get("hp", 0))), Campaign.hull_text(maxf(1.0, float(row.get("maxHp", 1))))]
 		if float(row.get("shMax", 0)) > 0.0:
 			tip += " Shield pool %d / %d." % [int(row.get("shp", 0)), int(row.shMax)]
+		if not enemy_turn() and st in ["Acting", "Up"] and row.has("move"):
+			tip += " Moves left: %d." % int(row.move)
 		if int(row.get("danger", 0)) > 0:
 			# Issue 3999 (from Arm B): the count is distinct enemies (battle _danger_at), never guns.
 			tip += "\nEnemies in reach next turn: %d." % int(row.danger)
