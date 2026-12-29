@@ -128,7 +128,7 @@ func _keyboard_nav_test() -> void:
 	s.career.persist = true
 	s.career.save_path = OS.get_environment("TEMP").path_join("career5090_kb_%d.json" % OS.get_process_id())
 	s.career.P = profile()
-	for i in 24:
+	for i in 40:
 		s.career.P.history.append({
 			"t": 1700000000 + i * 3600,
 			"fac": "sunward",
@@ -325,6 +325,52 @@ func _keyboard_nav_test() -> void:
 		await _tap_key(KEY_UP)
 		await settle()
 		check(root.gui_get_focus_owner() == hist_tab, "kb: Up from filter returns to History tab")
+	# Fully load all 40 History rows and verify full multi-page single-step scroll coverage (PageDown distinct from End).
+	sc.grab_focus()
+	await settle()
+	await _tap_key(KEY_END)
+	await settle()
+	await _tap_key(KEY_HOME)
+	await settle()
+	var bar_40: VScrollBar = sc.get_v_scroll_bar()
+	var max_y_40: int = maxi(0, int(ceilf(bar_40.max_value - bar_40.page)))
+	check(max_y_40 > page_step + line_step and sc.scroll_vertical == 0 and sc.has_focus(),
+		"kb: fully loaded 40-row History overflows past one page + line (max_y=%d, need>%d)" % [max_y_40, page_step + line_step])
+	await _tap_key(KEY_PAGEDOWN)
+	await settle()
+	var h_pgdn: int = sc.scroll_vertical
+	check(absi(h_pgdn - page_step) <= 1 and h_pgdn < max_y_40 - line_step and sc.has_focus(),
+		"kb: 40-row History PageDown steps one page with room below (got %d, want %d, max %d)" % [h_pgdn, page_step, max_y_40])
+	await _tap_key(KEY_DOWN)
+	await settle()
+	var h_down: int = sc.scroll_vertical
+	check(h_down - h_pgdn == line_step and sc.has_focus(),
+		"kb: 40-row History Down steps once after PageDown without double-scroll (delta %d, want %d)" % [h_down - h_pgdn, line_step])
+	await _tap_key(KEY_UP)
+	await settle()
+	check(sc.scroll_vertical == h_pgdn and sc.has_focus(), "kb: 40-row History Up steps back once")
+	await _tap_key(KEY_DOWN, false, false, false, true)
+	await settle()
+	check(sc.scroll_vertical == h_pgdn + line_step, "kb: 40-row History held Down echo steps smoothly")
+	await _tap_key(KEY_END)
+	await settle()
+	var h_end: int = sc.scroll_vertical
+	check(h_end > h_down and absi(h_end - max_y_40) <= 1 and sc.has_focus(),
+		"kb: 40-row History End reaches bottom (got %d, want %d)" % [h_end, max_y_40])
+	await _tap_key(KEY_PAGEUP)
+	await settle()
+	var h_pgup: int = sc.scroll_vertical
+	check(absi(h_pgup - maxi(0, h_end - page_step)) <= 1 and h_pgup > 0 and sc.has_focus(),
+		"kb: 40-row History PageUp steps up one page from bottom (got %d, want %d)" % [h_pgup, maxi(0, h_end - page_step)])
+	await _tap_key(KEY_HOME)
+	await settle()
+	check(sc.scroll_vertical == 0 and sc.has_focus(), "kb: 40-row History Home returns to top")
+	hist_tab.grab_focus()
+	await settle()
+	await _tap_key(KEY_PAGEDOWN)
+	await settle()
+	check(absi(sc.scroll_vertical - page_step) <= 1 and root.gui_get_focus_owner() == hist_tab,
+		"kb: 40-row History PageDown from focused tab scrolls one page and keeps tab focus")
 	# Echo Escape does not close; plain Escape closes cleanly, with zero profile mutation or save writes.
 	await _tap_key(KEY_ESCAPE, false, false, false, true)
 	await settle()
@@ -376,6 +422,14 @@ func _label_texts(n: Node) -> Array[String]:
 
 func _detail_of(btn: Button) -> Control:
 	return btn.get_parent().get_child(btn.get_index() + 1).get_child(0) as Control
+
+
+func _in_scroll(scr: Control, ctrl: Control) -> bool:
+	if ctrl == null or not is_instance_valid(ctrl) or not ctrl.is_visible_in_tree():
+		return false
+	var vp_r: Rect2 = scr.scroll.get_global_rect()
+	var cr: Rect2 = ctrl.get_global_rect()
+	return cr.size.y > 0.0 and cr.position.y >= vp_r.position.y - 1.0 and cr.end.y <= vp_r.end.y + 1.0
 
 
 func _history_builds_test() -> void:
@@ -437,6 +491,24 @@ func _history_builds_test() -> void:
 		"hist5102: counts span all 40 validated rows and ignore invalid/abandoned rows")
 	check(rows != null and rows.get_child_count() == 10 and more != null and more.visible and "30 left" in more.text,
 		"hist5102: default All starts at HISTORY_PAGE = 10")
+	# Summary-only page fallback: Down on Load More when the appended page has 0 openers reveals the first newly appended row.
+	if more != null and rows != null:
+		more.grab_focus()
+		await settle()
+		await _tap_key(KEY_DOWN)
+		await settle()
+		var first_sum: Control = rows.get_child(10) as Control if rows.get_child_count() > 10 else null
+		check(rows.get_child_count() == 20 and _in_scroll(scr, first_sum),
+			"hist5102: summary-only page append reveals first newly appended row in scroll viewport")
+		# PageDown at boundary crosses into page 3 (20 -> 30 rows).
+		scr.scroll.grab_focus()
+		await settle()
+		var bar_a: VScrollBar = scr.scroll.get_v_scroll_bar()
+		scr.scroll.scroll_vertical = maxi(0, int(ceilf(bar_a.max_value - bar_a.page)))
+		await settle()
+		await _tap_key(KEY_PAGEDOWN)
+		await settle()
+		check(rows.get_child_count() == 30, "hist5102: PageDown at page boundary loads next page (20 -> 30 rows)")
 	if f_win != null:
 		f_win.pressed.emit()
 		await settle()
@@ -459,8 +531,8 @@ func _history_builds_test() -> void:
 		await settle()
 		rows = scr.body.find_child("HistoryRows", true, false) as VBoxContainer
 		var op0 := scr.body.find_child("HistoryOpen_0", true, false) as Button
-		check(rows != null and rows.get_child_count() == 40 and op0 != null and root.gui_get_focus_owner() == op0 and scr.scroll.scroll_vertical > 0,
-			"hist5102: End from page 1 appends all 40 rows and reaches oldest victory")
+		check(rows != null and rows.get_child_count() == 40 and op0 != null and root.gui_get_focus_owner() == op0 and scr.scroll.scroll_vertical > 0 and _in_scroll(scr, op0),
+			"hist5102: End from page 1 appends all 40 rows and reaches oldest victory inside viewport")
 		await _tap_key(KEY_HOME)
 		await settle()
 		f_all = scr.body.find_child("HistoryFilterAll", true, false) as Button
@@ -575,7 +647,7 @@ func _history_builds_test() -> void:
 	await settle()
 	scr.relayout()
 	await settle()
-	# Load More retains row identity + scroll; Down on Load More crosses to page 3; PageDown crosses to page 4; Home returns to first.
+	# Load More retains row identity + scroll; accordion collapse keeps opener in viewport; Down and Enter on Load More focus + reveal new opener.
 	rows = scr.body.find_child("HistoryRows", true, false) as VBoxContainer
 	more = scr.body.find_child("HistoryLoadMore", true, false) as Button
 	var first_row_node: Node = rows.get_child(0)
@@ -584,22 +656,36 @@ func _history_builds_test() -> void:
 	await settle()
 	check(rows.get_child_count() == 20 and rows.get_child(0) == first_row_node and scr.scroll.scroll_vertical == sv_keep,
 		"hist5102: Load More appends 10 rows retaining row identity and scroll")
+	# Accordion collapse with motion on: open row 39, scroll row 38 near viewport top (with rows below), click row 38, verify row 38 stays in viewport after row 39 settles.
+	op39 = scr.body.find_child("HistoryOpen_39", true, false) as Button
+	op38 = scr.body.find_child("HistoryOpen_38", true, false) as Button
+	det39 = _detail_of(op39)
+	det38 = _detail_of(op38)
+	op39.pressed.emit()
+	await create_timer(0.22).timeout
+	await settle()
+	var vp_top: float = scr.scroll.get_global_rect().position.y
+	scr.scroll.scroll_vertical = maxi(0, scr.scroll.scroll_vertical + int(roundf(op38.get_global_rect().position.y - vp_top - 40.0)))
+	await settle()
+	op38.pressed.emit()
+	await create_timer(0.25).timeout
+	await settle()
+	check(det38.visible and not det39.visible and _in_scroll(scr, op38),
+		"hist5102: collapsing previous fold above keeps newly selected opener inside scroll viewport")
 	more.grab_focus()
 	await settle()
 	await _tap_key(KEY_DOWN)
 	await settle()
 	var focused_p3 := root.gui_get_focus_owner()
-	check(rows.get_child_count() == 30 and focused_p3 != null and str(focused_p3.name).begins_with("HistoryOpen_"),
-		"hist5102: Down on HistoryLoadMore crosses into page 3 and focuses new opener")
-	scr.scroll.grab_focus()
+	check(rows.get_child_count() == 30 and focused_p3 != null and str(focused_p3.name) == "HistoryOpen_18" and _in_scroll(scr, focused_p3),
+		"hist5102: Down on HistoryLoadMore crosses into page 3 and focuses HistoryOpen_18 inside scroll viewport")
+	more.grab_focus()
 	await settle()
-	var bar_h: VScrollBar = scr.scroll.get_v_scroll_bar()
-	scr.scroll.scroll_vertical = maxi(0, int(ceilf(bar_h.max_value - bar_h.page)))
+	await _tap_key(KEY_ENTER)
 	await settle()
-	await _tap_key(KEY_PAGEDOWN)
-	await settle()
-	check(rows.get_child_count() == 40 and not more.visible,
-		"hist5102: PageDown at page boundary loads final page to 40 rows")
+	var focused_p4 := root.gui_get_focus_owner()
+	check(rows.get_child_count() == 40 and not more.visible and focused_p4 != null and str(focused_p4.name) == "HistoryOpen_8" and _in_scroll(scr, focused_p4),
+		"hist5102: Enter on HistoryLoadMore loads final page and focuses HistoryOpen_8 inside scroll viewport")
 	var op0_b := scr.body.find_child("HistoryOpen_0", true, false) as Button
 	op39 = scr.body.find_child("HistoryOpen_39", true, false) as Button
 	if op0_b != null and op39 != null:

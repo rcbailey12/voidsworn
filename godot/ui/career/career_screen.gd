@@ -630,7 +630,7 @@ func _seal_mark(kind: String) -> Control:
 func _history() -> void:
 	var all_rows := _valid_history(); var matches: Array = []; var wins := 0; var filt := str(_hist["filter"])
 	for i in range(all_rows.size() - 1, -1, -1):
-		var r: Dictionary = all_rows[i]; var won := bool(r.get("victory", false)) and not bool(r.get("abandoned", false))
+		var r: Dictionary = all_rows[i]; var won := r.get("victory", false) == true and r.get("abandoned", false) != true
 		if won: wins += 1
 		if filt == "all" or won: matches.append(i)
 	var cnt := lbl("", 17, BONE2, regular, false); cnt.size_flags_vertical = Control.SIZE_SHRINK_CENTER; cnt.visible = false; _hist.merge({"all": all_rows, "idx": matches, "openers": {}, "list": null, "more": null, "count": cnt}, true)
@@ -658,27 +658,43 @@ func _append_history_to(target: int, rewire := true) -> void:
 	if rewire: _wire_focus_neighbors()
 func _opener_at(pos: int) -> Control:
 	var m: Array = _hist["idx"]; var box: Variant = (_hist["openers"] as Dictionary).get(int(m[pos]), null) if pos >= 0 and pos < m.size() else null; var op: Variant = (box as Control).get_meta("opener", null) if box is Control and is_instance_valid(box) else null; return op as Control if op is Control and is_instance_valid(op) else null
+func _after_layout(gen: int, fn: Callable, hops := 1) -> void:
+	if gen != int(_hist["sgen"]) or not is_instance_valid(scroll): return
+	if hops > 0 and is_inside_tree(): get_tree().process_frame.connect(_after_layout.bind(gen, fn, hops - 1), CONNECT_ONE_SHOT)
+	else: fn.call()
 func _load_more_history(from_key := false) -> void:
 	var list := _hist["list"] as VBoxContainer; var more := _hist["more"] as Button
 	if not is_instance_valid(list): return
-	var prev_n := list.get_child_count(); var sv := scroll.scroll_vertical; var had_focus := is_instance_valid(more) and more.has_focus(); _append_history_to(prev_n + HISTORY_PAGE); var ops: Array = range(prev_n, list.get_child_count()).map(_opener_at).filter(func(c): return c != null); var first_new: Control = ops[0] if not ops.is_empty() else null
-	if from_key and first_new != null: first_new.grab_focus(); return
-	if from_key and is_instance_valid(more) and more.visible: scroll.ensure_control_visible.call_deferred(more); return
+	var prev_n := list.get_child_count(); var sv := scroll.scroll_vertical; var had_focus := is_instance_valid(more) and more.has_focus(); _append_history_to(prev_n + HISTORY_PAGE)
+	var ops: Array = range(prev_n, list.get_child_count()).map(_opener_at).filter(func(c): return c != null); var first_new: Control = ops[0] if not ops.is_empty() else null
+	if from_key or had_focus:
+		var gen := int(_hist["sgen"]) + 1; _hist["sgen"] = gen; var first_row: Control = list.get_child(prev_n) as Control if prev_n < list.get_child_count() else null
+		var focus_t: Control = first_new if first_new != null else (more if is_instance_valid(more) and more.visible else scroll); var reveal_t: Control = first_new if first_new != null else (first_row if first_row != null else focus_t)
+		var land := func() -> void:
+			if is_instance_valid(focus_t) and focus_t.is_visible_in_tree() and not focus_t.has_focus(): focus_t.grab_focus()
+			if is_instance_valid(reveal_t) and reveal_t.is_visible_in_tree(): scroll.ensure_control_visible(reveal_t)
+		_after_layout(gen, land, 2); return
 	scroll.scroll_vertical = sv
-	if had_focus and (not is_instance_valid(more) or not more.visible): (first_new if first_new != null else scroll).grab_focus()
 func _on_history_toggle(box: Control, opening: bool, orig_idx: int) -> void:
 	var cur := int(_hist["open"]); var prev: Variant = (_hist["openers"] as Dictionary).get(cur, null); var op: Variant = box.get_meta("opener", null)
 	if opening:
-		if cur >= 0 and cur != orig_idx and prev is Control and is_instance_valid(prev) and (prev as Control).visible: T3.set_fold(prev as Control, false)
-		_hist["open"] = orig_idx
-		if op is Control and is_instance_valid(op) and is_instance_valid(scroll): scroll.ensure_control_visible.call_deferred(op as Control)
+		var gen := int(_hist["sgen"]) + 1; _hist["sgen"] = gen; _hist["open"] = orig_idx
+		var show_op := func() -> void:
+			if int(_hist["open"]) == orig_idx and op is Control and is_instance_valid(op) and is_instance_valid(scroll): scroll.ensure_control_visible(op as Control)
+		var reveal := func() -> void:
+			if int(_hist["open"]) == orig_idx and op is Control and is_instance_valid(op): _after_layout(gen, show_op, 2)
+		if cur >= 0 and cur != orig_idx and prev is Control and is_instance_valid(prev) and (prev as Control).visible:
+			var clip := (prev as Control).get_parent()
+			if clip != null and clip.has_signal("settled"): clip.settled.connect(reveal.unbind(1), CONNECT_ONE_SHOT)
+			T3.set_fold(prev as Control, false)
+		reveal.call()
 	elif cur == orig_idx: _hist["open"] = -1
 	_wire_focus_neighbors()
 func _history_row(r: Dictionary, orig_idx: int) -> PanelContainer:
 	var p := _panel(true); p.name = "HistoryRow_%d" % orig_idx; p.set_meta("history_row_idx", orig_idx); var card := _box(0, 8); p.add_child(card); var cr = Crest.new(); cr.fac = str(r.get("fac", "")); cr.custom_minimum_size = Vector2(px(44), px(44)); cr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var won := bool(r.get("victory", false)) and not bool(r.get("abandoned", false)); var sector: String = ROMAN[clampi(int(r.get("sector", 1)), 0, 5)]; var tname := str(r.get("title_name", "")); var who: String = str(r.get("admiral_name", "")) if str(r.get("admiral_name", "")) != "" else (story.admiral_name(str(r.get("admiral", ""))) if story != null else str(r.get("admiral", "")))
+	var won := r.get("victory", false) == true and r.get("abandoned", false) != true; var sector: String = ROMAN[clampi(int(r.get("sector", 1)), 0, 5)]; var tname := str(r.get("title_name", "")); var who: String = str(r.get("admiral_name", "")) if str(r.get("admiral_name", "")) != "" else (story.admiral_name(str(r.get("admiral", ""))) if story != null else str(r.get("admiral", "")))
 	var flag := str(r.get("flagship", "")); var lost_n := int(r.get("lost", 0)); var fl := "" if flag == "" else (". Flagship: " + (flag if (flag.begins_with("The ") or flag.begins_with("MDV ") or flag.begins_with("HNS ")) else ("the " + flag)))
-	var title_c: Control = _box(2, 10, [Kit.label((who + " " + tname).strip_edges(), 18, k, GILT, semi, true, 220.0), T3.icon_chip("check", "", "Victory", &"good", k)]) if won else lbl("%s %s: %s" % [who, tname, "Stood down in sector " + sector if bool(r.get("abandoned", false)) else "Fell in sector " + sector], 18, BONE, semi); var sub := lbl("%s. %d battles, %d kills, %d ship%s lost%s%s." % [Time.get_date_string_from_unix_time(int(r.get("t", 0))), int(r.get("battles", 0)), int(r.get("kills", 0)), lost_n, "" if lost_n == 1 else "s", fl, (", %d minutes" % int(r.get("mins", 0))) if int(r.get("mins", 0)) > 0 else ""], 17, BONE2)
+	var title_c: Control = _box(2, 10, [Kit.label((who + " " + tname).strip_edges(), 18, k, GILT, semi, true, 220.0), T3.icon_chip("check", "", "Victory", &"good", k)]) if won else lbl("%s %s: %s" % [who, tname, "Stood down in sector " + sector if r.get("abandoned", false) == true else "Fell in sector " + sector], 18, BONE, semi); var sub := lbl("%s. %d battles, %d kills, %d ship%s lost%s%s." % [Time.get_date_string_from_unix_time(int(r.get("t", 0))), int(r.get("battles", 0)), int(r.get("kills", 0)), lost_n, "" if lost_n == 1 else "s", fl, (", %d minutes" % int(r.get("mins", 0))) if int(r.get("mins", 0)) > 0 else ""], 17, BONE2)
 	if won: (title_c.get_child(0) as Control).size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var raw_b: Variant = r.get("build"); var build := Career.build_of(r); var has_v := raw_b is Dictionary and int(build.get("v", 0)) > 0; var hv: Variant = (raw_b as Dictionary).get("heat") if has_v else null; var sv: Variant = (hv as Dictionary).get("score") if hv is Dictionary and (hv as Dictionary).has("score") else null; var sc := int(sv) if (sv is int or sv is float) and is_finite(float(sv)) and float(sv) >= 0.0 and float(sv) == floor(float(sv)) else -1; var diff := str(build.get("difficulty", "")) if has_v else ""; var pt := has_v and bool(build.get("playtest_all", false))
 	var mr: Control = _box(1, 8, [_seal_mark(Career.threat_seal(sc)) if sc >= 0 else null, _box(0, 0, [lbl(diff.capitalize(), 17, BONE, semi, false) if diff in ["standard", "veteran"] else null, lbl("Threat %d" % sc, 17, T3.colour(&"money") if sc >= 6 else BONE2, regular, false) if sc >= 0 else null, lbl("Playtest", 17, BONE2, regular, false) if pt else null])]) if won and (sc >= 0 or diff in ["standard", "veteran"] or pt) else null
@@ -701,7 +717,7 @@ func _history_ship_row(s: Dictionary, fac: String, is_flag: bool, lost: bool, T:
 	if rv != null: rv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	return _box(1 if wide else 0, 12 if wide else 4, [berth, info, rv])
 func _fill_history_build(box: VBoxContainer, r: Dictionary, build: Dictionary, fleet: Array) -> void:
-	var T := _tables(); var fac := str(r.get("fac", "")); var left := _box(0, 6, [], true); left.size_flags_stretch_ratio = 1.4; var right := _box(0, 6, [], true); var survivors: Array = fleet.filter(func(s): return bool((s as Dictionary).get("survived", true))); var lost_ships: Array = fleet.filter(func(s): return not bool((s as Dictionary).get("survived", true))); var flag_name := str(r.get("flagship", "")); var unique_flag := flag_name != "" and survivors.filter(func(s): return str((s as Dictionary).get("name", "")) == flag_name).size() == 1
+	var T := _tables(); var fac := str(r.get("fac", "")); var left := _box(0, 6, [], true); left.size_flags_stretch_ratio = 1.4; var right := _box(0, 6, [], true); var survivors: Array = fleet.filter(func(s): return (s as Dictionary).get("survived", true) != false); var lost_ships: Array = fleet.filter(func(s): return (s as Dictionary).get("survived", true) == false); var flag_name := str(r.get("flagship", "")); var unique_flag := flag_name != "" and survivors.filter(func(s): return str((s as Dictionary).get("name", "")) == flag_name).size() == 1
 	if not survivors.is_empty():
 		left.add_child(lbl("SURVIVING FLEET", 17, BONE2, semi, false))
 		for s in survivors: left.add_child(_history_ship_row(s as Dictionary, fac, unique_flag and str((s as Dictionary).get("name", "")) == flag_name, false, T))
@@ -871,10 +887,8 @@ func _wire_history_focus(filters: Node, body_items: Array[Control], top_back: Co
 		var rb: Control = rbtns[i]; rb.focus_neighbor_top = rb.get_path_to(af if i == 0 else rbtns[i - 1]); rb.focus_neighbor_bottom = rb.get_path_to(rbtns[i + 1] if i + 1 < rbtns.size() else rb); rb.focus_neighbor_left = rb.get_path_to(rb); rb.focus_neighbor_right = rb.get_path_to(rb)
 func _scroll_max_y(recheck := false) -> int:
 	var bar: VScrollBar = scroll.get_v_scroll_bar() if is_instance_valid(scroll) else null; var m := (bar.max_value - bar.page) if bar != null else 0.0; return maxi(0, int(ceilf(maxf(m, body.get_combined_minimum_size().y - scroll.size.y) if recheck and is_instance_valid(scroll) and is_instance_valid(body) else m)))
-func _scroll_to(gen: int, target_y: int, to_end: bool, hops := 0) -> void:
-	if gen != int(_hist["sgen"]) or not is_instance_valid(scroll): return
+func _set_scroll_y(target_y: int, to_end: bool) -> void:
 	var m := _scroll_max_y(); scroll.scroll_vertical = m if to_end else clampi(target_y, 0, m)
-	if hops > 0 and is_inside_tree(): get_tree().process_frame.connect(_scroll_to.bind(gen, target_y, to_end, hops - 1), CONNECT_ONE_SHOT)
 func _hist_scroll_key(key: int, max_y: int, page_step: int, line_step: int) -> bool:
 	var list := _hist["list"] as VBoxContainer; var matches: Array = _hist["idx"]; var more := _hist["more"] as Button; var hist_more := is_instance_valid(list) and list.get_child_count() < matches.size(); var gen := int(_hist["sgen"]) + 1; _hist["sgen"] = gen
 	var vp: Viewport = get_viewport(); var fo: Control = vp.gui_get_focus_owner() if vp != null else null; var in_body := fo != null and is_instance_valid(body) and body.is_ancestor_of(fo); var to_end := key == KEY_END
@@ -887,9 +901,7 @@ func _hist_scroll_key(key: int, max_y: int, page_step: int, line_step: int) -> b
 	if hist_more: _append_history_to(matches.size() if to_end else list.get_child_count() + HISTORY_PAGE); max_y = _scroll_max_y(true)
 	if to_end and in_body and not matches.is_empty(): (_opener_at(matches.size() - 1) if _opener_at(matches.size() - 1) != null else scroll).grab_focus()
 	elif not to_end and fo == more and (not is_instance_valid(more) or not more.visible): scroll.grab_focus()
-	scroll.scroll_vertical = max_y if to_end else clampi(target_y, 0, max_y)
-	if is_inside_tree(): get_tree().process_frame.connect(_scroll_to.bind(gen, target_y, to_end, 1), CONNECT_ONE_SHOT)
-	return true
+	scroll.scroll_vertical = max_y if to_end else clampi(target_y, 0, max_y); _after_layout(gen, _set_scroll_y.bind(target_y, to_end), 2); return true
 
 func _can_arrow_scroll() -> bool:
 	if not is_instance_valid(scroll):
