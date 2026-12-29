@@ -3969,14 +3969,14 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 		if C.jt(r.get("fight")):
 			if str(r.get("fightGrade", "")) == "boss":
 				out.append(["Boss-grade battle", BLOOD, BLOOD, "This choice starts a fight against a fleet as strong as a sector boss.", {"side": "cost", "icon": "gate_skull", "word": "Boss"}])
-				if C.eventFightWeakened(r): out.append(["Guard weakened", VERD, VERD, "Your earlier choice reduces the strength of the defending fleet.", {"side": "gain", "icon": "gate_skull", "word": "Weaker"}])
+				if C.eventFightWeakened(r): out.append(["Guard weakened", VERD, VERD, "Your earlier choice reduces the strength of the defending fleet.", {"side": "cost", "tone": &"good", "icon": "gate_skull", "word": "Weaker"}])
 			else:
 				out.append(["Elite battle", BLOOD, BLOOD, "This choice starts a fight against a veteran fleet.", {"side": "cost", "icon": "war_banner", "word": "Elite"}])
 			if C.jt(r.get("winCred")): out.append(["Win: salvage +" + C.numstr(r["winCred"]) + " " + cur, VERD, VERD, "You receive this payment only if you win the fight.", {"side": "then", "icon": cash, "tone": &"money", "fig": "+" + C.numstr(r["winCred"])}])
 			if C.jt(r.get("winMod")): out.append(["Win: salvage + refit", VERD, VERD, "You receive the refit only if you win the fight.", {"side": "then", "icon": "refit", "fig": "+1"}])
 			if r.get("winQueue") is Dictionary:
 				var wstops := maxi(1, int(r["winQueue"].get("afterStops", 1)))
-				out.append(["Win follow-up: %d %s" % [wstops, "stop" if wstops == 1 else "stops"], BLUE, BLUE, "Winning this fight unlocks another encounter along your route.", {"side": "then", "next": 1, "hover": "Winning this fight leads to a later encounter in %d %s." % [wstops, "stop" if wstops == 1 else "stops"]}])
+				out.append(["Win follow-up: %d %s" % [wstops, "stop" if wstops == 1 else "stops"], BLUE, BLUE, "Winning this fight unlocks another encounter along your route.", {"side": "then", "next": wstops, "hover": "Winning this fight leads to a later encounter in %d %s." % [wstops, "stop" if wstops == 1 else "stops"]}])
 		if r.get("queue") is Dictionary:
 			var qstops := maxi(1, int(r["queue"].get("afterStops", 1)))
 			var qstate = r["queue"].get("state")
@@ -3984,7 +3984,7 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 				var due: String = C.numstr(C.factorRepayment(qstate))
 				out.append([("Shed " if is_ch else "Repay ") + due + " " + cur + " in %d stops" % qstops, EMBER, EMBER, "Keep enough funds in reserve for the return visit.", {"side": "cost", "icon": cash, "fig": "-" + due, "word": "in %d" % qstops, "hover": "This is due in %d stops. Keep enough funds in reserve for the return visit." % qstops}])
 			else:
-				out.append(["Follow-up: %d %s" % [qstops, "stop" if qstops == 1 else "stops"], BLUE, BLUE, "This choice sets up a later encounter along your route.", {"side": "gain", "next": 1, "hover": "Later encounter in %d %s." % [qstops, "stop" if qstops == 1 else "stops"]}])
+				out.append(["Follow-up: %d %s" % [qstops, "stop" if qstops == 1 else "stops"], BLUE, BLUE, "This choice sets up a later encounter along your route.", {"side": "gain", "next": qstops, "hover": "Later encounter in %d %s." % [qstops, "stop" if qstops == 1 else "stops"]}])
 			if qstate is Dictionary and qstate.has("silenced"):
 				out.append(["Vault guard weakened", VERD, VERD, "The vault will be easier to attack when you return.", {"side": "gain", "icon": "gate_skull", "word": "Weaker"}] if bool(qstate["silenced"]) else ["Vault guard alert", BLOOD, BLOOD, "The vault will be ready for your return.", {"side": "cost", "icon": "gate_skull", "word": "Alert"}])
 		if C.jt(r.get("power")): out.append(["Flagship +25% dmg", VERD, VERD, "Only the flagship's weapons gain damage for the next battle.", {"side": "gain", "icon": "crit", "flag": 1, "fig": "+25%"}])

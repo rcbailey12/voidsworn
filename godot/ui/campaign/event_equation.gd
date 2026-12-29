@@ -21,13 +21,14 @@ const DARK := Color("#141920")   # the face of the kit's pill
 ## The marks that no icon covers, in the kit's own strokes. face is the colour of the pill under them.
 class Mark extends Control:
 	const BOX := {"hunter": Vector2(16, 18), "flag": Vector2(12, 18), "bracket": Vector2(8, 24), "pips": Vector2(50, 18), "next": Vector2(58, 22)}
-	var kind: String; var k: float; var ink: Color; var face: Color; var pips: Array
+	var kind: String; var k: float; var ink: Color; var face: Color; var pips: Array; var stops: int
 
-	func _init(kind_: String, k_: float, ink_: Color, face_: Color, pips_: Array) -> void:
-		kind = kind_; k = k_; ink = ink_; face = face_; pips = pips_
+	func _init(kind_: String, k_: float, ink_: Color, face_: Color, pips_: Array, stops_ := 2) -> void:
+		kind = kind_; k = k_; ink = ink_; face = face_; pips = pips_; stops = maxi(1, stops_)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		custom_minimum_size = Vector2(Kit.px(BOX[kind].x, k), Kit.px(BOX[kind].y, k))
+		var box: Vector2 = BOX[kind]
+		custom_minimum_size = Vector2(Kit.px(float(18 + stops * 20) if kind == "next" else box.x, k), Kit.px(box.y, k))
 
 	# A box with its left or right corners cut to a point: half a diamond, or a hex when it is drawn narrow.
 	static func point(on: Control, box: Rect2, col: Color, left := 99, right := 99) -> void:
@@ -55,13 +56,13 @@ class Mark extends Control:
 					for half in 2:   # some commanders' clocks move by half a step
 						var col := face.lerp(ink, 0.5) if low > i + half * 0.5 else (ink if pips[1] > i + half * 0.5 else face)
 						if col != face: point(self, Rect2(at + Vector2((half - 1) * 5.5, -5.5) * k, Vector2(5.5, 11) * k), col, 0 if half else 99, 99 if half else 0)
-			"next":   # two stops on the way, then the lit one
-				for i in 3:
+			"next":   # each stop on the way, then the lit one
+				for i in stops + 1:
 					draw_set_transform(Vector2((9 + i * 20) * k, c.y), 0.0, Vector2(0.577, 1))
-					for r: float in [9.0] if i == 2 else [8.0, 6.4]: point(self, Rect2(-r * k / 0.577, -r * k * 0.866, 2 * r * k / 0.577, r * k * 1.732), face if r == 6.4 else ink)
+					for r: float in [9.0] if i == stops else [8.0, 6.4]: point(self, Rect2(-r * k / 0.577, -r * k * 0.866, 2 * r * k / 0.577, r * k * 1.732), face if r == 6.4 else ink)
 				draw_set_transform(Vector2.ZERO)
 				var font: Font = T3.GS.num(); var tall := Kit.px(17, k)
-				draw_string(font, Vector2(39 * k, c.y + (font.get_ascent(tall) - font.get_descent(tall)) * 0.5), "?", HORIZONTAL_ALIGNMENT_CENTER, 20 * k, tall, face)
+				draw_string(font, Vector2((stops * 20 - 1) * k, c.y + (font.get_ascent(tall) - font.get_descent(tall)) * 0.5), "?", HORIZONTAL_ALIGNMENT_CENTER, 20 * k, tall, face)
 
 static func code(C, tpl: String) -> String:
 	return HullTable.code_for(str(C.or_(C.HULLS[tpl].get("fac"), C.RUN["fac"])), str(C.HULLS[tpl].get("cls", "")))
@@ -155,7 +156,9 @@ static func _pill(ui, chip: Array, off: bool) -> Control:
 		if words == "": return
 		row.add_child(T3._pill_figure(words, tone) if figure else T3._pill_caption(words))
 		if figure or off or light: row.get_child(-1).add_theme_color_override("font_color", ink)
-	var draw := func(kind: String, col: Color) -> void: row.add_child(Mark.new(kind, k, ink if off else col, IVORY if light else DARK, field.get("pips", [])))
+	var next_val = field.get("next")
+	var next_stops := maxi(1, int(next_val)) if (next_val is int or next_val is float) else 2
+	var draw := func(kind: String, col: Color) -> void: row.add_child(Mark.new(kind, k, ink if off else col, IVORY if light else DARK, field.get("pips", []), next_stops))
 	var icon := func(id: String) -> void:
 		var tex: TextureRect = T3._pill_icon(id, tone, k)
 		if id == "hunter": draw.call(id, mark)
