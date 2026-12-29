@@ -13428,12 +13428,14 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 			pc.note(u, d, base_state, plate_odds.get(sid, -1), shown_plates.get(sid), false)
 		if sid == bracket_id and not kill_cut and not friend:
 			target_box = _ship_target_box(sv, vs)
-	if not cutting and is_instance_valid(hud) and hud.get("target_card") != null and is_instance_valid(hud.target_card):
+	if not cutting and is_instance_valid(hud) and hud.get("target_card") != null and is_instance_valid(hud.target_card) \
+			and (_hud_is_target_pinned() or not hud.target_card.hover_data.is_empty()):
 		var pin_id := _hud_pinned_target_id()
 		var pin_sp := _ship_screen_pos(pin_id) if _hud_is_target_pinned() else Vector2.INF
-		var hov_sp := _ship_screen_pos(_hover_uid) if _hover_uid != "" else Vector2.INF
+		var hov_on: bool = _hover_uid != "" and not hud.target_card.hover_data.is_empty()
+		var hov_sp := _ship_screen_pos(_hover_uid) if hov_on else Vector2.INF
 		var pin_box := _ship_keepout_box(pin_id) if _hud_is_target_pinned() else Rect2()
-		var hov_box := _ship_keepout_box(_hover_uid) if _hover_uid != "" else Rect2()
+		var hov_box := _ship_keepout_box(_hover_uid) if hov_on else Rect2()
 		hud.update_target_card_anchors(pin_sp, hov_sp, pin_box, hov_box)
 	# Seat plates against this frame's card and hover pill, including camera moves.
 	var blockers: Array = hud.label_blockers()
