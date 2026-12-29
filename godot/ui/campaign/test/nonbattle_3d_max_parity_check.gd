@@ -656,6 +656,7 @@ func _check_campaign_settings_refresh() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(map_prefs_tmp))
 	CAMPAIGN_UI.prefs_path = map_prefs_tmp
 	c.persist_on = false; c.fixed_clock = true; c.seed_rng(5009); c.newRun("vex", "sunward")
+	c.mapScreen()
 	var ui := CAMPAIGN_UI.new()
 	root.add_child(ui)
 	ui.map_quality = "high"
@@ -722,15 +723,16 @@ func _check_campaign_settings_refresh() -> void:
 	var bay_hold := MockPodiumHold.new(bay)
 	ui.set_meta(&"_shipyard_podium_hold", bay_hold)
 
-	# Drop to Low while hidden, then return to Map and verify the map catches up cleanly to Low once shown.
+	# Drop to Low while hidden, then return to the live Map page and verify the map catches up cleanly to Low once shown.
 	tm.settings["quality"] = "low"
 	tm._campaign_setting_changed("quality")
 	_check(not chart.loading and not is_instance_valid(chart._cover),
 		"second hidden-map quality change still raises no loading cover")
-	chart.visible = true
-	chart.sync()
+	c.mapScreen()
+	await process_frame
 	var catchup_low_ok := await _wait_map(chart)
-	_check(catchup_low_ok and chart._effective_quality() == "low"
+	_check(catchup_low_ok and chart.visible and str(c.page.get("kind", "")) == "map"
+		and chart._effective_quality() == "low"
 		and chart.env.sky.radiance_size == Sky.RADIANCE_SIZE_128
 		and not chart.env.ssao_enabled and not chart._mini_key.shadow_enabled,
 		"returning from Shipyard to Map catches up cleanly to the new Low quality")
@@ -785,8 +787,9 @@ func _check_campaign_settings_refresh() -> void:
 		and chart.env.ssao_enabled == (not _compat) and chart._mini_key.shadow_enabled == (not _compat),
 		"campaign opened on inherited Low upgrades Map3D live to Max when Graphics switches to Max")
 
-	# R3/R4 invariant (Codex #8175762112 & Claude #8175789816): changing Graphics then Enemy AI, UI Scale,
-	# or Full Screen / viewport resize before closing Settings never spawns a layer-100 cover over PauseMenu,
+	# R3/R4 invariant (Codex #8175762112 & Claude #8175789816): on the live map page, changing Graphics then
+	# Enemy AI, UI Scale, or Full Screen / viewport resize before closing Settings keeps chart.visible true,
+	# runs CampaignUI redraws through map3d.sync() without spawning a layer-100 cover over PauseMenu,
 	# and runs exactly one sector rebuild on pause_menu.closed.
 	var prev_scale: float = UI_SCALE.player
 	var prev_root_sz: Vector2i = root.size
@@ -800,17 +803,17 @@ func _check_campaign_settings_refresh() -> void:
 	tm._campaign_setting_changed("ai")
 	await process_frame
 	await process_frame
-	var no_cover_after_ai := not chart.loading and not is_instance_valid(chart._cover) and chart._load_gen == gen_combo
+	var no_cover_after_ai := chart.visible and str(c.page.get("kind", "")) == "map" and not chart.loading and not is_instance_valid(chart._cover) and chart._load_gen == gen_combo
 	UI_SCALE.set_player(1.2)
 	await process_frame
 	await process_frame
-	var no_cover_after_scale := not chart.loading and not is_instance_valid(chart._cover) and chart._load_gen == gen_combo
+	var no_cover_after_scale := chart.visible and not chart.loading and not is_instance_valid(chart._cover) and chart._load_gen == gen_combo
 	root.size = Vector2i(1600, 900)
 	await process_frame
 	await process_frame
-	var no_cover_after_fs := not chart.loading and not is_instance_valid(chart._cover) and chart._load_gen == gen_combo
+	var no_cover_after_fs := chart.visible and not chart.loading and not is_instance_valid(chart._cover) and chart._load_gen == gen_combo
 	_check(no_cover_after_ai and no_cover_after_scale and no_cover_after_fs,
-		"Graphics followed by Enemy AI, UI Scale and Full Screen resize under PauseMenu raises zero loading cover (ai=%s scale=%s fs=%s)" % [
+		"Graphics followed by Enemy AI, UI Scale and Full Screen resize under PauseMenu keeps map visible and raises zero loading cover (ai=%s scale=%s fs=%s)" % [
 			str(no_cover_after_ai), str(no_cover_after_scale), str(no_cover_after_fs)])
 	pm_combo.close()
 	tm.pause_menu = null
@@ -819,7 +822,7 @@ func _check_campaign_settings_refresh() -> void:
 	var combo_ok := await _wait_map(chart)
 	var want_combo_gen: int = gen_combo if _compat else gen_combo + 1
 	var want_hi_rad: int = Sky.RADIANCE_SIZE_128 if _compat else Sky.RADIANCE_SIZE_256
-	_check(combo_ok and chart._load_gen == want_combo_gen and chart.env.sky.radiance_size == want_hi_rad
+	_check(combo_ok and chart.visible and chart._load_gen == want_combo_gen and chart.env.sky.radiance_size == want_hi_rad
 		and not chart.env.ssao_enabled and not chart._mini_key.shadow_enabled,
 		"closing PauseMenu after multi-setting sequence triggers exactly one rebuild to High (gen=%d==%d rad=%d)" % [
 			chart._load_gen, want_combo_gen, chart.env.sky.radiance_size])
@@ -850,16 +853,16 @@ func _check_campaign_settings_refresh() -> void:
 			root.size = prev_root_sz if root.size != prev_root_sz else Vector2i(1600, 900)
 		await process_frame
 		await process_frame
-		var open_clean := not chart.loading and not is_instance_valid(chart._cover) and chart._load_gen == g0
+		var open_clean := chart.visible and not chart.loading and not is_instance_valid(chart._cover) and chart._load_gen == g0
 		pm_pair.close()
 		tm.pause_menu = null
 		await process_frame
 		await process_frame
 		var done_ok := await _wait_map(chart)
 		var want_g: int = g0 if _compat else g0 + 1
-		if not open_clean or not done_ok or chart._load_gen != want_g:
+		if not open_clean or not done_ok or not chart.visible or chart._load_gen != want_g:
 			pairs_ok = false
-			pair_note += "%s(open=%s done=%s gen=%d/%d) " % [trig, str(open_clean), str(done_ok), chart._load_gen, want_g]
+			pair_note += "%s(vis=%s open=%s done=%s gen=%d/%d) " % [trig, str(chart.visible), str(open_clean), str(done_ok), chart._load_gen, want_g]
 	_check(pairs_ok, "Graphics + individual follow-up setting pairs keep PauseMenu uncovered and rebuild once on close (%s)" % (
 		"all ok" if pair_note == "" else pair_note.strip_edges()))
 
@@ -873,7 +876,7 @@ func _check_campaign_settings_refresh() -> void:
 	tm._campaign_setting_changed("ai")
 	await process_frame
 	await process_frame
-	_check(not chart.loading and not is_instance_valid(chart._cover) and chart._load_gen == g_ai
+	_check(chart.visible and not chart.loading and not is_instance_valid(chart._cover) and chart._load_gen == g_ai
 		and chart.intel != null and chart.intel.ai_level == next_ai,
 		"Enemy AI alone under open PauseMenu refreshes danger bands immediately with zero sector rebuild")
 	pm_ai.close()
