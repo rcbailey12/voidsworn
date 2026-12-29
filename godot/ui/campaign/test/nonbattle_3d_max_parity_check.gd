@@ -70,6 +70,28 @@ class ErrSpy extends Logger:
 var failures := 0
 var _spy := ErrSpy.new()
 var _compat := false
+var _hull_fixture: PackedScene
+
+
+static func _param_b(m: ShaderMaterial, k: String) -> bool:
+	if m == null:
+		return false
+	var v: Variant = m.get_shader_parameter(k)
+	return v != null and bool(v)
+
+
+static func _param_i(m: ShaderMaterial, k: String, def_v := -1) -> int:
+	if m == null:
+		return def_v
+	var v: Variant = m.get_shader_parameter(k)
+	return def_v if v == null else int(v)
+
+
+static func _param_f(m: ShaderMaterial, k: String, def_v := -1.0) -> float:
+	if m == null:
+		return def_v
+	var v: Variant = m.get_shader_parameter(k)
+	return def_v if v == null else float(v)
 
 
 func _init() -> void:
@@ -97,6 +119,7 @@ func _install_hull_fixture() -> Dictionary:
 	fixture.pack(model)
 	model.free()
 	fixture.take_over_path(HULL_FIXTURE)
+	_hull_fixture = fixture
 	SHIP._manifest = {"ships": {"lead": {"res": HULL_FIXTURE}}}
 	return saved
 
@@ -169,7 +192,7 @@ func _check_flagship_podium(settings_host: SettingsHost) -> void:
 	p_max._fit_camera()
 	var p_smat: ShaderMaterial = p_max._env.sky.sky_material as ShaderMaterial
 	var expect_4k_px := deg_to_rad(p_max._camera.fov) / 2160.0
-	_check(p_smat != null and is_equal_approx(float(p_smat.get_shader_parameter("px")), expect_4k_px),
+	_check(p_max.installed and p_smat != null and is_equal_approx(_param_f(p_smat, "px"), expect_4k_px),
 		"C37 Flagship Podium sky px tracks 4K viewport height instead of 1080p")
 
 	var p_calm: PODIUM = build_podium.call("max", true)
@@ -221,8 +244,8 @@ func _check_shipyard_bay() -> void:
 		and bay._vp.msaa_3d == (Viewport.MSAA_DISABLED if _compat else Viewport.MSAA_4X)
 		and bay._vp.positional_shadow_atlas_size == (0 if _compat else 4096)
 		and spots_max.all(func(on: bool) -> bool: return on == (not _compat))
-		and smat != null and int(smat.get_shader_parameter("gas_detail_octs")) == (1 if _compat else 2)
-		and not bool(smat.get_shader_parameter("studio_enabled")),
+		and smat != null and _param_i(smat, "gas_detail_octs") == (1 if _compat else 2)
+		and not _param_b(smat, "studio_enabled"),
 		"Shipyard Bay Max uses 512 sky radiance, 4096 shadow atlas, spotlight shadows and 2-octave gas detail")
 
 	bay._apply_bay_quality("high")
@@ -230,7 +253,7 @@ func _check_shipyard_bay() -> void:
 	_check(bay._env.sky == sky0 and sky0.radiance_size == (Sky.RADIANCE_SIZE_128 if _compat else Sky.RADIANCE_SIZE_256)
 		and bay._vp.positional_shadow_atlas_size == (0 if _compat else 2048)
 		and spots_hi.all(func(on: bool) -> bool: return not on)
-		and int(smat.get_shader_parameter("gas_detail_octs")) == 1,
+		and _param_i(smat, "gas_detail_octs") == 1,
 		"Shipyard Bay High keeps same Sky instance, 256 radiance, 2048 atlas and disables spotlight shadows")
 
 	bay._apply_bay_quality("low")
@@ -238,7 +261,7 @@ func _check_shipyard_bay() -> void:
 	_check(bay._env.sky == sky0 and sky0.radiance_size == Sky.RADIANCE_SIZE_128
 		and bay._vp.msaa_3d == Viewport.MSAA_DISABLED and bay._vp.positional_shadow_atlas_size == 0
 		and spots_low.all(func(on: bool) -> bool: return not on)
-		and is_zero_approx(float(smat.get_shader_parameter("gas_detail_k"))),
+		and is_zero_approx(_param_f(smat, "gas_detail_k")),
 		"Shipyard Bay Low keeps same Sky instance, 128 radiance, 0x MSAA and disables shadows and gas detail")
 	bay.queue_free()
 
@@ -276,13 +299,13 @@ func _check_title_backdrop() -> void:
 	opts_hi["quality"] = "high"
 	w_hi.build(vb, opts_hi)
 	_check(env_max.sky != null and env_max.sky.radiance_size == (Sky.RADIANCE_SIZE_128 if _compat else Sky.RADIANCE_SIZE_512)
-		and bool(w_max._sky_mat.get_shader_parameter("studio_enabled")) == (not _compat)
-		and int(w_max._sky_mat.get_shader_parameter("gas_detail_octs")) == (1 if _compat else 2)
+		and _param_b(w_max._sky_mat, "studio_enabled") == (not _compat)
+		and _param_i(w_max._sky_mat, "gas_detail_octs") == (1 if _compat else 2)
 		and w_max._planet_size() * 2 == BAKER.PLANET_SIZE,
 		"Title world.build Max uses 512 sky radiance, studio reflections and 2-octave gas detail while keeping planet map size contract")
 	_check(env_hi.sky != null and env_hi.sky.radiance_size == (Sky.RADIANCE_SIZE_128 if _compat else Sky.RADIANCE_SIZE_256)
-		and not bool(w_hi._sky_mat.get_shader_parameter("studio_enabled"))
-		and int(w_hi._sky_mat.get_shader_parameter("gas_detail_octs")) == 1,
+		and not _param_b(w_hi._sky_mat, "studio_enabled")
+		and _param_i(w_hi._sky_mat, "gas_detail_octs") == 1,
 		"Title world.build High preserves 256 sky radiance and non-studio High path")
 	w_max.queue_free()
 	w_hi.queue_free()
@@ -377,7 +400,7 @@ func _check_map3d(settings_host: SettingsHost) -> void:
 	_check(ok_hi and chart._effective_quality() == ("low" if _compat else "high")
 		and chart.env.sky.radiance_size == (Sky.RADIANCE_SIZE_128 if _compat else Sky.RADIANCE_SIZE_256)
 		and not chart.env.ssao_enabled and not chart._mini_key.shadow_enabled
-		and smat_hi != null and int(smat_hi.get_shader_parameter("gas_detail_octs")) == 1,
+		and smat_hi != null and _param_i(smat_hi, "gas_detail_octs") == 1,
 		"Map3D High preserves 256 radiance, no SSAO, no mini key shadow and 1-octave gas detail")
 
 	# Explicit set_quality("max") stays Max even when ui.map_quality is "high".
@@ -392,15 +415,16 @@ func _check_map3d(settings_host: SettingsHost) -> void:
 		and chart._mini_key.shadow_enabled == (not _compat)
 		and chart.vp.msaa_3d == (Viewport.MSAA_2X if _compat else Viewport.MSAA_4X)
 		and chart.vp.positional_shadow_atlas_size == (0 if _compat else 4096)
-		and smat_max != null and int(smat_max.get_shader_parameter("gas_detail_octs")) == (1 if _compat else 2),
+		and smat_max != null and _param_i(smat_max, "gas_detail_octs") == (1 if _compat else 2),
 		"Map3D Max enables 512 radiance, SSAO, directional mini key shadows, 4x MSAA, 4096 shadow atlas and 2-octave gas detail")
 
 	# 4K viewport resize updates star_px_scale cleanly so stars do not stay locked to 1080p.
 	root.size = Vector2i(3840, 2160)
-	await process_frame
-	await process_frame
-	_check(smat_max != null and is_equal_approx(float(smat_max.get_shader_parameter("star_px_scale")), 0.5),
-		"Map3D sky star_px_scale scales to 0.5 on 4K viewport")
+	for _f in 3:
+		await process_frame
+	var map_4k_scale := _param_f(smat_max, "star_px_scale")
+	_check(smat_max != null and is_equal_approx(map_4k_scale, 0.5),
+		"Map3D sky star_px_scale scales to 0.5 on 4K viewport (vp=%s scale=%.3f)" % [str(chart.vp.size), map_4k_scale])
 	root.size = saved_root_size
 
 	# Main settings quality = "max" promotes ui.map_quality = "high" to effective "max".
@@ -419,7 +443,7 @@ func _check_map3d(settings_host: SettingsHost) -> void:
 		and chart.env.sky.radiance_size == Sky.RADIANCE_SIZE_128
 		and not chart.env.ssao_enabled and not chart._mini_key.shadow_enabled
 		and chart.vp.positional_shadow_atlas_size == 0
-		and smat_low != null and is_zero_approx(float(smat_low.get_shader_parameter("gas_detail_k"))),
+		and smat_low != null and is_zero_approx(_param_f(smat_low, "gas_detail_k")),
 		"Map3D Low drops to 128 radiance, disables SSAO, shadows and gas detail")
 
 	ui.queue_free()
@@ -442,7 +466,9 @@ func _run() -> void:
 	await _check_title_backdrop()
 
 	SHIP._manifest = saved_manifest
+	_hull_fixture = null
 	STATIC_CACHES.clear_all()
+	BAKER.begin_shutdown(self)
 	OS.remove_logger(_spy)
 	_check(_spy.errors.is_empty(), "zero script/shader errors (%s)" % str(_spy.errors))
 	print("nonbattle_3d_max_parity_check: " + ("PASS" if failures == 0 else "FAIL (%d)" % failures))
