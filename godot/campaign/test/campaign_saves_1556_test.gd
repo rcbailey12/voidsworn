@@ -392,12 +392,14 @@ func _case_save_hardening_5071() -> void:
 	# 4. JSON int/float string normalization in campaign.gd and career.gd.
 	var fin_i := {"sector": 3, "t0": 4477, "fac": "sunward", "admiral": "vex", "reward": {"kind": "boss", "stage": "finale"}}
 	var fin_f := {"sector": 3.0, "t0": 4477.0, "fac": "sunward", "admiral": "vex", "reward": {"kind": "boss", "stage": "finale"}}
-	_check(Campaign._run_identity(fin_i) == "4477|voidsworn|vex" and Campaign._run_identity(fin_f) == "4477|voidsworn|vex"
+	_check(Campaign._run_identity(fin_f) == "4477.0|voidsworn|vex"
+		and Campaign._norm_identity(Campaign._run_identity(fin_i)) == Campaign._norm_identity(Campaign._run_identity(fin_f))
+		and Campaign._same_save({"run": fin_i}, {"run": fin_f}) and Campaign._same_save({"run": fin_f}, {"run": fin_i})
 		and Campaign._finale_paid(fin_i, {"lastVictoryReward": "4477|voidsworn|vex"})
 		and Campaign._finale_paid(fin_f, {"lastVictoryReward": "4477|voidsworn|vex"})
 		and Campaign._finale_paid(fin_i, {"lastVictoryReward": "4477.0|voidsworn|vex"})
 		and Campaign._finale_paid(fin_f, {"lastVictoryReward": "4477.0|voidsworn|vex"}),
-		"(6) _run_identity and _finale_paid normalize int/float t0 and legacy .0 strings")
+		"(6) _same_save and _finale_paid normalize int/float t0 while keeping _run_identity format")
 	var ci = _fresh(DIR.path_join("t0_int.json")); ci.persist_on = false
 	ci.rng.rnd_seed(5071); ci.newRun("vex", "sunward", {}); ci.RUN["t0"] = 0; ci.mapScreen()
 	var st0: Dictionary = ci.RUN["map"]["cols"][0][0]

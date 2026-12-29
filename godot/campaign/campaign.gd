@@ -1058,16 +1058,16 @@ static func _run_identity(r) -> String:
 	var admiral = r.get("admiral")
 	if t0 == null and fac == null and admiral == null: return ""
 	# R590: the faction part is the stem, so an identity saved before Wave 3.2 (META.lastVictoryReward) still matches its run
-	return _id_text(t0) + "|" + (FactionIds.stem(fac) if fac != null else "<null>") + "|" + str(admiral)
+	return str(t0) + "|" + (FactionIds.stem(fac) if fac != null else "<null>") + "|" + str(admiral)
 static func _same_save(primary: Dictionary, backup) -> bool:
 	if not (backup is Dictionary): return false
 	var b_run = backup.get("run")
-	var b_id := _run_identity(b_run)
+	var b_id := _norm_identity(_run_identity(b_run))
 	if not _has_run(b_run):
 		# Profile-only backup: the same slot's pre-run profile. Reject any identity metadata it still carries
 		# unless it matches the primary run.
-		return b_id == "" or b_id == _run_identity(primary.get("run"))
-	return _has_run(primary.get("run")) and b_id != "" and _run_identity(primary.get("run")) == b_id
+		return b_id == "" or b_id == _norm_identity(_run_identity(primary.get("run")))
+	return _has_run(primary.get("run")) and b_id != "" and _norm_identity(_run_identity(primary.get("run"))) == b_id
 # A complete primary wins even if it is profile-only. A readable primary that kept its run but lost its
 # profile takes the profile from the backup of the same save (issue 2217), never from a different save.
 # A valid primary run is never replaced by another save's run: when the profile cannot be borrowed, the
@@ -5902,7 +5902,8 @@ static func _sector_no(run: Dictionary) -> int:
 
 # The loader drops a finale its profile was already paid for, so the title must not offer to continue it (issue 4477).
 static func _finale_paid(run, meta) -> bool:
-	return _is_finale(run) and meta is Dictionary and _norm_identity(meta.get("lastVictoryReward")) == _run_identity(run)
+	var id := _norm_identity(_run_identity(run))
+	return _is_finale(run) and meta is Dictionary and id != "" and _norm_identity(meta.get("lastVictoryReward")) == id
 
 func _victory_reward() -> void:
 	# Keep the victory and rewardNext contract for simulators that take the first choice.
