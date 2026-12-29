@@ -154,7 +154,37 @@ func _keyboard_nav_test() -> void:
 		await settle()
 		return
 	var sc: ScrollContainer = scr.scroll
+	var close_btn := scr.find_child("Close", true, false) as Control
+	var last_tab := scr.tab_row.get_node(NodePath(scr.TABS[scr.TABS.size() - 1][0])) as Control
+	var rec_tab := scr.tab_row.get_node("records") as Control
 	check(sc.focus_mode == Control.FOCUS_ALL and sc.follow_focus, "kb: Career scroll has FOCUS_ALL and follow_focus")
+	# Starting from Close focused: Left moves to the last tab (not scroll), Right returns to Close, and Down reaches Full record.
+	check(root.gui_get_focus_owner() == close_btn, "kb: opening focus starts on Close")
+	await _tap_key(KEY_LEFT)
+	await settle()
+	check(root.gui_get_focus_owner() == last_tab and root.gui_get_focus_owner() != sc, "kb: Left from Close moves to last tab instead of scroll")
+	await _tap_key(KEY_RIGHT)
+	await settle()
+	check(root.gui_get_focus_owner() == close_btn, "kb: Right from last tab returns focus to Close")
+	var rec_discs: Array = descendants(scr.body, "Button")
+	check(rec_discs.size() >= 1, "kb: Records tab has Full record disclosure buttons")
+	if not rec_discs.is_empty():
+		await _tap_key(KEY_DOWN)
+		await settle()
+		check(root.gui_get_focus_owner() == rec_discs[0] and root.gui_get_focus_owner() != sc, "kb: Down from Close on Records focuses first Full record instead of scroll")
+		await _tap_key(KEY_UP)
+		await settle()
+		check(root.gui_get_focus_owner() == rec_tab, "kb: Up from first Full record returns focus to Records tab")
+		await _tap_key(KEY_DOWN)
+		await settle()
+		check(root.gui_get_focus_owner() == rec_discs[0], "kb: Down from Records tab focuses first Full record instead of scroll")
+		if rec_discs.size() >= 2:
+			await _tap_key(KEY_RIGHT)
+			await settle()
+			check(root.gui_get_focus_owner() == rec_discs[1], "kb: Right moves across Records disclosure columns")
+			await _tap_key(KEY_UP)
+			await settle()
+			check(root.gui_get_focus_owner() == rec_tab, "kb: Up from second column Full record returns focus to Records tab")
 	# Numpad 1..5 switch every tab and keep focus on the active tab button.
 	for i in scr.TABS.size():
 		await _tap_key(KEY_KP_1 + i)
@@ -171,7 +201,35 @@ func _keyboard_nav_test() -> void:
 	await _tap_key(KEY_KP_2, false, false, false, true)
 	await settle()
 	check(scr.tab == "records", "kb: Ctrl/Alt/Meta and echo tab presses do not switch tabs")
-	# Switch to overflowing History tab via numpad 4; focused tab keeps Up/Down without jumping scroll.
+	# Press 3 (Titles): Down from tab and from Close focuses Faction titles, Enter toggles it open, Down steps to next row.
+	await _tap_key(KEY_3)
+	await settle()
+	var titles_tab := scr.tab_row.get_node("titles") as Control
+	var discs: Array = descendants(scr.body, "Button")
+	check(scr.tab == "titles" and root.gui_get_focus_owner() == titles_tab and discs.size() >= 2, "kb: KEY_3 opens Titles with focusable disclosure buttons")
+	if discs.size() >= 2:
+		var disc0 := discs[0] as Button
+		var fold0 := disc0.get_parent().get_child(disc0.get_index() + 1).get_child(0) as Control
+		check(not fold0.visible, "kb: first Faction titles disclosure starts closed")
+		await _tap_key(KEY_DOWN)
+		await settle()
+		check(root.gui_get_focus_owner() == disc0 and root.gui_get_focus_owner() != sc, "kb: Down from Titles tab focuses first Faction titles instead of scroll")
+		await _tap_key(KEY_ENTER)
+		await settle()
+		check(fold0.visible and disc0.button_pressed, "kb: Enter toggles focused Faction titles disclosure open")
+		await _tap_key(KEY_UP)
+		await settle()
+		check(root.gui_get_focus_owner() == titles_tab, "kb: Up from first Faction titles returns to Titles tab")
+		await _tap_key(KEY_UP)
+		await settle()
+		check(root.gui_get_focus_owner() == close_btn, "kb: Up from Titles tab focuses Close")
+		await _tap_key(KEY_DOWN)
+		await settle()
+		check(root.gui_get_focus_owner() == disc0, "kb: Down from Close on Titles focuses first Faction titles instead of scroll")
+		await _tap_key(KEY_DOWN)
+		await settle()
+		check(root.gui_get_focus_owner() == discs[1], "kb: Down moves focus between disclosure children instead of being stolen by scroll")
+	# Switch to overflowing History tab via numpad 4; focused tab keeps arrows (even partway down) without jumping scroll.
 	await _tap_key(KEY_KP_4)
 	await settle()
 	var bar: VScrollBar = sc.get_v_scroll_bar()
@@ -184,30 +242,28 @@ func _keyboard_nav_test() -> void:
 	await _tap_key(KEY_LEFT)
 	await settle()
 	check(root.gui_get_focus_owner() == scr.tab_row.get_node("titles") and sc.scroll_vertical == 0, "kb: Left keeps native tab button navigation")
-	hist_tab.grab_focus()
-	await settle()
-	await _tap_key(KEY_UP)
-	await settle()
-	check(sc.scroll_vertical == 0, "kb: Up on focused tab button does not jump scroll")
-	hist_tab.grab_focus()
-	await settle()
-	await _tap_key(KEY_DOWN)
-	await settle()
-	check(sc.scroll_vertical == 0, "kb: Down on focused tab button does not jump scroll")
-	# PageDown/Home still scroll once via _unhandled_input while a tab button holds focus.
+	# PageDown/Home still scroll once via _unhandled_input while a tab button holds focus; Up/Down partway down move focus without changing scroll.
 	hist_tab.grab_focus()
 	await settle()
 	await _tap_key(KEY_PAGEDOWN)
 	await settle()
-	check(absi(sc.scroll_vertical - mini(max_y, page_step)) <= 1 and root.gui_get_focus_owner() == hist_tab,
-		"kb: PageDown from focused tab scrolls once and keeps tab focus (got %d, want %d)" % [sc.scroll_vertical, mini(max_y, page_step)])
+	var tab_pgdn: int = sc.scroll_vertical
+	check(absi(tab_pgdn - mini(max_y, page_step)) <= 1 and root.gui_get_focus_owner() == hist_tab,
+		"kb: PageDown from focused tab scrolls once and keeps tab focus (got %d, want %d)" % [tab_pgdn, mini(max_y, page_step)])
+	await _tap_key(KEY_UP)
+	await settle()
+	check(root.gui_get_focus_owner() == close_btn and sc.scroll_vertical == tab_pgdn,
+		"kb: Up on focused tab partway down moves focus to Close without scrolling (got %d, want %d)" % [sc.scroll_vertical, tab_pgdn])
+	hist_tab.grab_focus()
+	await settle()
+	await _tap_key(KEY_DOWN)
+	await settle()
+	check(root.gui_get_focus_owner() == sc and sc.scroll_vertical == tab_pgdn,
+		"kb: Down on static tab focuses scroll without jumping scroll position (got %d, want %d)" % [sc.scroll_vertical, tab_pgdn])
 	await _tap_key(KEY_HOME)
 	await settle()
-	check(sc.scroll_vertical == 0, "kb: Home from focused tab resets scroll to top")
-	# Focusing scroll enables PageDown, Down, Up, PageUp, End, Home cleanly once per press, ignoring modifiers.
-	sc.grab_focus()
-	await settle()
-	check(sc.has_focus(), "kb: Career scroll accepts keyboard focus")
+	check(sc.scroll_vertical == 0 and sc.has_focus(), "kb: Home resets scroll to top")
+	# Focused scroll enables PageDown, Down, Up, PageUp, End, Home cleanly once per press, ignoring modifiers.
 	await _tap_key(KEY_PAGEDOWN, true)
 	await _tap_key(KEY_END, false, true)
 	await _tap_key(KEY_DOWN, false, false, true)
@@ -244,17 +300,12 @@ func _keyboard_nav_test() -> void:
 	await _tap_key(KEY_HOME)
 	await settle()
 	check(sc.scroll_vertical == 0 and sc.has_focus(), "kb: focused scroll Home returns to top")
-	# On Titles tab, focusable disclosure children keep native Down focus navigation without scroll stealing it.
-	await _tap_key(KEY_KP_3)
+	await _tap_key(KEY_UP, false, false, false, true)
 	await settle()
-	var discs: Array = descendants(scr.body, "Button")
-	check(discs.size() >= 2, "kb: Titles tab has focusable disclosure buttons")
-	if discs.size() >= 2:
-		(discs[0] as Control).grab_focus()
-		await settle()
-		await _tap_key(KEY_DOWN)
-		await settle()
-		check(root.gui_get_focus_owner() == discs[1], "kb: Down moves focus between disclosure children instead of being stolen by scroll")
+	check(sc.scroll_vertical == 0 and sc.has_focus(), "kb: held Up echo at top stays on scroll without overshooting")
+	await _tap_key(KEY_UP)
+	await settle()
+	check(root.gui_get_focus_owner() == hist_tab and sc.scroll_vertical == 0, "kb: Up tap at top of scroll returns focus to active tab")
 	# Echo Escape does not close; plain Escape closes cleanly, with zero profile mutation or save writes.
 	await _tap_key(KEY_ESCAPE, false, false, false, true)
 	await settle()

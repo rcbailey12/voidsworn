@@ -42,6 +42,7 @@ var tab_row: Container
 var tab_bar: T3.TabSlide   # the ember bar under the open tab (issue 4721)
 var service_record: PanelContainer
 var scroll: ScrollContainer
+var _close_btn: Button
 var _layout_size := Vector2.ZERO
 
 
@@ -178,6 +179,7 @@ func _build() -> Button:
 	head.add_child(sp)
 	var close := _btn("Close", _close, false, true)
 	close.name = "Close"
+	_close_btn = close
 	Kit.set_text_role(close, "Career", "action", k)
 	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	close.tooltip_text = "Close (Esc)"
@@ -241,6 +243,7 @@ func render() -> void:
 		"titles": _titles()
 		"history": _history()
 		"chronicle": _chronicle()
+	_wire_focus_neighbors()
 
 
 # ---------------------------------------------------------------- tabs
@@ -677,14 +680,86 @@ func _close() -> void:
 	queue_free()
 
 
-func _has_focusable_body_child() -> bool:
+func _focusable_body_children() -> Array[Control]:
+	var out: Array[Control] = []
 	if not is_instance_valid(body):
-		return false
+		return out
+	var in_tree := is_inside_tree()
 	for node: Node in body.find_children("*", "Control", true, false):
 		var ctrl := node as Control
-		if ctrl != null and ctrl.focus_mode != Control.FOCUS_NONE and ctrl.is_visible_in_tree():
-			return true
-	return false
+		if ctrl == null or ctrl.is_queued_for_deletion() or ctrl.focus_mode == Control.FOCUS_NONE:
+			continue
+		if not (ctrl.is_visible_in_tree() if in_tree else ctrl.visible):
+			continue
+		if ctrl is BaseButton and (ctrl as BaseButton).disabled:
+			continue
+		out.append(ctrl)
+	return out
+
+
+func _first_focusable_body_child() -> Control:
+	var items := _focusable_body_children()
+	return items[0] if not items.is_empty() else null
+
+
+func _has_focusable_body_child() -> bool:
+	return _first_focusable_body_child() != null
+
+
+func _wire_focus_neighbors() -> void:
+	if not is_instance_valid(tab_row) or not is_instance_valid(scroll):
+		return
+	var tabs: Array[Control] = []
+	for node: Node in tab_row.get_children():
+		var ctrl := node as Control
+		if ctrl != null and not ctrl.is_queued_for_deletion() and ctrl.focus_mode != Control.FOCUS_NONE:
+			tabs.append(ctrl)
+	var active_tab: Control = null
+	for ctrl: Control in tabs:
+		if str(ctrl.name) == tab:
+			active_tab = ctrl
+			break
+	if active_tab == null and not tabs.is_empty():
+		active_tab = tabs[0]
+	var body_items := _focusable_body_children()
+	var first_body: Control = body_items[0] if not body_items.is_empty() else null
+	var down_target: Control = first_body if first_body != null else scroll
+	if is_instance_valid(_close_btn):
+		var close_left: Control = tabs[-1] if not tabs.is_empty() else _close_btn
+		_close_btn.focus_neighbor_left = _close_btn.get_path_to(close_left)
+		_close_btn.focus_neighbor_right = _close_btn.get_path_to(_close_btn)
+		_close_btn.focus_neighbor_top = _close_btn.get_path_to(_close_btn)
+		_close_btn.focus_neighbor_bottom = _close_btn.get_path_to(down_target)
+	for i in tabs.size():
+		var btn: Control = tabs[i]
+		var left_target: Control = tabs[i - 1] if i > 0 else btn
+		var right_target: Control = tabs[i + 1] if i + 1 < tabs.size() else (_close_btn if is_instance_valid(_close_btn) else btn)
+		var top_target: Control = _close_btn if is_instance_valid(_close_btn) else btn
+		btn.focus_neighbor_left = btn.get_path_to(left_target)
+		btn.focus_neighbor_right = btn.get_path_to(right_target)
+		btn.focus_neighbor_top = btn.get_path_to(top_target)
+		btn.focus_neighbor_bottom = btn.get_path_to(down_target)
+	var top_back: Control = active_tab if active_tab != null else (_close_btn if is_instance_valid(_close_btn) else scroll)
+	scroll.focus_neighbor_top = scroll.get_path_to(top_back)
+	scroll.focus_neighbor_bottom = scroll.get_path_to(first_body if first_body != null else scroll)
+	scroll.focus_neighbor_left = scroll.get_path_to(scroll)
+	scroll.focus_neighbor_right = scroll.get_path_to(scroll)
+	if not body_items.is_empty():
+		var cols := 1
+		var heroes := body.get_node_or_null("Heroes") as GridContainer
+		if heroes != null:
+			cols = maxi(1, heroes.columns)
+		for i in body_items.size():
+			var item: Control = body_items[i]
+			var next_row_start: int = i - (i % cols) + cols
+			var up_target: Control = top_back if i < cols else body_items[i - cols]
+			var dn_target: Control = body_items[mini(body_items.size() - 1, i + cols)] if next_row_start < body_items.size() else item
+			var lt_target: Control = body_items[i - 1] if (i % cols) > 0 else item
+			var rt_target: Control = body_items[i + 1] if ((i + 1) % cols) > 0 and i + 1 < body_items.size() else item
+			item.focus_neighbor_top = item.get_path_to(up_target)
+			item.focus_neighbor_bottom = item.get_path_to(dn_target)
+			item.focus_neighbor_left = item.get_path_to(lt_target)
+			item.focus_neighbor_right = item.get_path_to(rt_target)
 
 
 func _can_arrow_scroll() -> bool:
@@ -735,6 +810,10 @@ func _on_scroll_gui_input(e: InputEvent) -> void:
 	if ModalFocus.covered(self) or not is_instance_valid(scroll) or not scroll.has_focus():
 		return
 	var key: int = int(ke.keycode) if ke.keycode != KEY_NONE else int(ke.physical_keycode)
+	if key == KEY_UP and scroll.scroll_vertical <= 0:
+		if ke.echo:
+			scroll.accept_event()
+		return
 	if _scroll_by_key(key):
 		scroll.accept_event()
 
