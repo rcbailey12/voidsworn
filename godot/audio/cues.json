@@ -5040,14 +5040,14 @@
   "layers": [
    {
     "s": "ui_boss_arrival_long",
-    "g": 1.5,
+    "g": 0.85,
     "r": 1,
     "d": 0,
     "pj": null
    },
    {
     "s": "death_bass_drop",
-    "g": 1.2,
+    "g": 0.75,
     "r": 1,
     "d": 0,
     "pj": null

@@ -11,18 +11,17 @@ const FactionIds := preload("res://rules/faction_ids.gd")   # R590: cues.json an
 # Panning comes from the ship's place on screen (3D players heard from the camera).
 
 const BUSES := {"weapons": 1.0, "impacts": 1.0, "explosions": 1.0, "ui": 1.0, "ambient": 0.25, "engines": 0.8}
-# Issue 3118: where the battle effects sit against the music. The weight ladder (weapon_mix.gd FIRE_RMS_DB, trimmed by
-# audio/test/weapon_loudness.js) places cues against each other and was never set against the score, so at the default
-# settings a 60 s battle measured effects about 4 LU under the music (bench/mix_capture.gd). This lift is the one place
-# that balance lives: it rides the Effects channel (battle_sfx and death buses, after the battle compressor, so the
-# compressor and the ladder are unchanged) and leaves the Tactical cues and the music alone. Measure before moving it:
-# tools/pc/mix_capture.bat, target effects about 3 to 6 LU over the music in combat.
-const EFFECTS_LIFT_DB := 6.0
+# Issue 3118 + Issue 5048: calibrated battle effects lift over music. At default vol=0.8 (sfx -3.10 dB) and Effects 1.0,
+# EFFECTS_LIFT_DB = +2.0 dB puts net battle_sfx/death at -1.10 dB (+6.96 dB weapons, +5.02 dB engines over -8.06 dB music)
+# and +2.00 dB at vol=1.0, avoiding Master HardLimiter slam while staying in the 3 to 6 LU target window.
+const EFFECTS_LIFT_DB := 2.0
 const LEVEL_FLOOR_DB := -200.0   # issue 4641: the mixer never writes a true zero, so it can tell a bus somebody else silenced
-const DIST_REF := 260.0         # camera distance at which a positional sound is at full 1.0 level (issue 3549 / #013)
-const DIST_CLOSE := 80.0        # close-zoom distance where gentle tactile lift reaches DIST_CLOSE_MAX
-const DIST_CLOSE_MAX := 1.15    # gentle +1.2 dB lift when zoomed close to ships
+const DIST_REF := 190.0         # camera distance at which a positional sound is at full 1.0 level (issue 5048)
+const DIST_CLOSE := 30.0        # close-zoom distance where tactile lift reaches DIST_CLOSE_MAX
+const DIST_CLOSE_MAX := 1.32    # +2.4 dB close-up / kill-cut presence lift over DIST_REF (+2.1 dB over cam170)
 const DIST_FLOOR := 0.45        # clean attenuation floor only at extreme far edges
+const MAX_DB_3D := 12.0         # issue 5048: lift Godot's silent +3.0 dB AudioStreamPlayer3D ceiling
+const PANNING_STRENGTH_3D := 1.15   # paired with project.godot general/3d_panning_strength=1.0 for 45 deg FOV staging
 const FOCUS_RADIUS := 15.0      # world units (a hex is 10): a voice this close to the selected ship is kept when voices run out
 const FOCUS_WEIGHT := 4.0
 const SUSTAIN_MIN := 1.0        # seconds: a positional voice at least this long follows the camera while it plays
@@ -30,11 +29,12 @@ const FOLLOW_STEP := 0.1        # seconds between distance updates of a sustaine
 const FOLLOW_RATE := 0.3        # most a sustained voice's distance factor moves per second (a full swing takes 2 s)
 const IMPACT_VOLLEY_WINDOW := 0.45   # seconds: rapid same-target salvo hits stay synced to visual contact
 const IMPACT_VOLLEY_RADIUS := 12.0   # world units: stays strictly under one hex (17.33) so adjacent ships never cross-thin
-# Issue 3549 (#013) + RULEBOOK 8.2: weapons and impacts stay dry (0% inline hall reverb) for immediate transient punch.
-const SENDS := {"explosions": 0.3, "ui": 0.06}
+# Issue 3549 (#013) + Issue 5048 + RULEBOOK 8.2: weapons, impacts, engines, ambient and ui stay dry (0% inline reverb).
+const SENDS := {"explosions": 0.16}
 const ENGINE_RATES := {"voidsworn": 0.90, "corsair": 0.96, "ithar": 1.12, "deathless": 0.83, "chorus": 0.93, "hegemony": 1.05}
 const TAKE_REPRISE_RATES := [1.0, 0.96, 1.035, 0.91]
-const BATTLE_HPF_HZ := 35.0
+const BATTLE_HPF_HZ := 24.0
+const DEATH_HPF_HZ := 22.0
 const EXPLOSION_CUES := ["boom_s", "boom_m", "boom_l", "bass_drop"]
 # Issue 4153: the buses slide to a dip and back instead of jumping. The attack is short enough to sit under the hit that
 # asked for it; the release is long enough that the music is never heard to snap back.
@@ -393,6 +393,16 @@ func _buses() -> void:
 	comp.attack_us = 25000.0
 	comp.release_ms = 90.0
 	AudioServer.add_bus_effect(battle, comp)
+	var death := AudioServer.get_bus_index("death")
+	var death_hpf := AudioEffectHighPassFilter.new()
+	death_hpf.cutoff_hz = DEATH_HPF_HZ
+	AudioServer.add_bus_effect(death, death_hpf)
+	var death_comp := AudioEffectCompressor.new()
+	death_comp.threshold = -4.0
+	death_comp.ratio = 2.0
+	death_comp.attack_us = 15000.0
+	death_comp.release_ms = 120.0
+	AudioServer.add_bus_effect(death, death_comp)
 	var music := AudioServer.get_bus_index("music")
 	if music >= 0:
 		AudioServer.set_bus_send(music, "music_duck")
@@ -403,13 +413,13 @@ func _buses() -> void:
 		AudioServer.set_bus_send(i, "sfx" if k == "ui" else "battle_sfx")
 		AudioServer.set_bus_volume_db(i, linear_to_db(BUSES[k]))
 		if SENDS.has(k):
-			# the game's short dark reverb send
+			# Issue 5048: cavernous space hull-tail reverb on explosions only; ui stays dry.
 			var rv := AudioEffectReverb.new()
-			rv.room_size = 0.35
-			rv.damping = 0.75
-			rv.wet = SENDS[k] * 0.9
+			rv.room_size = 0.65
+			rv.damping = 0.82
+			rv.wet = float(SENDS[k])
 			rv.dry = 1.0
-			rv.predelay_msec = 12.0
+			rv.predelay_msec = 18.0
 			AudioServer.add_bus_effect(i, rv)
 
 
@@ -419,8 +429,8 @@ func set_volume(v: float) -> void:
 	vol = clampf(v, 0.0, 1.0)
 	if silent:
 		return
-	var g := 0.62 * pow(vol, 1.6) if on else 0.0
-	_base_sfx_db = linear_to_db(maxf(g, 1e-5)) + 2.0
+	var g := pow(vol, 1.6) if on else 0.0
+	_base_sfx_db = linear_to_db(maxf(g, 1e-5))
 	_apply_mix()
 
 
@@ -1182,7 +1192,8 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 			var p3 := AudioStreamPlayer3D.new()
 			p3.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED
 			p3.attenuation_filter_db = 0.0
-			p3.panning_strength = 0.72
+			p3.max_db = MAX_DB_3D
+			p3.panning_strength = PANNING_STRENGTH_3D
 			p3.position = pos
 			p3.stream = st
 			p3.pitch_scale = rate

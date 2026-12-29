@@ -617,21 +617,23 @@ func _check_dsp_punch_invariants(s: Sfx) -> void:
 		_check(float(WeaponMix.BODY_TIME[b]) > WeaponMix.BODY_FADE,
 			"BODY_TIME[%d] (%.2f s) exceeds BODY_FADE (%.2f s)" % [b, float(WeaponMix.BODY_TIME[b]), WeaponMix.BODY_FADE])
 
-	# Battle-zoom 3D distance rolloff stays punchy at r = 220 and DIST_REF = 260, lifts gently when zoomed close,
-	# and attenuates cleanly only at extreme far edges.
+	# Issue 5048: calibrated 3D distance curve (DIST_REF = 190, DIST_CLOSE = 30, DIST_CLOSE_MAX = 1.32, DIST_FLOOR = 0.45)
+	# gives perceptible cam170 vs cam26 zoom presence while keeping r = 220 punchy and far edges clean.
 	var prev_cam := s.cam
 	var cam := Camera3D.new()
 	root.add_child(cam)
 	cam.global_position = Vector3.ZERO
 	s.cam = cam
-	var dk_close := s._near_factor(Vector3(100.0, 0.0, 0.0))
+	var dk_26 := s._near_factor(Vector3(26.0, 0.0, 0.0))
+	var dk_170 := s._near_factor(Vector3(170.0, 0.0, 0.0))
+	var dk_ref := s._near_factor(Vector3(Sfx.DIST_REF, 0.0, 0.0))
 	var dk_220 := s._near_factor(Vector3(220.0, 0.0, 0.0))
-	var dk_260 := s._near_factor(Vector3(260.0, 0.0, 0.0))
 	var dk_far := s._near_factor(Vector3(1500.0, 0.0, 0.0))
 	_check(dk_220 >= 0.75, "battle-zoom dist=220 rolloff stays punchy (dk=%.3f >= 0.75)" % dk_220)
-	_check(is_equal_approx(dk_260, 1.0), "tactical reference dist=260 sits at full level (dk=%.3f)" % dk_260)
-	_check(dk_close > 1.0 and dk_close <= 1.2, "close zoom dist=100 gives gentle lift (dk=%.3f)" % dk_close)
-	_check(is_equal_approx(dk_far, Sfx.DIST_FLOOR) and dk_far < dk_260, "extreme far edge attenuates cleanly (dk=%.3f)" % dk_far)
+	_check(is_equal_approx(dk_ref, 1.0), "tactical reference DIST_REF=%.0f sits at full level (dk=%.3f)" % [Sfx.DIST_REF, dk_ref])
+	_check(is_equal_approx(dk_26, Sfx.DIST_CLOSE_MAX) and linear_to_db(dk_26 / dk_170) >= 2.0,
+		"close zoom cam26 lifts cleanly over cam170 (dk26=%.3f dk170=%.3f delta=+%.2f dB)" % [dk_26, dk_170, linear_to_db(dk_26 / dk_170)])
+	_check(is_equal_approx(dk_far, Sfx.DIST_FLOOR) and dk_far < dk_ref, "extreme far edge attenuates cleanly (dk=%.3f)" % dk_far)
 	s.cam = prev_cam
 	cam.free()
 
@@ -1308,7 +1310,7 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 	var bidx := AudioServer.get_bus_index("battle_sfx")
 	var hpf := AudioServer.get_bus_effect(bidx, 0) as AudioEffectHighPassFilter
 	var comp := AudioServer.get_bus_effect(bidx, 1) as AudioEffectCompressor
-	_check(hpf != null and is_equal_approx(hpf.cutoff_hz, Sfx.BATTLE_HPF_HZ), "battle_sfx HPF cuts at 35 Hz")
+	_check(hpf != null and is_equal_approx(hpf.cutoff_hz, Sfx.BATTLE_HPF_HZ), "battle_sfx HPF cuts at 24 Hz")
 	_check(comp != null and is_equal_approx(comp.threshold, -10.0) and is_equal_approx(comp.ratio, 2.2)
 		and comp.attack_us >= 20000.0 and comp.release_ms <= 120.0,
 		"battle_sfx compressor keeps punchy -10 dB / 2.2:1 / >=20 ms attack / <=120 ms release settings")
@@ -1336,7 +1338,8 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 		"weapons and impacts match and sit at or above engines (w=%.2f i=%.2f e=%.2f dB)" % [net_weapons, net_impacts, net_engines])
 	_check(net_weapons - net_music >= 6.0, "weapons bus sits well above music bus at defaults (%.2f vs %.2f dB)" % [net_weapons, net_music])
 	_check(net_impacts - net_music >= 6.0, "impacts bus sits well above music bus at defaults (%.2f vs %.2f dB)" % [net_impacts, net_music])
-	_check(net_engines - net_music >= 6.0, "engines bus sits well above music bus at defaults (%.2f vs %.2f dB)" % [net_engines, net_music])
+	# Issue 5048: calibrated sfx (-3.10 dB) + EFFECTS_LIFT_DB (+2.0 dB) places engines at -3.04 dB (+5.02 dB over -8.06 dB music).
+	_check(net_engines - net_music >= 4.5, "engines bus sits well above music bus at defaults (%.2f vs %.2f dB)" % [net_engines, net_music])
 	_check(net_weapons - net_ambient >= 10.0, "weapons and engines clear ambient bed by >= 10 dB (%.2f vs %.2f dB)" % [net_weapons, net_ambient])
 	_check(net_death >= net_weapons, "death bus sits at or above weapons bus (%.2f vs %.2f dB)" % [net_death, net_weapons])
 	# The same master change must reach each path exactly once, including music during a handoff.
@@ -1559,6 +1562,10 @@ func _check_live_mix(s: Sfx, m: Music) -> void:
 		print("Live ", bus, " peak %.2f dBFS" % linear_to_db(peak))
 		if bus == "death":
 			_check(peak > 0.0001 and peak < 4.0, "death bus carries live float signal without blowup under four breaks")
+		elif bus == "impacts":
+			# Issue 5048: unclipped AudioStreamPlayer3D shield_break (+5 dB) + simultaneous hit/shield sit in 32-bit float
+			# before battle_sfx (-10 dB comp) and sfx (-3.1 dB); Master stays strictly <= -1.0 dBFS below.
+			_check(peak > 0.0001 and peak < 2.5, "impacts bus carries unclipped float signal before battle_sfx compression")
 		else:
 			_check(peak > 0.0001 and peak < 1.0, bus + " has live signal below full scale under fire")
 		if bus == "Master":

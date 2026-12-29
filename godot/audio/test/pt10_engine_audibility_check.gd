@@ -36,7 +36,7 @@ func _run() -> void:
 	root.add_child(hull)
 	sound.cam = Camera3D.new()
 	root.add_child(sound.cam)
-	sound.cam.position.z = 260.0
+	sound.cam.position.z = Sfx.DIST_REF
 	sound.cam.make_current()
 	root.add_child(sound)
 	await process_frame
@@ -82,7 +82,7 @@ func _start(fac: String, craft: bool, size := 0.75) -> Array:
 	_check(lead.stream == sound._loop_copies.get(sound.clips[key][0]) and lead.stream.loop, key + " leads")
 	_check(is_equal_approx(Sfx.ENGINE_RATES[FactionIds.stem(fac)], spec[1])
 		and absf(lead.pitch_scale / spec[1] - 1.0) <= 0.071, key + " faction pitch")
-	_check(is_equal_approx(voice.dk, 1.0), key + " full gain at 260")
+	_check(is_equal_approx(voice.dk, 1.0), key + " full gain at DIST_REF")
 	var expected := 0.4 * clampf(0.65 + size * 0.4, 0.72, 1.08) * float(spec[3 if craft else 2])
 	if craft or fac not in ACCENT_RATES:
 		_check(voice.players.size() == 1 and is_equal_approx(voice.base[0], expected)
@@ -147,7 +147,7 @@ func _burn(fac: String) -> void:
 	_check(peak > 0.001 and peak < 1.0 and db > -55.0, fac + " audible mids without clipping")
 	# Both positions are 80 units from the camera. Let the pan settle before measuring each side.
 	for side in [-1, 1]:
-		hull.position = Vector3(48.0 * side, 0.0, 196.0)
+		hull.position = Vector3(48.0 * side, 0.0, Sfx.DIST_REF - 64.0)
 		await create_timer(0.18).timeout
 		dry.clear_buffer()
 		await create_timer(0.20).timeout
@@ -156,9 +156,13 @@ func _burn(fac: String) -> void:
 			stereo += frame * frame
 		_check(stereo.x > stereo.y * 1.2 if side < 0 else stereo.y > stereo.x * 1.2,
 			fac + " pans toward the hull at x=%d" % hull.position.x)
+	# Allow _follow_camera (FOLLOW_RATE = 0.3/s) to finish settling at the calibrated close-zoom factor.
+	await create_timer(0.30).timeout
+	var want_dk: float = sound._near_factor(hull.position)
+	_check(want_dk > 1.0, fac + " approaching hull lifts above 1.0 (dk=%.3f)" % want_dk)
 	for i in players.size():
 		_check(players[i].global_position.is_equal_approx(hull.position) and is_equal_approx(players[i].volume_db,
-			levels[i] + linear_to_db(1.15)), fac + " follows the approaching hull")
+			levels[i] + linear_to_db(want_dk)), fac + " follows the approaching hull")
 	sound.stop_tag(fac, false)
 	await create_timer(0.12).timeout
 	for i in players.size():

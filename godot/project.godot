@@ -48,6 +48,10 @@ window/size/viewport_height=1080
 window/size/mode=2
 window/vsync/vsync_mode=1
 
+[audio]
+
+general/3d_panning_strength=1.0
+
 [rendering]
 
 effects/idle_motion=true
