@@ -298,15 +298,24 @@ func _check_title_backdrop() -> void:
 	opts_hi["environment"] = env_hi
 	opts_hi["quality"] = "high"
 	w_hi.build(vb, opts_hi)
-	_check(env_max.sky != null and env_max.sky.radiance_size == (Sky.RADIANCE_SIZE_128 if _compat else Sky.RADIANCE_SIZE_512)
-		and _param_b(w_max._sky_mat, "studio_enabled") == (not _compat)
-		and _param_i(w_max._sky_mat, "gas_detail_octs") == (1 if _compat else 2)
-		and w_max._planet_size() * 2 == BAKER.PLANET_SIZE,
-		"Title world.build Max uses 512 sky radiance, studio reflections and 2-octave gas detail while keeping planet map size contract")
-	_check(env_hi.sky != null and env_hi.sky.radiance_size == (Sky.RADIANCE_SIZE_128 if _compat else Sky.RADIANCE_SIZE_256)
-		and not _param_b(w_hi._sky_mat, "studio_enabled")
-		and _param_i(w_hi._sky_mat, "gas_detail_octs") == 1,
-		"Title world.build High preserves 256 sky radiance and non-studio High path")
+	OS.unset_environment("VS_WORLD_PREVIEW")
+	var planet_sz: Vector2i = w_max._planet_size()
+	OS.set_environment("VS_WORLD_PREVIEW", "1")
+	var max_rad: int = env_max.sky.radiance_size if env_max.sky != null else -1
+	var max_studio := _param_b(w_max._sky_mat, "studio_enabled")
+	var max_octs := _param_i(w_max._sky_mat, "gas_detail_octs")
+	_check(env_max.sky != null and max_rad == (Sky.RADIANCE_SIZE_128 if _compat else Sky.RADIANCE_SIZE_512)
+		and max_studio == (not _compat)
+		and max_octs == (1 if _compat else 2)
+		and planet_sz * 2 == BAKER.PLANET_SIZE,
+		"Title world.build Max uses 512 sky radiance, studio reflections and 2-octave gas detail while keeping planet map size contract (rad=%d studio=%s octs=%d planet=%s)" % [max_rad, str(max_studio), max_octs, str(planet_sz)])
+	var hi_rad: int = env_hi.sky.radiance_size if env_hi.sky != null else -1
+	var hi_studio := _param_b(w_hi._sky_mat, "studio_enabled")
+	var hi_octs := _param_i(w_hi._sky_mat, "gas_detail_octs")
+	_check(env_hi.sky != null and hi_rad == (Sky.RADIANCE_SIZE_128 if _compat else Sky.RADIANCE_SIZE_256)
+		and not hi_studio
+		and hi_octs == 1,
+		"Title world.build High preserves 256 sky radiance and non-studio High path (rad=%d studio=%s octs=%d)" % [hi_rad, str(hi_studio), hi_octs])
 	w_max.queue_free()
 	w_hi.queue_free()
 	await process_frame
