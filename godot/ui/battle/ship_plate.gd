@@ -15,6 +15,8 @@ const REGEN_COL := Color("#ffb380")
 const REASSEMBLE_COL := REGEN_COL
 const FRIEND_REGEN_COL := Color("#a8f5b8")
 const FRIEND_REASSEMBLE_COL := Color("#ddc4ff")
+const ACID_COL := Color("#b9f27c")
+const FIRE_COL := Color("#ff7c52")
 
 var anchor := Vector2.ZERO
 var avoid := Rect2()   # issue 3102: the ship's own hull on screen, kept clear by its plate (compact too since issue 4054 A8)
@@ -205,6 +207,24 @@ const ACID := 2
 const FIRE := 4
 const MARKED := 8
 const LETHAL := 16
+const FOLDED_GLYPH: Array[Vector2] = [Vector2(1.0, 5.0), Vector2(8.0, 5.0), Vector2(1.0, 14.0), Vector2(8.0, 14.0), Vector2(1.0, 5.0)]
+const ACID_GLYPH: Array[Vector2] = [Vector2(4.5, 3.0), Vector2(7.5, 10.0), Vector2(7.0, 13.5), Vector2(4.5, 15.0), Vector2(2.0, 13.5), Vector2(1.5, 10.0), Vector2(4.5, 3.0)]
+const FIRE_GLYPH: Array[Vector2] = [Vector2(0.5, 12.0), Vector2(3.0, 3.0), Vector2(5.5, 9.5), Vector2(8.5, 5.5), Vector2(9.0, 12.5), Vector2(6.0, 15.0), Vector2(2.0, 15.0), Vector2(0.5, 12.0)]
+const MARKED_GLYPH: Array[Vector2] = [Vector2(0.0, 9.0), Vector2(4.0, 5.0), Vector2(8.0, 9.0), Vector2(4.0, 13.0), Vector2(0.0, 9.0)]
+
+
+static func urgent_glyph_spec(urgent: int) -> Dictionary:
+	if (urgent & FOLDED) != 0 and (urgent & LETHAL) == 0:
+		return {"kind": "folded", "points": FOLDED_GLYPH, "color": GS.TEXT}
+	if (urgent & ACID) != 0:
+		return {"kind": "acid", "points": ACID_GLYPH, "color": ACID_COL}
+	if (urgent & FIRE) != 0:
+		return {"kind": "fire", "points": FIRE_GLYPH, "color": FIRE_COL}
+	if (urgent & FOLDED) != 0:
+		return {"kind": "folded", "points": FOLDED_GLYPH, "color": LOST}
+	if (urgent & MARKED) != 0:
+		return {"kind": "marked", "points": MARKED_GLYPH, "color": LOST}
+	return {}
 
 
 func urgent_tags() -> PackedStringArray:
@@ -412,15 +432,10 @@ func _draw_marker() -> void:
 	_pips(11.0, float(state["shield"]) / cap if cap > 0.0 else 0.0, GS.GLACIER, dy)
 	# One state glyph, in urgency order. Keep side, hull, shields and hit chance independent.
 	var x := 50.0
-	var urgent := int(state.get("urgent", 0))
-	if urgent & (ACID | FIRE | FOLDED):
-		if urgent & FOLDED and not urgent & LETHAL:
-			_mark_glyph(x, [Vector2(1, 5), Vector2(8, 5), Vector2(1, 14), Vector2(8, 14), Vector2(1, 5)], GS.TEXT, dy)
-		else:
-			_mark_glyph(x, [Vector2(4, 3), Vector2(8, 12), Vector2(4, 15), Vector2(1, 12), Vector2(4, 3)], LOST, dy)
-		x += 12.0
-	elif urgent & MARKED:
-		_mark_glyph(x, [Vector2(0, 9), Vector2(4, 5), Vector2(8, 9), Vector2(4, 13), Vector2(0, 9)], LOST, dy)
+	var glyph := urgent_glyph_spec(int(state.get("urgent", 0)))
+	if not glyph.is_empty():
+		var pts: Array[Vector2] = glyph["points"]
+		_mark_glyph(x, pts, glyph["color"] as Color, dy)
 		x += 12.0
 	elif state["disabled"]:
 		_mark_glyph(x, [Vector2(5, 4), Vector2(1, 10), Vector2(6, 10), Vector2(2, 15)], GS.TEXT, dy)

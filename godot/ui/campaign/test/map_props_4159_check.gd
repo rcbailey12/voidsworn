@@ -83,6 +83,33 @@ func _run() -> void:
 			and other != core and is_equal_approx(other.emission_energy_multiplier, full), "independent tier brightness")
 	var bounds: AABB = stop.parts.aabb
 	_check(bounds.size.x > 2.0 and bounds.size.length() < 5.0, "event uses beacon-sized pick bounds " + str(bounds))
+	var spark_host := Node3D.new()
+	chart.root3.add_child(spark_host)
+	var spark_props := Props.new(chart.sys)
+	chart.sys.rng.seed = 5072
+	spark_props.sparks(spark_host, Vector3.ZERO, 1.8, 24)
+	var min_period := INF
+	for b in spark_props.blinkers:
+		min_period = minf(min_period, float(b[2]))
+	_check(spark_props.blinkers.size() == 24 and min_period >= 0.50,
+		"welding sparks keep period >= 0.50 s (<= 2.0 Hz), got min %.3f s" % min_period)
+	spark_props.update_blinkers(0.0, true)
+	var steady_gains: Array[float] = []
+	for b in spark_props.blinkers:
+		steady_gains.append(float((b[0].material_override as ShaderMaterial).get_shader_parameter("gain")))
+	spark_props.update_blinkers(0.37, true)
+	var steady_ok := true
+	for i in spark_props.blinkers.size():
+		var gain := float((spark_props.blinkers[i][0].material_override as ShaderMaterial).get_shader_parameter("gain"))
+		if not is_equal_approx(gain, 0.25) or not is_equal_approx(gain, steady_gains[i]):
+			steady_ok = false
+	_check(steady_ok, "update_blinkers steady mode holds constant gain")
+	var first_spark: Array = spark_props.blinkers[0]
+	spark_props.update_blinkers(float(first_spark[2]) * 10.01 - float(first_spark[1]), false)
+	var pulse_gain := float((first_spark[0].material_override as ShaderMaterial).get_shader_parameter("gain"))
+	_check(pulse_gain > 0.5, "update_blinkers active mode keeps weld pulse (%.2f)" % pulse_gain)
+	spark_props.blinkers.clear()
+	spark_host.free()
 	chart.root3.free()
 	chart.free()
 
