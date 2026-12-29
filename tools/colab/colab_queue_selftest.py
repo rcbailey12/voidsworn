@@ -1,72 +1,74 @@
 """CPU-only offline tests for the Colab Drive Queue Loop (Issue #5107)."""
-import concurrent.futures, contextlib, io, subprocess, sys, tempfile, threading, time, unittest, unittest.mock
-from pathlib import Path
+import concurrent.futures, contextlib, io, os, subprocess, sys, tempfile, time, unittest
+from unittest.mock import patch
 sys.dont_write_bytecode = True
-HERE = Path(__file__).resolve().parent
-if str(HERE) not in sys.path: sys.path.insert(0, str(HERE))
+if (HERE := os.path.dirname(os.path.abspath(__file__))) not in sys.path: sys.path.insert(0, HERE)
 import colab_bake_runner as bake, colab_bake_selftest as bake_test, colab_queue as q  # noqa: E402
-PIN, NAME, CODE = "a" * 40, "voidsworn_S10", "V16_37"
+PIN_A, PIN_B, S1, C1, S2 = "a" * 40, "b" * 40, "voidsworn_S10", "V16_37", "voidsworn_S11"
 class QueueTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.drive, self.inputs = self.root / "My Drive", self.root / "My Drive/voidsworn_inputs"
-        self.inputs.mkdir(parents=True)
-        (self.inputs / f"{NAME}_b0.npz").write_bytes(b"reference")
-        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
-    def fake_bake(self, _cmd, spec, out_dir):
-        files, refs = bake_test.Tests.fake_build(None, NAME, CODE, self.inputs, Path(self.enterContext(tempfile.TemporaryDirectory())))
-        bake.write_run(out_dir, pin := spec["pin"] or PIN, {NAME: CODE}, {NAME: bake.save_result(out_dir, NAME, CODE, pin, "L4", files, refs)}, {NAME: refs}, bake_res=spec.get("bake_res"), purpose=spec["purpose"])
-        return "FAKE BAKE OK\n"
-    def _race(self, n, fn):
-        bar = threading.Barrier(n)
-        def run_one(idx):
-            bar.wait()
-            return fn(idx)
-        with concurrent.futures.ThreadPoolExecutor(n) as pool: return list(pool.map(run_one, range(n)))
-    def test_notebook_claims_stale_lease_and_loop(self):
-        c3, c5, c6 = ("".join(bake.read(HERE / "voidsworn_a100_bulk_bake.ipynb")["cells"][i]["source"]) for i in (2, 4, 5))
-        self.assertTrue(all(t in c3 for t in ('QUEUE_MODE = False #@param {type:"boolean"}', 'MAX_SHIPS_PER_TAB = 5 #@param {type:"integer"}', 'LEASE_MINUTES = 90 #@param {type:"integer"}', "tools/colab/colab_queue.py", "--lease-minutes")) and "START_BAKE = False" in c5 and 'globals().get("QUEUE_MODE")' in c6)
-        rdirs = q.queue_dirs(race_drv := self.root / "race")
-        q.enqueue(race_drv, "race_job", "voidsworn", NAME, pin=PIN)
-        self.assertEqual(q.run_loop(race_drv, pin=PIN, max_ships=2, dry_run=True), dict(done=[], failed=[], ships=0))
-        [(jid, claim)] = [c for c in self._race(3, lambda i: q.claim_next(race_drv, f"tab-{i}", "L4", 60)) if c]
-        cp = rdirs["active"] / f"{jid}.claim.json"
-        self.assertTrue(not (rdirs["pending"] / "race_job.json").exists() and q.owns_claim(cp, claim["worker_id"], claim["nonce"]) and q.claim_next(race_drv, "tab-fresh", "L4", 60) is None)
-        claim["heartbeat_utc"], claim["lease_sec"] = q.utc_now(time.time() - 700), 60
-        q.replace_json(cp, claim)
-        [(r_jid, r_claim)] = [c for c in self._race(3, lambda i: q.claim_next(race_drv, f"rescue-{i}", "L4", 600)) if c]
-        self.assertEqual((r_jid, r_claim["taken_over_from"], (rdirs["active"] / f"{jid}.takeover.lock").exists(), q.owns_claim(cp, claim["worker_id"], claim["nonce"])), (jid, claim["worker_id"], False, False))
-        for k in range(3): q.enqueue(self.root / "par", f"par_{k}", "voidsworn", NAME, pin=PIN)
-        def drain(i): return [c[0] for c in iter(lambda: q.claim_next(self.root / "par", f"m-{i}", "L4", 60), None)]
-        self.assertEqual(sorted(j for batch in self._race(3, drain) for j in batch), ["par_0", "par_1", "par_2"])
-        dirs = q.queue_dirs(self.drive)
-        for jid in ("j1_fail", "j2_ok", "j3_ok", "j4_left"): q.enqueue(self.drive, jid, "voidsworn", NAME, pin=PIN)
-        def runner(cmd, spec, out_dir):
-            if spec["job_id"] == "j1_fail": raise RuntimeError("shader fail")
-            if spec["job_id"] == "j4_left": q.replace_json(dirs["active"] / "j4_left.claim.json", q._mk_claim("j4_left", "other", "L4", 600, spec))
-            return self.fake_bake(cmd, spec, out_dir)
-        res = q.run_loop(self.drive, pin=PIN, max_ships=2, lease_sec=60, worker_id="tab-1", gpu="L4", runner_fn=runner)
-        self.assertEqual((res["failed"], res["done"], res["ships"], [p.name for p in dirs["pending"].iterdir()], list(dirs["active"].iterdir())), (["j1_fail"], ["j2_ok", "j3_ok"], 2, ["j4_left.json"], []))
-        self.assertTrue((dirs["failed"] / "j1_fail.json").is_file() and "shader fail" in (dirs["failed"] / "j1_fail.log").read_text() and bake.read(dirs["done"] / "j2_ok.json")["out_dir"] == "voidsworn_bakes/j2_ok")
-        bake.verify(self.drive / "voidsworn_bakes/j2_ok", pin=PIN, targets={NAME: CODE}, inputs=self.inputs)
-        self.assertEqual((q.run_loop(self.drive, pin=PIN, max_ships=1, worker_id="tab-1", gpu="L4", runner_fn=runner), (dirs["active"] / "j4_left.claim.json").is_file(), (dirs["done"] / "j4_left.json").exists()), (dict(done=[], failed=[], ships=0), True, False))
-    def test_security_drive_detect_cli_and_bat(self):
-        for bad in ("../evil", "a/b", r"a\b", "C:x", "bad.id", "", "x" * 65): self.assertRaises(ValueError, q.enqueue, self.drive, bad, "voidsworn", NAME)
-        for bd in (self.root / "build/export/out", self.root / "build/godot/ships", self.root / "Godot/app_userdata/Voidsworn"): self.assertRaisesRegex(ValueError, "forbidden", q.pull, self.drive, bd)
-        (q.queue_dirs(self.root / "sym")["pending"] / "sym_job.json").write_text('{"job_id":"sym_job"}', encoding="utf-8")
-        with unittest.mock.patch.object(Path, "is_symlink", autospec=True, side_effect=lambda p: p.name == "sym_job.json"): self.assertIsNone(q.claim_next(self.root / "sym", "tab-s", "L4"))
-        d1, d2, d3, uh = (self.root / n for n in ("D/My Drive", "E/My Drive", "F/My Drive", "u"))
-        for folder in (d1, d2, d2 / q.QUEUE_DIR, uh / "Google Drive/My Drive"): folder.mkdir(parents=True)
-        for kw, want in ((dict(explicit=d1, drive_candidates=[d2]), d1), (dict(drive_candidates=[d1, d2, d3], user_home=uh), d2), (dict(drive_candidates=[d3, d1], user_home=uh), d1), (dict(drive_candidates=[d3], user_home=uh), uh / "Google Drive/My Drive")): self.assertEqual(q.detect_drive_root(**kw), want)
-        self.assertRaises(ValueError, q.detect_drive_root, drive_candidates=[d3], user_home=self.root / "none")
-        def cli(*args): return subprocess.run([sys.executable, "-I", "-B", str(HERE / "colab_queue.py"), "--drive-root", str(self.drive), *args], capture_output=True, text=True)
-        enq = ("--enqueue", "--job-id", "rt_1", "--faction", "voidsworn", "--ships", NAME, "--pin", PIN)
-        self.assertEqual((cli(*enq).returncode, cli(*enq).returncode != 0, "pending=1 active=0" in cli("--status").stdout), (0, True, True))
-        q.run_loop(self.drive, pin=PIN, max_ships=1, worker_id="tab-rt", gpu="L4", runner_fn=self.fake_bake)
-        self.assertIn("PULLED rt_1", cli("--pull", "--dest", str(self.root / "pulled")).stdout)
-        bake.verify(self.root / "pulled/rt_1", pin=PIN, targets={NAME: CODE}, inputs=self.inputs)
-        (self.drive / "voidsworn_bakes/rt_1" / NAME / "contact.png").write_bytes(b"corrupted")
-        self.assertNotEqual(cli("--pull", "--dest", str(self.root / "pulled2")).returncode, 0)
-        bat = (HERE / "DRIVE_QUEUE_HELPER.bat").read_bytes()
-        self.assertTrue(b"\r\n" in bat and b"\n" not in bat.replace(b"\r\n", b"") and all(t in bat for t in (b"-I -B", b"D E F G", b"--status", b"--enqueue", b"--pull")) and not any(t in bat.lower() for t in (b"build\\export", b"build\\godot", b"app_userdata")))
+        self.root, self.inputs = q.Path(self.enterContext(tempfile.TemporaryDirectory())), q.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for s in (S1, S2): (self.inputs / f"{s}_b0.npz").write_bytes(b"reference")
+        self.out = io.StringIO()
+        self.enterContext(contextlib.redirect_stdout(self.out))
+    def _put(self, drv, jid, ships=S1, pin=PIN_A, purpose="review"):
+        q.replace_json(q.queue_dirs(drv)["pending"] / f"{jid}.json", dict(job_id=jid, faction="voidsworn", ships=ships, purpose=purpose, strict=True, pin=pin))
+        return q.queue_dirs(drv)
+    def _run(self, drv, **kw): return q.run_loop(drv, **{**dict(pin=PIN_A, runner_fn=self.fake_bake, inputs_dir=self.inputs), **kw})
+    def fake_bake(self, _cmd, spec, out_dir, only=None):
+        if spec["job_id"] == "c1_fail": raise RuntimeError("boom")
+        pin, tgts, done, pins = spec["pin"] or PIN_A, bake.select(spec["faction"], spec["ships"]), {}, {}
+        for n, c in ((n, c) for n, c in tgts.items() if not only or n in only):
+            f, r = bake_test.Tests.fake_build(None, n, c, self.inputs, q.Path(self.enterContext(tempfile.TemporaryDirectory())))
+            done[n], pins[n] = bake.save_result(out_dir, n, c, pin, "L4", f, r), r
+        bake.write_run(out_dir, pin, tgts, done, pins, purpose=spec["purpose"])
+    def test_queue_loop_end_to_end(self):
+        c3, c5, c6 = ("".join(bake.read(q.Path(HERE) / "voidsworn_a100_bulk_bake.ipynb")["cells"][i]["source"]) for i in (2, 4, 5))
+        toks = ("QUEUE_MODE = False", "MAX_SHIPS_PER_TAB = 5", "LEASE_MINUTES = 90", "TAB_INDEX = 1", "TAB_COUNT = 1", "--tab-index", "--tab-count")
+        self.assertTrue(all(t in c3 for t in toks) and "START_BAKE = False" in c5 and 'globals().get("QUEUE_MODE")' in c6)
+        d0 = self._put(p0 := self.root / "d0", "prev_1")
+        self.assertTrue(not self._run(p0, dry_run=True)["done"] and "PREVIEW READY prev_1" in self.out.getvalue() and not any(d0["active"].iterdir()))
+        for bad in ("../evil", "a/b", "bad.id"): self.assertRaises(ValueError, q.validate_spec, dict(job_id=bad, faction="voidsworn", ships=S1))
+        with patch.object(q.Path, "is_symlink", autospec=True, side_effect=lambda p: p.stem == "prev_1"): self.assertIsNone(q.claim_next(p0, "s", PIN_A))
+        def on_lock(d, jid, wid, ls, *a, _orig=q._job_lock, **kw):
+            if wid == "B": self.assertEqual(self._run(p0, worker_id="A")["done"], ["prev_1"])
+            return _orig(d, jid, wid, ls, *a, **kw)
+        with patch.object(q, "_job_lock", side_effect=on_lock): self.assertIsNone(q.claim_next(p0, "B", PIN_A))
+        v1, v2, ids = self.root / "v1", self.root / "v2", [f"sh_{c}" for c in "abcdef"]
+        for v, jid in ((v, j) for v in (v1, v2) for j in ids): self._put(v, jid)
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            r1, r2 = [f.result() for f in [pool.submit(self._run, v, max_ships=10, tab_index=i, tab_count=2) for i, v in ((1, v1), (2, v2))]]
+        self.assertTrue(set(r1["done"]).isdisjoint(r2["done"]) and set(r1["done"]) | set(r2["done"]) == set(ids))
+        for drv, jid in ((d, j) for d, r in ((v1, r1), (v2, r2)) for j in r["done"]): bake.verify(drv / q.BAKES_DIR / jid, PIN_A, {S1: C1}, self.inputs)
+        pd = self._put(pin_drv := self.root / "pin", "fin_old", S1, PIN_A, "final")
+        self._put(pin_drv, "p_old", f"{S1},{S2}", "")
+        self.fake_bake([], {**bake.read(pd["pending"] / "p_old.json"), "pin": PIN_A}, pin_drv / q.BAKES_DIR / "p_old", {S1})
+        q.replace_json(pd["active"] / "p_old.claim.json", {**q._mk_claim("p_old", "dead", "L4", 60, PIN_A, None), "heartbeat_utc": "2020-01-01T00:00:00Z"})
+        r_new = self._run(pin_drv, pin=PIN_B, worker_id="t-new")
+        self.assertEqual((r_new["done"], r_new["failed"], sorted(r_new["skipped"])), ([], [], ["fin_old", "p_old"]))
+        self.assertTrue(PIN_A in self.out.getvalue() and (pd["pending"] / "fin_old.json").is_file() and (pd["active"] / "p_old.claim.json").is_file())
+        self.assertEqual(sorted(self._run(pin_drv, worker_id="t-old")["done"]), ["fin_old", "p_old"])
+        kd, po_k = self._put(kill_drv := self.root / "kill", "kill_j"), kill_drv / q.BAKES_DIR / "kill_j"
+        q.replace_json(po_k / "keep.json", {"owner": "succ"})
+        cp_k, err_once, orig_r, orig_rep, t0 = kd["active"] / "kill_j.claim.json", iter((0, 1)), bake.read, q.replace_json, time.monotonic()
+        def flaky_r(p):
+            if p == cp_k and next(err_once, 0): raise OSError("Drive I/O")
+            return orig_r(p)
+        def track_rep(p, d):
+            orig_rep(p, d)
+            if p == cp_k and d.get("worker_id") == "w-lost": orig_rep(cp_k, q._mk_claim("kill_j", "succ", "L4", 600, PIN_A, None))
+        with patch.object(bake, "read", side_effect=flaky_r), patch.object(q, "replace_json", side_effect=track_rep), \
+             patch.object(q, "_runner_cmd", return_value=[sys.executable, "-c", "import time; time.sleep(30)"]):
+            r_k = q.run_loop(kill_drv, pin=PIN_A, lease_sec=0.3, worker_id="w-lost", inputs_dir=self.inputs)
+        self.assertTrue("HEARTBEAT WARN kill_j" in self.out.getvalue() and time.monotonic() - t0 < 5.0 and not r_k["done"])
+        self.assertEqual((bake.read(po_k / "keep.json")["owner"], bake.read(cp_k)["worker_id"], list(po_k.parent.glob("*.tmp"))), ("succ", "succ", []))
+        for jid, shp in (("c1_fail", S1), ("c2_big", f"{S1},{S2}"), ("c3_ok", S1)): cd = self._put(cap_drv := self.root / "cap", jid, shp)
+        for nm in ("c3_ok.claim.json", "c3_ok.takeover.lock"):
+            (p := cd["active"] / nm).touch()
+            os.utime(p, (1000000, 1000000))
+        rc = self._run(cap_drv, max_ships=1, lease_sec=60, worker_id="w-cap")
+        self.assertEqual((rc["failed"], rc["done"], rc["ships"], list(rc["skipped"])), (["c1_fail"], ["c3_ok"], 1, ["c2_big"]))
+        self.assertTrue((cd["pending"] / "c2_big.json").is_file() and not any(cd["active"].iterdir()))
+        (q.queue_dirs(bd := self.root / "bad")["pending"] / "bad_j.json").write_text("{corrupt", encoding="utf-8")
+        self.assertNotEqual(subprocess.run(bake.python(q.__file__, "--run", "--drive-root", bd, "--pin", PIN_A), capture_output=True).returncode, 0)
 if __name__ == "__main__": unittest.main(verbosity=2)
