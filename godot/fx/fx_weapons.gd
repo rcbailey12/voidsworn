@@ -3920,6 +3920,9 @@ static func _kit_trail_upload(t: Dictionary, cutoff: float) -> void:
 # target's point defence fires pale tracer dashes at the round, dark flak puffs bracket it, cold sparks where it is holed,
 # and the round goes dead (drive out) and tumbles away trailing grey smoke.
 const PD_TRACER := Color(0.72, 0.88, 1.0)
+const PD_POP := Color(0.055, 0.36, 1.0)
+const PD_POP_SIZE := 0.60
+const PD_POP_PX := 8.0
 const PD_TUMBLE_S := 0.9
 const PD_PUFFS_PER_BURST := 3
 const PD_PUFF_CAP := 12
@@ -3931,25 +3934,29 @@ static func _down_point(p: Dictionary) -> Vector3:
 	return _bez(p["a"], p["b"], p["c"], _flight_e(p, u0))
 
 
-static func _pd_origin(defender, toward: Vector3) -> Vector3:
+static func _pd_origin(defender, toward: Vector3, mount := {}) -> Vector3:
 	var inv: Transform3D = defender.xf().affine_inverse()
 	var center: Vector3 = defender.hull.c
 	var out := ((inv * toward - center).normalized() + Vector3.UP * 0.38).normalized()
 	if defender.hull.tm == null:
 		return Vector3.INF
 	var hit: Dictionary = defender.hull.sampled_hit(center + out * (defender.hull.box.size.length() + 1.0), -1, -1, Vector3.UP)
+	mount["n"] = defender.dir_world(hit["n"])
 	return defender.to_world(hit["p"])
 
 
 static func _pd_mount(defender, toward: Vector3, at: float) -> Dictionary:
 	var h = defender.hull
 	if not h.uses_fitted_weapon(-1, "flak"):
-		return {"p": _pd_origin(defender, toward), "arrive": at, "tur": -1}
+		var mount := {"arrive": at, "tur": -1}
+		mount["p"] = _pd_origin(defender, toward, mount)
+		return mount
 	h.turret_clock = at
 	var target: Vector3 = defender.xf().affine_inverse() * toward
 	var muzzle: Dictionary = h.guns(-1, "flak", target, 1)[0]
 	if not muzzle.is_empty():
 		muzzle["p"] = defender.to_world(muzzle["p"])
+		muzzle["n"] = defender.dir_world(muzzle["n"])
 	return muzzle
 
 
@@ -3958,12 +3965,24 @@ static func pd_defender_cue(fx, defender, toward: Vector3) -> void:
 	if mount.is_empty() or not (mount["p"] as Vector3).is_finite():
 		return
 	var fitted := int(mount["tur"]) >= 0
-	pd_flak(fx, mount["p"], toward, mount["arrive"], defender.faction, fitted)
+	pd_flak(fx, mount["p"], toward, mount["arrive"], defender.faction, fitted, mount["n"])
 	if fitted:
 		defender.hull.turret_release(int(mount["tur"]), float(mount["arrive"]))
 
 
-static func pd_flak(fx, muzzle: Vector3, toward: Vector3, at: float, faction: String, fitted := false) -> void:
+# The baked shell reaches 0.33 of the 1.45-wide quad. Clear that radius plus the shader's soft depth edge.
+static func _pd_clearance(fx, muzzle: Vector3) -> float:
+	var extent: float = PD_POP_SIZE * fx.unit
+	var cam: Camera3D = fx.camera
+	if is_instance_valid(cam) and cam.is_inside_tree():
+		var projection := cam.get_camera_projection()
+		var depth := 1.0 if projection.w.w > 0.5 else -(cam.get_camera_transform().affine_inverse() * muzzle).z
+		var half_height := 540.0 * maxf(absf(projection.y.y), 0.0001)
+		extent = maxf(extent, PD_POP_PX * fx.min_px * depth / half_height)
+	return 0.5 * extent + maxf(0.10 * fx.unit, 0.05)
+
+
+static func pd_flak(fx, muzzle: Vector3, toward: Vector3, at: float, faction: String, fitted := false, normal := Vector3.ZERO) -> void:
 	# A single firing cue per defender in a salvo. Bound the live and pending puffs across overlapping salvos, too.
 	var ends: Array = fx.dstate.get_or_add("pd_puff_ends", [])
 	for i in range(ends.size() - 1, -1, -1):
@@ -3980,8 +3999,11 @@ static func pd_flak(fx, muzzle: Vector3, toward: Vector3, at: float, faction: St
 	var count := mini(PD_PUFFS_PER_BURST, PD_PUFF_CAP - ends.size())
 	if count > 0:
 		var keep: int = fx.rng.state
-		_mod(fx, "res://fx/layers/book.gd").draw(fx, "lw_muzzle_pop", muzzle, dir, at, 0.60, 0.15, spark_tint,
-			1.3 if fx.reduce_flashing else 2.6, Vector3.ZERO, 0.95, 0.0, 8.0)
+		var outward := dir if normal.is_zero_approx() else normal.normalized()
+		var pop := muzzle + outward * _pd_clearance(fx, muzzle)
+		# The pop's hot centre whitens at high power. Keep its blue rim independent of the gun's spark tint.
+		_mod(fx, "res://fx/layers/book.gd").draw(fx, "lw_muzzle_pop", pop, dir, at, PD_POP_SIZE, 0.15, PD_POP,
+			0.9 if fx.reduce_flashing else 1.8, Vector3.ZERO, 0.95, 0.0, PD_POP_PX)
 		_card_spend(fx, keep, int(fitted))   # Only the fitted gun had a sprite.
 	for j in count:
 		var start := at + 0.045 * j
@@ -4016,7 +4038,7 @@ static func _pd_fire(fx, p: Dictionary, defender = null, cue := false) -> void:
 			continue  # no dart can leave before the mount bears
 		release = maxf(release, tb)
 		if cue and muzzle.is_finite() and (j == 0 or fitted):
-			pd_flak(fx, muzzle, pp, maxf(tb, float(fx.now)), defender.faction, fitted)
+			pd_flak(fx, muzzle, pp, maxf(tb, float(fx.now)), defender.faction, fitted, mount["n"])
 			cue = false
 		fx.flight_streak(src, tb, ft, PD_TRACER, 7.0, 5.0 * k, 0.22 * k, BOLT_ENERGY, (aim - src) / ft, 0.0, 0.0, 3.0, 18.0)
 	if fitted:
@@ -4176,6 +4198,19 @@ static func _ease(u: float) -> float:
 	return u * u * (1.6 - 0.6 * u) if u < 1.0 else 1.0
 
 
+# Three hot brass pieces tumble out behind the crack. Use the existing solid fragment pool, including on Low.
+static func _brass_chips(fx, p: Vector3, axis: Vector3, t: float, size: float) -> void:
+	var finish := FRAGMENTS.with_interior({}, "sunward")
+	var side := axis.cross(Vector3.UP if absf(axis.y) < 0.9 else Vector3.RIGHT).normalized()
+	var roll: float = fx.rng.randf() * TAU
+	for j: int in 3:
+		var spread := side.rotated(axis, roll + TAU * j / 3.0)
+		var velocity: Vector3 = (axis + spread * 0.72) * (4.0 + j) * fx.unit
+		var profile := (FRAGMENTS.RIB if j == 1 else FRAGMENTS.PLATE) + j
+		fx.hit_fragment(p, t + 0.02, 0.43, velocity, clampf(0.52 * size, 0.33, 0.40), 0.95,
+			-12.0 if j == 1 else 9.0 + j, 0.35, Color(1.0, 0.57, 0.12), profile, false, finish)
+
+
 # Each round cracks along its own flight path. Only the closing round lights the air and leaves a spore wisp.
 static func _airburst(fx, lk: String, faction: String, p: Vector3, axis: Vector3, t: float, col: Color,
 		k: float, pulse: Dictionary, closing: bool) -> void:
@@ -4183,12 +4218,17 @@ static func _airburst(fx, lk: String, faction: String, p: Vector3, axis: Vector3
 	var book := _mod(fx, "res://fx/layers/book.gd")
 	var scale := _spark_size(k)
 	var size: float = scale * book.size(fx) * float(pulse["size"])
-	var power := float(pulse["power"]) * (1.4 if fx.reduce_flashing else 2.8)
-	book.draw(fx, "lw_impact_glints", p, axis, t, 1.7 * size, 0.10, col.lerp(Color.WHITE, 0.78),
-		power, Vector3.ZERO, 1.0, 1.0, 16.0)
+	# The opening glint spans only 20 of its 256 texels. Keep that white heart visible at battle zoom.
+	var power := clampf(float(pulse["power"]) * 3.4, 2.8, 3.8) * (0.5 if fx.reduce_flashing else 1.0)
+	book.draw(fx, "lw_impact_glints", p, axis, t, 7.65 * size, 0.10, col.lerp(Color.WHITE, 0.88),
+		power, Vector3.ZERO, 1.0, 1.0, 80.0)
 	# Even a spore casing splits. Cancel each material's lifetime multiplier for the same 0.45 s tail.
 	var life := 0.45 / float(SUBSTANCE.motes(faction)["life"])
-	fx.motes(p, axis, t, faction, 3.2 * size, life, 1.0, Color.TRANSPARENT, axis * 3.0 * size * fx.unit)
+	var brass := faction == "sunward"
+	fx.motes(p, axis, t, faction, (5.0 if brass else 3.2) * size, life, 1.8 if brass else 1.0,
+		Color(1.0, 0.74, 0.25) if brass else Color.TRANSPARENT, axis * 3.0 * size * fx.unit)
+	if brass and not axis.is_zero_approx():
+		_brass_chips(fx, p, axis, t, size)
 	if closing:
 		fx.light(p, t, 0.12, 2.4, col, 1, 12.0)
 		if faction == "chorus":
