@@ -146,6 +146,14 @@ func _check_ship_info_and_route(hulls: Dictionary) -> void:
 	check(str(v16["faction"]) == "sunward" and str(v16["cls"]) == "Cruiser"
 		and str(v16_code["faction"]) == "sunward" and str(v16_code["cls"]) == "Cruiser",
 		"V16_37 resolves to sunward Cruiser")
+	var h_v16 := HULL.new()
+	h_v16.wreck_skin_ratio = 0.011
+	var p_v16 := _RouteProbe.new()
+	p_v16.faction = str(v16["faction"])
+	p_v16.hull = h_v16
+	check(not DEATH._uses_label_split(p_v16), "V16_37 (sunward open-bay v1) routes through _cut, not _split_labels")
+	h_v16.destruct_v2 = {"version": 2}
+	check(not DEATH._uses_label_split(p_v16), "V16_37 (sunward open-bay v2) routes through _cut, not _split_labels")
 	var fallback := _ship_info("", "", hulls)
 	check(str(fallback["faction"]) == "hullbreakers" and str(fallback["cls"]) == "Cruiser",
 		"built-in fixture falls back to hullbreakers Cruiser")
@@ -169,6 +177,23 @@ func _check_ship_info_and_route(hulls: Dictionary) -> void:
 	p_eclipse.faction = str(eclipse["faction"])
 	p_eclipse.hull = h_eclipse
 	check(DEATH._uses_label_split(p_eclipse), "Eclipse v2 cruiser stays on _split_labels")
+	var noisy_break := {
+		"at": Vector3.ZERO, "n": Vector3.RIGHT, "side": Vector3.FORWARD,
+		"zk": 0.0, "k": 0.0, "waves": [[Vector3.ZERO, PI * 1.5, 0.05]],
+	}
+	var shifted_break := noisy_break.duplicate()
+	shifted_break["at"] = Vector3(0.04, 0.0, 0.0)
+	var p0 := {"breaks": [noisy_break]}
+	var p1 := {"breaks": [shifted_break]}
+	var probe_q := Vector3(0.012, 0.0, 0.0)
+	check(DEATH._plan_main(p0, probe_q) == DEATH._plan_main(p1, probe_q),
+		"opposing tear wave masks tight seam probe before wave stripping")
+	var p0_flat := _plan_without_waves(p0)
+	var p1_flat := _plan_without_waves(p1)
+	check(DEATH._plan_main(p0_flat, probe_q) == 1 and DEATH._plan_main(p1_flat, probe_q) == 0,
+		"wave-stripped seam plan detects ownership flip on tight seams")
+	check(not (p0["breaks"][0]["waves"] as Array).is_empty(),
+		"_plan_without_waves preserves original plan waves")
 
 func _run() -> void:
 	var world := Node3D.new()
@@ -380,6 +405,19 @@ func _legacy_cut(fx, s, holder: Node3D, own_seams: int) -> Dictionary:
 	return job
 
 
+# Copy a fracture plan with every break's jagged tear waves removed so piece-ownership
+# probes test the moved base seam split rather than RNG wave-tooth luck on tight seams (A16).
+static func _plan_without_waves(plan: Dictionary) -> Dictionary:
+	var flat_breaks: Array = []
+	for b: Dictionary in plan.get("breaks", []):
+		var copy := b.duplicate()
+		copy["waves"] = []
+		flat_breaks.append(copy)
+	var copy_plan := plan.duplicate()
+	copy_plan["breaks"] = flat_breaks
+	return copy_plan
+
+
 # issue 592 / 600 body, moved here by issue 632 so it runs only when there is a first seam and a first break to move.
 func _move_first_seam(fx, s, plan: Dictionary, rng: RandomNumberGenerator) -> void:
 	var point: Vector3 = plan.breaks[0].at
@@ -389,7 +427,8 @@ func _move_first_seam(fx, s, plan: Dictionary, rng: RandomNumberGenerator) -> vo
 	if plan.breaks.size() > 1:
 		shift = minf(shift, 0.5 * (float(plan.breaks[1].at.x) - point.x))
 	var collar_breakout: bool = DEATH._small_open_bay(s) and DEATH._straight_seam(s.hull.seams[0], s.hull.L)
-	var before: int = DEATH._plan_main(plan, point + Vector3.RIGHT * shift * 0.36)
+	var plan_flat := _plan_without_waves(plan)
+	var before: int = DEATH._plan_main(plan_flat, point + Vector3.RIGHT * shift * 0.36)
 	var seam0: Vector3 = s.hull.seams[0].at
 	var path0 = s.hull.seams[0].get("path")
 	s.hull.seams[0].at += Vector3.RIGHT * shift
@@ -400,6 +439,7 @@ func _move_first_seam(fx, s, plan: Dictionary, rng: RandomNumberGenerator) -> vo
 		s.hull.seams[0].path = moved_path
 	rng.seed = 190
 	var moved: Dictionary = DEATH.fracture_plan(fx, s, rng)
+	var moved_flat := _plan_without_waves(moved)
 	if collar_breakout:
 		if plan.breaks[0].has("seam_x") and moved.breaks[0].has("seam_x"):
 			check(absf(float(moved.breaks[0]["seam_x"]) - float(plan.breaks[0]["seam_x"]) - shift) < 0.0001,
@@ -409,11 +449,11 @@ func _move_first_seam(fx, s, plan: Dictionary, rng: RandomNumberGenerator) -> vo
 		var x_before: float = DEATH._break_x(plan.breaks[0], point.z)
 		var x_after: float = DEATH._break_x(moved.breaks[0], point.z)
 		var probe_p := Vector3((x_before + x_after) * 0.5, point.y, point.z)
-		check(x_after > x_before and DEATH._plan_main(moved, probe_p) != DEATH._plan_main(plan, probe_p),
+		check(x_after > x_before and DEATH._plan_main(moved_flat, probe_p) != DEATH._plan_main(plan_flat, probe_p),
 			"moving seam changes actual piece ownership")
 	else:
 		check(absf(moved.breaks[0].at.x - point.x - shift) < 0.0001, "moving authored seam moves fracture anchor")
-		check(DEATH._plan_main(moved, point + Vector3.RIGHT * shift * 0.36) != before, "moving seam changes actual piece ownership")
+		check(DEATH._plan_main(moved_flat, point + Vector3.RIGHT * shift * 0.36) != before, "moving seam changes actual piece ownership")
 	s.hull.seams[0].at = seam0
 	if path0 != null: s.hull.seams[0].path = path0
 
