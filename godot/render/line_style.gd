@@ -84,6 +84,7 @@ const ROLE := {
 	"edge_hold": Color(1.0, 0.78, 0.35, 0.9),
 	"edge_rim": Color(0.8, 0.55, 1.0, 0.8),
 	"edge_pull": Color(0.62, 0.48, 0.95, 0.45),
+	"edge_assist": Color(0.62, 0.48, 0.95, 0.28),
 	# issue 1446: where the next reinforcements come in (enemy coral, yours mint, as their ship rings), and an inspected
 	# enemy's gun arcs (bone, the threat colour, kept quiet under your own ship's fans)
 	"edge_arrive_enemy": Color(1.0, 0.54, 0.42, 0.9),

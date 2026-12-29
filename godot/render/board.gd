@@ -970,7 +970,8 @@ const LOOK_RING := {"today": BASE_RING, "holo": LS.ROLE["grid_holo"], "ghost": L
 # the terrain edge colours (rgb) and strength (a)
 const EDGE_C := {"neb": LS.ROLE["edge_neb"], "storm": LS.ROLE["edge_storm"], "debris": LS.ROLE["edge_debris"],
 	"rock": LS.ROLE["edge_rock"], "exit": LS.ROLE["edge_exit"], "texit": LS.ROLE["edge_texit"],
-	"guard": LS.ROLE["edge_guard"], "hold": LS.ROLE["edge_hold"], "rim": LS.ROLE["edge_rim"], "pull": LS.ROLE["edge_pull"]}
+	"guard": LS.ROLE["edge_guard"], "hold": LS.ROLE["edge_hold"], "rim": LS.ROLE["edge_rim"],
+	"pull": LS.ROLE["edge_pull"], "assist": LS.ROLE["edge_assist"]}
 var edges: MeshInstance3D
 var well_c := Vector3.INF      # the gravity well's centre on the board (the dead star), INF when none
 var grid_button_enabled := true
@@ -1047,14 +1048,18 @@ func _terrain_edges() -> void:
 	if well_c != Vector3.INF and meta is Dictionary:
 		var wq := int(meta["deadstar"]["q"])
 		var wr := int(meta["deadstar"]["r"])
-		groups["rim"] = {}
-		groups["pull"] = {}
+		var ds_cells := {}
+		for hole in meta.get("holes", []):
+			if hole is Dictionary and str(hole.get("kind", "")) == "deadstar":
+				for cell in hole.get("cells", []):
+					if _hdist(int(cell[0]), int(cell[1]), wq, wr) <= 2: ds_cells[key(int(cell[0]), int(cell[1]))] = true
+		for g in ["rim", "pull", "assist"]: groups[g] = ds_cells.duplicate()
 		for h in cells:
 			var d := _hdist(h.q, h.r, wq, wr)
-			if d <= 3:
-				groups["rim"][key(h.q, h.r)] = true
-			if d <= 5:
-				groups["pull"][key(h.q, h.r)] = true
+			var k := key(h.q, h.r)
+			if d <= 3: groups["rim"][k] = true
+			if d <= 5: groups["pull"][k] = true
+			if d <= 6: groups["assist"][k] = true
 	# step 2: the natural terrain (nebula, ion storm, debris, rock) gets its own edge mesh, so look C can drop those hex
 	# outlines (the gas, wrecks and rocks themselves show where they are) and the tactical grid still brings them back;
 	# objective zones and the dead star's rings keep theirs
@@ -1135,7 +1140,7 @@ static func hatch_code() -> String:
 uniform vec4 planet_ball = vec4(0.0);
 uniform vec4 star_ball = vec4(0.0);
 bool landmark(vec3 p) {
-	return distance(p, planet_ball.xyz) < planet_ball.w || distance(p, star_ball.xyz) < star_ball.w;
+	return distance(p, planet_ball.xyz) < planet_ball.w || (p.y <= -10.0 && distance(p, star_ball.xyz) < star_ball.w);
 }
 void under_hulls(""").replace("if (world.y > -20.0) { discard; }", "if (world.y > -20.0 && !landmark(world)) { discard; }") \
 		.replace("	ALBEDO = c;", """	// board space, the other way from the reach hatching, so it runs on across hexes and is never mistaken for it
@@ -1351,7 +1356,7 @@ func apply_look(toast := true) -> void:
 	var g := str(sp["grid"])
 	var rm := rings.material_override as ShaderMaterial
 	rm.set_shader_parameter("mode", {"today": 0, "holo": 1, "ghost": 2, "tactical": 3}.get(g, 0))
-	rm.set_shader_parameter("well", Vector4(well_c.x, well_c.y, well_c.z, 9.0) if (sp["funnel"] and well_c != Vector3.INF) else Vector4.ZERO)
+	rm.set_shader_parameter("well", Vector4(well_c.x, well_c.y, well_c.z, 0.0) if (sp["funnel"] and well_c != Vector3.INF) else Vector4.ZERO)
 	_edge_gains(sp)
 	refresh()
 	if is_inside_tree():

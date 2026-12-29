@@ -44,6 +44,9 @@ var setting := {}
 var nebula_wake := false   # issue 1079 prototype, off by default (world_living.gd, nebula_wake.gd)
 var _spin: Array = []        # [node, axis, rate]
 var _well := Vector3.INF
+var _well_anchor := Vector3.INF
+var _well_cam: Camera3D = null
+var _well_draw := {}
 var _well_radius := 0.0
 var _rng := RandomNumberGenerator.new()
 var _planet_dir := Vector3.ZERO
@@ -94,6 +97,7 @@ var _dawn_from := 0.0           # world x the sweep starts at (the Hollow Sun's 
 var _dawn_to := 0.0
 var _disc_mats: Array = []      # [{mat, key, gain}] the Hollow Sun's disc, haze and lens, for the dawn ramp
 var _dead_star_body: Dictionary = {}   # retained dead-star body/materials for live accessibility toggles (issue 4368)
+var _reduce_motion := false
 var _reduce_flashing := false          # active Reduce Flashing state shared by finale_stage() and set_sky_accessibility()
 var _clock_t := 0.0                    # elapsed world.step(dt) clock fallback for headless scene_t reads (issue 4368)
 var _disc_light: OmniLight3D = null
@@ -217,7 +221,7 @@ func _sky_into(m: ShaderMaterial) -> void:
 
 
 func well_position() -> Vector3:
-	return _well
+	return _well_anchor if _well_anchor != Vector3.INF else _well
 
 
 func well_radius() -> float:
@@ -226,14 +230,82 @@ func well_radius() -> float:
 
 func well_frame_points(camera: Camera3D) -> Array[Vector3]:
 	var points: Array[Vector3] = []
+	if _dead_star_body.is_empty() or camera == null: return points
 	var tilt: Node3D = _dead_star_body.tilt
-	var radius: float = _dead_star_body.disc_reach
-	# Include the tilted gas and the camera-facing lensed arcs (1.62 core radii).
-	for i in 24:
-		var ray := Vector2.from_angle(i * TAU / 24.0)
-		points.append(tilt.to_global(Vector3(ray.x, 0, ray.y) * radius))
-		points.append(_well + camera.global_basis * Vector3(ray.x, ray.y, 0) * _well_radius * 1.65)
+	var r: float = _dead_star_body.disc_reach
+	var a := well_position()
+	var basis := tilt.global_basis.orthonormalized() if tilt.is_inside_tree() else Basis.from_euler(tilt.rotation)
+	var k := 1.0 / 1.70 if _well_anchor != Vector3.INF else 1.0
+	var hz: Variant = (_dead_star_body.get("materials", {}) as Dictionary).get("haze")
+	var ys: Array = [0.0, _well_radius * 0.07, -_well_radius * 0.07] if ((hz is Array and not (hz as Array).is_empty()) or (hz != null and not (hz is Array))) else [0.0]
+	for i in 48:
+		var ray := Vector2.from_angle(i * TAU / 48.0)
+		for y in ys: points.append(a + basis * Vector3(ray.x * r, float(y), ray.y * r) * k)
+		points.append(a + camera.global_basis * Vector3(ray.x, ray.y, 0.0) * (_well_radius * 1.65 * k))
 	return points
+
+
+func _unbind_well_camera() -> void:
+	if is_instance_valid(_well_cam) and _well_cam.has_signal("pose_applied") and _well_cam.is_connected("pose_applied", _sync_well_pose):
+		_well_cam.disconnect("pose_applied", _sync_well_pose)
+	_well_cam = null
+
+
+func _sync_living_well() -> void:
+	if not is_instance_valid(_living) or not _living.has_method("set_well_draw"): return
+	var lens: Variant = _dead_star_body.get("lens", null)
+	var show_lens := lens is Node3D and is_instance_valid(lens) and (lens as Node3D).visible
+	_living.set_well_draw(_well_draw.get("c", _well) as Vector3, float(_well_draw.get("r", _well_radius)) if show_lens else 0.0)
+
+
+func _apply_well_draw(draw_c: Vector3, scale_v: float, front := true) -> void:
+	var root_n: Node3D = _dead_star_body.root
+	var local_c := root_n.to_local(draw_c) if root_n.is_inside_tree() else draw_c - root_n.position
+	var rd := _well_radius * scale_v
+	_well_draw["c"] = draw_c
+	_well_draw["r"] = rd
+	(_dead_star_body.core as Node3D).position = local_c
+	(_dead_star_body.core as Node3D).scale = (_well_draw.get("core", Vector3.ONE) as Vector3) * scale_v
+	(_dead_star_body.tilt as Node3D).position = local_c
+	(_dead_star_body.tilt as Node3D).scale = (_well_draw.get("tilt", Vector3.ONE) as Vector3) * scale_v
+	var lens: Variant = _dead_star_body.get("lens", null)
+	if lens is MeshInstance3D and is_instance_valid(lens):
+		var lm: Variant = _dead_star_body.materials.get("lens", null)
+		(lens as MeshInstance3D).position = local_c
+		(lens as MeshInstance3D).scale = Vector3.ONE * (rd * 5.0)
+		(lens as MeshInstance3D).extra_cull_margin = rd * 20.0
+		(lens as MeshInstance3D).visible = front
+		if lm is ShaderMaterial and is_instance_valid(lm):
+			(lm as ShaderMaterial).set_shader_parameter("disc_r_mid", rd * 2.2)
+			(lm as ShaderMaterial).set_shader_parameter("disc_reach", rd * 4.2)
+			(lm as ShaderMaterial).set_shader_parameter("disc_r_solid", rd * 2.864)
+	_sync_living_well()
+
+
+func _sync_well_pose() -> void:
+	if _dead_star_body.is_empty() or _well_anchor == Vector3.INF or _well_radius <= 0.0: return
+	if _parked() or is_queued_for_deletion():
+		_unbind_well_camera()
+		return
+	if not is_instance_valid(_well_cam) or not _well_cam.is_inside_tree():
+		_apply_well_draw(_well, 1.0)
+		return
+	var cam_xf := _well_cam.get_camera_transform()
+	var eye := cam_xf.origin
+	var h := eye.y - _well_anchor.y
+	var r := _well_radius
+	var f := minf(9.75, 0.70 * h) * r / 42.0 if is_finite(h) and h > 1e-4 else 0.0
+	var denom := h - 1.05 * f
+	if not eye.is_finite() or not _well_anchor.is_finite() or not is_finite(h) or h <= 1e-4 or denom <= 1e-4:
+		_apply_well_draw(_well, 1.0)
+		return
+	var k := maxf(1.70, maxf(1.0 + (20.0 + 1.05 * r) / h, (h + 20.0) / denom))
+	var s := maxf(1.0, k * f / r)
+	var draw_c := eye + k * (_well_anchor - eye)
+	if not is_finite(k) or not is_finite(s) or not draw_c.is_finite():
+		_apply_well_draw(_well, 1.0)
+		return
+	_apply_well_draw(draw_c, s, -(cam_xf.affine_inverse() * draw_c).z > 0.0)
 
 
 func battle_factions() -> Array[String]:
@@ -291,6 +363,7 @@ func begin_world_slice() -> void:
 
 
 func _exit_tree() -> void:
+	_unbind_well_camera()
 	_planet_generation += 1
 	for k in _ephemeral_bakes:
 		BAKER.evict_ephemeral(k)
@@ -298,6 +371,7 @@ func _exit_tree() -> void:
 
 
 func build(view: Dictionary, opts: Dictionary) -> void:
+	_unbind_well_camera()
 	_planet_generation += 1
 	var t0 := Time.get_ticks_usec()
 	_slice_started = t0
@@ -306,8 +380,13 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	_backdrop_angle_max = 0.0
 	finale = bool(opts.get("finale", false))
 	_finale_stage = -1
+	_reduce_motion = bool(opts.get("reduce_motion", false))
 	_reduce_flashing = bool(opts.get("reduce_flashing", false))
 	_clock_t = 0.0
+	_well = Vector3.INF
+	_well_anchor = Vector3.INF
+	_well_draw = {}
+	_well_radius = 0.0
 	_disc_mats.clear()
 	_dead_star_body = {}
 	_disc_light = null
@@ -395,13 +474,24 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	if deadstar:
 		var ds: Dictionary = map["deadstar"]
 		var profile := playable_well_profile(stage)
-		var center: Vector3 = hw.call(int(ds["q"]), int(ds["r"]))
+		var anchor: Vector3 = hw.call(int(ds["q"]), int(ds["r"]))
+		var center := anchor
 		center.y -= profile.drop
 		_dead_star_body = dead_star(center, profile.scale, profile)
-		if bool(opts.get("reduce_motion", false)) or bool(opts.get("reduce_flashing", false)):
-			set_hollow_sun_accessibility(_dead_star_body, bool(opts.get("reduce_motion", false)), bool(opts.get("reduce_flashing", false)), 0.0)
-		if _fx != null:
-			_fx.well = _well
+		_well_draw = {"c": _well, "r": _well_radius, "core": (_dead_star_body.core as Node3D).scale, "tilt": (_dead_star_body.tilt as Node3D).scale}
+		if is_instance_valid(cam) and cam is Camera3D:
+			_well_anchor = anchor
+			(_dead_star_body.root as Node3D).position = anchor
+			if _disc_light != null: _disc_light.position = _well - anchor
+			_well_cam = cam as Camera3D
+			if _well_cam.has_signal("pose_applied") and not _well_cam.is_connected("pose_applied", _sync_well_pose):
+				_well_cam.connect("pose_applied", _sync_well_pose)
+			_sync_well_pose()
+		if _reduce_motion or _reduce_flashing:
+			set_hollow_sun_accessibility(_dead_star_body, _reduce_motion, _reduce_flashing, 0.0)
+		var fx_target = _fx if _fx != null else (get_parent().get("gfx") if get_parent() != null and "gfx" in get_parent() else null)
+		if is_instance_valid(fx_target) and "well" in fx_target:
+			fx_target.well = well_position()
 	_look = {"board_c": _center, "haze": setting["haze"], "haze_r": Vector2(420.0, 2800.0), "haze_max": 0.62, "quality": quality,
 		"glow": Vector3(0.3, 0.75, 1.0)}
 	if _well != Vector3.INF:
@@ -511,6 +601,10 @@ func set_look() -> void:
 		_living.name = "Living"
 		add_child(_living)
 		await _living.build(self)
+		if not is_instance_valid(_living):
+			return
+		_sync_living_well()
+		_living.set_well_accessibility(_reduce_motion, _reduce_flashing, _live_scene_time({}))
 		if not _debris_ships.is_empty(): _living.use_ship_debris(_debris_ships)
 		notes.append("living terrain built in %.0f ms" % ((Time.get_ticks_usec() - t0) / 1000.0))
 	if _living != null:
@@ -1048,9 +1142,12 @@ func has_player_sky() -> bool:
 
 
 func set_sky_accessibility(motion: bool, flashing: bool, scene_time: float) -> void:
+	_reduce_motion = motion
 	_reduce_flashing = flashing
 	if not _dead_star_body.is_empty():
 		set_hollow_sun_accessibility(_dead_star_body, motion, flashing, scene_time, _dawn_gain_scale(_finale_stage))
+	if is_instance_valid(_living) and _living.has_method("set_well_accessibility"):
+		_living.set_well_accessibility(motion, flashing, scene_time)
 	if not has_player_sky():
 		return
 	var sp := HS_SKY.stage_spec(int(_sky_player_cfg["stage"]))
