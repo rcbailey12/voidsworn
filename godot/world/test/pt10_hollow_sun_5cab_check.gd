@@ -196,7 +196,7 @@ func _battle(sector: int, star: bool) -> float:
 		var counts := _edge_counts(b.board.edges)
 		_check(b.board.hatch_keys.size() == 19 and counts == {"rim": 42, "pull": 66, "assist": 78}, "19 hatches and 42/66/78 hex union sides (%s)" % str(counts))
 		_check(is_zero_approx(((b.board.rings.material_override as ShaderMaterial).get_shader_parameter("well") as Vector4).w) and Board.hatch_code().contains("p.y <= -10.0"), "flat grid funnel and Y<=-10 star hatch guard")
-		var infall := w._living.get_node_or_null("WellInfall") as MultiMeshInstance3D if w._living != null else null
+		var infall: MultiMeshInstance3D = w._living.get_node_or_null("WellInfall") as MultiMeshInstance3D if w._living != null else null
 		_check(infall != null and infall.multimesh.instance_count == 182 and ((infall.material_override as ShaderMaterial).get_shader_parameter("well") as Vector3).is_equal_approx(well)
 			and infall.custom_aabb.encloses(AABB(well + Vector3(-89.7, -3.85, -89.7), Vector3(179.4, 5.7, 179.4))), "infall centered on A inside bounds")
 		_check(Living.WELL_SHADER.contains("if (arch_mask <= 0.0) { discard; }") and Living.WELL_SHADER.contains("float rim = 0.0;")
@@ -237,15 +237,15 @@ func _battle(sector: int, star: bool) -> float:
 				var rr := float(rmat.get_shader_parameter("lens_r"))
 				_check(rc.is_equal_approx(expect_c) and is_equal_approx(rr, rd), "S%d cam%.0f ripple material tracks (C, Rd)" % [sector, zr])
 				var v_dir := (rc - eye).normalized()
-				var ax_u := b.cam.global_basis.x
-				var ax_v := ax_u.cross(v_dir).normalized()
+				var ax_u: Vector3 = b.cam.global_basis.x
+				var ax_v: Vector3 = ax_u.cross(v_dir).normalized()
 				var arch_clear := true
 				for i in 48:
 					var ang := PI * float(i) / 47.0
-					var ray := (rc + (ax_u * cos(ang) + ax_v * sin(ang)) * (1.62 * rr) - eye).normalized()
+					var ray: Vector3 = (rc + (ax_u * cos(ang) + ax_v * sin(ang)) * (1.62 * rr) - eye).normalized()
 					arch_clear = arch_clear and _ripple_mask(eye, rc, rr, ray) == 0.0
 				var sin_out := minf(0.95, 2.05 * rr / (rc - eye).length())
-				var out_ray := (v_dir * sqrt(1.0 - sin_out * sin_out) + ax_u * sin_out).normalized()
+				var out_ray: Vector3 = (v_dir * sqrt(1.0 - sin_out * sin_out) + ax_u * sin_out).normalized()
 				_check(arch_clear and is_equal_approx(_ripple_mask(eye, rc, rr, out_ray), 1.0), "S%d cam%.0f 48 upper-arch rays masked and outer control full" % [sector, zr])
 		if not local and w._living != null:
 			w._living.free(); w._living = null
@@ -269,7 +269,7 @@ func _battle(sector: int, star: bool) -> float:
 			if body.lens != null:
 				body.lens.visible = false; w._sync_living_well()
 				_check(is_zero_approx(float(w._living._well_mat.get_shader_parameter("lens_r"))), "no-lens fallback disables ripple mask")
-			var conns := b.cam.pose_applied.get_connections().size()
+			var conns: int = b.cam.pose_applied.get_connections().size()
 			b.world = null; w.queue_free(); await process_frame
 			_check(b.cam.pose_applied.get_connections().size() == conns - 1, "retired world disconnects pose_applied")
 	else:

@@ -236,7 +236,8 @@ func well_frame_points(camera: Camera3D) -> Array[Vector3]:
 	var a := well_position()
 	var basis := tilt.global_basis.orthonormalized() if tilt.is_inside_tree() else Basis.from_euler(tilt.rotation)
 	var k := 1.0 / 1.70 if _well_anchor != Vector3.INF else 1.0
-	var ys: Array[float] = [0.0] if (_dead_star_body.materials.get("haze", []) as Array).is_empty() else [0.0, _well_radius * 0.07, -_well_radius * 0.07]
+	var hz: Variant = (_dead_star_body.get("materials", {}) as Dictionary).get("haze")
+	var ys: Array[float] = [0.0, _well_radius * 0.07, -_well_radius * 0.07] if ((hz is Array and not (hz as Array).is_empty()) or (hz != null and not (hz is Array))) else [0.0]
 	for i in 48:
 		var ray := Vector2.from_angle(i * TAU / 48.0)
 		for y in ys: points.append(a + basis * Vector3(ray.x * r, y, ray.y * r) * k)
