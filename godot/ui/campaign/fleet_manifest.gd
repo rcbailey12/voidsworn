@@ -148,7 +148,8 @@ func build() -> void:
 		var tight := manifest_w < 310.0   # issue 4597 (P1-11): a 5:4 or 4:3 column has no room for both on one line
 		var heading = Control.new(); heading.custom_minimum_size.y = ui.px(66 if tight else 40); list.add_child(heading)
 		head(("Damaged" if group == damaged else "Full hull") + "  " + str(group.size()), Rect2(22, 0, manifest_w - 22.0, 36), 28, heading)
-		words("Command points", Rect2(22.0 if tight else manifest_w - 148.0, 36.0 if tight else 4.0, 148, 28), 17, GS.TEXT2, null, heading)
+		var cp_head := words("Command points", Rect2(22.0 if tight else manifest_w - 148.0, 36.0 if tight else 4.0, 148, 28), 17, GS.TEXT2, null, heading)
+		if not tight: cp_head.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		for ship in group: row(ship, group == damaged, list)
 	if C.RUN["fleet"].is_empty():
 		var empty_lbl := words("No ships in the fleet.", Rect2(72, 216 + extra_y, manifest_w, 40))

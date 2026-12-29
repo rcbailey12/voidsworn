@@ -71,14 +71,14 @@ func _process(_delta: float) -> void:
 		_tip.hide()
 		return
 	var bounds := get_viewport_rect().grow(-_gap)
-	var has_scroll := is_instance_valid(_scroll)
+	var has_scroll := is_instance_valid(_scroll) and _scroll.is_inside_tree()
 	var scroll_rect := _scroll.get_global_rect() if has_scroll else Rect2()
 	var row := get_global_rect()
 	if has_scroll:
 		row = row.intersection(scroll_rect)
 	_tip.visible = row.has_area()
 	if not _tip.visible: return
-	var whole_valid := _whole != self and is_instance_valid(_whole)
+	var whole_valid := _whole != self and is_instance_valid(_whole) and _whole.is_inside_tree()
 	var clear := row
 	if whole_valid:
 		var whole_rect := _whole.get_global_rect()

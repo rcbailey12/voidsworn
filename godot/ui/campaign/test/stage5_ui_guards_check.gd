@@ -260,13 +260,17 @@ func _check_fleet_manifest_overhang() -> void:
 				break
 		check(over_row == "", tag + ": all fleet row labels stay inside manifest_w (%s)" % over_row)
 		var over_head := ""
+		var cp_head_aligned := true
 		for node: Node in fm.manifest_scroll.find_children("*", "Label", true, false):
 			var lbl: Label = node as Label
 			if lbl.get_parent() != null and not (lbl.get_parent() is Button):
 				if lbl.position.x + lbl.size.x > limit_px:
 					over_head = "%s (end=%.1f > %.1f)" % [lbl.text, lbl.position.x + lbl.size.x, limit_px]
 					break
+				if lbl.text == "Command points" and fm.manifest_w >= 310.0 and lbl.horizontal_alignment != HORIZONTAL_ALIGNMENT_RIGHT:
+					cp_head_aligned = false
 		check(over_head == "", tag + ": group heading labels stay inside manifest_w (%s)" % over_head)
+		check(cp_head_aligned, tag + ": Command points heading right-aligns with CP figures")
 
 	UiScale.set_player(1.0)
 	root.size = Vector2i(1920, 1080)
@@ -331,6 +335,8 @@ func _check_debrief_overlay_guards() -> void:
 
 	check(panel != null and not panel.get_global_rect().has_point(shade_over_scroll),
 		"shade test point lies outside detail panel and over background scroll")
+	await _move_mouse(shade_over_scroll)
+	check(root.gui_get_hovered_control() == shade, "DetailShade directly receives pointer outside panel (center is ignore)")
 	await _mouse_button(shade_over_scroll, MOUSE_BUTTON_WHEEL_DOWN)
 	check(bg_scroll.scroll_vertical == 0, "wheel over detail shade does not scroll background sheet")
 
@@ -388,6 +394,11 @@ func _check_reward_card_hover_cache() -> void:
 	btn.size = Vector2(220.0, 48.0)
 	btn.focus_mode = Control.FOCUS_ALL
 	page.add_child(btn)
+	var other_btn := Button.new()
+	other_btn.text = "Sibling Order"
+	other_btn.position = Vector2(400.0, 320.0)
+	other_btn.size = Vector2(160.0, 48.0)
+	page.add_child(other_btn)
 	var rh := PanelContainer.new()
 	rh.name = "RowHoverCard"
 	rh.visible = false
@@ -404,46 +415,79 @@ func _check_reward_card_hover_cache() -> void:
 	await _frames(2)
 	btn.grab_focus()
 	await _frames(3)
-	check(ft.visible and ft._hover_scans == 1, "FullText scans RowHoverCard once on focus (%d)" % ft._hover_scans)
+	check(ft.visible and ft._hover_scans == 1 and ft._button_scans == 1,
+		"FullText scans RowHoverCard and BaseButtons once on focus (hover=%d, buttons=%d)" % [ft._hover_scans, ft._button_scans])
 	for _i in 10:
 		ft._process(0.0)
-	check(ft._hover_scans == 1, "repeated _process frames reuse cached RowHoverCard without rescanning (%d)" % ft._hover_scans)
+	check(ft._hover_scans == 1 and ft._button_scans == 1,
+		"repeated visible _process frames perform zero descendant scans (hover=%d, buttons=%d)" % [ft._hover_scans, ft._button_scans])
+
+	other_btn.position = ft.get_global_rect().position
+	ft._process(0.0)
+	check(ft._button_scans == 1 and not ft.get_global_rect().intersects(other_btn.get_global_rect()),
+		"moving a cached button repositions tooltip clear of it with zero rescan (buttons=%d)" % ft._button_scans)
 
 	rh.visible = true
 	ft._process(0.0)
-	check(not ft.visible and ft._hover_scans == 1, "visible cached RowHoverCard hides FullText with zero rescan (%d)" % ft._hover_scans)
+	check(not ft.visible and ft._hover_scans == 1 and ft._button_scans == 1,
+		"visible cached RowHoverCard hides FullText with zero rescan (hover=%d, buttons=%d)" % [ft._hover_scans, ft._button_scans])
 	rh.visible = false
 	ft._process(0.0)
-	check(ft.visible and ft._hover_scans == 1, "hidden cached RowHoverCard restores FullText with zero rescan (%d)" % ft._hover_scans)
+	check(ft.visible and ft._hover_scans == 1 and ft._button_scans == 1,
+		"hidden cached RowHoverCard restores FullText with zero rescan (hover=%d, buttons=%d)" % [ft._hover_scans, ft._button_scans])
+
+	var extra_btn := Button.new()
+	extra_btn.text = "Dynamic Button"
+	extra_btn.position = ft.get_global_rect().position
+	extra_btn.size = Vector2(160.0, 48.0)
+	page.add_child(extra_btn)
+	await _frames(2)
+	check(ft.visible and ft._button_scans == 2 and not ft.get_global_rect().intersects(extra_btn.get_global_rect())
+		and not ft.get_global_rect().intersects(other_btn.get_global_rect()),
+		"adding a button invalidates button cache once and repositions tooltip clear of all buttons (buttons=%d)" % ft._button_scans)
+	for _i in 5:
+		ft._process(0.0)
+	check(ft._button_scans == 2 and ft._hover_scans == 1,
+		"post-add visible frames stay cached (hover=%d, buttons=%d)" % [ft._hover_scans, ft._button_scans])
+
+	extra_btn.queue_free()
+	await _frames(2)
+	ft._process(0.0)
+	check(ft._button_scans == 3 and ft._page_buttons.size() == 1,
+		"freeing a cached button refreshes button cache cleanly (buttons=%d, cached=%d)" % [ft._button_scans, ft._page_buttons.size()])
 
 	rh.queue_free()
 	await _frames(2)
 	ft._process(0.0)
 	var scans_after_free: int = ft._hover_scans
-	check(scans_after_free == 2 and ft._hover_cards.is_empty(), "freeing RowHoverCard invalidates cache cleanly (%d)" % scans_after_free)
+	check(scans_after_free == 2 and ft._hover_cards.is_empty() and ft._button_scans == 3,
+		"freeing RowHoverCard invalidates hover cache only (hover=%d, buttons=%d)" % [scans_after_free, ft._button_scans])
 
 	var rh2 := PanelContainer.new()
 	rh2.name = "RowHoverCard"
 	rh2.visible = true
 	host.add_child(rh2)
 	await _frames(2)
-	check(not ft.visible and ft._hover_scans == 3 and ft._hover_cards.size() == 1,
-		"rebuilt RowHoverCard invalidates cache and hides FullText (%d, cards=%d)" % [ft._hover_scans, ft._hover_cards.size()])
+	check(not ft.visible and ft._hover_scans == 3 and ft._hover_cards.size() == 1 and ft._button_scans == 3,
+		"rebuilt RowHoverCard invalidates hover cache and hides FullText (hover=%d, cards=%d, buttons=%d)" % [ft._hover_scans, ft._hover_cards.size(), ft._button_scans])
 	for _i in 5:
 		ft._process(0.0)
-	check(ft._hover_scans == 3, "post-rebuild frames stay cached (%d)" % ft._hover_scans)
+	check(ft._hover_scans == 3 and ft._button_scans == 3,
+		"post-rebuild frames stay cached (hover=%d, buttons=%d)" % [ft._hover_scans, ft._button_scans])
 
 	btn.release_focus()
 	await _frames(2)
-	check(ft._hover_cards.is_empty() and ft._hover_host == null and not node_added.is_connected(ft._on_tree_node_added),
-		"unfocusing clears RowHoverCard cache and disconnects tree listener")
+	check(ft._hover_cards.is_empty() and ft._hover_host == null and ft._page_buttons.is_empty()
+		and ft._buttons_page == null and not node_added.is_connected(ft._on_tree_node_added),
+		"unfocusing clears hover and button caches and disconnects tree listener")
 
 	btn.grab_focus()
 	await _frames(2)
 	check(node_added.is_connected(ft._on_tree_node_added), "re-focusing reconnects tree listener")
 	host.remove_child(page)
-	check(ft._hover_cards.is_empty() and ft._hover_host == null and not node_added.is_connected(ft._on_tree_node_added),
-		"exiting tree clears RowHoverCard cache and disconnects tree listener")
+	check(ft._hover_cards.is_empty() and ft._hover_host == null and ft._page_buttons.is_empty()
+		and ft._buttons_page == null and not node_added.is_connected(ft._on_tree_node_added),
+		"exiting tree clears hover and button caches and disconnects tree listener")
 	page.free()
 	host.free()
 	await _frames(2)
@@ -474,5 +518,10 @@ func _check_explain_chip_null_scroll() -> void:
 		var tip_r := chip._tip.get_global_rect()
 		check(chip._tip.visible and Rect2(Vector2.ZERO, Vector2(root.size)).grow(1.0).encloses(tip_r),
 			"explain_chip at y=%.0f places explanation safely in viewport with null _scroll (%s)" % [y_pos, str(tip_r)])
+		var detached := Control.new()
+		chip._whole = detached
+		chip._process(0.0)
+		check(chip._tip.visible, "explain_chip at y=%.0f safely ignores detached _whole" % y_pos)
+		detached.free()
 		choice.free()
 		await _frames(1)
