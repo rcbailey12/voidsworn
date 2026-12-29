@@ -1341,12 +1341,33 @@ func _campaign_save_quit() -> void:
 		campaign.C.act("saveQuit")
 
 
-# The map's danger bands follow Enemy AI (issue 1336). Every other setting is applied by save_settings, and the campaign
-# screens watch the UI scale themselves.
+# The map's danger bands follow Enemy AI (issue 1336); graphics and comfort changes refresh mounted 3D campaign views.
 func _campaign_setting_changed(key: String) -> void:
-	if key == "ai" and is_instance_valid(campaign) and is_instance_valid(campaign.ui):
-		campaign.ui.ai_level = campaign.ai_level()
-		campaign.C.changed.emit()
+	if not is_instance_valid(campaign) or not is_instance_valid(campaign.ui): return
+	var ui: Node = campaign.ui
+	if key == "ai":
+		ui.ai_level = campaign.ai_level(); campaign.C.changed.emit()
+	elif key in ["quality", "reduce_flashing", "reduce_motion"]:
+		var map_node: Variant = ui.get("map3d")
+		if is_instance_valid(map_node):
+			if key == "quality":
+				if map_node.has_method("_apply_quality") and (not map_node.has_method("released_for_battle") or not bool(map_node.released_for_battle())):
+					map_node._apply_quality()
+				if map_node.has_method("sync"): map_node.sync()
+			elif map_node.has_method("_sync_accessibility"):
+				map_node._sync_accessibility()
+		var seen := {}
+		var pods: Array = [ui.get("podium")]
+		if ui.has_meta(&"_shipyard_podium_hold"):
+			var hold: Variant = ui.get_meta(&"_shipyard_podium_hold")
+			if hold != null and "podium" in hold: pods.append(hold.podium)
+		var pbox: Variant = ui.get("page_box")
+		if is_instance_valid(pbox) and pbox is Node: pods.append_array((pbox as Node).find_children("*", "Control", true, false))
+		for pod in pods:
+			if is_instance_valid(pod) and pod.has_method("refresh_quality"):
+				var pid := (pod as Object).get_instance_id()
+				if not seen.has(pid):
+					seen[pid] = true; pod.refresh_quality()
 
 
 # Esc that no screen wanted: only an idle map or shipyard leaves it unhandled (a battle opens its own menu, and every
@@ -1707,6 +1728,7 @@ func _new_showcase_api(api_res: Script) -> Object:
 
 
 func _drain_showcase_prefetches(keep: bool) -> void:
+	var sv = _sv_if_cached()
 	var still_loading: Array[String] = []
 	for p in _showcase_prefetches:
 		if not keep:
@@ -1719,13 +1741,32 @@ func _drain_showcase_prefetches(keep: bool) -> void:
 			var res := _collect_prefetch(p, st)
 			if res != null:
 				_showcase_kept.append(res)
+			if sv != null:
+				sv.untrack_external_load(p)
 	_showcase_prefetches = still_loading
 	if not keep:
 		_showcase_kept.clear()
 
 
+func _showcase_prefetch_cap() -> int:
+	var sv = _sv_if_cached()
+	if sv != null: return int(sv.prefetch_cap())
+	var threads := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
+	return 0 if threads == 0 else clampi((maxi(1, OS.get_processor_count()) if threads < 0 else threads) / 2, 1, 8)
+
+
+func _showcase_in_flight(pending: Array[String]) -> int:
+	var sv = _sv_if_cached()
+	if sv != null: return int(sv.prefetch_in_flight_count())
+	var n := 0
+	for p in pending:
+		if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS: n += 1
+	return n
+
+
 func _prefetch_showcase_resources(paths: Array[String], gen: int, t0_id: int) -> bool:
 	var pending: Array[String] = []
+	var queue: Array[String] = []
 	for p in paths:
 		if p.is_empty():
 			continue
@@ -1743,18 +1784,25 @@ func _prefetch_showcase_resources(paths: Array[String], gen: int, t0_id: int) ->
 			if not (p in pending):
 				pending.append(p)
 			continue
-		if ResourceLoader.has_cached(p) or not ResourceLoader.exists(p):
+		if ResourceLoader.has_cached(p) or not ResourceLoader.exists(p) or (p in queue):
 			continue
-		if ResourceLoader.load_threaded_request(p) == OK:
-			_showcase_prefetches.append(p)
-			pending.append(p)
-	if pending.is_empty():
+		queue.append(p)
+	var cap := _showcase_prefetch_cap()
+	if cap <= 0: queue.clear()
+	if pending.is_empty() and queue.is_empty():
 		return _showcase_alive(gen, t0_id)
 	var deadline := Time.get_ticks_msec() + prefetch_limit_ms
-	while not pending.is_empty() and Time.get_ticks_msec() < deadline:
+	while (not pending.is_empty() or not queue.is_empty()) and Time.get_ticks_msec() < deadline:
 		if not _showcase_alive(gen, t0_id):
-			_drain_showcase_prefetches(false)
+			queue.clear(); _drain_showcase_prefetches(false)
 			return false
+		var sv = _sv_if_cached()
+		while not queue.is_empty() and maxi(_showcase_in_flight(pending), pending.size()) < cap:
+			var next_p: String = queue.pop_front()
+			if ResourceLoader.has_cached(next_p) or not ResourceLoader.exists(next_p): continue
+			if ResourceLoader.load_threaded_request(next_p) == OK:
+				_showcase_prefetches.append(next_p); pending.append(next_p)
+				if sv != null: sv.track_external_load(next_p)
 		var slice_t0 := Time.get_ticks_usec()
 		var collected := 0
 		var i := 0
@@ -1767,6 +1815,7 @@ func _prefetch_showcase_resources(paths: Array[String], gen: int, t0_id: int) ->
 					_showcase_kept.append(res)
 				pending.remove_at(i)
 				_showcase_prefetches.erase(p)
+				if sv != null: sv.untrack_external_load(p)
 				collected += 1
 				# Collect at most one heavy resource per frame slice so script/asset finalization never piles up.
 				if collected >= 1 or Time.get_ticks_usec() - slice_t0 >= SHOWCASE_SLICE_BUDGET_US:
@@ -1777,7 +1826,8 @@ func _prefetch_showcase_resources(paths: Array[String], gen: int, t0_id: int) ->
 				_collect_prefetch(p, st)
 				pending.remove_at(i)
 				_showcase_prefetches.erase(p)
-		if pending.is_empty():
+				if sv != null: sv.untrack_external_load(p)
+		if pending.is_empty() and queue.is_empty():
 			break
 		showcase_stage_slices += 1
 		await get_tree().process_frame
@@ -1959,7 +2009,7 @@ func _start_showcase() -> void:
 		quit_clean(0)
 
 
-# Graphics changed on the title: Low has no 3D backdrop, High and Max both use the same High backdrop.
+# Graphics changed on the title: Low has no 3D backdrop; High and Max rebuild only when their backdrop quality differs.
 var _showcase_gen := 0   # bumped by each rebuild request, so only the newest pending one starts a battle
 
 

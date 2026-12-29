@@ -244,14 +244,29 @@ func _ready() -> void:
 		if not _hot_by_key and not _flying and intel != null: _set_hot(""))
 
 func _C(): return ui.C if is_instance_valid(ui) else null
+const MINI_SHADOW_DIST_MIN := 420.0   # covers full sector framing + ZOOM_MAX across sectors 1..3
+
+
 func _effective_quality() -> String:
 	if RenderingServer.get_current_rendering_method() == "gl_compatibility" or quality == "low": return "low"
 	if quality == "max": return "max"
 	if quality == "high":
 		var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
-		if shell != null and "settings" in shell and shell.settings is Dictionary and str(shell.settings.get("quality", "")).to_lower() == "max":
-			return "max"
+		if shell != null and "settings" in shell and shell.settings is Dictionary:
+			var sq := str(shell.settings.get("quality", "")).to_lower()
+			if sq in ["low", "max"]: return sq
 	return quality
+
+func _sync_mini_shadow_distance() -> void:
+	if not is_instance_valid(_mini_key) or not _mini_key.shadow_enabled: return
+	var need := MINI_SHADOW_DIST_MIN
+	if is_instance_valid(cam):
+		var cam_pos: Vector3 = cam.global_position if cam.is_inside_tree() else cam.position
+		var zoom_cam: Vector3 = _fit_target + CAM_DIR * (_fit_dist * ZOOM_MAX) if _fit_dist > 0.0 else cam_pos
+		for id in _nodes:
+			var p: Vector3 = _nodes[id]["pos"]
+			need = maxf(need, maxf(cam_pos.distance_to(p), zoom_cam.distance_to(p)) + 80.0)
+	_mini_key.directional_shadow_max_distance = need
 
 func _apply_quality() -> void:
 	var eff := _effective_quality()
@@ -269,6 +284,8 @@ func _apply_quality() -> void:
 		if is_max:
 			_mini_key.shadow_bias = float(Look.v2_of("bias")); _mini_key.shadow_normal_bias = float(Look.v2_of("normal_bias"))
 			_mini_key.shadow_blur = float(Look.v2_of("shadow_blur")); _mini_key.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+			_mini_key.directional_shadow_split_2 = 0.22; _mini_key.directional_shadow_split_3 = 0.50; _mini_key.directional_shadow_fade_start = 0.92
+			_sync_mini_shadow_distance()
 func _reduce_motion() -> bool:
 	var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
 	if shell != null and "settings" in shell and shell.settings is Dictionary:
@@ -2446,6 +2463,7 @@ func _fit(fr: Rect2) -> void:
 		tgt += Vector3(off.x, 0, off.z); dist *= clamp(lerp(1.0, k, 0.8), 0.6, 1.6)
 	_fit_target = tgt; _fit_dist = dist
 	cam.position = tgt + CAM_DIR * dist; cam.look_at(tgt, Vector3.UP)
+	_sync_mini_shadow_distance()
 
 # Called once per sector build from the initial framing camera; live motion never dirties the sky radiance cubemap.
 func _sync_sky_direction() -> void:

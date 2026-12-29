@@ -32,11 +32,17 @@ static func _portrait_msaa(parent: Node = null) -> Viewport.MSAA:
 		_: return Viewport.MSAA_4X
 
 
+static func fleet_cache_key(tpl: String, code: String, pixels: Vector2i, msaa: Viewport.MSAA) -> String:
+	var base := cache_key("fleet", tpl, code, pixels)
+	return base if msaa == Viewport.MSAA_4X else "%s|msaa%d" % [base, int(msaa)]
+
+
 static func make(parent: Node, C, ship: Dictionary, pixels: Vector2i, live := false, target: Object = null) -> Dictionary:
 	var info := _resolve_code(C, ship)
 	var code: String = info["code"]
+	var msaa := _portrait_msaa(parent)
 	# Issue 4588: look for a finished picture before loading the hull.
-	var ckey := "" if live else cache_key("fleet", str(ship["tpl"]), code, pixels)
+	var ckey := "" if live else fleet_cache_key(str(ship["tpl"]), code, pixels, msaa)
 	if not live:
 		var hit := _reuse_cached_or_pending(ckey, code, target)
 		if not hit.is_empty():
@@ -44,7 +50,7 @@ static func make(parent: Node, C, ship: Dictionary, pixels: Vector2i, live := fa
 	var built := _load_installed(code)
 	if built == null and info["cls"] != "Squadron": return {"code": code, "installed": false, "texture": null}
 	var vp = SubViewport.new(); vp.size = pixels; vp.own_world_3d = true
-	vp.msaa_3d = _portrait_msaa(parent)
+	vp.msaa_3d = msaa
 	vp.transparent_bg = true
 	vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if live else SubViewport.UPDATE_ONCE
 	parent.add_child(vp)

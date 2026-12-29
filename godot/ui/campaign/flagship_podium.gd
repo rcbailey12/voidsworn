@@ -19,6 +19,7 @@ const GANTRY_YAW := -23.0
 const GANTRY_TURN := 6.0
 const ORBIT_REST := 2.5
 const SILHOUETTE_INSET := 24.0
+const BAY_FRAME_LAYER := 1 << 10   # layer 11: bay kit receives light and BayKey shadows, excluded from BaySpot shadow_caster_mask
 var code := ""
 var installed := false
 var spin := true
@@ -85,6 +86,33 @@ func _sync_c37_sky_px() -> void:
 	(_env.sky.sky_material as ShaderMaterial).set_shader_parameter("px", deg_to_rad(_camera.fov) / maxf(vp_h, 720.0))
 
 
+func _apply_c37_quality(quality: String, calm: bool) -> void:
+	var hi_q := quality in ["high", "max"]
+	if is_instance_valid(_vp):
+		_vp.msaa_3d = Viewport.MSAA_4X if hi_q else (Viewport.MSAA_2X if quality == "medium" else Viewport.MSAA_DISABLED)
+	if _env != null:
+		_env.glow_enabled = hi_q
+		if hi_q:
+			_env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN; _env.glow_hdr_threshold = 1.15 if calm else 1.0
+			_env.glow_hdr_scale = 2.0; _env.glow_intensity = 0.24 if calm else 0.40
+			_env.glow_strength = 0.85 if calm else 0.95; _env.glow_bloom = 0.0
+			for lv in 7: _env.set_glow_level(lv, [0.0, 0.55, 0.85, 0.35, 0.0, 0.0, 0.0][lv])
+		if _env.sky != null: _env.sky.radiance_size = World.SKY.battle_radiance_size(quality)
+	if is_instance_valid(_key):
+		_key.shadow_enabled = hi_q
+		if hi_q:
+			_key.shadow_bias = float(Look.v2_of("bias")); _key.shadow_normal_bias = float(Look.v2_of("normal_bias"))
+			_key.shadow_blur = float(Look.v2_of("shadow_blur")); _key.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	if is_instance_valid(_softbox): _softbox.visible = quality != "low"
+
+func refresh_quality() -> void:
+	var q := _podium_quality()
+	if _gantry:
+		if _env != null and is_instance_valid(_key) and is_instance_valid(_fill): _apply_bay_quality(q); _apply_bay_lighting(_bay_fac)
+	else:
+		_apply_c37_quality(q, bool(_player_settings().get("reduce_flashing", false)))
+
+
 func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	_stop_dof()
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -102,7 +130,6 @@ func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 		code = tpl
 	var length := HT.drawn_length(code, cls)
 	var quality := _podium_quality()
-	var hi_q := quality in ["high", "max"]
 	var calm := bool(_player_settings().get("reduce_flashing", false))
 
 	var box := SubViewportContainer.new()
@@ -112,7 +139,6 @@ func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_vp = SubViewport.new()
 	_vp.own_world_3d = true
-	_vp.msaa_3d = Viewport.MSAA_4X if hi_q else (Viewport.MSAA_2X if quality == "medium" else Viewport.MSAA_DISABLED)
 	_vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 	box.add_child(_vp)
 	var world := World.new()
@@ -126,27 +152,14 @@ func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	var key := DirectionalLight3D.new()
 	key.name = "ThreeQuarterKey"
 	world.add_child(key)
+	_key = key
 	var rim := DirectionalLight3D.new()
 	world.add_child(rim)
 	Look.apply_ship_stage_env(e, key, rim, 42.0)   # issue 4440: one rig on every ship picture
-	e.glow_enabled = hi_q
-	if hi_q:
-		e.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
-		e.glow_hdr_threshold = 1.15 if calm else 1.0
-		e.glow_hdr_scale = 2.0
-		e.glow_intensity = 0.24 if calm else 0.40
-		e.glow_strength = 0.85 if calm else 0.95
-		e.glow_bloom = 0.0
-		for lv in 7: e.set_glow_level(lv, [0.0, 0.55, 0.85, 0.35, 0.0, 0.0, 0.0][lv])
-	key.shadow_enabled = hi_q
-	if hi_q:
-		key.shadow_bias = float(Look.v2_of("bias")); key.shadow_normal_bias = float(Look.v2_of("normal_bias"))
-		key.shadow_blur = float(Look.v2_of("shadow_blur")); key.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	rim.shadow_enabled = false
 	rim.light_color = Color.WHITE.lerp(accent, 0.42)
 	_softbox = _make_studio_softbox(world, Color(1.0, 0.96, 0.90).lerp(accent, 0.15), 1.45, 1.55)
-	if quality == "low":
-		_softbox.visible = false
+	_apply_c37_quality(quality, calm)
 
 	_pivot = Node3D.new()
 	_pivot.name = "FlagshipTurn"
@@ -945,6 +958,7 @@ static func _bay_part(parent: Node3D, kit: Dictionary, part_name: String, pos: V
 	var mi := MeshInstance3D.new()
 	mi.name = part_name
 	mi.mesh = entry["mesh"]
+	mi.layers = BAY_FRAME_LAYER
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	mi.transform = Transform3D(basis_v * Basis.from_scale(scale_v), pos)
 	parent.add_child(mi, true)
@@ -981,8 +995,7 @@ static func _bay_flush_batches(parent: Node3D, kit: Dictionary, batches: Diction
 			if m is Material and (m as Material).has_meta("look_rim_none"):
 				rim_none = true
 				break
-		if not rim_none:
-			mmi.layers |= Look.RIM_SOFT_LAYER
+		mmi.layers = BAY_FRAME_LAYER if rim_none else (BAY_FRAME_LAYER | Look.RIM_SOFT_LAYER)
 		parent.add_child(mmi)
 
 
@@ -1114,6 +1127,7 @@ func _add_bay_spotlights(bay: Node3D, ship_center: Vector3, k: float, spot_side:
 		lamp.spot_angle = 30.0
 		lamp.spot_attenuation = 0.8
 		lamp.shadow_enabled = _bay_spot_shadows_on()
+		lamp.shadow_caster_mask = 1   # layer 1 (docked hull) only; bay kit on BAY_FRAME_LAYER never occludes its own work lamps
 		lamp.shadow_bias = 0.05
 		lamp.shadow_normal_bias = 1.0
 		var from: Vector3 = bay.transform * positions[idx]

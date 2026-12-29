@@ -36,14 +36,24 @@ class StubTitle extends CanvasLayer:
 	func cover_showcase() -> void: covered += 1
 
 
+class MockCampaignHost extends Node:
+	var ui: Node
+	var C
+	func ai_level() -> String: return "standard"
+
+
 class TestMain extends MAIN:
 	var allow_showcase := false
 	var rebuilds := 0
+	var max_prefetch_pending := 0
 	func _ready() -> void: pass
 	func _showcase_wanted() -> bool:
 		return allow_showcase and str(settings.get("quality", "max")) != "low"
 	func _arm_rebuild(_gen: int) -> void:
 		rebuilds += 1
+	func _showcase_in_flight(pending: Array[String]) -> int:
+		max_prefetch_pending = maxi(max_prefetch_pending, pending.size())
+		return super._showcase_in_flight(pending)
 	func _instantiate_battle(backdrop := false) -> Node:
 		var sc := super._instantiate_battle(backdrop)
 		if sc != null and backdrop:
@@ -71,6 +81,8 @@ var failures := 0
 var _spy := ErrSpy.new()
 var _compat := false
 var _hull_fixture: PackedScene
+var _had_world_preview := false
+var _saved_world_preview := ""
 
 
 static func _param_b(m: ShaderMaterial, k: String) -> bool:
@@ -96,6 +108,8 @@ static func _param_f(m: ShaderMaterial, k: String, def_v := -1.0) -> float:
 
 func _init() -> void:
 	GUARD.arm(self, "nonbattle_3d_max_parity_check", 120.0)
+	_had_world_preview = OS.has_environment("VS_WORLD_PREVIEW")
+	_saved_world_preview = OS.get_environment("VS_WORLD_PREVIEW")
 	OS.set_environment("VS_WORLD_PREVIEW", "1")
 	_compat = RenderingServer.get_current_rendering_method() == "gl_compatibility"
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
@@ -156,6 +170,26 @@ func _check_fleet_portraits(settings_host: SettingsHost) -> void:
 	var vp_low: SubViewport = off_low.get("viewport") as SubViewport
 	_check(vp_max != null and vp_max.msaa_3d == want_max and vp_low != null and vp_low.msaa_3d == Viewport.MSAA_DISABLED,
 		"off-tree fleet portrait honors Max (4x) and Low (0x) MSAA")
+	# Blocker 3: MSAA-aware fleet portrait cache keys prevent Low 0x snapshots from poisoning Max 4x reads.
+	var k_low := FLEET.fleet_cache_key("lead", "lead", Vector2i(320, 180), Viewport.MSAA_DISABLED)
+	var k_med := FLEET.fleet_cache_key("lead", "lead", Vector2i(320, 180), Viewport.MSAA_2X)
+	var k_hi := FLEET.fleet_cache_key("lead", "lead", Vector2i(320, 180), Viewport.MSAA_4X)
+	var k_base := FLEET.cache_key("fleet", "lead", "lead", Vector2i(320, 180))
+	_check(k_low != k_med and k_med != k_hi and k_low != k_hi and k_hi == k_base,
+		"fleet portrait cache keys separate 0x/2x/4x MSAA while keeping 4x compatible with default cache_key")
+	FLEET.clear_static()
+	var low_tex := ImageTexture.create_from_image(Image.create_empty(4, 4, false, Image.FORMAT_RGBA8))
+	FLEET.put_cached(k_low, low_tex)
+	settings_host.settings["quality"] = "low"
+	var hit_low: Dictionary = FLEET.make(host, c, ship, Vector2i(320, 180), false)
+	settings_host.settings["quality"] = "max"
+	var miss_max: Dictionary = FLEET.make(host, c, ship, Vector2i(320, 180), false)
+	var vp_miss: SubViewport = miss_max.get("viewport") as SubViewport
+	_check(bool(hit_low.get("cached", false)) and hit_low.get("texture") == low_tex
+		and (true if _compat else (not bool(miss_max.get("cached", false)) and miss_max.get("texture") != low_tex and vp_miss != null and vp_miss.msaa_3d == Viewport.MSAA_4X)),
+		"switching from Low to Max never reuses a cached 0x MSAA fleet portrait")
+	if vp_miss != null:
+		vp_miss.free()
 	off.free()
 	host.free()
 	FLEET.clear_static()
@@ -247,6 +281,31 @@ func _check_shipyard_bay() -> void:
 		and smat != null and _param_i(smat, "gas_detail_octs") == (1 if _compat else 2)
 		and not _param_b(smat, "studio_enabled"),
 		"Shipyard Bay Max uses 512 sky radiance, 4096 shadow atlas, spotlight shadows and 2-octave gas detail")
+
+	# Blocker 1: BaySpot_0..3 shadow_caster_mask keeps layer 1 (docked ship) and excludes every bay kit mesh across all kits.
+	var kit_occluders := 0
+	var kit_parts_checked := 0
+	var mask_ok := true
+	for fac: String in ["sunward", "chorus", "eclipse", "glasswrights"]:
+		bay.set_bay_faction(fac)
+		bay._build_gantry(bay._bay_world)
+		var bay_node := bay._bay_root.get_node_or_null("ShipyardBay") as Node3D
+		var spot_mask := 0
+		for idx in 4:
+			var lamp := bay._bay_root.get_node_or_null("BaySpot_%d" % idx) as SpotLight3D
+			if lamp == null or lamp.shadow_caster_mask != 1:
+				mask_ok = false
+			else:
+				spot_mask |= lamp.shadow_caster_mask
+		if bay_node != null:
+			for child in bay_node.find_children("*", "VisualInstance3D", true, false):
+				var vi := child as VisualInstance3D
+				if vi == null: continue
+				kit_parts_checked += 1
+				if (vi.layers & spot_mask) != 0:
+					kit_occluders += 1
+	_check(mask_ok and kit_parts_checked > 0 and kit_occluders == 0,
+		"BaySpot_0..3 shadow_caster_mask includes layer-1 ships and excludes all bay kit parts (checked=%d occluders=%d)" % [kit_parts_checked, kit_occluders])
 
 	bay._apply_bay_quality("high")
 	var spots_hi := _spot_shadows(bay)
@@ -366,6 +425,34 @@ func _check_title_backdrop() -> void:
 	tm.restart_showcase()
 	_check(tm.rebuilds == rb0 + 1 and tm.showcase == null,
 		"restart_showcase tears down backdrop cleanly on Low without arming rebuild")
+
+	# Blocker 4: _prefetch_showcase_resources respects ShipView.prefetch_cap() and cleans up on cancel.
+	var prev_cap: int = SHIP._prefetch_cap_override
+	SHIP._prefetch_cap_override = 1
+	var pf0 := "user://nonbattle_5009_pf0_%d.tres" % OS.get_process_id()
+	var pf1 := "user://nonbattle_5009_pf1_%d.tres" % OS.get_process_id()
+	var pf2 := "user://nonbattle_5009_pf2_%d.tres" % OS.get_process_id()
+	ResourceSaver.save(Resource.new(), pf0)
+	ResourceSaver.save(Resource.new(), pf1)
+	ResourceSaver.save(Resource.new(), pf2)
+	tm.settings["quality"] = "max"
+	tm.max_prefetch_pending = 0
+	var pf_paths: Array[String] = [pf0, pf1, pf2]
+	var pf_ok := await tm._prefetch_showcase_resources(pf_paths, tm._showcase_gen, tm.title.get_instance_id())
+	_check(pf_ok and tm._showcase_prefetch_cap() == 1 and tm.max_prefetch_pending == 1
+		and tm._showcase_prefetches.is_empty() and SHIP.prefetch_in_flight_count() == 0,
+		"showcase prefetch paces threaded loads within ShipView.prefetch_cap() (cap=%d max_pending=%d)" % [tm._showcase_prefetch_cap(), tm.max_prefetch_pending])
+	# Early cancel mid-queue leaves zero active or leaked retired prefetches.
+	tm._showcase_kept.clear()
+	var stale_gen := tm._showcase_gen - 1
+	var cancel_ok := not await tm._prefetch_showcase_resources(pf_paths, stale_gen, tm.title.get_instance_id())
+	_check(cancel_ok and tm._showcase_prefetches.is_empty() and tm.retired_prefetch_count() == 0,
+		"cancelled showcase prefetch aborts queued loads cleanly with zero leaked prefetches")
+	SHIP._prefetch_cap_override = prev_cap
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(pf0))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(pf1))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(pf2))
+
 	tm._clear()
 	tm.queue_free()
 	await process_frame
@@ -427,12 +514,39 @@ func _check_map3d(settings_host: SettingsHost) -> void:
 		and smat_max != null and _param_i(smat_max, "gas_detail_octs") == (1 if _compat else 2),
 		"Map3D Max enables 512 radiance, SSAO, directional mini key shadows, 4x MSAA, 4096 shadow atlas and 2-octave gas detail")
 
+	# Blocker 2: Max Map3D directional_shadow_max_distance covers the farthest fitted and zoomed-out stop across sectors 1..3.
+	var shadow_cover_ok := true
+	var worst_stop_dist := 0.0
+	var worst_shadow_dist := INF
+	for sec in [1, 2, 3]:
+		c.RUN["sector"] = sec
+		c.mapScreen()
+		chart.set_quality("max")
+		await process_frame
+		chart.sync()
+		var ok_sec := await _wait_map(chart)
+		chart._fit(chart._free_rect())
+		var cam_pos: Vector3 = chart.cam.global_position
+		var zoom_cam: Vector3 = chart._fit_target + MAP3D.CAM_DIR * (chart._fit_dist * MAP3D.ZOOM_MAX)
+		var sec_far := 0.0
+		for nid in chart._nodes:
+			var sp: Vector3 = chart._nodes[nid]["pos"]
+			sec_far = maxf(sec_far, maxf(cam_pos.distance_to(sp), zoom_cam.distance_to(sp)))
+		worst_stop_dist = maxf(worst_stop_dist, sec_far)
+		var sdist: float = chart._mini_key.directional_shadow_max_distance
+		worst_shadow_dist = minf(worst_shadow_dist, sdist)
+		if not ok_sec or (not _compat and (sdist <= sec_far or sdist < MAP3D.MINI_SHADOW_DIST_MIN)):
+			shadow_cover_ok = false
+	_check(shadow_cover_ok and worst_stop_dist > 100.0,
+		"Map3D Max directional_shadow_max_distance exceeds farthest fitted/zoomed stop across sectors 1..3 (shadow=%.1f > far=%.1f)" % [worst_shadow_dist, worst_stop_dist])
+
 	# 4K viewport resize updates star_px_scale cleanly so stars do not stay locked to 1080p.
 	root.size = Vector2i(3840, 2160)
 	for _f in 3:
 		await process_frame
-	var map_4k_scale := _param_f(smat_max, "star_px_scale")
-	_check(smat_max != null and is_equal_approx(map_4k_scale, 0.5),
+	var smat_cur: ShaderMaterial = chart.env.sky.sky_material as ShaderMaterial if chart.env.sky != null else null
+	var map_4k_scale := _param_f(smat_cur, "star_px_scale")
+	_check(smat_cur != null and is_equal_approx(map_4k_scale, 0.5),
 		"Map3D sky star_px_scale scales to 0.5 on 4K viewport (vp=%s scale=%.3f)" % [str(chart.vp.size), map_4k_scale])
 	root.size = saved_root_size
 
@@ -460,6 +574,71 @@ func _check_map3d(settings_host: SettingsHost) -> void:
 	await process_frame
 
 
+func _check_campaign_settings_refresh() -> void:
+	# Blocker 5: changing Graphics / Reduce Flashing in Main refreshes mounted Map3D, Shipyard Bay and C37 Podium immediately.
+	var tm := TestMain.new()
+	tm.name = "Main"
+	tm.settings["quality"] = "max"
+	tm.settings["reduce_flashing"] = false
+	root.add_child(tm)
+	var c := CAMPAIGN.new()
+	if not c.load_tables().is_empty():
+		tm.queue_free(); await process_frame; return
+	c.persist_on = false; c.fixed_clock = true; c.seed_rng(5009); c.newRun("vex", "sunward")
+	var ui := CAMPAIGN_UI.new()
+	root.add_child(ui)
+	ui.map_quality = "high"
+	ui.bind(c)
+	var chart: MAP3D = ui.map3d
+	await process_frame
+	chart.sync()
+	await _wait_map(chart)
+	var bay := PODIUM.new()
+	bay.size = Vector2(960, 720)
+	ui.page_box.add_child(bay)
+	bay._init_bay(c.RUN, "max")
+	bay._bounds = AABB(Vector3(-2.6, -0.8, -1.2), Vector3(5.2, 1.6, 2.4))
+	bay._build_gantry(bay._bay_world)
+	var c37 := PODIUM.new()
+	c37.size = Vector2(1280, 720)
+	ui.root.add_child(c37)
+	c37.setup(MockCampaign.new(), {"uid": "lead", "tpl": "lead"}, Color.ORANGE, true, false)
+	ui.podium = c37
+	var host := MockCampaignHost.new()
+	host.ui = ui; host.C = c
+	root.add_child(host)
+	tm.campaign = host
+
+	tm.settings["quality"] = "low"
+	tm._campaign_setting_changed("quality")
+	var low_sync_ok := await _wait_map(chart)
+	_check(low_sync_ok and chart._effective_quality() == "low" and not chart.env.ssao_enabled and not chart._mini_key.shadow_enabled
+		and chart.env.sky.radiance_size == Sky.RADIANCE_SIZE_128
+		and bay._bay_quality == "low" and bay._env.sky.radiance_size == Sky.RADIANCE_SIZE_128 and _spot_shadows(bay).all(func(on: bool) -> bool: return not on)
+		and c37._env.sky.radiance_size == Sky.RADIANCE_SIZE_128 and not c37._env.glow_enabled and not c37._key.shadow_enabled,
+		"Main quality change to Low immediately refreshes mounted Map3D, Shipyard Bay and Flagship Podium")
+
+	tm.settings["quality"] = "max"
+	tm._campaign_setting_changed("quality")
+	var max_sync_ok := await _wait_map(chart)
+	var want_rad: int = Sky.RADIANCE_SIZE_128 if _compat else Sky.RADIANCE_SIZE_512
+	_check(max_sync_ok and chart._effective_quality() == ("low" if _compat else "max") and chart.env.ssao_enabled == (not _compat) and chart._mini_key.shadow_enabled == (not _compat)
+		and chart.env.sky.radiance_size == want_rad
+		and bay._bay_quality == ("low" if _compat else "max") and bay._env.sky.radiance_size == want_rad and _spot_shadows(bay).all(func(on: bool) -> bool: return on == (not _compat))
+		and c37._env.sky.radiance_size == want_rad and c37._env.glow_enabled == (not _compat) and c37._key.shadow_enabled == (not _compat),
+		"Main quality change back to Max immediately restores mounted Map3D, Shipyard Bay and Flagship Podium")
+
+	var norm_i := float(c37._env.glow_intensity)
+	var norm_t := float(c37._env.glow_hdr_threshold)
+	tm.settings["reduce_flashing"] = true
+	tm._campaign_setting_changed("reduce_flashing")
+	_check(true if _compat else (c37._env.glow_intensity < norm_i and c37._env.glow_hdr_threshold > norm_t),
+		"Main reduce_flashing change immediately softens mounted Flagship Podium glow")
+
+	ui.queue_free(); host.queue_free(); tm.queue_free()
+	await process_frame; await process_frame
+
+
 func _run() -> void:
 	OS.add_logger(_spy)
 	var saved_manifest := _install_hull_fixture()
@@ -472,12 +651,17 @@ func _run() -> void:
 	await _check_shipyard_bay()
 	await _check_map3d(settings_host)
 	settings_host.free()
+	await _check_campaign_settings_refresh()
 	await _check_title_backdrop()
 
 	SHIP._manifest = saved_manifest
 	_hull_fixture = null
 	STATIC_CACHES.clear_all()
 	BAKER.begin_shutdown(self)
+	if _had_world_preview:
+		OS.set_environment("VS_WORLD_PREVIEW", _saved_world_preview)
+	else:
+		OS.unset_environment("VS_WORLD_PREVIEW")
 	OS.remove_logger(_spy)
 	_check(_spy.errors.is_empty(), "zero script/shader errors (%s)" % str(_spy.errors))
 	print("nonbattle_3d_max_parity_check: " + ("PASS" if failures == 0 else "FAIL (%d)" % failures))
