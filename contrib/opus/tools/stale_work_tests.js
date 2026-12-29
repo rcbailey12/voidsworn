@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { analyze, branchPatterns, covered, report, fetchGithub, dispatch } = require('./stale_work.js');
+const { analyze, branchPatterns, covered, report, fetchPulls, fetchGithub, dispatch, MAX_CLOSED_PR_PAGES } = require('./stale_work.js');
 const { refreshWaiting } = require('../../../tools/pc/pc_status.js');
 
 const patterns = branchPatterns(fs.readFileSync(path.join(__dirname, '../../../.github/workflows/auto_pr.yml'), 'utf8'));
@@ -194,6 +194,95 @@ for (const replies of [['moved'], ['a1', '0'], ['a1', '1', '3833']]) {
 }
 const rejected = dispatch('acme/game', live.defaultBranch, live.out.noPr, () => { throw new Error('planted 422'); });
 assert.deepEqual(rejected, { sent: [], failed: ['codex/issue-2148: planted 422'] });
+
+// Issue 4992: bounded 14-day closed-PR pagination + backfill of >14d prerequisite/delivered PRs.
+{
+  const ago = d => t(d * 24);
+  const asked = [];
+  const bounded = fetchPulls('acme/game', now, args => {
+    asked.push(args[1]);
+    if (args[1].includes('state=open')) {
+      return JSON.stringify({ number: 50, state: 'open', merged_at: null, closed_at: null, updated_at: ago(90), created_at: ago(120), head: 'opus/issue-50', head_sha: 'oldopen', base: 'main', title: 'Old open', body: '', local_head: true });
+    }
+    if (args[1].endsWith('page=1')) {
+      return Array.from({ length: 100 }, (_, i) => JSON.stringify({ number: 4900 - i, state: 'closed', merged_at: ago(3), closed_at: ago(3), updated_at: ago(3), created_at: ago(4), head: 'codex/issue-' + (4900 - i), head_sha: 's' + i, base: 'main', title: 't', body: '', local_head: true })).join('\n');
+    }
+    if (args[1].endsWith('page=2')) {
+      return [
+        ...Array.from({ length: 39 }, (_, i) => JSON.stringify({ number: 4800 - i, state: 'closed', merged_at: ago(10), closed_at: ago(10), updated_at: ago(10), created_at: ago(11), head: 'codex/issue-' + (4800 - i), head_sha: 'h' + i, base: 'main', title: 't', body: '', local_head: true })),
+        JSON.stringify({ number: 1200, state: 'closed', merged_at: ago(60), closed_at: ago(60), updated_at: ago(2), created_at: ago(61), head: 'codex/issue-1200', head_sha: 'cm', base: 'main', title: 'Commented', body: '', local_head: true }),
+        ...Array.from({ length: 60 }, (_, i) => JSON.stringify({ number: 4700 - i, state: 'closed', merged_at: ago(20), closed_at: ago(20), updated_at: ago(20), created_at: ago(21), head: 'codex/issue-' + (4700 - i), head_sha: 'o' + i, base: 'main', title: 'old', body: '', local_head: true })),
+      ].join('\n');
+    }
+    assert.fail('Pagination should have stopped before ' + args[1]);
+  });
+  assert.equal(asked.length, 3, '1 open + 2 closed pages only');
+  assert.equal(bounded.length, 141);
+  assert.ok(bounded.some(p => p.number === 50 && p.state === 'open'), '90-day open PR kept');
+  assert.ok(bounded.some(p => p.number === 1200), '60-day merged PR with recent comment kept');
+  assert.ok(!bounded.some(p => p.number === 4700), '20-day closed PR cut off');
+  let pages = 0;
+  fetchPulls('acme/game', now, args => {
+    if (args[1].includes('state=open')) return '';
+    pages++;
+    return Array.from({ length: 100 }, (_, i) => JSON.stringify({ number: pages * 1000 + i, state: 'closed', updated_at: ago(1), head: 'x', head_sha: 's', base: 'main', local_head: true })).join('\n');
+  });
+  assert.equal(pages, MAX_CLOSED_PR_PAGES, 'closed PR pagination hard-capped');
+
+  // Both sides of day 14: 13d in-window vs 20d out-of-window holds (merged, closed unmerged, superseded by issue or branch) + delivered open/closed jobs.
+  const openIssues = [
+    { number: 601, title: 'Wait on 13d merged PR', labels: ['opus'], created_at: ago(30), updated_at: ago(25), body: 'Owner: opus\n## THIS IS THE JOB NOW (run 1)\nHOLD until PR 701 merges.\n' },
+    { number: 602, title: 'Wait on 20d merged PR', labels: ['opus'], created_at: ago(30), updated_at: ago(25), body: 'Owner: opus\n## THIS IS THE JOB NOW (run 1)\nHOLD until PR 702 merges.\n' },
+    { number: 603, title: 'Blocked on 20d closed unmerged PR', labels: ['opus', 'blocked'], created_at: ago(30), updated_at: ago(25), body: 'Owner: opus\n**Hold:** after PR 703 lands.\n## THIS IS THE JOB NOW (run 1)\n' },
+    { number: 604, title: 'Blocked on 20d superseded PR (issue done)', labels: ['opus', 'blocked'], created_at: ago(30), updated_at: ago(25), body: 'Owner: opus\n**Hold:** PR 704 (#799) is the stand-in.\n## THIS IS THE JOB NOW (run 1)\n' },
+    { number: 606, title: 'Blocked on 20d superseded PR (same branch)', labels: ['opus', 'blocked'], created_at: ago(30), updated_at: ago(25), body: 'Owner: opus\n**Hold:** after PR 706 merges.\n## THIS IS THE JOB NOW (run 1)\n' },
+    { number: 605, title: 'Delivered open job 20d ago', labels: ['opus'], created_at: ago(25), updated_at: ago(24), body: 'Owner: opus\n## THIS IS THE JOB NOW (run 1)\nBuild feature.\n' },
+  ];
+  const closedIssues = [
+    { number: 607, title: 'Closed this week with 20d merged PR', state: 'closed', state_reason: 'completed', closed_at: ago(2), labels: ['opus'] },
+  ];
+  const prsByNum = {
+    701: { number: 701, state: 'closed', merged_at: ago(13), closed_at: ago(13), updated_at: ago(13), created_at: ago(14), head: 'codex/issue-501', head_sha: 's1', base: 'main', title: 'Issue 501: ok', body: '', local_head: true },
+    702: { number: 702, state: 'closed', merged_at: ago(20), closed_at: ago(20), updated_at: ago(20), created_at: ago(21), head: 'codex/issue-502', head_sha: 's2', base: 'main', title: 'Issue 502: ok', body: '', local_head: true },
+    703: { number: 703, state: 'closed', merged_at: null, closed_at: ago(20), updated_at: ago(20), created_at: ago(21), head: 'claude/project-thread-dead', head_sha: 's3', base: 'main', title: 'Dead PR', body: 'Refs #798', local_head: true },
+    704: { number: 704, state: 'closed', merged_at: null, closed_at: ago(20), updated_at: ago(20), created_at: ago(21), head: 'claude/project-thread-sup', head_sha: 's4', base: 'main', title: 'Stand-in', body: 'Refs #799', local_head: true },
+    705: { number: 705, state: 'closed', merged_at: ago(20), closed_at: ago(20), updated_at: ago(20), created_at: ago(21), head: 'opus/issue-605', head_sha: 's5', base: 'main', title: 'Issue 605: delivered', body: 'Refs #605', local_head: true },
+    706: { number: 706, state: 'closed', merged_at: null, closed_at: ago(20), updated_at: ago(20), created_at: ago(21), head: 'codex/issue-797', head_sha: 's6', base: 'main', title: 'Old arm', body: 'Refs #797', local_head: true },
+    707: { number: 707, state: 'closed', merged_at: ago(19), closed_at: ago(19), updated_at: ago(19), created_at: ago(20), head: 'codex/issue-797', head_sha: 's7', base: 'main', title: 'Merged arm', body: 'Refs #797', local_head: true },
+    708: { number: 708, state: 'closed', merged_at: ago(20), closed_at: ago(20), updated_at: ago(20), created_at: ago(21), head: 'opus/issue-607', head_sha: 's8', base: 'main', title: 'Issue 607: delivered', body: 'Refs #607', local_head: true },
+  };
+  const backfilled = fetchGithub('acme/game', now, args => {
+    const ep = args[1];
+    if (ep === 'repos/acme/game') return 'main';
+    if (ep.includes('/branches?') || ep.includes('/pulls?state=open') || ep.includes('/issues/comments?')) return '';
+    if (ep.includes('/pulls?state=closed&per_page=100')) return [prsByNum[701], prsByNum[702]].map(x => JSON.stringify(x)).join('\n');
+    if (ep.includes('/pulls?state=closed&head=acme%3Acodex%2Fissue-797')) return JSON.stringify(prsByNum[707]);
+    if (ep.includes('/pulls?state=closed&head=')) return '';
+    const prM = /^repos\/acme\/game\/pulls\/(\d+)$/.exec(ep);
+    if (prM && prsByNum[prM[1]]) return JSON.stringify(prsByNum[prM[1]]);
+    if (prM) throw new Error('HTTP 404');
+    if (ep.includes('/issues?state=open')) return openIssues.map(x => JSON.stringify(x)).join('\n');
+    if (ep.includes('/issues?state=closed')) return closedIssues.map(x => JSON.stringify(x)).join('\n');
+    if (ep === 'repos/acme/game/issues/798') return JSON.stringify({ number: 798, state: 'open', state_reason: null, closed_at: null, pull_request: false });
+    if (ep === 'repos/acme/game/issues/799') return JSON.stringify({ number: 799, state: 'closed', state_reason: 'completed', closed_at: ago(18), pull_request: false });
+    if (ep === 'repos/acme/game/issues/797') return JSON.stringify({ number: 797, state: 'open', state_reason: null, closed_at: null, pull_request: false });
+    if (ep.includes('/issues/605/timeline?')) return JSON.stringify({ number: 705, merged_at: ago(20) });
+    if (ep.includes('/issues/607/timeline?')) return JSON.stringify({ number: 708, merged_at: ago(20) });
+    if (ep.includes('/timeline?')) return '';
+    assert.fail('Unexpected endpoint in 20d backfill fixture: ' + ep);
+  });
+  assert.deepEqual(backfilled.waiting.lifted.map(x => x.issue).sort(), [601, 602], 'both 13d and 20d merged hold PRs lift their jobs');
+  const h603 = backfilled.waiting.holds.find(x => x.issue === 603);
+  assert.deepEqual([h603.action, h603.closedUnmerged], ['replace', [703]], '20d closed unmerged PR triggers replace');
+  const h604 = backfilled.waiting.holds.find(x => x.issue === 604);
+  assert.equal(h604.action, 'release', '20d superseded PR (completed issue) lifts to release');
+  assert.ok(h604.merged.includes('704 (superseded)'));
+  const h606 = backfilled.waiting.holds.find(x => x.issue === 606);
+  assert.equal(h606.action, 'release', '20d superseded PR (same branch merged) lifts to release');
+  assert.ok(h606.merged.includes('706 (superseded)'));
+  assert.deepEqual(backfilled.waiting.idle, [], '20d delivered open issue is not listed as idle');
+  assert.deepEqual(backfilled.out.closedNoPr, [], '7d closed issue with 20d merged PR is not listed as closedNoPr');
+}
 
 // The PC fallback only dispatches stale_work, and only when a fresh run is needed.
 function tick(updated, status = 'completed') {

@@ -38,7 +38,7 @@ const HIGH_RISK = [
   [/^tools\/ci\/.+\.sh$/, 'a script the hosted checks run'],
   // The same kind of file as the gates above: each one decides which checks run, what they read or whether a PR counts as green.
   [/^(?:tools\/ci\/(?:pre_push_lint|pr_checks|tier_floor|godot_registry|select_local_checks)|contrib\/opus\/tools\/(?:run_all_checks|ci_diff_base|sparse_check_inputs))\.js$/, 'a check runner or gate'],
-  [/^(?:security\.md|t3\.json|\.worktreeinclude|\.claude\/(?:hooks\/|settings\.json$)|\.github\/actions\/|tools\/ci\/big_files(?:\.js|_allowlist\.json)$|tools\/pc\/(?:(?:runner_|codex_|work_|lane_|chain_issue\.|job_wrap\.|run_timeout\.|tmo\.|sandbox_handoff\.|scratch_done\.|capture_preflight\.|gpu_slots\.|key_prompt_guard\.|relay|pause_all\.|stop_run\.|t3_worktree_setup\.)|jobs\/opus_job_head[._]))/, 'a security or control-plane file'],
+  [/^(?:security\.md|t3\.json|\.worktreeinclude|\.claude\/(?:hooks\/|settings\.json$)|\.github\/actions\/|tools\/ci\/(?:big_files(?:\.js|_allowlist\.json)|late_pr_retry\.js|pr_dedup\.js|run_local_godot_check\.ps1|standing_seconds\.json|requirements\.txt)$|tools\/pc\/(?:(?:[^/]*_key\.|runner_|codex_|work_|lane_|chain_issue\.|job_wrap\.|run_timeout\.|tmo\.|sandbox_handoff\.|scratch_done\.|capture_preflight\.|gpu_slots\.|gpu_queue\.|queue_|key_prompt_guard\.|relay|pause_all\.|stop_run\.|t3_worktree_setup\.|autostart_|watcher|waiter_loop\.|board_events\.)|jobs\/opus_job_head[._]))/, 'a security or control-plane file'],
 ];
 const DOCUMENT = /^(?:docs|\.claude\/rules|\.agents\/skills|\.claude\/skills|contrib\/opus\/(?:findings|loop))\/.+\.md$/;
 const STORY = /^godot\/story\/data\/arcs\/[a-z]+\.json$/;

@@ -165,9 +165,9 @@ const jsonLines = s => s.split('\n').filter(Boolean).map(l => JSON.parse(l));
 const autoPrPath = path.join(__dirname, '../../../.github/workflows/auto_pr.yml');
 
 // Fetch all open PRs plus closed PRs updated within the recency window (stopping pagination at the cutoff).
+const PULL_JQ = repo => `{number, state, merged_at, closed_at, updated_at, created_at, head: .head.ref, head_sha: .head.sha, base: .base.ref, title, body, local_head: (((.head.repo.full_name // "") | ascii_downcase) == ${JSON.stringify(repo.toLowerCase())})}`;
 function fetchPulls(repo, now, request = gh) {
-  const jq = `.[] | {number, state, merged_at, updated_at, created_at, head: .head.ref, head_sha: .head.sha, base: .base.ref, title, body, local_head: (((.head.repo.full_name // "") | ascii_downcase) == ${JSON.stringify(repo.toLowerCase())})}`;
-  const byNumber = new Map(), cutoff = now - PULL_WINDOW_DAYS * 24 * HOUR;
+  const jq = `.[] | ${PULL_JQ(repo)}`, byNumber = new Map(), cutoff = now - PULL_WINDOW_DAYS * 24 * HOUR;
   for (const p of jsonLines(request(['api', `repos/${repo}/pulls?state=open&per_page=100&sort=updated&direction=desc`, '--paginate', '--jq', jq]))) byNumber.set(p.number, p);
   for (let page = 1; page <= MAX_CLOSED_PR_PAGES; page++) {
     const batch = jsonLines(request(['api', `repos/${repo}/pulls?state=closed&per_page=100&sort=updated&direction=desc&page=${page}`, '--jq', jq]));
@@ -182,20 +182,77 @@ function fetchPulls(repo, now, request = gh) {
   return [...byNumber.values()];
 }
 
+// Backfill >14-day PRs that open holds or job delivery checks still depend on (without paginating full PR history).
+function backfillWaitingPulls(repo, pulls, openIssues, closedIssues, request = gh) {
+  if (!openIssues.length && !closedIssues.length) return pulls;
+  const byNumber = new Map(pulls.map(p => [p.number, p])), oneJq = PULL_JQ(repo), listJq = `.[] | ${oneJq}`;
+  const knownIssues = new Set([...openIssues, ...closedIssues].map(i => i.number)), owner = repo.split('/')[0];
+  const fetchOnePr = n => {
+    if (byNumber.has(n)) return byNumber.get(n);
+    try {
+      const p = JSON.parse(request(['api', `repos/${repo}/pulls/${n}`, '--jq', oneJq]));
+      if (p?.number === n) { byNumber.set(n, p); return p; }
+    } catch { /* ordinary issue or missing: waiting_work reads /issues/N */ }
+    return null;
+  };
+  const holdNums = new Set(), openRefNums = new Set(), openByNum = new Map(openIssues.map(i => [i.number, i]));
+  for (const i of openIssues) {
+    const sec = waiting.currentSection(i.body);
+    const refs = (i.labels || []).includes('blocked') ? waiting.holdRefs(i.body, sec).refs : waiting.holdDeps(sec) || [];
+    for (const n of refs) { if (openByNum.has(n)) openRefNums.add(n); else if (!knownIssues.has(n) && !byNumber.has(n)) holdNums.add(n); }
+  }
+  for (const n of [...holdNums].slice(0, 60)) {
+    const p = fetchOnePr(n);
+    if (p && p.state === 'closed' && !p.merged_at && p.head && p.local_head !== false) {
+      try {
+        for (const q of jsonLines(request(['api', `repos/${repo}/pulls?state=closed&head=${encodeURIComponent(owner + ':' + p.head)}&per_page=10`, '--jq', listJq]))) {
+          if (!byNumber.has(q.number)) byNumber.set(q.number, q);
+        }
+      } catch { /* optional same-branch check */ }
+    }
+  }
+  const tlJq = `.[] | select(.event == "cross-referenced" and .source.issue.pull_request.merged_at != null and (((.source.issue.repository.full_name // "") | ascii_downcase) == ${JSON.stringify(repo.toLowerCase())})) | {number: .source.issue.number, merged_at: .source.issue.pull_request.merged_at}`;
+  const backfillIssue = (num, minTime = -Infinity) => {
+    try {
+      for (const e of jsonLines(request(['api', `repos/${repo}/issues/${num}/timeline?per_page=100`, '--paginate', '--jq', tlJq]))) {
+        if (!byNumber.has(e.number) && (!Number.isFinite(minTime) || Date.parse(e.merged_at) >= minTime)) fetchOnePr(e.number);
+      }
+    } catch { /* unreadable timeline: keep existing window */ }
+  };
+  for (const i of openIssues) {
+    const labels = i.labels || [], isJob = labels.some(l => JOB_LABELS.includes(l)) || /^Owner:\s*\S/m.test(i.body || '');
+    const sec = waiting.currentSection(i.body), hasRun = /^## THIS IS THE JOB NOW/m.test(i.body || '');
+    const needRun = openRefNums.has(i.number) || (isJob && hasRun && !labels.some(l => ['running', 'ryan', 'blocked'].includes(l)));
+    if (!needRun) continue;
+    const start = hasRun ? waiting.runStart(i, sec) : { at: -Infinity, dayEnd: null, run: null };
+    const hasOpen = !openRefNums.has(i.number) && [...byNumber.values()].some(p => p.state === 'open' && waiting.prIssues(p).has(i.number));
+    const delivered = hasOpen || [...byNumber.values()].some(p => waiting.prIssues(p).has(i.number) && waiting.deliversRun(p, start));
+    if (!delivered) backfillIssue(i.number, start.at);
+  }
+  const mergedIss = new Set([...byNumber.values()].filter(p => p.merged_at).flatMap(p => [...waiting.prIssues(p)]));
+  for (const i of closedIssues) {
+    if (i.state_reason === 'completed' && (i.labels || []).some(l => JOB_LABELS.includes(l)) && !mergedIss.has(i.number)) backfillIssue(i.number);
+  }
+  return [...byNumber.values()];
+}
+
 function fetchGithub(repo, now, request = gh) {
   const since = new Date(now - 7 * 24 * HOUR).toISOString();
   const defaultBranch = request(['api', `repos/${repo}`, '--jq', '.default_branch']).trim();
   if (!defaultBranch) throw new Error('Could not read the default branch for ' + repo);
   const refs = jsonLines(request(['api', `repos/${repo}/branches?per_page=100`, '--paginate', '--jq', '.[] | {name, sha: .commit.sha}']));
-  const pulls = fetchPulls(repo, now, request);
   const issues = jsonLines(request(['api', `repos/${repo}/issues?state=closed&since=${since}&per_page=100`, '--paginate', '--jq',
     '.[] | select(.pull_request == null) | {number, title, state, state_reason, closed_at, labels: [.labels[].name]}']));
-  const openIssueNums = jsonLines(request(['api', `repos/${repo}/issues?state=open&per_page=100`, '--paginate', '--jq', '.[] | select(.pull_request == null) | .number']));
+  const openIssuesRoute = `repos/${repo}/issues?state=open&per_page=100`;
+  const openIssuesRaw = request(['api', openIssuesRoute, '--paginate', '--jq',
+    '.[] | select(.pull_request == null) | {number, title, body, created_at, updated_at, labels: [.labels[].name]}']);
+  const openIssues = jsonLines(openIssuesRaw);
+  const pulls = backfillWaitingPulls(repo, fetchPulls(repo, now, request), openIssues, issues, request);
   const patterns = branchPatterns(fs.readFileSync(autoPrPath, 'utf8'));
   const localPulls = pulls.filter(p => p.local_head);
   const coveredHeads = new Set(localPulls.map(p => p.head + ':' + (p.state === 'open' ? '' : p.head_sha)));
   const mergedHeads = new Set(pulls.filter(p => p.merged_at && (!p.base || p.base === defaultBranch)).map(p => p.head_sha));
-  const activeIssues = new Set([...openIssueNums, ...issues.map(i => i.number),
+  const activeIssues = new Set([...openIssues.map(i => i.number), ...issues.map(i => i.number),
     ...pulls.flatMap(p => [issueOf(p.head), issueOf(p.title), ...[...(p.body || '').matchAll(/\bRefs #(\d{2,5})\b/g)].map(m => Number(m[1]))].filter(Boolean))]);
   const maxKnownIssue = activeIssues.size ? Math.max(...activeIssues) : 0;
   const byName = new Map(refs.map(r => [r.name, r])), commitDates = new Map(), branches = [];
@@ -203,7 +260,7 @@ function fetchGithub(repo, now, request = gh) {
   for (const r of refs) {
     const isPartial = r.name.endsWith('-partial'), full = isPartial ? byName.get(r.name.slice(0, -8)) : null;
     const iss = isPartial ? null : issueOf(r.name);
-    const staleClosed = Boolean(iss && openIssueNums.length && iss <= maxKnownIssue && !activeIssues.has(iss));
+    const staleClosed = Boolean(iss && openIssues.length && iss <= maxKnownIssue && !activeIssues.has(iss));
     const need = isPartial ? SEAT_PREFIX.test(r.name) && !(full && full.sha === r.sha) : SEAT_PREFIX.test(r.name) &&
       !mergedHeads.has(r.sha) && !coveredHeads.has(r.name + ':') && !coveredHeads.has(r.name + ':' + r.sha) &&
       !(covered(patterns, r.name) ? findOpenBuildPrForBranch(r.name, localPulls) : /^muse\/wip-|\/pin-/.test(r.name)) && !staleClosed;
@@ -219,7 +276,8 @@ function fetchGithub(repo, now, request = gh) {
   }
   const comments = jsonLines(request(['api', `repos/${repo}/issues/comments?since=${since}&per_page=100`, '--paginate', '--jq',
     '.[] | {issue: (.issue_url | split("/") | last), user: .user.login, created_at, updated_at, body}']));
-  const waitingData = waiting.fetchWaiting(repo, now, { pulls, issues, comments }, request);
+  const waitingReq = args => (args[0] === 'api' && args[1] === openIssuesRoute) ? openIssuesRaw : request(args);
+  const waitingData = waiting.fetchWaiting(repo, now, { pulls, issues, comments }, waitingReq);
   const r = analyze({ branches, pulls, issues, comments }, patterns, now, (partial, full) => {
     // Compare immutable SHAs in this order: an "ahead" full head contains the partial tip.
     // If the compare cannot establish that, keep the partial visible.
@@ -304,4 +362,4 @@ function main() {
   if (failed.length) process.exitCode = 1;
 }
 if (require.main === module) main();
-module.exports = { analyze, branchPatterns, covered, report, fetchPulls, fetchGithub, dispatch, PULL_WINDOW_DAYS, MAX_CLOSED_PR_PAGES };
+module.exports = { analyze, branchPatterns, covered, report, fetchPulls, backfillWaitingPulls, fetchGithub, dispatch, PULL_WINDOW_DAYS, MAX_CLOSED_PR_PAGES };
