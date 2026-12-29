@@ -272,14 +272,18 @@ func _test_flipbook_mipmaps(errors: ErrorLog) -> void:
 		and SH.DEATH_FLIPBOOK.count("vec4 gas = mix(texture(atlas, ua), texture(atlas, ub), blend);") == 1,
 		"DEATH_FLIPBOOK clamps cell-local derivatives for textureGrad while keeping pilot/burn5 patch anchor")
 
-	# DAMAGE_PLUME sampler and cell-clamped textureGrad contract.
+	# DAMAGE_PLUME sampler and cell-clamped textureGrad contract (separate colour and heat helpers).
 	_check(SH.DAMAGE_PLUME.contains("uniform sampler2D colour_atlas : filter_linear_mipmap, repeat_disable;")
 		and SH.DAMAGE_PLUME.contains("uniform sampler2D heat_atlas : filter_linear, repeat_disable;"),
 		"DAMAGE_PLUME uses filter_linear_mipmap on colour_atlas and keeps heat_atlas on filter_linear")
 	_check(SH.DAMAGE_PLUME.contains("clamp(dFdx(uv) * 0.25, vec2(-0.04), vec2(0.04))")
 		and SH.DAMAGE_PLUME.contains("clamp(dFdy(uv) * 0.25, vec2(-0.04), vec2(0.04))")
-		and SH.DAMAGE_PLUME.contains("textureGrad(sheet, (a + uv) * 0.25, dux, duy)"),
-		"DAMAGE_PLUME vent_cell samples with cell-clamped textureGrad")
+		and SH.DAMAGE_PLUME.contains("textureGrad(sheet, (a + uv) * 0.25, dux, duy)")
+		and SH.DAMAGE_PLUME.count("vec4 vent_cell(") == 1
+		and SH.DAMAGE_PLUME.contains("vec4 vent_heat_cell(sampler2D sheet, vec2 uv, float frame)")
+		and SH.DAMAGE_PLUME.contains("vent_heat_cell(heat_atlas,")
+		and not SH.DAMAGE_PLUME.contains("vent_cell(heat_atlas,"),
+		"DAMAGE_PLUME separates mipmapped vent_cell(colour_atlas) from linear vent_heat_cell(heat_atlas)")
 
 	# SHIELD non-mipmapped 4x4 data atlases stay on filter_linear.
 	_check(SH.SHIELD.contains("uniform sampler2D shield_ripple : filter_linear, repeat_disable;")

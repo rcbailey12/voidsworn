@@ -378,6 +378,13 @@ vec4 vent_cell(sampler2D sheet, vec2 uv, float frame) {
 	return mix(textureGrad(sheet, (a + uv) * 0.25, dux, duy), textureGrad(sheet, (b + uv) * 0.25, dux, duy), fract(frame));
 }
 
+vec4 vent_heat_cell(sampler2D sheet, vec2 uv, float frame) {
+	float f = floor(frame);
+	vec2 a = vec2(mod(f, 4.0), floor(f / 4.0));
+	vec2 b = vec2(mod(f + 1.0, 4.0), floor((f + 1.0) / 4.0));
+	return mix(texture(sheet, (a + uv) * 0.25), texture(sheet, (b + uv) * 0.25), fract(frame));
+}
+
 void vertex() {
 	vec3 root = MODELVIEW_MATRIX[3].xyz + mat3(VIEW_MATRIX) * world_velocity * max(scene_t - born, 0.0);
 	vec3 outwards = mat3(MODELVIEW_MATRIX) * axis_local;
@@ -441,7 +448,7 @@ void fragment() {
 		float t = age;
 		if (t < core_clip) {
 			vec2 hot_uv = vec2(clamp(0.5 + x * 0.31, 0.02, 0.98), mix(0.92, 0.55, clamp(s * 2.5, 0.0, 1.0)));
-			float heat = vent_cell(heat_atlas, hot_uv, t / core_clip * 9.0).b;
+			float heat = vent_heat_cell(heat_atlas, hot_uv, t / core_clip * 9.0).b;
 			float pulse = smoothstep(0.0, 0.035, t) * (1.0 - smoothstep(0.055, core_clip, t));
 			core = smoothstep(0.08, 0.76, heat) * pulse * (1.0 - smoothstep(0.24, 0.47, s));
 		}
