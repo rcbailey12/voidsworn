@@ -1286,6 +1286,7 @@ func _landmark_light(map: Dictionary, hw: Callable, deadstar: bool, bseed: int, 
 	_landmark = LOOK.landmark_rig(_sky_key, ctx)
 	# Keep the calibrated energies and directions. Only a staged local remnant changes the rig's colour.
 	if deadstar and remnant:
+		_look["rim_col"] = Vector3(REMNANT_LIGHT.r, REMNANT_LIGHT.g, REMNANT_LIGHT.b)
 		if _disc_light != null:
 			_disc_light.light_color = REMNANT_LIGHT
 		_landmark["sun_col"] = REMNANT_LIGHT
