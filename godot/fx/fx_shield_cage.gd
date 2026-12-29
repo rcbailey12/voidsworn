@@ -838,7 +838,7 @@ void fragment() {
 			vec3 hue = vec3(1.0, 0.16, 0.22) * br + vec3(0.18, 1.0, 0.42) * bg + vec3(0.22, 0.38, 1.0) * bb;
 			vec3 gc = rainbow(fr);
 			add += hs * face * env;
-			float hold = mix(0.65, 1.0 / max(life, 0.45), smoothstep(0.65, 0.30, bp));
+			float hold = mix(0.65, 1.0 / max(life, 0.45), 1.0 - smoothstep(0.30, 0.65, bp));
 			add2 += (hs * 2.5 * ridge + glint * 1.6) * env * hold;
 			add2 = add2 <= GLASS_KNEE ? add2 : GLASS_KNEE + (GLASS_CEIL - GLASS_KNEE) * (1.0 - exp(-(add2 - GLASS_KNEE) / (GLASS_CEIL - GLASS_KNEE)));
 			vec3 hn = hue / max(hs, 1e-3);
