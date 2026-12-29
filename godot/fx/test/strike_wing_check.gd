@@ -473,6 +473,122 @@ func _run() -> void:
 		dw.queue_free()
 		await process_frame
 
+	# 6b. Issue 5094 (WING-HOTPATH-V1A): dead trail_mat template stays at clock_now=0.0, typed parallel
+	# arrays share trails[i] references, 120-frame cap (<= 20), teleport collapse (size == 1), and inactive drain.
+	for row_v1a in [["chorus", "spore", 6, 0.2], ["sunward", "fighter", 4, 0.3]]:
+		var vfac: String = row_v1a[0]
+		var vkind: String = row_v1a[1]
+		var vcnt: int = int(row_v1a[2])
+		var vseed: float = float(row_v1a[3])
+		var vw := WING.new()
+		world.add_child(vw)
+		vw.setup(vfac, vkind, 3.0, vcnt, vseed)
+		vw.set_process(false)
+		check(is_equal_approx(float(vw.trail_mat.get_shader_parameter(&"clock_now")), 0.0),
+			"V1A %s template trail_mat clock_now starts at 0.0" % vfac)
+		var refs_ok := vw.trails.size() == vcnt and vw._trail_hists.size() == vcnt and vw._trail_mats.size() == vcnt \
+			and vw._trail_meshes.size() == vcnt and vw._trail_flags.size() == vcnt
+		for ci in vcnt:
+			var tr_c: Dictionary = vw.trails[ci]
+			if not is_same(tr_c["hist"], vw._trail_hists[ci]) or tr_c["mat"] != vw._trail_mats[ci] \
+					or (tr_c["node"] as MeshInstance3D).mesh != vw._trail_meshes[ci] \
+					or vw._trail_meshes[ci].get_surface_count() != 0:
+				refs_ok = false
+		check(refs_ok, "V1A %s typed parallel arrays share exact trails[i] references and start with 0 surfaces" % vfac)
+		var max_hist := 0
+		var cap_ok := true
+		var stern_ok := true
+		var mono_ok := true
+		var lag_ok := true
+		var prev_oldest: Array[float] = []
+		prev_oldest.resize(vcnt)
+		prev_oldest.fill(-1.0)
+		for _f in 120:
+			vw.step(1.0 / 60.0)
+			for ci in vcnt:
+				var hist: Array = vw.trails[ci]["hist"]
+				var mat: ShaderMaterial = vw.trails[ci]["mat"]
+				max_hist = maxi(max_hist, hist.size())
+				if hist.size() > 20:
+					cap_ok = false
+				var stern: Vector3 = (vw.craft[ci] as Node3D).to_global(vw._stern)
+				if (mat.get_shader_parameter(&"head_world") as Vector3).distance_to(stern) >= 1e-4:
+					stern_ok = false
+				if not hist.is_empty():
+					if is_equal_approx(float(hist[0][1]), vw.clock) and (hist[0][0] as Vector3).distance_to(stern) >= 1e-4:
+						stern_ok = false
+					var oldest_b := float(hist[-1][1])
+					if prev_oldest[ci] >= 0.0 and oldest_b < prev_oldest[ci] - 1e-6:
+						mono_ok = false
+					prev_oldest[ci] = oldest_b
+					if vw.clock - oldest_b > vw.trail_life + 1.0 / 30.0 + 1e-5:
+						lag_ok = false
+		check(is_equal_approx(float(vw.trail_mat.get_shader_parameter(&"clock_now")), 0.0),
+			"V1A %s dead template trail_mat clock_now stays 0.0 after 120 frames" % vfac)
+		check(is_equal_approx(float((vw.trails[0]["mat"] as ShaderMaterial).get_shader_parameter(&"clock_now")), vw.clock),
+			"V1A %s per-craft trail material clock_now tracks wing clock" % vfac)
+		check(cap_ok and max_hist >= 2 and max_hist <= 20,
+			"V1A %s 120-frame sample history stays capped <= 20 (max=%d)" % [vfac, max_hist])
+		check(stern_ok and mono_ok and lag_ok,
+			"V1A %s newest sample tracks stern and oldest birth advances within life bound" % vfac)
+		var surf_live := true
+		for ci in vcnt:
+			if (vw.trails[ci]["node"] as MeshInstance3D).mesh.get_surface_count() != 1:
+				surf_live = false
+		check(surf_live, "V1A %s every craft ribbon builds 1 surface after 120 frames" % vfac)
+		vw.position += Vector3(100.0, 0.0, 0.0)
+		vw.step(1.0 / 30.0)
+		var tele_ok := true
+		for ci in vcnt:
+			var hist: Array = vw.trails[ci]["hist"]
+			var sc := (vw.trails[ci]["node"] as MeshInstance3D).mesh.get_surface_count()
+			if hist.size() != 1 or sc != 0:
+				tele_ok = false
+		check(tele_ok, "V1A %s teleport 100u collapses history to size == 1 and 0 surfaces" % vfac)
+		vw.step(1.0 / 30.0)
+		var rebuild_ok := true
+		for ci in vcnt:
+			var hist: Array = vw.trails[ci]["hist"]
+			var sc := (vw.trails[ci]["node"] as MeshInstance3D).mesh.get_surface_count()
+			if hist.size() != 2 or sc != 1:
+				rebuild_ok = false
+		check(rebuild_ok, "V1A %s post-teleport step rebuilds ribbon surface cleanly" % vfac)
+		vw.active = false
+		for _f in 60:
+			vw.step(1.0 / 60.0)
+		var drain_ok := true
+		for ci in vcnt:
+			var hist: Array = vw.trails[ci]["hist"]
+			var mat: ShaderMaterial = vw.trails[ci]["mat"]
+			var sc := (vw.trails[ci]["node"] as MeshInstance3D).mesh.get_surface_count()
+			if not hist.is_empty() or sc != 0 \
+					or not is_equal_approx(float(mat.get_shader_parameter(&"anchor_ready")), 0.0) \
+					or not is_equal_approx(float(mat.get_shader_parameter(&"clock_now")), vw.clock) \
+					or (vw._trail_flags[ci] & WING._TRAIL_DRAINED_MASK) != WING._TRAIL_DRAINED_IDLE:
+				drain_ok = false
+		check(drain_ok, "V1A %s inactive drain reaches 0 samples, 0 surfaces, anchor_ready=0 and drained flags" % vfac)
+		for _f in 10:
+			vw.step(1.0 / 60.0)
+		check(is_equal_approx(float(vw.trail_mat.get_shader_parameter(&"clock_now")), 0.0)
+			and is_equal_approx(float((vw.trails[0]["mat"] as ShaderMaterial).get_shader_parameter(&"clock_now")), vw.clock)
+			and (vw.trails[0]["hist"] as Array).is_empty()
+			and (vw.trails[0]["node"] as MeshInstance3D).mesh.get_surface_count() == 0,
+			"V1A %s drained inactive short-circuit keeps 0 samples, 0 surfaces and live clock_now parity" % vfac)
+		vw.rearm(3.5, 0.7)
+		check(is_equal_approx(float(vw.trail_mat.get_shader_parameter(&"clock_now")), 0.0)
+			and is_equal_approx(float(vw.trail_mat.get_shader_parameter(&"trail_len")), 3.5)
+			and is_equal_approx(float((vw.trails[0]["mat"] as ShaderMaterial).get_shader_parameter(&"trail_len")), 3.5)
+			and (vw.trails[0]["hist"] as Array).is_empty()
+			and (vw.trails[0]["node"] as MeshInstance3D).mesh.get_surface_count() == 0,
+			"V1A %s rearm preserves trail_len, leaves template clock_now at 0.0 and clears surfaces" % vfac)
+		vw.step(1.0 / 30.0)
+		vw.step(1.0 / 30.0)
+		check((vw.trails[0]["hist"] as Array).size() == 2
+			and (vw.trails[0]["node"] as MeshInstance3D).mesh.get_surface_count() == 1,
+			"V1A %s wing rebuilds trails cleanly after rearm" % vfac)
+		vw.queue_free()
+		await process_frame
+
 	# 7. Mid-pass encounter teardown (park_encounter + reset_encounter): restores parked craft, clears stock, 0 orphan leaks.
 	var w_reset := _make_wing(world, fx, "w_reset", "chorus", "spore", Vector3.ZERO)
 	fx.volley("w_reset", "sq", "tgt", {"weapon_id": "sporeb", "shots": [true, true], "hits": [{"hull": 1}, {"hull": 1}]})
