@@ -3,6 +3,7 @@ extends SceneTree
 const FX := preload("res://fx/fx.gd")
 const W := preload("res://fx/fx_weapons.gd")
 const WAKE := preload("res://fx/test/laser_wake_travel_check.gd")
+const VERTEX := preload("res://tools/ci/vertex_probe.gd")
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const AIM := Vector3(48, 0, 0)
 var failures := 0
@@ -58,6 +59,54 @@ func _at(fx: FX, t: float) -> void:
 	fx.now = t
 	fx.step(0.0)
 
+func _gather(mat: ShaderMaterial, look: String, now: float) -> void:
+	# Run the actual weapon card at the proof's 45 degree FOV. Project its long axis at 1080p.
+	var lens := Projection.create_perspective(45.0, 16.0 / 9.0, 0.1, 400.0)
+	var probe := VERTEX.new(mat, {"MODEL_MATRIX": Projection.IDENTITY, "PROJECTION_MATRIX": lens,
+		"scene_t": now, "fx_px": 1.0, "fx_gain": 1.0, "fx_calm": 0.0, "VERTEX": Vector3(0, 0.5, 0)})
+	for depth: float in [170.0, 14.0]:
+		var got := probe.run({"VIEW_MATRIX": Projection(Transform3D(Basis.IDENTITY, Vector3.FORWARD * depth))})
+		if not probe.trouble.is_empty():
+			_check(false, look + " gather shader " + probe.trouble)
+			return
+		var edge: Vector4 = got["POSITION"]
+		var pixels := Vector2(edge.x * 1920.0, edge.y * 1080.0).length() / edge.w
+		if depth == 170.0:
+			_check(pixels >= 12.9 and pixels <= 13.2, look + " cam170 tight 9 px floor before tile padding")
+		else:
+			var native := float(mat.get_shader_parameter("extent")) * 1.45 * lens.y.y * 540.0 / depth
+			_check(is_equal_approx(pixels, native), look + " cam14 stays at bore size")
+
+func _miss(fx: FX, look: String, faction: String, life: float, draws: int) -> void:
+	var start: float = fx.now
+	var expected := RandomNumberGenerator.new()
+	expected.state = fx.rng.state
+	# Two fewer hit cards, one extra miss flare seed.
+	for i in range(draws - 1): expected.randf()
+	fx.spr_kinds = {}
+	var shots := fx.volley_at(Vector3.LEFT * 16.0, "lance", Vector3.RIGHT * 16.0,
+		{"weapon_id": look, "faction": faction, "shots": [false]})
+	var pose: Dictionary = fx.dstate["beam_poses"].back()
+	var cut := start + float(shots.fires[0]) + life
+	_at(fx, cut - 0.02)   # let the final emitter cards start
+	_at(fx, cut + 0.001)
+	var wake: PackedFloat32Array = fx.pools["laser_wake"].last_packet
+	var cooling_end := wake[7] + wake[11]
+	_check(is_equal_approx(wake[7], cut) and is_equal_approx(cooling_end, cut + 0.20), look + " miss wake")
+	var ends := {}
+	for part in pose.particles:
+		if part.role not in ["muzzle", "tip"]: continue
+		ends[part.role] = true
+		var limit := cut if part.role == "tip" else cooling_end
+		_check(part.data[7] + part.data[11] <= limit + 0.00001, look + " miss " + part.role)
+	var heat := false
+	for pic in pose.pictures:
+		heat = heat or pic.mi.get_meta("pic_key", "") == "wgas|lw_muzzle_heat"
+		_check(pic.end <= cooling_end + 0.00001, look + " miss card retires with wake")
+	_check(ends.size() == 2 and heat and fx.spr_kinds.get(18, 0) == 1, look + " only the muzzle cools on a miss")
+	_check(fx.rng.state == expected.state and is_equal_approx(shots.done, cut - start + 0.30), look + " miss draws and wait")
+	_at(fx, cut + 0.40)
+
 func _look(look: String, faction: String, fire: float, life: float, draws: int, mode := "") -> void:
 	var fx := FX.new()
 	fx.manual = true
@@ -82,16 +131,23 @@ func _look(look: String, faction: String, fire: float, life: float, draws: int, 
 	var cut := fire + life
 	# Suppress the separate impact recipe to isolate the beam's original RNG budget.
 	var times := W._shot(fx, look, "lance", 3, 0, 1, Vector3.ZERO, Vector3.RIGHT, {"p": AIM, "n": Vector3.LEFT, "shield": true},
-		0.0, Color.WHITE, {}, null, target, {"pd": true}, 1.0, 1.0, faction, {}, null, false, -INF, Vector3.ZERO, Vector3.INF, 1.0 if iris else 0.0, 0.10)
+		0.0, Color.WHITE, {}, null, target, {"pd": true}, 1.0, 1.0, faction, {}, null, false, -INF, Vector3.ZERO, Vector3.INF,
+		1.0 if iris else 0.0, 0.04 if look == "needle" else 0.10)
 	var pose: Dictionary = fx.dstate["beam_poses"].back()
 	_check(times == [fire + 0.03, cut + 0.30, fire, fire + 0.03, cut] and pose.fire_end == cut + 0.15 and pose.end == cut + 0.40, look + " clocks")
 	_at(fx, fire * 0.5)
 	if mode != "thin":
-		_check(pose.pictures.is_empty() == iris, look + " only the physical Iris owns its charge")
+		var gathers := 0
 		for pic in pose.pictures:
 			var mat: ShaderMaterial = pic.mi.material_override
-			_check(pic.mi.global_position == Vector3.ZERO and mat.get_shader_parameter("extent") <= 0.20
-				and mat.get_shader_parameter("min_pixels") == 0.0, look + " gather inside the bore")
+			_check(pic.mi.global_position == Vector3.ZERO and mat.get_shader_parameter("extent") <= (0.08 if look == "needle" else 0.20),
+				look + " gather inside the bore")
+			if pic.mi.get_meta("pic_key", "") == "wgas|lw_muzzle_gather_lance":
+				gathers += 1
+				_gather(mat, look, fx.now)
+			else:
+				_check(mat.get_shader_parameter("min_pixels") == 0.0, look + " no secondary floor")
+		_check(pose.pictures.is_empty() if iris else gathers == 1, look + " only the physical Iris owns its charge")
 	target.root.rotate_y(0.15)
 	_at(fx, fire + life * 0.5)
 	_check(pose.contact.p.is_equal_approx(target.to_world(AIM)) and (pool == null or pool.emitted == before), look + " live hold")
@@ -128,6 +184,8 @@ func _look(look: String, faction: String, fire: float, life: float, draws: int, 
 	_check(fx.rng.state == expected.state and fx.pools["null"].emitted == 0, look + " original draws and Gauss slots " + mode)
 	_at(fx, cut + 0.40)
 	_check(fx.dstate["beam_poses"].is_empty(), look + " original retirement")
+	if mode == "" and look != "needle":
+		_miss(fx, look, faction, life, draws)
 	if look == "nlance":
 		var start: float = fx.now
 		var shots := fx.volley_at(Vector3.ZERO, "lance", AIM, {"weapon_id": look, "faction": faction, "shots": [false, false, false]})

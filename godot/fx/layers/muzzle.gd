@@ -181,8 +181,11 @@ static func gauss_light(fx, from: Vector3, mn: Vector3, tf: float, col: Color, k
 
 # --------------------------------------------------------------------------------------------------- beams
 
-# The bake pulls the hoops and motes into a pin at its centre. Keep that centre
-# on the live socket and the whole tile inside the lip, with no pixel upscaling.
+# Only the centre of this tile is bright at the end of charge. The weapon shader
+# blends out the floor on approach so the bore sets the size up close.
+const GATHER_PX := 9.0
+
+
 static func beam_charge(fx, from: Vector3, dir: Vector3, fire: float, charge: float, col: Color, k: float, look: String, beam := {}) -> void:
 	if charge <= 0.0:
 		return
@@ -190,7 +193,7 @@ static func beam_charge(fx, from: Vector3, dir: Vector3, fire: float, charge: fl
 	var sz: float = k * BOOK.size(fx) * (0.55 if needle else 1.0)
 	var size := minf(1.40 * sz, float(beam.get("aperture", INF)))
 	BOOK.draw(fx, "lw_muzzle_gather_lance", from, dir, fire - charge, size, charge,
-		col, (2.0 if needle else 3.0) * _calm(fx), Vector3.ZERO, 1.0, 1.0, 0.0, null, -1.0, beam)
+		col, (2.0 if needle else 3.0) * _calm(fx), Vector3.ZERO, 1.0, 1.0, GATHER_PX, null, -1.0, beam)
 
 
 # Replaces the emitter flash burst of the lance, ion, pulsar, needle, nlance and doom beams in fx_weapons._shot.
@@ -216,10 +219,12 @@ static func beam_fire(fx, from: Vector3, dir: Vector3, tf: float, dur: float, co
 	var n := maxi(1, ceili(dur / 0.18))
 	for j in n:
 		var at := tf + dur * float(j) / float(n)
-		BOOK.draw(fx, "lw_muzzle_core_lance", from + dir * 0.05 * ka * u, dir, at, 0.78 * sz, dur / float(n) + 0.08, hot,
+		var overlap := minf(0.08, float(beam.get("miss_tail", INF))) if j == n - 1 else 0.08
+		BOOK.draw(fx, "lw_muzzle_core_lance", from + dir * 0.05 * ka * u, dir, at, 0.78 * sz, dur / float(n) + overlap, hot,
 			(1.8 if needle else 2.4) * c, Vector3.ZERO, 1.0, 0.0, 6.0 if needle else 9.0, null, -1.0, beam)
 	# the emitter cools when the beam cuts off
-	BOOK.draw(fx, "lw_muzzle_heat", from + dir * 0.05 * ka * u, dir, tf + dur - 0.04, 0.72 * sz, 0.36, col, 1.4 * c,
+	var heat_life := 0.04 + float(beam.get("miss_tail", 0.32))
+	BOOK.draw(fx, "lw_muzzle_heat", from + dir * 0.05 * ka * u, dir, tf + dur - 0.04, 0.72 * sz, heat_life, col, 1.4 * c,
 		Vector3.ZERO, 1.0, 0.0, 0.0, null, -1.0, beam)
 
 
@@ -229,7 +234,7 @@ static func doom_charge(fx, from: Vector3, dir: Vector3, mn: Vector3, tf: float,
 	var sz: float = ka * BOOK.size(fx)
 	var size := minf(1.90 * sz, float(beam.get("aperture", INF)))
 	BOOK.draw(fx, "lw_muzzle_gather_lance", from, dir, tf - charge, size, charge,
-		col.lerp(Color.WHITE, 0.2), 3.2 * _calm(fx), Vector3.ZERO, 1.0, 1.0, 0.0, null, -1.0, beam)
+		col.lerp(Color.WHITE, 0.2), 3.2 * _calm(fx), Vector3.ZERO, 1.0, 1.0, GATHER_PX, null, -1.0, beam)
 	_w().beam_light(fx, beam, from, dir, mn, ka, tf - charge, charge, 6.0, col)
 	if fx.quality == "low":
 		return

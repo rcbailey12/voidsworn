@@ -1351,6 +1351,9 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 	var beam := _beam_pose(A, from, dir, Tg, tg, mn) if lk in ["needle", "nlance", "lance", "ion", "pulsar", "doom"] else {}
 	if not beam.is_empty():
 		beam["aperture"] = _aperture_limit(A, muzzle_r) * 0.8 / fx.unit
+		if not contact:
+			# Only linger for half a wake. Needle skips it and Null strokes can overlap.
+			beam["miss_tail"] = 0.0 if lk in ["needle", "nlance"] else BEAM_COOLING * 0.5
 	var rupture_tip := (family_of(lk) == "lance" and contact and not bool(tg.get("shield", false))
 		and not DEATH.rupture_palette(Tg).is_empty())
 	# Battle still gets the shield-break beat first. Bodies and the hull mark share the later contact.
@@ -2076,6 +2079,7 @@ static func _update_beam_poses(fx) -> void:
 
 
 const RIB_ECLIPSE_ARC := 10   # fx.RibbonKind.ECLIPSE_ARC: the Doom's fallback ribbon
+const BEAM_COOLING := 0.20
 
 
 # Interpolate across cutoff after sampling both hulls. Only the tip keeps following the plate.
@@ -2091,7 +2095,7 @@ static func _cool_beam(fx, beam: Dictionary) -> void:
 		beam["sample_tip"] = tip
 		return
 	beam.erase("cutoff")
-	var fade := minf(0.20, float(beam.get("replaced_at", INF)) - cut)
+	var fade := minf(BEAM_COOLING, float(beam.get("replaced_at", INF)) - cut)
 	if fx.now >= cut + fade:
 		return
 	if fx.now > cut and beam.has("sample_t"):
@@ -2146,7 +2150,8 @@ static func _beam_ends(fx, from: Vector3, target, contact: Dictionary, t: float,
 	_beam_sprite(fx, beam, from, t, life, muzzle_col, (1.4 if eclipse else 1.8) if layered else (2.0 if eclipse else 2.8),
 		0.85 * k * m_scale, (1.25 if eclipse else 1.05) * k * m_scale, 13, muzzle_px)
 	var tail := t + life - 0.05
-	_beam_sprite(fx, beam, from, tail, 0.40 if eclipse else 0.28, muzzle_col, 1.4 if eclipse else 1.3, 1.25 * k if eclipse else 1.1 * k,
+	var glow := 0.05 + float(beam.get("miss_tail", 0.35 if eclipse else 0.23))
+	_beam_sprite(fx, beam, from, tail, glow, muzzle_col, 1.4 if eclipse else 1.3, 1.25 * k if eclipse else 1.1 * k,
 		0.32 * k, 18, muzzle_px)
 	if tip:
 		_beam_target_end(fx, target, contact, t, life, end_col, k, eclipse, beam)
@@ -2180,6 +2185,10 @@ static func _beam_target_end(fx, target, contact: Dictionary, t: float, life: fl
 			book.draw(fx, "lw_muzzle_heat", cp + cn * lift_heat, cn, t + lead + 0.04, 0.92 * sz,
 				maxf(life - lead, 0.25) + 0.16, col, 1.25 * calm, Vector3.ZERO, 1.0, 0.0, 8.0, hit_src, -1.0, beam, lift_heat)
 	var afterglow := func l_beam_tip_tail() -> void:
+		if bool(contact.get("miss", false)):
+			# The live tip already fades to zero at cutoff. Only a surface can stay hot.
+			fx.rng.randf()   # the unused kind 18 sprite's seed
+			return
 		_refresh_surface_contact(target, contact)
 		_beam_sprite(fx, beam, contact["p"], tail, 0.45 if eclipse else 0.30, col, 1.5 if eclipse else 1.4, 2.0 * k if eclipse else 1.8 * k,
 			0.4 * k, 18, px, true)
@@ -2196,6 +2205,7 @@ static func _beam_target_end(fx, target, contact: Dictionary, t: float, life: fl
 static func _weapon_shader(fx, routed := false) -> Shader:
 	if not fx.dstate.has("weapon_flipbook_shader"):
 		var code: String = SH.patch(SH.DEATH_FLIPBOOK, "uniform float intensity = 1.0;",
+			"uniform bool beam_gather = false;\n" +
 			"uniform float intensity = 1.0;\nuniform vec3 weapon_tint = vec3(0.9, 0.6, 0.3);\nuniform float opacity = 1.0;\nuniform float aspect = 1.0;\nuniform float stretch_seat = 0.0;\nuniform float flame = 0.0;   // 1 for a burning tick's flame (fx_death.gd flipbook)\nuniform float spin = 0.0;\nuniform float vent = 0.0;\nuniform float vent_cone = 1.0;\nuniform float hot = 0.0;\nuniform float looping = 0.0;\nuniform float ignite = 0.0;\nuniform vec2 ignite_band = vec2(0.35, 0.80);\nuniform vec2 ignite_reach = vec2(0.03, 0.20);\nvarying flat vec2 v_end_mix;   // x: 1 draws the picture along its jet, 0 draws it square to the screen (a gun vent or a flame seen from its end). y: the card's size\nvarying flat float v_tall;   // how much of the picture a flame's card spans, 1 for the whole of it")
 		code = SH.patch(code, "vec2 up = mix(vec2(0.0, 1.0), axis, directional);",
 			"vec2 up = mix(vec2(sin(spin), cos(spin)), axis, directional);")
@@ -2298,8 +2308,13 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 		# and thins) instead of the death flash's skip-the-first-three-frames ramp.
 		code = SH.patch(code, "float frame = mix(age * 15.0, 3.0 + sqrt(age) * 12.0, plasma);",
 			"float frame = hot > 0.5 ? age * 15.0 : mix(age * 15.0, 3.0 + sqrt(age) * 12.0, plasma);")
+		# Once the atlas has been sampled, reverse only the light envelope for a distant pin.
 		code = SH.patch(code, "vec3 core = mix(vec3(0.65, 0.76, 0.93), vec3(0.9, 0.83, 0.68), age);",
-			"vec3 core = mix(weapon_tint, vec3(0.9), age * 0.45);")
+			"""if (beam_gather) {
+		float enlargement = v_end_mix.y / max(1.45 * extent, 0.0001);
+		age = mix(age, 1.0 - age, smoothstep(1.0, 2.0, enlargement));
+	}
+	vec3 core = mix(weapon_tint, vec3(0.9), age * 0.45);""")
 		# Issue 281 Cone B: the vent gas cools toward the weapon colour and darkens with age, so the cone reads as hot
 		# exhaust instead of a flat pale blob. The flash keeps its own palette (vent is 0 for every other kind).
 		code = SH.patch(code, "vec3 smoke = mix(vec3(0.12, 0.085, 0.18), vec3(0.42, 0.36, 0.50), lit);",
@@ -2311,7 +2326,10 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 		# Sample the whole framed cell instead and grow the quad by the same 1/0.46, so the gas keeps the on-screen size
 		# the F3 pixel floor was tuned for.
 		code = SH.patch(code, "float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));",
-			"float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX)) * 1.45;")
+			"""float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX)) * 1.45;
+	if (beam_gather) {
+		size = mix(extent * 1.45, size, smoothstep(26.0, 100.0, -view_c.z));
+	}""")
 		code = SH.patch(code, "float age = clamp(elapsed / max(lifetime, 0.001), 0.0, 1.0);",
 			"float age = looping > 0.5 ? 0.15 + 0.55 * (0.5 + 0.5 * sin(elapsed * 9.0 * mix(1.0, 0.35, fx_calm) + spin)) : clamp(elapsed / max(lifetime, 0.001), 0.0, 1.0);")
 		code = SH.patch(code, "float fade = 1.0 - smoothstep(0.70, 1.0, age);", "float fade = mix(1.0 - smoothstep(0.70, 1.0, age), pow(clamp(UV.y, 0.0, 1.0), 0.7), looping);")
@@ -2597,6 +2615,8 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 		m.set_shader_parameter("tear_normal", axis)
 		m.set_shader_parameter("velocity", velocity)
 		m.set_shader_parameter("min_pixels", px)
+		if kind == "lw_muzzle_gather_lance":
+			m.set_shader_parameter("beam_gather", not beam.is_empty())
 		m.set_shader_parameter("weapon_tint", Vector3(col.r, col.g, col.b))
 		m.set_shader_parameter("opacity", opacity)
 		m.set_shader_parameter("spin", seed * TAU)
@@ -6932,8 +6952,8 @@ const TURRET_LIGHT_KICK := 0.14   # a turreted gun outside SHOOTER_RECOIL: its b
 static func _miss_fade(fx, lk: String, Tg, tg: Dictionary, from: Vector3, fire_at: float, T: float, col: Color, dir: Vector3, k: float) -> float:
 	var exit: Vector3 = tg["p"]
 	if family_of(lk) == "lance":
-		if lk != "needle" and not tg.has("carried"):   # issue 3123: a carried beam fades at its far end, no flare
-			fx.spr(exit, T, 0.4, col, 2.0, 2.0 * k, 3.0 * k, 18)
+		if lk != "needle" and not tg.has("carried"):
+			fx.rng.randf()   # retired free-standing exit flare, separate from the live beam tip
 		return T
 	if lk == "ram":
 		return T
