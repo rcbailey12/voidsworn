@@ -1707,6 +1707,17 @@ func _battle_suspend(reads: HeldReads) -> void:
 	_new_run(11, 1, "boneyard")
 	var base := _loose()
 	var map := _map(1000000, true, Windowed)
+	# 1) Release BEFORE first load (Continue into a saved battle before map ever rendered).
+	map.release_for_battle()
+	var pre_ok: bool = map.released_for_battle() and map.root3 == null and (map._suspended as Dictionary).is_empty() and not map.loading
+	_check(pre_ok, "B release before first load drops viewport with empty suspended snapshot")
+	map.restore_after_battle()
+	map.backdrop = true
+	map.sync()
+	await _frames(2)
+	_check(not map.loading and _covers(map) == 0 and map.root3 == null,
+		"B backdrop sync after saved-battle resume raises no loading cover even without snapshot")
+	map.backdrop = false
 	map.sync()
 	await _settle(map)
 	await _frames(2)
@@ -1715,6 +1726,7 @@ func _battle_suspend(reads: HeldReads) -> void:
 	await _frames(2)
 	var want := _shown_shot(map)
 	var had_wrecks: bool = not map._wreck_assets.is_empty()
+	# 2) Release AFTER first load: suspend 4K hulls/wrecks, defer backdrop, restore camera on map return.
 	map.release_for_battle()
 	_check(map.root3 == null and map._wreck_assets.is_empty() and map._nodes.is_empty()
 		and map.vp.size == Vector2i(2, 2) and map.released_for_battle() and not map.loading,
@@ -1739,6 +1751,37 @@ func _battle_suspend(reads: HeldReads) -> void:
 	_check(is_equal_approx(float(map._uz_t), 0.78) and (map._pan_t as Vector3).is_equal_approx(Vector3(5.0, 0.0, -3.0)),
 		"B map return preserves pre-battle camera zoom/pan (uz=%.2f pan=%s)" % [float(map._uz_t), str(map._pan_t)])
 	await _drop(map)
+	# 3) Release DURING first load (seeded across cover-wait and mid-build slices).
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5093
+	var mid_bad: Array[String] = []
+	for cut_frames: int in [1, 3]:
+		var m_mid := _map(0, true, Windowed)
+		m_mid.sync()
+		await _frames(cut_frames)
+		m_mid.release_for_battle()
+		if rng.randf() < 0.5:
+			m_mid.sync()
+		await _frames(1)
+		if m_mid.loading or m_mid._building or m_mid.root3 != null or _covers(m_mid) != 0 or not m_mid.released_for_battle():
+			mid_bad.append("frame %d release not clean" % cut_frames)
+		m_mid.slice_us = 1000000
+		m_mid.restore_after_battle()
+		m_mid.backdrop = true
+		for _sync_i in (1 + rng.randi() % 2):
+			m_mid.sync()
+		await _frames(2)
+		if m_mid.loading or _covers(m_mid) != 0 or m_mid.root3 != null:
+			mid_bad.append("frame %d backdrop raised cover" % cut_frames)
+		m_mid.backdrop = false
+		m_mid.sync()
+		await _settle(m_mid)
+		await _frames(2)
+		var mid_got := _shown_shot(m_mid)
+		if mid_got != want:
+			mid_bad.append("frame %d rebuild diff: %s" % [cut_frames, first_change(want, mid_got)])
+		await _drop(m_mid)
+	_check(mid_bad.is_empty(), "B release during first load (frames 1, 3) cancels cleanly and rebuilds whole %s" % str(mid_bad))
 	await _reads_over(reads.scenes.keys())
 	_check(_loose() == base, "B battle suspend/resume leaves zero orphan nodes (%d)" % (_loose() - base))
 	done.append("B")

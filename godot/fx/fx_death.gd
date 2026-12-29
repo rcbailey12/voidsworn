@@ -2594,30 +2594,20 @@ static func _drop_oldest_session_cut() -> void:
 
 
 static func prune_session_cuts(keep_factions: Array, max_bytes := -1, max_count := -1) -> int:
-	var keep := {}
+	var keep := {}; var dropped := 0
 	for raw_f in keep_factions:
 		var s := str(raw_f).strip_edges()
-		if not s.is_empty():
-			keep[FactionIds.canon(s)] = true
-	var dropped := 0
+		if not s.is_empty(): keep[FactionIds.canon(s)] = true
 	for bk: Variant in _session_cuts.keys():
 		var fac := FactionIds.canon(str((bk as Array)[0])) if bk is Array and not (bk as Array).is_empty() else ""
-		if keep.has(fac):
-			continue
-		var b: Array = _session_cuts[bk]
-		var bucket_bytes := 0
-		for e: Dictionary in b:
-			bucket_bytes += int(e.get("bytes", 0))
-		_session_cuts.erase(bk)
-		dropped += b.size()
-		_session_cut_count = maxi(0, _session_cut_count - b.size())
+		if keep.has(fac): continue
+		var b: Array = _session_cuts[bk]; var bucket_bytes := 0
+		for e: Dictionary in b: bucket_bytes += int(e.get("bytes", 0))
+		_session_cuts.erase(bk); dropped += b.size(); _session_cut_count = maxi(0, _session_cut_count - b.size())
 		_session_cut_bytes = 0 if _session_cut_count == 0 else maxi(0, _session_cut_bytes - bucket_bytes)
-	while _session_cut_count > 0 and ((max_count > 0 and _session_cut_count > max_count) \
-			or (max_bytes > 0 and _session_cut_bytes > max_bytes)):
-		var before := _session_cut_count
-		_drop_oldest_session_cut()
-		if _session_cut_count >= before:
-			break
+	while _session_cut_count > 0 and ((max_count > 0 and _session_cut_count > max_count) or (max_bytes > 0 and _session_cut_bytes > max_bytes)):
+		var before := _session_cut_count; _drop_oldest_session_cut()
+		if _session_cut_count >= before: break
 		dropped += before - _session_cut_count
 	return dropped
 

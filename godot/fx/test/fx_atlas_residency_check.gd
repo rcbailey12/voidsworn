@@ -608,6 +608,195 @@ func _test_vram_format_accounting_and_defaults() -> void:
 		"bucket_vram_bytes reports canonical per-bucket bytes accurately")
 
 
+func _weak_stock_refs(paths: Array[String]) -> Array[WeakRef]:
+	var out: Array[WeakRef] = []
+	for p in paths:
+		var t: Variant = ATLAS_STOCK._entries.get(ATLAS_STOCK.normalize_path(p))
+		out.append(weakref(t) if t is Object else null)
+	return out
+
+
+func _test_stage_reuse_eviction_releases_textures(world: Node3D, cam: Camera3D) -> void:
+	STATIC_CACHES.clear_all()
+	var fx = _new_fx(world, cam, 0)
+	ATLAS_STOCK.register_fx(fx)
+	var chorus_paths: Array[String] = []
+	for asset: String in ["death_chorus_rupture", "death_chorus_ichor"]:
+		for ch: String in ["color", "flow", "thickness", "normal"]:
+			chorus_paths.append(DEATH_VFX.tex_path(asset, ch))
+	# Battle 1: Chorus on kept stage; emit both pooled death_vfx cards, then park/reset encounter.
+	var h1 := Node3D.new()
+	world.add_child(h1)
+	_add_box_ship(h1, fx, "ch_r1", "chorus", Vector3(-20.0, 0.0, 0.0), [["bio", "bioplasma"]], false)
+	await fx.warmup(cam, 0)
+	DEATH_VFX.emit_chorus_rupture(fx, null, Vector3.ZERO, Vector3.UP, fx.now, 10.0)
+	DEATH_VFX.emit_chorus_ichor(fx, null, Vector3.ZERO, Vector3.RIGHT, fx.now, 10.0)
+	fx.reset_encounter()
+	h1.free()
+	await process_frame
+	var weaks: Array[WeakRef] = _weak_stock_refs(chorus_paths)
+	var dv_b1: Dictionary = fx.dstate.get("death_vfx_atlases", {})
+	var all_alive := true
+	for i in chorus_paths.size():
+		if not ATLAS_STOCK.has_cached(chorus_paths[i]) or not dv_b1.has(chorus_paths[i]) \
+				or weaks[i] == null or weaks[i].get_ref() == null:
+			all_alive = false
+	_check(all_alive, "stage reuse battle 1 caches all 8 Chorus death_vfx sheets in stock and fx.dstate")
+	# Battles 2-4: Meridian, Eclipse, Glasswrights on the same kept stage evict Chorus.
+	for row: Array in [
+		["me_r2", "meridian", [["lance", "lance"]]],
+		["ec_r3", "eclipse", [["gauss", "gauss"]]],
+		["gl_r4", "glasswrights", [["torp", "startorp"]]],
+	]:
+		var hk := Node3D.new()
+		world.add_child(hk)
+		_add_box_ship(hk, fx, str(row[0]), str(row[1]), Vector3(20.0, 0.0, 0.0), row[2] as Array, false)
+		var plan: Dictionary = fx.stage_warm_plan()
+		await fx.warmup_delta(cam, plan, 0)
+		fx.stage_warm.note(plan)
+		fx.reset_encounter()
+		hk.free()
+		await process_frame
+	var dv_ev: Dictionary = fx.dstate.get("death_vfx_atlases", {})
+	var core_ev: Dictionary = fx.dstate.get("core_atlases", {})
+	var still_stock := 0
+	var still_dstate := 0
+	var still_weak := 0
+	for i in chorus_paths.size():
+		if ATLAS_STOCK.has_cached(chorus_paths[i]):
+			still_stock += 1
+		if dv_ev.has(chorus_paths[i]) or core_ev.has(chorus_paths[i]):
+			still_dstate += 1
+		if weaks[i] != null and weaks[i].get_ref() != null:
+			still_weak += 1
+	_check(ATLAS_STOCK.bucket_vram_bytes("chorus") == 0 and still_stock == 0
+		and still_dstate == 0 and still_weak == 0,
+		"stage reuse eviction drops all 8 Chorus sheets from stock, dstate, pools and releases WeakRefs (stock=%d dstate=%d weak=%d)" % [
+			still_stock, still_dstate, still_weak])
+	# Battle 5: returning to Chorus on the same kept stage re-warms cleanly under cover.
+	var h5 := Node3D.new()
+	world.add_child(h5)
+	_add_box_ship(h5, fx, "ch_r5", "chorus", Vector3(-20.0, 0.0, 0.0), [["bio", "bioplasma"]], false)
+	var plan5: Dictionary = fx.stage_warm_plan()
+	var chorus_in_plan5: bool = "chorus" in (plan5.get("factions", []) as Array)
+	await fx.warmup_delta(cam, plan5, 0)
+	var dv_b5: Dictionary = fx.dstate.get("death_vfx_atlases", {})
+	var reloaded: bool = chorus_in_plan5 and int(fx.late_shader_count()) == 0
+	for p in chorus_paths:
+		if not ATLAS_STOCK.has_cached(p) or not dv_b5.has(p):
+			reloaded = false
+	_check(reloaded, "returning to Chorus on kept stage re-detects missing bucket and reloads cleanly")
+	fx.reset_encounter()
+	h5.free()
+	fx.release(false)
+	fx.free()
+	STATIC_CACHES.clear_all()
+
+
+func _test_eviction_seeded_differential() -> void:
+	STATIC_CACHES.clear_all()
+	var facs: Array[String] = ["sunward", "hullbreakers", "meridian", "glasswrights", "eclipse", "chorus"]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5093
+	var cap := 3
+	var byte_cap := 96
+	ATLAS_STOCK.max_faction_buckets = cap
+	ATLAS_STOCK.max_faction_vram_bytes = byte_cap
+	# Synthetic 16-byte/32-byte/64-byte RGBA8 textures (2x2=16, 4x2=32, 4x4=64 bytes).
+	var tex_pool: Dictionary = {}
+	var sizes: Array[Vector2i] = [Vector2i(2, 2), Vector2i(4, 2), Vector2i(4, 4)]
+	for f in facs:
+		for k in 2:
+			var sz: Vector2i = sizes[(facs.find(f) + k) % sizes.size()]
+			var p := "res://synthetic_5093/%s_%d.png" % [f, k]
+			tex_pool[p] = ImageTexture.create_from_image(Image.create_empty(sz.x, sz.y, false, Image.FORMAT_RGBA8))
+	var common_p := "res://synthetic_5093/common.png"
+	var common_tex := ImageTexture.create_from_image(Image.create_empty(2, 2, false, Image.FORMAT_RGBA8))
+	ATLAS_STOCK._store_tex(common_p, common_tex, {"common": true})
+	# Plain reference model tracking buckets, lru, bytes and active set.
+	var ref_buckets := {"common": {common_p: true}}
+	var ref_entry_bytes := {common_p: 16}
+	var ref_lru: Array = []
+	var ref_active := {}
+	var ref_evict := func(prot: Dictionary) -> void:
+		while true:
+			var fbytes := 0
+			for p in ref_entry_bytes:
+				if not (ref_buckets["common"] as Dictionary).has(p):
+					fbytes += int(ref_entry_bytes[p])
+			var over_c := ref_lru.size() > cap
+			var over_b := fbytes > byte_cap and ref_lru.size() > 1
+			if not over_c and not over_b:
+				break
+			var victim := ""
+			for cand in ref_lru:
+				if not prot.has(cand):
+					victim = cand
+					break
+			if victim.is_empty():
+				break
+			ref_lru.erase(victim)
+			var vp: Dictionary = ref_buckets.get(victim, {})
+			ref_buckets.erase(victim)
+			for p in vp.keys():
+				var still := false
+				for b in ref_buckets:
+					if (ref_buckets[b] as Dictionary).has(p):
+						still = true
+						break
+				if not still:
+					ref_entry_bytes.erase(p)
+	var mismatches := 0
+	for step in 120:
+		var op := rng.randi() % 3
+		if op == 0:
+			var f := facs[rng.randi() % facs.size()]
+			var p := "res://synthetic_5093/%s_%d.png" % [f, rng.randi() % 2]
+			var tex: ImageTexture = tex_pool[p]
+			ATLAS_STOCK._store_tex(p, tex, {f: true})
+			var bset: Dictionary = ref_buckets.get(f, {})
+			bset[p] = true
+			ref_buckets[f] = bset
+			ref_entry_bytes[p] = tex.get_width() * tex.get_height() * 4
+			ref_lru.erase(f)
+			ref_lru.append(f)
+			var prot := ref_active.duplicate()
+			prot[f] = true
+			ref_evict.call(prot)
+		elif op == 1:
+			var chosen: Array[String] = []
+			for _j in (rng.randi() % 3):
+				chosen.append(facs[rng.randi() % facs.size()])
+			ATLAS_STOCK.set_active_factions(chosen)
+			ref_active.clear()
+			for f in chosen:
+				ref_active[f] = true
+				if ref_buckets.has(f):
+					ref_lru.erase(f)
+					ref_lru.append(f)
+			ref_evict.call(ref_active)
+		else:
+			var f := facs[rng.randi() % facs.size()]
+			ATLAS_STOCK.touch_factions([f])
+			var prot := ref_active.duplicate()
+			prot[f] = true
+			if ref_buckets.has(f):
+				ref_lru.erase(f)
+				ref_lru.append(f)
+			ref_evict.call(prot)
+		var ref_fbytes := 0
+		for p in ref_entry_bytes:
+			if not (ref_buckets["common"] as Dictionary).has(p):
+				ref_fbytes += int(ref_entry_bytes[p])
+		if ATLAS_STOCK.resident_factions() != ref_lru \
+				or ATLAS_STOCK.faction_vram_bytes() != ref_fbytes \
+				or ATLAS_STOCK.common_vram_bytes() != 16 \
+				or ATLAS_STOCK.common_vram_bytes() + ATLAS_STOCK.faction_vram_bytes() != ATLAS_STOCK.total_vram_bytes():
+			mismatches += 1
+	_check(mismatches == 0, "seeded 120-step differential check matches reference LRU and byte-cap model (mismatches=%d)" % mismatches)
+	STATIC_CACHES.clear_all()
+
+
 func _run() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -621,6 +810,8 @@ func _run() -> void:
 	await _test_sliced_async_warmup(world, cam)
 	_test_lru_eviction_and_budget()
 	_test_vram_format_accounting_and_defaults()
+	await _test_stage_reuse_eviction_releases_textures(world, cam)
+	_test_eviction_seeded_differential()
 	_test_dictionary_ship_entries(world, cam)
 	_test_encounter_state_reset_and_shutdown(world, cam)
 

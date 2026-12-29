@@ -203,7 +203,7 @@ func _resume_load() -> void:
 
 func _exit_tree() -> void:
 	if loading or _building: _leave_load()
-	_clear_suspended()
+	_suspended.clear()
 	_retire_fleet_prefetches()
 	_dead_hull_shaders.clear()
 	_wreck_assets.clear()
@@ -322,15 +322,7 @@ func _sync_map_shader_time() -> void:
 # MSAA buffers and the 4096 shadow atlas in video memory all battle. They go for the battle (a 2 x 2 target, no MSAA, no
 # atlas, no updates) and come back as they were when the campaign screens return.
 var _battle_released := {}
-var _suspended_sig := ""
-var _suspended_pos = null
-var _suspended_cam := {}
-var _suspended_run: Dictionary = {}
-func _clear_suspended() -> void:
-	_suspended_sig = ""
-	_suspended_pos = null
-	_suspended_cam.clear()
-	_suspended_run = {}
+var _suspended := {}
 func release_for_battle() -> void:
 	if not _battle_released.is_empty() or vp == null or vpc == null:
 		return
@@ -344,22 +336,13 @@ func release_for_battle() -> void:
 		var C_now = _C()
 		var run_now: Variant = C_now.get("RUN") if C_now != null else null
 		var prev_sig := _sig if not _sig.is_empty() else (_sector_sig() if run_now is Dictionary and run_now.get("map") is Dictionary else "")
-		var prev_pos = _last_pos
 		var prev_cam := {"uz": _uz_t, "pan": _pan_t}
-		var prev_run: Dictionary = run_now if run_now is Dictionary else {}
-		if loading or _building:
-			_leave_load()
-			_resume = false
-		else:
-			_drop_build()
-		_suspended_sig = prev_sig
-		_suspended_pos = prev_pos
-		_suspended_cam = prev_cam
-		_suspended_run = prev_run
-		if ResourceLoader.has_cached(SHIP_VIEW):
-			load(SHIP_VIEW).clear_look_cache()
-		if ResourceLoader.has_cached("res://fx/fx_hull.gd"):
-			load("res://fx/fx_hull.gd").prune_dead.call_deferred()
+		if root3 != null and ResourceLoader.has_cached("res://render/mesh_retire.gd"): load("res://render/mesh_retire.gd").detach_tree(root3)
+		if loading or _building: _leave_load(); _resume = false
+		else: _drop_build()
+		_suspended = {"sig": prev_sig, "cam": prev_cam, "run": run_now if run_now is Dictionary else {}}
+		if ResourceLoader.has_cached(SHIP_VIEW): load(SHIP_VIEW).clear_look_cache()
+		if ResourceLoader.has_cached("res://fx/fx_hull.gd"): load("res://fx/fx_hull.gd").prune_dead.call_deferred()
 func restore_after_battle() -> void:
 	if _battle_released.is_empty() or vp == null or vpc == null:
 		return
@@ -419,8 +402,7 @@ func sync() -> void:
 				quality = ui_q; _sig = ""
 	var sig := _sector_sig()
 	if sig != _sig:
-		if released_for_battle(): return
-		if backdrop and root3 == null and not _suspended_sig.is_empty(): return
+		if released_for_battle() or (backdrop and root3 == null): return
 		var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
 		if shell != null and shell.has_method("_pause_open") and bool(shell._pause_open()):
 			if shell.has_method("_defer_campaign_map_sync"): shell._defer_campaign_map_sync()
@@ -463,9 +445,9 @@ func _load_sector(sig: String) -> void:
 		return
 	var C_now = _C()
 	var run_now: Variant = C_now.get("RUN") if C_now != null else null
-	var resumed := not _suspended_sig.is_empty() and sig == _suspended_sig and run_now is Dictionary and is_same(_suspended_run, run_now)
-	var saved_cam: Dictionary = _suspended_cam.duplicate() if resumed else {}
-	_clear_suspended()
+	var resumed: bool = not _suspended.is_empty() and sig == str(_suspended.get("sig", "")) and run_now is Dictionary and is_same(_suspended.get("run"), run_now)
+	var saved_cam: Dictionary = (_suspended.get("cam", {}) as Dictionary).duplicate() if resumed else {}
+	_suspended.clear()
 	_last_pos = run_now.get("pos") if run_now is Dictionary else null
 	_refresh()
 	# As sector_world.wait_ready(), cap and all, but asked anew each frame: a direct _build puts another sky in its place, and
@@ -477,13 +459,9 @@ func _load_sector(sig: String) -> void:
 	await Loading.settle(get_tree())
 	if gen != _load_gen or _cancel_sector_load(cover): return
 	if resumed:
-		_arrive(false)
-		_uz = float(saved_cam.get("uz", 1.0))
-		_uz_t = _uz
-		_pan = saved_cam.get("pan", Vector3.ZERO) as Vector3
-		_pan_t = _pan
-	else:
-		_arrive(true)
+		_arrive(false); _uz = float(saved_cam.get("uz", 1.0)); _uz_t = _uz
+		_pan = saved_cam.get("pan", Vector3.ZERO) as Vector3; _pan_t = _pan
+	else: _arrive(true)
 	cover.queue_free()
 	loading = false
 	# Changes made during loading get their own covered rebuild.
@@ -509,7 +487,7 @@ func _cancel_sector_load(cover: CanvasLayer) -> bool:
 	_queued_jump = false; _queued_id = ""
 	loading = false
 	if had_jump: _reset_jump_label()
-	_clear_suspended()
+	_suspended.clear()
 	_sig = ""
 	return true
 

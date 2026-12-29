@@ -220,7 +220,76 @@ func _run() -> void:
 	var dropped_b := DEATH.prune_session_cuts(["hullbreakers", "meridian"], newest_bytes2, -1)
 	_check(dropped_b == 1 and DEATH._session_cut_count == 1 and DEATH._session_cut_bytes == newest_bytes2,
 		"prune_session_cuts max_bytes trims oldest entry to fit byte budget (%d bytes)" % DEATH._session_cut_bytes)
+	_seeded_prune_differential()
 
 	DEATH.clear_static()
 	print("session_cut_3038_check: %d failures" % failures)
 	quit(1 if failures else 0)
+
+
+func _seeded_prune_differential() -> void:
+	DEATH.clear_static()
+	var fids := preload("res://rules/faction_ids.gd")
+	var facs: Array[String] = ["sunward", "hullbreakers", "meridian", "glasswrights", "eclipse", "chorus"]
+	var aliases: Array[String] = ["voidsworn", "corsair", "hegemony", "ithar", "deathless", "chorus"]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5093
+	var ref_list: Array[Dictionary] = []
+	var tick := 0
+	var mismatches := 0
+	for _step in 120:
+		if rng.randf() < 0.55 or ref_list.is_empty():
+			var fi := rng.randi() % facs.size()
+			var fac := facs[fi]
+			var sz := (1 + rng.randi() % 8) * 1024
+			tick += 1
+			var bk: Array = [fac, rng.randi() % 3, rng.randi() % 2]
+			var entry := {"at": tick, "bytes": sz, "id": tick}
+			var bucket: Array = DEATH._session_cuts.get_or_add(bk, [])
+			bucket.append(entry)
+			DEATH._session_cut_count += 1
+			DEATH._session_cut_bytes += sz
+			ref_list.append({"fac": fac, "at": tick, "bytes": sz, "id": tick})
+		else:
+			var keep_raw: Array[String] = []
+			var keep_set := {}
+			for _k in (1 + rng.randi() % 3):
+				var fi := rng.randi() % facs.size()
+				var raw := aliases[fi] if rng.randf() < 0.5 else facs[fi]
+				keep_raw.append(raw)
+				keep_set[fids.canon(raw)] = true
+			var max_cnt := -1 if rng.randf() < 0.4 else (1 + rng.randi() % 6)
+			var max_b := -1 if rng.randf() < 0.4 else ((1 + rng.randi() % 12) * 1024)
+			var got_dropped := DEATH.prune_session_cuts(keep_raw, max_b, max_cnt)
+			var before_ref := ref_list.size()
+			var kept: Array[Dictionary] = []
+			for e in ref_list:
+				if keep_set.has(str(e["fac"])):
+					kept.append(e)
+			ref_list = kept
+			while not ref_list.is_empty():
+				var cur_b := 0
+				for e in ref_list:
+					cur_b += int(e["bytes"])
+				if not ((max_cnt > 0 and ref_list.size() > max_cnt) or (max_b > 0 and cur_b > max_b)):
+					break
+				var old_i := 0
+				for j in range(1, ref_list.size()):
+					if int(ref_list[j]["at"]) < int(ref_list[old_i]["at"]):
+						old_i = j
+				ref_list.remove_at(old_i)
+			var ref_dropped := before_ref - ref_list.size()
+			var ref_bytes := 0
+			var ref_ids := {}
+			for e in ref_list:
+				ref_bytes += int(e["bytes"])
+				ref_ids[int(e["id"])] = true
+			var got_ids := {}
+			for bk_v: Variant in DEATH._session_cuts:
+				for e_v: Dictionary in (DEATH._session_cuts[bk_v] as Array):
+					got_ids[int(e_v["id"])] = true
+			if got_dropped != ref_dropped or DEATH._session_cut_count != ref_list.size() \
+					or DEATH._session_cut_bytes != ref_bytes or got_ids != ref_ids:
+				mismatches += 1
+	_check(mismatches == 0, "seeded 120-step differential check matches reference session-cut store (mismatches=%d)" % mismatches)
+	DEATH.clear_static()
