@@ -234,7 +234,7 @@ func _flak_streams() -> void:
 			rhythm.seed = 5
 			return _spent(func() -> void: WEAP._flak(fx, look, Vector3(-32, 0, 0), Vector3.RIGHT, Vector3.ZERO, fx.now, VIOLET, 1.0, 1.0,
 				rhythm, 1.0, shooter, contact, 0.0, 1, Vector3.UP))
-		# Spore flak still bursts with the old flash, puff and seven sparks, over the same four rounds.
+		# Spore flak keeps the old flash, puff and seven sparks' draws over the same four rounds.
 		var old_end: int = burst.call("spores", false) - burst.call("spores", true)
 		for look: String in ["pflak", "gflak"]:
 			var clean_end: int = burst.call(look, false) - burst.call(look, true)
@@ -245,7 +245,9 @@ func _flak_streams() -> void:
 		_open("high")
 		WEAP._flak(fx, look, Vector3(-32, 0, 0), Vector3.RIGHT, Vector3.ZERO, fx.now, VIOLET, 1.0, 1.0, RandomNumberGenerator.new(), 1.0,
 			_ship("A", "eclipse", Vector3(-40, 0, 0)), false, 0.0, 1, Vector3.UP)
-		_check(_play(1.0).has("wburst|cool") == (look == "flak"), "a %s miss leaves gas in empty space only for metal flak" % look)
+		_check(fx._lev.size() == 2, "%s miss books one muzzle and one airburst light" % look)
+		var seen := _play(1.0)
+		_check(seen.has("wgas|lw_impact_glints") and not seen.has("wburst|cool"), "%s cracks without gas" % look)
 		_close()
 
 

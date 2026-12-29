@@ -87,7 +87,7 @@ static func blast(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float, 
 # Issue 3130: layered light-weapon muzzle coverage (las, auto, prism, plasma, plasma_cannon, bio) sized by weapon_weight.gd (R493).
 # Spends zero flash budget (book=false); dry factions skip flame and embers.
 static func light_muzzle(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float, px: float,
-		profile: int, src = null, w := 1, mn := Vector3.ZERO) -> void:
+		profile: int, src = null, w := 1, mn := Vector3.ZERO, lit := true) -> void:
 	var W = _w()
 	var u: float = fx.unit
 	var faction: String = W._spark_faction(src)
@@ -122,7 +122,7 @@ static func light_muzzle(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: 
 		if w >= 2 and not ballistic and not organic and not fx.reduce_flashing:
 			W.spawn_w2_muzzle_petals(fx, p + dir * 0.04 * k * u, dir, t, col, sz * (0.68 if w >= 3 else 0.52), 0.20, w >= 3)
 			fx.dst(p + dir * 0.32 * k * u, t + 0.02, 0.28, 0.50 * k, 1.35 * k, 1, 0.15 if w >= 3 else 0.10, dir)
-	if not ballistic:
+	if lit and not ballistic:
 		var bounce_dir: Vector3 = (mn + dir * 0.4).normalized() if mn.length_squared() > 0.01 else dir
 		var lp: Vector3 = p + bounce_dir * 1.0 * k * u if mn.length_squared() > 0.01 else p + offset
 		fx.light(lp, t, maxf(lifetime, 0.28), 4.0 if organic else 5.5, col, 1, 20.0)
