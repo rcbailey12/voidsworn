@@ -8,6 +8,9 @@ const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const Hulls := preload("res://render/hull_table.gd")
 const Kit := preload("res://ui/theme/t3_kit.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
+const Scale := preload("res://ui/ui_scale.gd")
+const KeyBindings := preload("res://ui/theme/key_bindings.gd")
+const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const RED := Color("#ff5530")
 const INK := Color("#090c10")
 const IVORY := Kit.UiF2.HULL_FILL
@@ -20,6 +23,7 @@ var ships := {}
 var k := 1.0
 var hot := false
 var full_height := 0.0
+var _full_bounds := Vector2.ZERO
 var _tight := false
 
 func setup(R, picked_id: String, scale_k := 1.0) -> void:
@@ -45,9 +49,10 @@ func setup_spec(p: Dictionary, scale_k := 1.0) -> void:
 	k = scale_k
 	_tight = false
 	layout = seats(spec)
-	custom_minimum_size = layout.bounds.size * k if visible else Vector2.ZERO
+	_full_bounds = layout.bounds.size if not layout.is_empty() else Vector2.ZERO
+	custom_minimum_size = _full_bounds * k if visible else Vector2.ZERO
 	size = custom_minimum_size
-	full_height = size.y
+	full_height = (_full_bounds * k).y
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	if not mouse_exited.is_connected(_cool): mouse_exited.connect(_cool)
 	queue_redraw()
@@ -127,10 +132,17 @@ static func seats(p: Dictionary, tight := false) -> Dictionary:
 	return {"bounds": Rect2(0, 0, 500, TIGHT_HEIGHT if tight else y + 67), "head": Rect2(4, 4, 492, 54), "well": well, "bar": bar, "callout": callout,
 		"boxes": boxes, "words": words, "tips": tips, "bow": bow, "point": point, "wide": wide, "spans": spans}
 
-# Never trim a unique threat. A tall stack can borrow space from an empty or repeated strip.
+# Floor compact scaling at the display's 1.0x design density (1.0 at 1080p, 2.0 at 4K) so 17 design px stays readable.
+static func min_scale(scale_k: float) -> float:
+	var base_k := scale_k / clampf(Scale.player, Scale.PLAYER_MIN, Scale.PLAYER_MAX)
+	return minf(scale_k, maxf(1.0, base_k))
+
+# Never trim a unique threat. Reflow by dropping an empty or repeated strip before scaling down, never below the readable floor.
 func fit_above_deck(room: float, scale_k: float, can_trim: bool) -> void:
+	if spec.is_empty(): return
+	full_height = (_full_bounds * scale_k).y
 	var tight := can_trim and room < full_height
-	var fit := minf(scale_k, maxf(1.0, room / TIGHT_HEIGHT)) if tight else scale_k
+	var fit := clampf(room / TIGHT_HEIGHT, min_scale(scale_k), scale_k) if tight else scale_k
 	if _tight == tight and is_equal_approx(k, fit): return
 	k = fit
 	_tight = tight
@@ -153,19 +165,36 @@ func _ready() -> void:
 	focus_entered.connect(queue_redraw)
 	focus_exited.connect(queue_redraw)
 
+static func _activates(event: InputEvent) -> bool:
+	if not event.is_action_pressed("ui_accept"): return false
+	if event is InputEventKey:
+		var ke := event as InputEventKey
+		if ke.get_modifiers_mask() != 0: return false
+		var code := int(ke.keycode) if ke.keycode != KEY_NONE else int(ke.physical_keycode)
+		if code == KEY_SPACE and not KeyBindings.space_is_smart(): return false
+		var act := KeyBindings.action_for_key(code)
+		if code != KEY_SPACE and act != &"" and act != &"vs_confirm": return false
+	return true
+
 func _gui_input(event: InputEvent) -> void:
-	if event.is_action_pressed("ui_accept"):
+	if ModalFocus.covered(self): return
+	if _activates(event):
 		accept_event()
+		release_focus()
 		close_requested.emit()
+		return
 	if event is InputEventMouse and not layout.is_empty():
-		var over: bool = layout.boxes.close.has_point(event.position / k)
+		var over: bool = layout.boxes.close.has_point((event as InputEventMouse).position / k)
 		if over != hot:
 			hot = over
 			queue_redraw()
-		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-			accept_event()
-			release_focus()
-			if hot: close_requested.emit()
+		if event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
+			if (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+				accept_event()
+				release_focus()
+				if hot: close_requested.emit()
+			elif has_focus():
+				release_focus()
 
 # Measure in actual font pixels, including fractional UI scales. Only the name can be cut.
 func _text(r: Rect2, value: String, col: Color, px := 17, font: Font = GS.sheet_medium(), align := HORIZONTAL_ALIGNMENT_CENTER, least := 17) -> void:

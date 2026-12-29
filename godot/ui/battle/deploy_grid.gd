@@ -40,13 +40,14 @@ func _axial(cell: Vector2i) -> Vector2:
 
 
 func _fit() -> void:
+	if cells.is_empty(): return
 	var lo := Vector2(INF, INF)
 	var hi := -lo
 	for h in cells:
 		var p := _axial(Vector2i(h.q, h.r))
 		lo = lo.min(p); hi = hi.max(p)
 	var span := hi - lo + Vector2(2, 2)
-	_radius = minf(32.0, minf(size.x * 0.72 / span.x, size.y * 0.43 / span.y))
+	_radius = minf(32.0 * line_scale(), minf(size.x * 0.72 / span.x, size.y * 0.43 / span.y))
 	_origin = Vector2(size.x * 0.5, size.y * 0.32) - (lo + hi) * 0.5 * _radius
 
 

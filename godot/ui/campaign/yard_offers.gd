@@ -75,9 +75,13 @@ func fit_rows() -> void:
 	scroll.custom_minimum_size.y = height
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not event is InputEventKey or not event.pressed or event.echo or event.get_modifiers_mask() != 0: return
+	if not event is InputEventKey: return
+	var ke := event as InputEventKey
+	if not ke.pressed or ke.echo or ke.get_modifiers_mask() != 0: return
 	if not is_visible_in_tree() or C.modal_d != null or yard.ModalFocus.covered(yard.ui): return
-	var i: int = event.keycode - KEY_1
+	var code: int = int(ke.keycode) if ke.keycode != KEY_NONE else int(ke.physical_keycode)
+	var i: int = code - KEY_1
+	if i < 0 or i >= 9: i = code - KEY_KP_1
 	if i >= 0 and i < mini(9, hexes.size()) and not hexes[i].disabled:
 		hexes[i].grab_focus()
 		_pick(hexes[i])
