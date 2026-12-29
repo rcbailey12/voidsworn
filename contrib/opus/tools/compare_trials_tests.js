@@ -131,6 +131,28 @@ try {
   assert.equal(summ.status, 0, summ.stderr);
   assert.match(summ.stdout, /\| Mode \| Blast 1st rd \| Blast dodge \| Ally cancels \|/);
   assert.match(summ.stdout, /\| classic\+react \| 3\.0 \| 50% \| 0 \|/);
+
+  // Round 2: --summary must reject cross-file mode or bot_lock_react mixing for the same arm & cohort in both file orders.
+  const sumAlt = [campaignRun('pooled', 1, { economy: econ, blast_stats: { ...zeroBlast } }), 'RUNS_COMPLETE 1'];
+  const sumCls = [campaignRun('pooled', 2, { turn_mode: 'classic', terminal_reason: 'lost', sector: 2, economy: econ, blast_stats: { ...zeroBlast } }), 'RUNS_COMPLETE 1'];
+  const sumReactOn = [campaignRun('pooled', 2, { bot_lock_react: true, economy: econ, blast_stats: { ...zeroBlast } }), 'RUNS_COMPLETE 1'];
+  const sumCls2 = [campaignRun('cls_react', 2, { turn_mode: 'classic', bot_lock_react: true, economy: econ, blast_stats: { ...zeroBlast } }), 'RUNS_COMPLETE 1'];
+  for (const [a, b] of [[sumAlt, sumCls], [sumCls, sumAlt], [sumAlt, sumReactOn], [sumReactOn, sumAlt]]) {
+    fs.writeFileSync(controlPath, a.join('\n') + '\n');
+    fs.writeFileSync(treatmentPath, b.join('\n') + '\n');
+    const mixed = spawnSync(process.execPath, [comparator, '--summary', controlPath, treatmentPath], { encoding: 'utf8' });
+    assert.equal(mixed.status, 1, `expected --summary rejection, got ${mixed.stdout || mixed.stderr}`);
+    assert.match(mixed.stderr, /mixes turn_mode\/bot_lock_react/);
+    assert.equal(mixed.stdout, '');
+  }
+  fs.writeFileSync(controlPath, [
+    campaignRun('cls_react', 1, { turn_mode: 'classic', bot_lock_react: true, economy: econ, blast_stats: { ...zeroBlast, first_shot_round_sum: 3, first_shot_battles: 1, shots_fired: 2, shots_hit: 1, shots_dodged: 1 } }),
+    'RUNS_COMPLETE 1',
+  ].join('\n') + '\n');
+  fs.writeFileSync(treatmentPath, sumCls2.join('\n') + '\n');
+  const pooledOk = spawnSync(process.execPath, [comparator, '--summary', controlPath, treatmentPath], { encoding: 'utf8' });
+  assert.equal(pooledOk.status, 0, pooledOk.stderr);
+  assert.match(pooledOk.stdout, /\| cls_react \| fresh \| deathless \| veteran \| 2 \|/);
   console.log('PASS: paired trials and runs require a completion marker, planned count and matching keys');
 } finally {
   for (const file of [controlPath, treatmentPath]) {

@@ -24,6 +24,7 @@ var enemy_abilities := {}
 var enemy_ai := new_enemy_ai()
 var campaign_alternating := true
 var blast_stats := new_blast_stats()
+var _resolving_lock := {}
 var _identity := {}
 var _speed := 1.0
 var _enemy_animation := false
@@ -54,7 +55,7 @@ static func add_counts(total: Dictionary, counts: Dictionary) -> void:
 func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 	enemy_abilities = {}
 	enemy_ai = new_enemy_ai()
-	blast_stats = new_blast_stats()
+	blast_stats = new_blast_stats(); _resolving_lock = {}
 	super.startBattle(cfg, pick_skills)
 
 
@@ -242,7 +243,9 @@ func _run_player_ship(bot: Bot, ship: Dictionary, classic: bool) -> void:
 		elif jt(ship.get("braced")): blast_stats.ships_braced_lock += 1
 	if in_lock and has_exit: blast_stats.ships_with_exit += 1
 func aiUnit(u) -> void:
-	var prev_lock := _locked_blast().duplicate(true); super.aiUnit(u); var next_lock := _locked_blast()
+	var prev_lock := _locked_blast().duplicate(true)
+	_resolving_lock = prev_lock if not prev_lock.is_empty() and js_eq(prev_lock.get("shooter"), u.id) else {}
+	super.aiUnit(u); _resolving_lock = {}; var next_lock := _locked_blast()
 	if not next_lock.is_empty() and next_lock != prev_lock: blast_stats.locks_announced += 1
 
 
@@ -440,11 +443,11 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 
 
 func useAbility(u, arg = null) -> bool:
-	var boss_nova: bool = u != null and u.side == "enemy" and jt(u.get("boss")) and u.get("ab") == "nova" and arg is Dictionary and arg.get("hex") is Dictionary
+	var boss_nova: bool = u != null and not _resolving_lock.is_empty() and js_eq(_resolving_lock.get("shooter"), u.id) and u.get("ab") == "nova" and arg is Dictionary and arg.get("hex") is Dictionary
 	var hit_count := alive("player").filter(func(x): return x.hp > 0 and hdist(x, arg.get("hex")) <= 1).size() if boss_nova else 0
 	var used := super.useAbility(u, arg)
 	if used and boss_nova:
-		blast_stats.shots_fired += 1; blast_stats.shots_hit += int(hit_count > 0); blast_stats.shots_dodged += int(hit_count == 0)
+		_resolving_lock = {}; blast_stats.shots_fired += 1; blast_stats.shots_hit += int(hit_count > 0); blast_stats.shots_dodged += int(hit_count == 0)
 		if blast_stats.first_shot_battles == 0: blast_stats.first_shot_round_sum = int(B.round); blast_stats.first_shot_battles = 1
 	if used and matrix:
 		var key: String = u.side + ":" + str(u.ab)

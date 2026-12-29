@@ -277,10 +277,14 @@ function compare(control, treatment) {
 
 // One table over any number of complete run logs, for a baseline with no second arm.
 function summarize(paths) {
-  const rows = new Map();
+  const rows = new Map(), policies = new Map();
   for (const path of paths) {
     const arm = readArm(path);
     if (arm.type !== 'RUN') throw new Error(`${path} holds ${arm.type} records; --summary reads full campaigns`);
+    const armKey = JSON.stringify([arm.cohort, arm.arm]), policy = `${arm.turnMode}/${arm.lockReact}`;
+    const prev = policies.get(armKey);
+    if (prev !== undefined && prev !== policy) throw new Error(`${path} mixes turn_mode/bot_lock_react for ${arm.arm} (${arm.cohort}): expected ${prev}, got ${policy}`);
+    policies.set(armKey, policy);
     for (const [key, row] of arm.rows) {
       if (row.economy === undefined) throw new Error(`${path} has no economy ledger; record it again with this version`);
       const cohort = row.cohort ?? 'fresh';

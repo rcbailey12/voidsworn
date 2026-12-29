@@ -224,22 +224,27 @@ func _check_lock_react() -> bool:
 	sim2._run_player_ship(bot2, p2, false)
 	var brace_ok: bool = sim2.jt(p2.get("braced")) and sim2.blast_stats.ships_braced_lock == 1 and sim2.blast_stats.ships_with_exit == 0
 
-	var kill_cfg := boss_cfg.merged({"enemies": [{"tpl": "ascendant"}, {"tpl": "warden"}]}, true)
+	var kill_cfg := boss_cfg.merged({"enemies": [{"tpl": "ascendant"}, {"tpl": "cathedral"}]}, true)
 	var sim3 := _stage_sim("vex", "sunward", ["penitent"], kill_cfg)
 	var boss3: Dictionary = sim3.caps("enemy")[0]
-	var decoy: Dictionary = sim3.caps("enemy")[1]
+	var escort3: Dictionary = sim3.caps("enemy")[1]
 	var p3: Dictionary = sim3.caps("player")[0]
 	boss3.merge({"q": 4, "r": 6, "facing": 0, "hp": 1, "shp": 0, "sh": [0, 0, 0, 0]}, true)
-	decoy.merge({"q": 7, "r": 6, "facing": 3, "hp": 1, "shp": 0, "sh": [0, 0, 0, 0]}, true)
-	p3.merge({"q": 8, "r": 6, "facing": 3, "abCd": 2}, true)
+	escort3.merge({"q": 7, "r": 6, "facing": 0, "hp": 220}, true)
+	for w in escort3.weapons:
+		w.acc = 100
+	p3.merge({"q": 9, "r": 6, "facing": 3, "hp": 20, "shp": 0, "sh": [0, 0, 0, 0], "mp": 0, "turnsLeft": 0, "abCd": 2}, true)
 	for w in p3.weapons:
 		w.acc = 500
-	sim3.B["locked_blast"] = {"center": {"q": 11, "r": 6}, "shooter": boss3.id, "due_round": 2}
+		w.shots = 4
+	sim3.B["locked_blast"] = {"center": {"q": 9, "r": 6}, "shooter": boss3.id, "due_round": 2}
 	var bot3 := SimBot.new(sim3)
 	bot3.command_enabled = false
 	bot3.lock_react = true
-	bot3._fire(p3)
-	var kill_ok: bool = boss3.dead and sim3.blast_stats.cancel_death == 1 and sim3.B.get("blast_cancellations", []).size() == 1
+	var would_brace := sim3.botShouldBrace(p3)
+	sim3._run_player_ship(bot3, p3, false)
+	var kill_ok: bool = would_brace and not sim3.jt(p3.get("braced")) and boss3.dead \
+		and sim3.blast_stats.cancel_death == 1 and sim3.B.get("blast_cancellations", []).size() == 1
 
 	var sim4 := _stage_sim("aelith", "glasswrights", ["i_song"], boss_cfg)
 	var boss4: Dictionary = sim4.caps("enemy")[0]
@@ -261,8 +266,40 @@ func _check_lock_react() -> bool:
 	var unguarded_faded_in: bool = stayed_safe and sim4.fadeMove(p4) and sim4.hdist(p4, c4) <= 1
 	var fade_safe_ok := stayed_safe and unguarded_faded_in
 
-	var ok := dodge_ok and brace_ok and kill_ok and fade_safe_ok
-	print("PASS " if ok else "FAIL ", "lock_react dodge=", dodge_ok, " brace=", brace_ok, " kill=", kill_ok, " fade_safe=", fade_safe_ok)
+	var ram_cfg := boss_cfg.merged({"enemies": [{"tpl": "ascendant"}, {"tpl": "warden"}]}, true)
+	var sim5 := _stage_sim("vex", "hullbreakers", ["c_marauder"], ram_cfg)
+	sim5.matrix = true
+	var boss5: Dictionary = sim5.caps("enemy")[0]
+	var e5: Dictionary = sim5.caps("enemy")[1]
+	var p5: Dictionary = sim5.caps("player")[0]
+	boss5.merge({"q": 12, "r": 6, "facing": 3, "hp": 370}, true)
+	e5.merge({"q": 7, "r": 5, "facing": 3, "hp": 10, "shp": 0, "sh": [0, 0, 0, 0]}, true)
+	p5.merge({"q": 4, "r": 5, "facing": 0, "mp": 5, "turnsLeft": 2, "abCd": 2}, true)
+	var c5 := {"q": 5, "r": 6}
+	sim5.B["locked_blast"] = {"center": c5, "shooter": boss5.id, "due_round": 2}
+	var had_ram: bool = sim5.ramInfo(p5) != null
+	var bot5 := SimBot.new(sim5)
+	bot5.command_enabled = false
+	bot5.lock_react = true
+	sim5._run_player_ship(bot5, p5, false)
+	var ram_safe_ok: bool = had_ram and int(sim5.matrix_stats.rams.player) == 0 and sim5.hdist(p5, c5) > 1
+
+	var sim6 := _stage_sim("vex", "hullbreakers", ["c_marauder"], boss_cfg)
+	var boss6: Dictionary = sim6.caps("enemy")[0]
+	var p6: Dictionary = sim6.caps("player")[0]
+	boss6.merge({"q": 11, "r": 6, "facing": 3, "hp": 370}, true)
+	p6.merge({"q": 6, "r": 6, "facing": 0, "mp": 2, "turnsLeft": 0, "abCd": 2, "shp": 40, "sh": [40, 40, 40, 40]}, true)
+	var c6 := {"q": 8, "r": 6}
+	sim6.B["locked_blast"] = {"center": c6, "shooter": boss6.id, "due_round": 2}
+	var bot6 := SimBot.new(sim6)
+	bot6.command_enabled = false
+	bot6.lock_react = true
+	sim6._run_player_ship(bot6, p6, false)
+	var move_safe_ok: bool = sim6.hdist(p6, c6) > 1
+
+	var ok := dodge_ok and brace_ok and kill_ok and fade_safe_ok and ram_safe_ok and move_safe_ok
+	print("PASS " if ok else "FAIL ", "lock_react dodge=", dodge_ok, " brace=", brace_ok, " kill=", kill_ok,
+		" fade_safe=", fade_safe_ok, " ram_safe=", ram_safe_ok, " move_safe=", move_safe_ok)
 	return ok
 
 
@@ -298,6 +335,18 @@ func _check_blast_cancel_and_no_lock_identity() -> bool:
 	var snap_a: Array = units_a.map(func(u): return [u.q, u.r, u.facing, u.hp, u.get("shp")])
 	var snap_b: Array = units_b.map(func(u): return [u.q, u.r, u.facing, u.hp, u.get("shp")])
 	var id_ok: bool = sim_a.rng.rng_u32() == sim_b.rng.rng_u32() and var_to_bytes(snap_a) == var_to_bytes(snap_b)
-	var ok := cancel_ok and id_ok
-	print("PASS " if ok else "FAIL ", "blast cancel_escort=", cancel_ok, " no_lock_identity=", id_ok)
+
+	var inst_cfg := {"seed": 5079, "kind": "boss", "fac": "meridian", "col": 6, "obj": "rout",
+		"dep": "line", "shape": "open", "map": "open", "enemies": [{"tpl": "h_boss"}]}
+	var sim_inst := _stage_sim("vex", "sunward", ["penitent"], inst_cfg)
+	var mboss: Dictionary = sim_inst.caps("enemy")[0]
+	var pi: Dictionary = sim_inst.caps("player")[0]
+	mboss.merge({"q": 4, "r": 6, "facing": 0, "abCd": 0, "mp": 0, "turnsLeft": 0}, true)
+	pi.merge({"q": 9, "r": 6, "facing": 3}, true)
+	sim_inst.aiUnit(mboss)
+	var inst_ok: bool = int(sim_inst.enemy_ai.spinal_fires) == 1 and int(sim_inst.blast_stats.shots_fired) == 0 \
+		and int(sim_inst.blast_stats.first_shot_battles) == 0
+
+	var ok := cancel_ok and id_ok and inst_ok
+	print("PASS " if ok else "FAIL ", "blast cancel_escort=", cancel_ok, " no_lock_identity=", id_ok, " instant_excluded=", inst_ok)
 	return ok
