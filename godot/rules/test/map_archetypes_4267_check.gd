@@ -4,6 +4,8 @@ const Rules = preload("res://rules/rules.gd")
 const MapGen = preload("res://rules/map_gen.gd")
 const Words = preload("res://rules/terrain_words.gd")
 const Guard = preload("res://tools/ci/check_guard.gd")
+const Campaign = preload("res://campaign/campaign.gd")
+const View = preload("res://campaign/campaign_view.gd")
 const FIT = {
 	"break": ["02", "01", "04", "06", "09", "11"],
 	"hold": ["03", "01", "05", "07", "08"],
@@ -148,6 +150,13 @@ func exercise_campaign(api) -> void:
 					if n.type not in ["battle", "elite", "boss"] or not stops.has(n.get("map")): continue
 					c.battleScreen({"kind": n.type, "node": n.id, "col": n.col, "fac": c.nodeFaction(n)})
 					var label := "campaign %d sector %d %s %s" % [sd, sector, n.id, n.map]
+					if sector == 3 and n.type == "boss":
+						check(c.B != null and c.B.get("well") != null and c.B.map.id == "12" and c.B.map.arena == "round" and c.B.map.map == "graveyard", label + " finale well")
+						check(str(View.stop(c, n)["place"]) == "Hollow Sun", label + " finale preview")
+						if c.B != null:
+							check(MapGen.validate(api.R), label + " finale validate")
+							check_opening(api.R, label)
+						continue
 					check(c.B != null and c.B.map.has(n.map), label)
 					if c.B == null: continue
 					stops[n.map] += 1
@@ -198,6 +207,219 @@ func exercise_skills(api) -> void:
 	check(api.R.B != null and api.R.B.shape == "compact" and api.R.boardBounds().c0 == 6 and api.R.boardBounds().c1 == 23, "compact strip")
 
 
+func _check_finale_well(r: Rules, label: String, expect_map: String) -> void:
+	check(r.B != null, label + " built")
+	if r.B == null: return
+	var m: Dictionary = r.B["map"]
+	check(m["id"] == "12" and m["arena"] == "round" and r.B["shape"] == "deadstar" and r.B.get("well") != null, label + " well 12 round")
+	check(str(m["map"]) == expect_map, label + " map " + expect_map)
+	var holes: Array = (m["holes"] as Array).filter(func(h: Dictionary) -> bool: return str(h["kind"]) == "deadstar")
+	check(holes.size() == 1 and (holes[0]["cells"] as Array).size() == 19, label + " 19-hex core")
+	if not holes.is_empty():
+		for qr: Array in holes[0]["cells"]:
+			check(r.SOLID.has(r.hkey(qr[0], qr[1])) and not r.onBoard(qr[0], qr[1]), label + " core blocked")
+	for u: Dictionary in r.alive():
+		check(r.jt(u.get("isSq")) or r.hdist(u, r.B["well"]) > r.WELL_PULL, label + " outside pull")
+	check(MapGen.validate(r) and MapGen.capital_routes(r) and MapGen.separated(r), label + " validated")
+	check_opening(r, label)
+
+
+func exercise_finale_well(api) -> void:
+	var c := Campaign.new()
+	check(c.load_tables() == "", "finale campaign tables")
+	c.persist_on = false
+	c.fixed_clock = true
+	c.battle_mode = "external"
+	c.battle_setup = func(run: Dictionary, cfg: Dictionary) -> Variant:
+		api.new_battle(run, cfg)
+		return api.R.B
+	api.interactive_deployment = false
+	# 1. Six opposing factions x both objectives x both turn modes + Hunter present/absent + all 6 well offsets.
+	var facs: Array[String] = ["meridian", "hullbreakers", "chorus", "glasswrights", "eclipse", "sunward"]
+	var fb_seeds: Array[int] = [7, 9, 14, 1, 2, 4]
+	var offsets: Dictionary = {}
+	var seed_idx: int = 0
+	for fac: String in facs:
+		var pfac: String = "meridian" if fac == "sunward" else "sunward"
+		var padm: String = "kassar" if pfac == "meridian" else "vex"
+		for obj: String in ["rout", "ambush"]:
+			for alt: bool in [false, true]:
+				seed_idx += 1
+				c.META = c.migrateMeta(c.defaultMeta())
+				c.META["admirals"][padm] = true
+				c.rng.rnd_seed(5103 + seed_idx)
+				c.set_teaching_tips(false)
+				c.newRun(padm, pfac, {}, false)
+				c.RUN["sector"] = 3
+				c.RUN["map"] = c.genSector(3)
+				c.RUN["map"]["fac"] = fac
+				var boss: Dictionary = (c.RUN["map"]["cols"] as Array).back()[0]
+				check(str(boss.get("shape", "")) != "deadstar", "genSector(3) preserves original boss node shape")
+				boss["enc"] = obj
+				boss["map"] = "storm" if seed_idx % 3 == 0 else ("planet" if seed_idx % 3 == 1 else "station")
+				if seed_idx <= 6: boss["seed"] = float(fb_seeds[seed_idx - 1])
+				var exp_map: String = "storm" if str(boss["map"]) == "storm" else "graveyard"
+				var exp_place: String = "Hollow Sun, ion storm" if exp_map == "storm" else "Hollow Sun"
+				var preview: Dictionary = View.stop(c, boss)
+				check(str(preview["place"]) == exp_place, "finale preview %s/%s/%s" % [fac, obj, str(alt)])
+				var cfg: Dictionary = {"kind": "boss", "node": boss["id"], "col": boss["col"], "fac": fac, "alt": alt}
+				if seed_idx % 2 == 0:
+					c.ensureHunter()
+					cfg["hunter"] = c.hunterBattleCfg()
+				c.battleScreen(cfg)
+				var label: String = "finale %s/%s/alt=%s" % [fac, obj, str(alt)]
+				_check_finale_well(api.R, label, exp_map)
+				if api.R.B != null and api.R.B.get("well") != null:
+					offsets[MapGen._cell(api.R.B["well"])] = true
+	check(offsets.size() == 6, "finale covers all 6 well offsets (%d)" % offsets.size())
+	# 2. Exclusions: S1/S2 boss, S3 non-boss, S3 boss-grade event, queued follow-up on S3 boss, authored fight.
+	c.META = c.migrateMeta(c.defaultMeta())
+	c.rng.rnd_seed(51039)
+	c.set_teaching_tips(false)
+	c.newRun("vex", "sunward", {}, false)
+	for sec: int in [1, 2]:
+		c.RUN["sector"] = sec
+		c.RUN["map"] = c.genSector(sec)
+		var b_early: Dictionary = (c.RUN["map"]["cols"] as Array).back()[0]
+		b_early["map"] = "station"
+		b_early["shape"] = "open"
+		check(not c.is_sector3_finale_stop(b_early) and str(View.stop(c, b_early)["place"]) == "orbital station", "S%d boss excluded" % sec)
+		c.battleScreen({"kind": "boss", "node": b_early["id"], "col": b_early["col"], "fac": c.RUN["map"]["fac"]})
+		check(c.B != null and not bool(c.B["cfg"].get("finaleWell", false)) and c.B["map"]["id"] != "12", "S%d boss not forced" % sec)
+	c.RUN["sector"] = 3
+	c.RUN["map"] = c.genSector(3)
+	var b3: Dictionary = (c.RUN["map"]["cols"] as Array).back()[0]
+	var n0: Dictionary = (c.RUN["map"]["cols"] as Array)[0][0]
+	n0["type"] = "elite"; n0["map"] = "station"; n0["shape"] = "open"
+	check(not c.is_sector3_finale_stop(n0), "S3 non-boss excluded")
+	c.battleScreen({"kind": "elite", "node": n0["id"], "col": n0["col"], "fac": c.nodeFaction(n0)})
+	check(c.B != null and not bool(c.B["cfg"].get("finaleWell", false)) and c.B["map"]["id"] != "12", "S3 non-boss not forced")
+	var ev_cfg: Dictionary = c._event_battle_cfg(n0, {"fight": "eclipse", "fightGrade": "boss"})
+	c.battleScreen(ev_cfg)
+	check(c.B != null and not bool(c.B["cfg"].get("finaleWell", false)), "S3 boss-grade event excluded")
+	var qf_cfg: Dictionary = c._event_battle_cfg(b3, {"fight": "eclipse", "fightGrade": "boss"})
+	qf_cfg["queuedFollowup"] = true
+	c.battleScreen(qf_cfg)
+	check(c.B != null and not bool(c.B["cfg"].get("finaleWell", false)), "S3 queued follow-up on boss stop excluded")
+	b3["map"] = "station"; b3["shape"] = "open"
+	c.battleScreen({"kind": "boss", "node": b3["id"], "col": b3["col"], "fac": "meridian", "enemies": [{"tpl": "h_boss"}, {"tpl": "h_picket"}]})
+	check(c.B != null and not bool(c.B["cfg"].get("finaleWell", false)) and c.B["map"]["id"] != "12", "S3 authored boss excluded")
+	# 3. Old unplayed save preview/launch parity (both stale planet/ring and missing map in nebula).
+	for old_case: Array in [["world", "planet", "ring", "graveyard", "Hollow Sun"], ["nebula", null, null, "storm", "Hollow Sun, ion storm"]]:
+		c.META = c.migrateMeta(c.defaultMeta())
+		c.rng.rnd_seed(51040)
+		c.newRun("vex", "sunward", {}, false)
+		c.RUN["sector"] = 3
+		c.RUN["stats"]["battles"] = 10.0
+		c.RUN["map"] = c.genSector(3)
+		c.RUN["map"]["region"] = str(old_case[0])
+		var ob: Dictionary = (c.RUN["map"]["cols"] as Array).back()[0]
+		if old_case[1] == null: ob.erase("map")
+		else: ob["map"] = str(old_case[1])
+		if old_case[2] == null: ob.erase("shape"); ob.erase("enc")
+		else: ob["shape"] = str(old_case[2])
+		c.saveRun()
+		var txt: String = c.save_text()
+		var c2 := Campaign.new()
+		check(c2.load_tables() == "", "old save reload tables")
+		c2.persist_on = false; c2.fixed_clock = true; c2.battle_mode = "external"; c2.battle_setup = c.battle_setup
+		c2.load_save_text(txt); c2.titleScreen(); c2.act("continueRun")
+		var ob2: Dictionary = (c2.RUN["map"]["cols"] as Array).back()[0]
+		check(str(View.stop(c2, ob2)["place"]) == str(old_case[4]), "old save preview " + str(old_case[0]))
+		c2.battleScreen({"kind": "boss", "node": ob2["id"], "col": ob2["col"], "fac": c2.RUN["map"]["fac"]})
+		_check_finale_well(api.R, "old save launch " + str(old_case[0]), str(old_case[3]))
+	# 4. Forced finale fallback across all 6 well offsets, wide/2-hex fleets, storm/graveyard/conds, and deploy skills.
+	c.META = c.migrateMeta(c.defaultMeta()); c.rng.rnd_seed(51041); c.newRun("vex", "sunward", {}, false)
+	c.RUN["sector"] = 3; c.ensureHunter()
+	var real_hunter: Dictionary = c.hunterBattleCfg()
+	var r: Rules = api.R
+	var fb_offsets: Dictionary = {}
+	var conds: Array[String] = ["ion", "wreck", "dark"]
+	for idx: int in range(fb_seeds.size()):
+		var sd: int = fb_seeds[idx]
+		for obj: String in ["rout", "ambush"]:
+			for interactive: bool in [false, true]:
+				r.UID = 1; r.rng.rnd_seed(sd)
+				var run: Dictionary = {"admiral": "vex", "fac": "sunward", "credits": 0.0, "cpCap": 40.0, "sector": 3,
+					"relics": [], "inventory": [], "fleet": [], "boons": [], "patrons": [], "map": {"cond": conds[idx % 3]},
+					"stats": {"battles": 12.0, "elites": 3.0, "bosses": 2.0, "kills": 30.0}, "fallen": [], "mapHistory": [],
+					"lineage": {"id": "vex", "picks": ["vex:B:0:0"], "capstone": null}}
+				r.RUN = run
+				for tpl: String in ["ascendant", "ascendant", "reliquary", "cathedral", "penitent", "harrow", "warden", "warden"]:
+					(run["fleet"] as Array).append(r.newShip(tpl, false))
+				run["flagUid"] = str((run["fleet"][0] as Dictionary)["uid"])
+				var place_in: String = "storm" if idx % 2 == 0 else "graveyard"
+				var fcfg: Dictionary = {"kind": "boss", "fac": facs[idx], "col": 6, "seed": sd, "obj": obj,
+					"shape": "deadstar", "map": place_in, "arena": "round", "dep": "line", "finaleWell": true,
+					"hunter": real_hunter.duplicate(true)}
+				r._start_on_layout(fcfg, interactive, sd, MapGen.FALLBACK)
+				var flabel: String = "finale fallback dir=%d/%s/int=%s" % [idx, obj, str(interactive)]
+				check(r.B != null and bool(r.B["map"].get("finaleFallback", false)), flabel + " active")
+				if r.B == null: continue
+				fb_offsets[MapGen._cell(r.B["well"])] = true
+				if interactive:
+					check(r.B.has("skillTarget"), flabel + " skillTarget offered")
+					var lead: Dictionary = r.caps("player")[0]
+					check(r.pickSkillTarget(str(lead["id"])), flabel + " pick lead")
+					var hexes: Array = r.skillTargetView()["hexes"]
+					var open_hexes: Array = hexes.filter(func(h: Dictionary) -> bool: return bool(h["open"]))
+					check(not open_hexes.is_empty(), flabel + " safe open hexes")
+					if not open_hexes.is_empty():
+						var pick_h: Dictionary = open_hexes[0]
+						check(r.pickSkillHex(int(pick_h["q"]), int(pick_h["r"])), flabel + " commit safe hex")
+				_check_finale_well(r, flabel, place_in)
+	check(fb_offsets.size() == 6, "finale fallback covers all 6 well offsets (%d)" % fb_offsets.size())
+	# 5. Seed-6 2-hex deployment-in-pull guard (move, skip, and 2-hex swap).
+	var s6: Dictionary = {"seed": 6, "sector": 3, "admiral": "vex", "fac_player": "sunward", "fleet": ["ascendant"],
+		"fac": "meridian", "enemies": ["h_boss", "h_picket"], "kind": "boss", "obj": "rout",
+		"shape": "deadstar", "map": "graveyard", "arena": "round", "dep": "line",
+		"lineage": {"id": "vex", "picks": ["vex:B:0:0"], "capstone": null}}
+	api.interactive_deployment = true
+	api.new_battle_scenario(s6)
+	var r6: Rules = api.R
+	var asc: Dictionary = r6.caps("player")[0]
+	check(api.phase == "deployment" and r6.B["well"] == {"q": 9.0, "r": 10.0} and int(asc["q"]) == 3 and int(asc["r"]) == 11 and int(asc["facing"]) == 1, "seed6 fixture geometry")
+	check(api.pick_skill_target(str(asc["id"])), "seed6 pick ascendant")
+	var v6: Dictionary = api.view()["skill_target"]
+	var bad_found: bool = false
+	var safe_hex: Dictionary = {}
+	for h_val: Variant in (v6["hexes"] as Array):
+		var h: Dictionary = h_val
+		if int(h["q"]) == 5 and int(h["r"]) == 8:
+			bad_found = true
+			check(not bool(h["open"]), "seed6 (-5,-3) pull bow hex closed")
+		elif bool(h["open"]):
+			check(r6.hdist(r6.posView(asc, int(h["q"]), int(h["r"]), int(asc["facing"])), r6.B["well"]) > r6.WELL_PULL, "seed6 open hex outside pull")
+			if safe_hex.is_empty() and (int(h["q"]) != int(asc["q"]) or int(h["r"]) != int(asc["r"])): safe_hex = h
+	check(bad_found and not safe_hex.is_empty(), "seed6 bad hex seen and safe alternative offered")
+	check(not api.pick_skill_hex(5, 8) and api.phase == "deployment" and r6.B["well"] == {"q": 9.0, "r": 10.0} and int(asc["q"]) == 3 and int(asc["r"]) == 11 and int(asc["facing"]) == 1, "seed6 bad hex rejected without moving well or rotating")
+	check(api.pick_skill_hex(int(safe_hex["q"]), int(safe_hex["r"])) and api.phase == "player", "seed6 safe hex committed")
+	check(r6.B["well"] == {"q": 9.0, "r": 10.0} and int(asc["facing"]) == 1 and r6.hdist(asc, r6.B["well"]) > r6.WELL_PULL and MapGen.validate(r6), "seed6 post-pick validated outside pull")
+	# Skip path on Seed 6
+	api.new_battle_scenario(s6)
+	check(api.phase == "deployment" and api.pick_skill_target("") and api.phase == "player" and MapGen.validate(api.R), "seed6 skip validated")
+	# Interactive 2-hex swap guard on well board
+	var sw: Dictionary = {"seed": 6, "sector": 3, "admiral": "vaelen", "fac_player": "glasswrights", "fleet": ["i_boss", "i_wisp", "i_wisp"],
+		"fac": "meridian", "enemies": ["h_boss", "h_picket"], "kind": "boss", "obj": "rout",
+		"shape": "deadstar", "map": "graveyard", "arena": "round", "dep": "line",
+		"lineage": {"id": "vaelen", "picks": ["vaelen:B:0:1"], "capstone": null}}
+	api.new_battle_scenario(sw)
+	var rs: Rules = api.R
+	var w0: Dictionary = (rs.B["well"] as Dictionary).duplicate()
+	var w_cell: Vector2i = MapGen._cell(w0)
+	var ps: Array = rs.caps("player")
+	var big: Dictionary = ps[0]; var w1: Dictionary = ps[1]; var w2: Dictionary = ps[2]
+	big["q"] = 3.0; big["r"] = 11.0; big["facing"] = 0
+	w1["q"] = float(w_cell.x - 6); w1["r"] = float(w_cell.y)   # stern dist 6 from well, big's bow at w_cell.x - 5 would be dist 5 (pull)
+	w2["q"] = 1.0; w2["r"] = 11.0  # stern dist >= 8, bow (2,11) dist >= 7, clear of well and terrain
+	check(api.pick_skill_target(str(big["id"])), "well swap pick 2-hex first")
+	var sw_targets: Array = api.view()["skill_target"]["targets"]
+	check(not sw_targets.any(func(t: Dictionary) -> bool: return str(t["id"]) == str(w1["id"])), "well swap hides pull-hazard target")
+	check(not api.pick_skill_target(str(w1["id"])) and api.phase == "deployment" and rs.B["well"] == w0, "well swap rejects pull-hazard target")
+	check(api.pick_skill_target(str(w2["id"])) and api.phase == "player" and rs.B["well"] == w0 and int(big["facing"]) == 0 and MapGen.validate(rs), "well swap commits safe target")
+	api.interactive_deployment = false
+
+
 func _init() -> void:
 	Guard.arm(self, "map_archetypes_4267_check")
 	var r := Rules.new()
@@ -217,6 +439,7 @@ func _init() -> void:
 	check(api.load_rules() == "", "Hunter tables")
 	exercise_skills(api)
 	exercise_campaign(api)
+	exercise_finale_well(api)
 	exercise_retries(r, fixtures)
 	api.new_battle_scenario("s35")
 	check(api.R.B != null and MapGen.validate(api.R), "Hunter raid sanctuaries")

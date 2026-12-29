@@ -498,7 +498,10 @@ static func stop(C, n) -> Dictionary:
 			row["mod"] = str(C.NODE_MODS[n["mod"]]["n"])
 			var md_d := str(C.NODE_MODS[n["mod"]]["d"])
 			row["mod_d"] = md_d.replace("credits", C.hullWord()) if is_ch else md_d
-	if _jt(n.get("map")) and C.MAP_NAME.has(n["map"]): row["place"] = str(C.MAP_NAME[n["map"]])
+	if C.is_sector3_finale_stop(n):
+		var eff_map: String = C.finale_map_place(n)
+		row["place"] = "Hollow Sun, " + str(C.MAP_NAME[eff_map]) if eff_map == "storm" and C.MAP_NAME.has(eff_map) else "Hollow Sun"
+	elif _jt(n.get("map")) and C.MAP_NAME.has(n["map"]): row["place"] = str(C.MAP_NAME[n["map"]])
 	var who := fac_in_sentence(C, fac)
 	if row["hunter"]:
 		var h_read = hunter_read(C)

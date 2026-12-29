@@ -6526,6 +6526,31 @@ func saveTeachingHistory() -> void:
 		SAVED_RUN["teachingBattles"] = RUN["teachingBattles"].duplicate()
 		SAVED_RUN["teachingBattleBase"] = RUN["teachingBattleBase"]
 	persist_save() # Preserve the existing pre-battle checkpoint, including its position.
+# Issue 5103 (P3-03A): real Sector 3 campaign final boss stops always fight at the Hollow Sun.
+func is_sector3_finale_stop(n: Variant) -> bool:
+	if RUN == null or not (n is Dictionary): return false
+	if int(float(z0(RUN.get("sector")))) != 3 or str(n.get("type", "")) != "boss": return false
+	var rmap: Variant = RUN.get("map")
+	if not (rmap is Dictionary): return false
+	var cols: Variant = rmap.get("cols")
+	if not (cols is Array) or cols.is_empty(): return false
+	var last_col: Variant = cols.back()
+	if not (last_col is Array): return false
+	var nid: String = str(n.get("id", ""))
+	for stop_val: Variant in last_col:
+		if stop_val is Dictionary and str((stop_val as Dictionary).get("id", "")) == nid: return true
+	return false
+func finale_map_place(n: Variant, mp: Variant = null) -> String:
+	var place: Variant = mp if jt(mp) else (n.get("map") if n is Dictionary else null)
+	var rmap: Variant = RUN.get("map") if RUN is Dictionary else null
+	if not jt(place) and rmap is Dictionary and jt(rmap.get("region")):
+		place = regionMap(rmap["region"], 6, 7)
+	return "storm" if str(place) == "storm" else "graveyard"
+func _is_sector3_finale_battle(nd: Variant, c: Dictionary) -> bool:
+	if not is_sector3_finale_stop(nd) or str(c.get("kind", "")) != "boss": return false
+	if jt(c.get("queuedFollowup")) or jt(c.get("eventRelic")) or jt(c.get("enemies")): return false
+	if jt(c.get("edgeFeature")) or jt(c.get("teachingBattle")) or jt(c.get("noStar")): return false
+	return true
 func battleScreen(cfg: Dictionary) -> void:
 	flush_async_saves()
 	close_modal()
@@ -6564,6 +6589,11 @@ func battleScreen(cfg: Dictionary) -> void:
 		"arch": nd.get("arch") if (not is_boss_grade and not is_qf and nd != null) else null, "mod": nd.get("mod") if (not is_boss_grade and not is_qf and nd != null) else null,
 		"noStar": float(RUN["sector"]) == 1.0}   # R1: no dead star in sector 1
 	c.merge(cfg, true)
+	if _is_sector3_finale_battle(nd, c):
+		c["map"] = finale_map_place(nd, c.get("map"))
+		c["shape"] = "deadstar"
+		c["arena"] = "round"
+		c["finaleWell"] = true
 	c = teachingBattle(c)
 	saveTeachingHistory()
 	if jt(RUN.get("verbNext")) and not jt(c.get("verb")): c["verb"] = RUN["verbNext"]   # B4: a next-battle faction verb

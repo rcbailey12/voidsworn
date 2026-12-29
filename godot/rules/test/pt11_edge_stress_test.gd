@@ -6,6 +6,8 @@ extends SceneTree
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const API := preload("res://rules/battle_api.gd")
 const Campaign := preload("res://campaign/campaign.gd")
+const CampaignView := preload("res://campaign/campaign_view.gd")
+const MapGen := preload("res://rules/map_gen.gd")
 const JSM := preload("res://rules/jsm.gd")
 const ALL_RELICS := ["b_daybreak", "b_mandate", "b_claim", "b_maw", "b_unfinished", "b_unsetting"]
 const ALL_DUOS := ["d_jugg", "d_bastion", "d_ionlance", "d_burnswarm", "d_hunter", "d_inferno", "d_ironbrood", "d_deadlock", "d_arcswarm", "d_arcram", "d_arcflash", "d_predator", "d_apexrush", "d_solarlance", "d_burnrun"]
@@ -253,8 +255,95 @@ func _test_campaign_edges() -> void:
 	var cr_s: float = float(c.RUN["credits"]); var inv_s: int = (c.RUN["inventory"] as Array).size(); c.act("buyMod", "0")
 	_check(mods_n > 0 and (y3["stock"]["sold"] as Array).size() == mods_n and is_equal_approx(float(c.RUN["credits"]), cr_s) and (c.RUN["inventory"] as Array).size() == inv_s, "T3E: sold-out shelf refuses repeat")
 
+func _test_hollow_sun_finale() -> void:
+	# T4A: Real Sector 3 campaign finale (storm + replaced planet) cold reload parity in Classic and Alternating + old save parity.
+	for row: Array in [[false, "planet", "graveyard", "Hollow Sun"], [true, "storm", "storm", "Hollow Sun, ion storm"]]:
+		var alt: bool = bool(row[0]); var raw_map: String = str(row[1]); var exp_map: String = str(row[2]); var exp_place: String = str(row[3])
+		var tag: String = "alt" if alt else "classic"
+		var c: Campaign = Campaign.new(); _check(c.load_tables() == "", "T4A %s: campaign tables" % tag)
+		var inst: API = _make_api(true); inst.set_ai_level("veteran"); inst.round_saves = true
+		c.persist_on = false; c.fixed_clock = true; c.battle_mode = "external"
+		c.battle_setup = func(run: Dictionary, cfg: Dictionary) -> Variant:
+			inst.new_battle(run, cfg); return inst.R.B
+		c.META = c.migrateMeta(c.defaultMeta()); c.seed_rng(51030 + int(alt)); c.set_teaching_tips(false)
+		c.newRun("vex", "sunward", {}, false)
+		c.RUN["sector"] = 3.0; c.RUN["stats"]["battles"] = 10.0; c.RUN["map"] = c.genSector(3); c.RUN["map"]["cond"] = "ion"
+		var boss: Dictionary = ((c.RUN["map"]["cols"] as Array).back() as Array)[0]
+		boss["map"] = raw_map; boss["shape"] = "ring"; boss["enc"] = "ambush" if alt else "rout"
+		c.saveRun(); var saved_txt: String = c.save_text()
+		var c2: Campaign = Campaign.new(); _check(c2.load_tables() == "", "T4A %s: reload tables" % tag)
+		c2.persist_on = false; c2.fixed_clock = true; c2.battle_mode = "external"; c2.battle_setup = c.battle_setup
+		c2.load_save_text(saved_txt); c2.titleScreen(); c2.act("continueRun")
+		var boss2: Dictionary = ((c2.RUN["map"]["cols"] as Array).back() as Array)[0]
+		_check(str(CampaignView.stop(c2, boss2)["place"]) == exp_place, "T4A %s: old unplayed save preview matches %s" % [tag, exp_place])
+		c2.RUN["pos"] = boss2["id"]; c2.RUN["curNode"] = boss2["id"]
+		c2.battleScreen({"kind": "boss", "node": boss2["id"], "col": boss2["col"], "fac": c2.RUN["map"]["fac"], "alt": alt})
+		var r: Variant = inst.R
+		_check(inst.halted == "" and r.B != null and r.B.get("well") != null and str(r.B["map"]["id"]) == "12" and str(r.B["map"]["map"]) == exp_map and MapGen.validate(r), "T4A %s: real S3 finale launches validated well (%s)" % [tag, exp_map])
+		if r.B == null: continue
+		if inst.can_command(): inst.command()
+		_step_twin(inst); _drain_enemy(inst)
+		inst._round_capture(); var snap: Dictionary = inst.take_round_snapshot()
+		if snap.is_empty(): _check(false, "T4A %s: snapshot failed: %s" % [tag, inst.round_snap_error]); continue
+		var res: Dictionary = _restore_b64(snap, false); var back: API = res["api"]
+		_check(str(res["err"]) == "" and _battle_hash(inst) == _battle_hash(back) and _eq(back.R.B["well"], r.B["well"]), "T4A %s: uncached cold reload matches" % tag)
+		inst.take_events(); back.take_events(); var parity: bool = true; var steps: int = 0
+		while parity and steps < 20 and inst.phase in ["player", "enemy"] and int(r.B["round"]) < 3:
+			steps += 1
+			if not _eq(_step_twin(inst), _step_twin(back)) or _battle_hash(inst) != _battle_hash(back): parity = false
+		_check(parity and steps >= 2 and inst.halted == "" and back.halted == "", "T4A %s: finale reload twins bit-identical (%d steps)" % [tag, steps])
+		if alt:
+			c2.finish_battle("win", inst.R.B)
+			_check(c2.RUN != null and c2.RUN.get("reward") is Dictionary and str((c2.RUN["reward"] as Dictionary).get("stage", "")) == "finale" and c2.modal_d != null and str(c2.modal_d["kind"]) == "victory", "T4A alt: finale win opens victory payoff")
+	# T4B: Active/restored in-progress non-well S3 boss battle from older save is left untouched.
+	var leg_c: Campaign = Campaign.new(); _check(leg_c.load_tables() == "", "T4B: campaign tables")
+	leg_c.persist_on = false; leg_c.fixed_clock = true; leg_c.battle_mode = "external"
+	leg_c.battle_restore = func(sb: Dictionary) -> Dictionary:
+		var fresh: API = _make_api(true)
+		var err: String = fresh.restore_round(Marshalls.base64_to_raw(str(sb["data"])), int(sb["size"]), str(sb["fp"]))
+		return {"error": err} if err != "" else {"B": fresh.R.B, "run": fresh.R.RUN}
+	leg_c.META = leg_c.migrateMeta(leg_c.defaultMeta()); leg_c.seed_rng(51039); leg_c.newRun("vex", "sunward", {}, false)
+	leg_c.RUN["sector"] = 3.0; leg_c.RUN["stats"]["battles"] = 10.0; leg_c.RUN["map"] = leg_c.genSector(3)
+	var leg_b3: Dictionary = ((leg_c.RUN["map"]["cols"] as Array).back() as Array)[0]
+	leg_c.RUN["curNode"] = leg_b3["id"]; leg_c.saveRun()
+	var leg_api: API = _make_api(true); leg_api.round_saves = true
+	leg_api.new_battle(leg_c.RUN, {"kind": "boss", "fac": "meridian", "col": 6, "seed": 51039, "obj": "rout", "shape": "open", "map": "station", "arena": "square", "dep": "line", "noStar": true, "campaign": true})
+	leg_c.B = leg_api.R.B; leg_api._round_capture(); var leg_snap: Dictionary = leg_api.take_round_snapshot()
+	_check(not leg_snap.is_empty() and leg_c.save_battle_round({"round": 1, "fp": str(leg_snap["fp"]), "bytes": leg_snap["bytes"], "size": int(leg_snap["size"])}), "T4B: legacy round save staged")
+	leg_c.B = null
+	_check(leg_c._resume_saved_battle() and leg_c.B != null and leg_c.B.get("well") == null and str(leg_c.B.get("shape", "")) != "deadstar", "T4B: restored in-progress non-well fight stays untouched")
+	# T4C: Live well rings (assist/pinned, pull/blocked/no-same-tick-rim, rim 7 dmg before plating+grown, tidal kill, wing exempt).
+	var wapi: API = _make_api(true)
+	wapi.new_battle_scenario({"seed": 6, "sector": 3, "admiral": "vex", "fac_player": "sunward", "fleet": ["penitent", "harrow", "warden", "warden"], "fac": "meridian", "enemies": ["h_boss", "h_picket"], "kind": "boss", "obj": "rout", "shape": "deadstar", "map": "graveyard", "arena": "round", "dep": "line"})
+	var wr: Variant = wapi.R; wr.B["terrain"].clear(); var well: Dictionary = wr.B["well"]; var wq: int = int(well["q"]); var wrr: int = int(well["r"])
+	var ps: Array = wr.caps("player"); var u_r6: Dictionary = ps[0]; var u_r4: Dictionary = ps[1]; var u_r3: Dictionary = ps[2]; var u_blk: Dictionary = ps[3]
+	u_r6.merge({"q": float(wq + 6), "r": float(wrr), "facing": 3, "mp": 4.0, "hp": 100.0, "maxHp": 100.0}, true)
+	var dq: Array = []
+	wr.wellTick(u_r6, dq); _check(bool(u_r6.get("gravAssist", false)) and is_equal_approx(float(u_r6["mp"]), 5.0), "T4C: ring 6 grants +1 MP")
+	u_r6["m3Pin"] = wr.B["round"]; u_r6["mp"] = 4.0; wr.wellTick(u_r6, dq)
+	_check(not bool(u_r6.get("gravAssist", false)) and is_equal_approx(float(u_r6["mp"]), 4.0), "T4C: pinned ring 6 gets no assist")
+	u_r4.merge({"q": float(wq + 4), "r": float(wrr), "facing": 3, "mp": 4.0, "hp": 100.0, "maxHp": 100.0}, true)
+	wr.wellTick(u_r4, dq); _check(int(wr.hdist(u_r4, well)) == 3 and is_equal_approx(float(u_r4["hp"]), 100.0), "T4C: ring 4 pulls to 3 with no same-tick damage")
+	u_blk.merge({"q": float(wq + 4), "r": float(wrr), "facing": 3, "mp": 4.0, "hp": 100.0, "maxHp": 100.0}, true)
+	wr.wellTick(u_blk, dq); _check(int(u_blk["q"]) == wq + 4 and int(u_blk["r"]) == wrr, "T4C: blocked pull stays put")
+	u_r3.merge({"q": float(wq - 3), "r": float(wrr), "facing": 0, "mp": 4.0, "hp": 100.0, "maxHp": 100.0, "overfeedHp": 3.0, "tempHp": 2.0}, true)
+	wr.wellTick(u_r3, dq)
+	_check(int(u_r3["q"]) == wq - 3 and is_zero_approx(float(u_r3["overfeedHp"])) and is_zero_approx(float(u_r3["tempHp"])) and is_equal_approx(float(u_r3["hp"]), 98.0), "T4C: ring 3 deals 7 tidal dmg through plating+grown with no pull")
+	u_r3["hp"] = 5.0; dq.clear(); var k_res: Variant = wr.wellTick(u_r3, dq)
+	_check(str(k_res) == "dead" and str(u_r3.get("killCause", "")) == "tidal", "T4C: lethal rim tick sets killCause tidal")
+	var wing: Dictionary = wr.makeWing(u_r6, {"q": float(wq), "r": float(wrr + 3)}, "fighter")
+	wing["hp"] = 20.0; wing["mp"] = 5.0; wr.wellTick(wing, dq)
+	_check(is_equal_approx(float(wing["hp"]), 20.0) and is_equal_approx(float(wing["mp"]), 5.0) and int(wing["r"]) == wrr + 3, "T4C: wings exempt from well")
+	# T4D: Seed-6 2-hex interactive deployment guard end-to-end through BattleAPI.
+	var s6_api: API = _make_api(true); s6_api.interactive_deployment = true
+	s6_api.new_battle_scenario({"seed": 6, "sector": 3, "admiral": "vex", "fac_player": "sunward", "fleet": ["ascendant"], "fac": "meridian", "enemies": ["h_boss", "h_picket"], "kind": "boss", "obj": "rout", "shape": "deadstar", "map": "graveyard", "arena": "round", "dep": "line", "lineage": {"id": "vex", "picks": ["vex:B:0:0"], "capstone": null}})
+	var asc: Dictionary = s6_api.R.caps("player")[0]
+	_check(s6_api.phase == "deployment" and s6_api.pick_skill_target(str(asc["id"])) and not s6_api.pick_skill_hex(5, 8) and s6_api.phase == "deployment", "T4D: seed 6 rejects (-5,-3) pull bow")
+	var safe_list: Array = (s6_api.view()["skill_target"]["hexes"] as Array).filter(func(h: Dictionary) -> bool: return bool(h["open"]))
+	_check(not safe_list.is_empty() and s6_api.pick_skill_hex(int((safe_list[0] as Dictionary)["q"]), int((safe_list[0] as Dictionary)["r"])) and s6_api.phase == "player" and s6_api.R.hdist(asc, s6_api.R.B["well"]) > s6_api.R.WELL_PULL and MapGen.validate(s6_api.R), "T4D: seed 6 safe pick finishes outside pull")
+
 func _run() -> void:
 	var t0: int = Time.get_ticks_msec(); var orph0: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
-	_test_daybreak_modes(); _test_full_p3_env_reload(); _test_campaign_edges()
+	_test_daybreak_modes(); _test_full_p3_env_reload(); _test_campaign_edges(); _test_hollow_sun_finale()
 	var orph1: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)); _check(orph1 <= orph0, "zero orphan nodes leaked (%d -> %d)" % [orph0, orph1])
 	print("pt11_edge_stress_test: %s (%d passed, %d failed, %.2f s)" % ["PASS" if _fails == 0 else "FAIL", _passed, _fails, float(Time.get_ticks_msec() - t0) / 1000.0]); quit(0 if _fails == 0 else 1)

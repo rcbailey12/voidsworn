@@ -1181,7 +1181,12 @@ func _finishBattleSetup(enemy_count: int) -> void:
 		B = null
 		return
 	deployWings()
-	if not B.map.has("rims") and not MapGen.finish(self):
+	if not B.map.has("rims"):
+		if not MapGen.finish(self):
+			not_ported = "No valid map for seed %d" % int(B.seed)
+			B = null
+			return
+	elif jt(B.get("well")) and not MapGen.validate(self):
 		not_ported = "No valid map for seed %d" % int(B.seed)
 		B = null
 		return
@@ -6610,13 +6615,63 @@ func _deploy_move_skill() -> String:
 	if treeSkill("swornDeploy") != null: return "swornDeploy"
 	return ""
 
+func _deploy_well() -> Variant:
+	var W: Variant = B.get("well") if B is Dictionary else null
+	if jt(W): return W
+	var m: Variant = B.get("map") if B is Dictionary else null
+	return m.get("deadstar") if m is Dictionary else null
+
+func _deploy_pad_clear(q: int, r: int) -> bool:
+	for d: Vector2i in MapGen._disk(2):
+		var pq: int = q + d.x
+		var pr: int = r + d.y
+		if SOLID.has(hkey(pq, pr)) or terr(pq, pr) != null: return false
+	return true
+
+func _deploy_foot_ok(who: Dictionary, q: int, r: int, f: int, occ: Dictionary) -> bool:
+	if not footFits(who, q, r, f, occ): return false
+	var W: Variant = _deploy_well()
+	if not jt(W): return true
+	if not jt(who.get("isSq")) and hdist(posView(who, q, r, f), W) <= WELL_PULL: return false
+	var cells: Array = footAt(q, r, f) if _fp2(who) else [{"q": float(q), "r": float(r)}]
+	var enemies: Array = caps("enemy")
+	for h_val: Variant in cells:
+		var h: Dictionary = h_val
+		if not _deploy_pad_clear(int(h["q"]), int(h["r"])): return false
+		for e_val: Variant in enemies:
+			if hdist(h, e_val) < MapGen.MIN_GAP: return false
+	return true
+
+func _deploy_swap_safe(first: Dictionary, second: Dictionary) -> bool:
+	var occ: Dictionary = occMap()
+	for h_val: Variant in footOf(first): occ.erase(hkey((h_val as Dictionary)["q"], (h_val as Dictionary)["r"]))
+	for h_val: Variant in footOf(second): occ.erase(hkey((h_val as Dictionary)["q"], (h_val as Dictionary)["r"]))
+	var q1: int = int(first["q"]); var r1: int = int(first["r"]); var f1: int = int(first["facing"])
+	var q2: int = int(second["q"]); var r2: int = int(second["r"]); var f2: int = int(second["facing"])
+	if not _deploy_foot_ok(first, q2, r2, f1, occ): return false
+	for h_val: Variant in (footAt(q2, r2, f1) if _fp2(first) else [{"q": float(q2), "r": float(r2)}]):
+		var h: Dictionary = h_val
+		occ[hkey(h["q"], h["r"])] = first
+	return _deploy_foot_ok(second, q1, r1, f2, occ)
+
+func _auto_deploy_swap_pair(ships: Array) -> Array:
+	if not jt(_deploy_well()): return [ships[0], ships[1]]
+	for i: int in range(ships.size()):
+		for j: int in range(i + 1, ships.size()):
+			if _deploy_swap_safe(ships[i] as Dictionary, ships[j] as Dictionary): return [ships[i], ships[j]]
+	return []
+
 func _deploy_choices(who: Dictionary = {}) -> Array:
 	var occ: Dictionary = occMap()
 	var choices := []
+	var W: Variant = _deploy_well()
 	for h in B.get("skillDeployZone", []):
 		var q := int(h.q); var r := int(h.r)
 		var open := not blocks(terr(q, r)) and not occ.has(hkey(q, r))
-		if _fp2(who): open = footFits(who, q, r, who["facing"], occ)
+		if _fp2(who): open = _deploy_foot_ok(who, q, r, int(who["facing"]), occ)
+		elif open and jt(W):
+			if not who.is_empty(): open = _deploy_foot_ok(who, q, r, int(who["facing"]), occ)
+			elif hdist({"q": float(q), "r": float(r)}, W) <= WELL_PULL or not _deploy_pad_clear(q, r): open = false
 		choices.append({"q": q, "r": r, "open": open})
 	return choices
 
@@ -6656,7 +6711,8 @@ func treeBattleStart(pick_skills := false) -> void:
 			if pick_skills:
 				B["skillTarget"] = {"first": "", "kind": swap_kind}
 			else:
-				_deploy_swap(ships[0], ships[1], swap_kind)
+				var pair: Array = _auto_deploy_swap_pair(ships)
+				if not pair.is_empty(): _deploy_swap(pair[0], pair[1], swap_kind)
 	if treeSkill("debtsReserve") != null and caps("player").size() > 1:
 		var who = treeChoice("reserve")
 		if who != null:
@@ -6704,13 +6760,17 @@ func skillTargetView() -> Dictionary:
 	var targets: Array = []
 	var picked: Dictionary = {}
 	var who: Dictionary = {}
-	for ship in caps("player"):
-		var target := {"id": ship["id"], "q": ship["q"], "r": ship["r"], "name": ship["name"]}
+	var player_ships: Array = caps("player")
+	for ship in player_ships:
 		if ship["id"] == first:
-			picked = target
+			picked = {"id": ship["id"], "q": ship["q"], "r": ship["r"], "name": ship["name"]}
 			who = ship
-		else:
-			targets.append(target)
+			break
+	var well_swap: bool = not pending.get("move", false) and not who.is_empty() and jt(_deploy_well())
+	for ship in player_ships:
+		if ship["id"] == first: continue
+		if well_swap and not _deploy_swap_safe(who, ship): continue
+		targets.append({"id": ship["id"], "q": ship["q"], "r": ship["r"], "name": ship["name"]})
 	var key: String = treeSkill(pending["kind"])["key"]
 	if pending.get("move", false):
 		var move_prompt := "Pick a fleet ship below. Rings mark enemy ships." if picked.is_empty() else "Place %s on a lit hex." % picked["name"]
@@ -6732,6 +6792,7 @@ func pickSkillTarget(id: String) -> bool:
 			pending["first"] = id
 			return true
 		if first.is_empty(): return false
+		if jt(_deploy_well()) and not _deploy_swap_safe(first, second): return false
 		_deploy_swap(first, second, pending["kind"])
 	B.erase("skillTarget")
 	_finishBattleSetup(int(pending["enemyCount"]))

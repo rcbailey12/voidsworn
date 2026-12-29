@@ -147,11 +147,18 @@ static func _station(R, m: Dictionary) -> void:
 		R.B.terrain[_key(R, _cell(m.station) + d)] = "station"
 
 
+static func _finale_fallback(R, cfg: Dictionary, attempt: int) -> bool:
+	return attempt == FALLBACK and R.jt(cfg.get("finaleWell")) and not R.jt(cfg.get("edgeFeature"))
+
+
 static func prepare(R, cfg: Dictionary, enc: String, seed: int, attempt: int) -> Dictionary:
 	var combat = R.rng
 	R.rng = _stream(seed, 1 + attempt * 3)
 	var m := choose(R, enc, cfg)
-	if attempt == FALLBACK and not R.jt(cfg.get("edgeFeature")):
+	var finale_fb: bool = _finale_fallback(R, cfg, attempt)
+	if finale_fb:
+		m = {"id": "12", "family": R.TB.MAP_ARCHETYPES["12"].family, "arena": "round", "axis": "outward"}
+	elif attempt == FALLBACK and not R.jt(cfg.get("edgeFeature")):
 		# Rectangular, opposing pads, with all optional cuts removed.
 		var id = {"hold": "01", "hunt": "06", "ambush": "08"}.get(enc, "02")
 		m = {"id": id, "family": R.TB.MAP_ARCHETYPES[id].family, "arena": "square" if enc == "ambush" else "strip", "axis": "line"}
@@ -175,6 +182,12 @@ static func prepare(R, cfg: Dictionary, enc: String, seed: int, attempt: int) ->
 		m.mx = 1
 		m.my = 1
 		m.shift = 0
+	if finale_fb:
+		var wdir: int = floori(_stream(seed, 0).rnd() * 6)
+		m.bearing = (wdir + 1) % 6
+		m.deadstar = _hex(CENTER + STEPS[wdir] + STEPS[(wdir + 1) % 6])
+		m.map = "storm" if cfg.get("map") == "storm" else "graveyard"
+		m.finaleFallback = true
 	R.ARENA = R.ARENAS[m.arena].duplicate()
 	R.ARENA.kind = m.arena
 	_outline(R, m)
@@ -250,6 +263,7 @@ static func _formation(R, ships: Array, anchor: Vector2i, target: Vector2i, occ:
 				var gap := 5 if m.enc == "defend" else 7
 				if mini(_cloud_distance(p - _cell(m.station)), _cloud_distance(bow - _cell(m.station))) < gap: continue
 			if m.id == "12" and mini(_cloud_distance(p - CENTER), _cloud_distance(bow - CENTER)) < 7: continue
+			if m.get("finaleFallback") and mini(_cloud_distance(p - _cell(m.deadstar)), _cloud_distance(bow - _cell(m.deadstar))) <= R.WELL_PULL: continue
 			if m.enc == "intercept" and R.jt(u.get("transport")):
 				if absi(p.x + floori(p.y / 2.0) - m.convoy) > 2 or p.y > R.ARENA.mT + 2: continue
 				dir = 1 if p.x + floori(p.y / 2.0) <= m.convoy else 2
@@ -299,6 +313,7 @@ static func _skill_pad(m: Dictionary, p: Vector2i, origin: Vector2i, taken: Dict
 	if m.has("station") and _cloud_distance(p - _cell(m.station)) < (6 if m.enc == "defend" else 8): return false
 	if m.enc == "hold" and _cloud_distance(p - _cell(m.relay)) < 6: return false
 	if m.id == "12" and _cloud_distance(p - CENTER) < 8: return false
+	if m.get("finaleFallback") and _cloud_distance(p - _cell(m.deadstar)) <= 6: return false
 	for q in taken:
 		if taken[q].side == "enemy" and _cloud_distance(p - q) <= MIN_GAP: return false
 	return true
@@ -370,15 +385,17 @@ static func _reserve(R, m: Dictionary) -> Dictionary:
 	if m.id == "12": clear = 8
 	for d in _disk(clear): reserved[CENTER + d] = true
 	for u in R.alive():
-		var radius = 2
+		var radius: int = 2
 		# When the player is still picking deployment skills, reserve every
 		# potential launch too. BattleAPI freezes the hex list at this point.
-		if R.B.has("skillTarget"): radius = 5
+		if R.B.has("skillTarget"):
+			radius = (4 if u.side == "player" else 3) if m.get("finaleFallback") else 5
 		for h in R.footOf(u):
 			for d in _disk(radius): reserved[_cell(h) + d] = true
 	if R.B.has("skillTarget"):
+		var zrad: int = 4 if m.get("finaleFallback") else 5
 		for h in R.B.get("skillDeployZone", []):
-			for d in _disk(5): reserved[_cell(h) + d] = true
+			for d in _disk(zrad): reserved[_cell(h) + d] = true
 	if m.has("station"):
 		for d in _disk(3): reserved[_cell(m.station) + d] = true
 	if m.enc == "hold":
@@ -509,6 +526,17 @@ static func _dress(R, m: Dictionary, reserved: Dictionary) -> void:
 		_island(R, m, reserved, sites[i], kind, n)
 
 
+static func _finale_cloud_start(available: Dictionary, well_p: Vector2i) -> Vector2i:
+	var start: Vector2i = Vector2i.ZERO
+	var best_rim: int = -999
+	for p: Vector2i in available:
+		var rim_sc: int = _cloud_distance(p - well_p) * 4 + _cloud_distance(p - CENTER)
+		if rim_sc > best_rim:
+			best_rim = rim_sc
+			start = p
+	return start
+
+
 # Sector promises stack with the biome. Reserve and grow each cloud once,
 # using a fresh map stream on retries. The open fallback uses the outer rim.
 static func _clouds(R, m: Dictionary, reserved: Dictionary) -> bool:
@@ -523,12 +551,20 @@ static func _clouds(R, m: Dictionary, reserved: Dictionary) -> bool:
 	# Drop it last. A lost storm must not make room for a nebula.
 	if R.jt(R.B.cfg.get("edgeFeature")): wanted.erase("storm")
 	var available := {}
+	var finale_fb: bool = bool(m.get("finaleFallback", false))
 	for h in R.boardHexes():
 		var p := _cell(h)
-		if m.attempt == FALLBACK and absi(p.y - 11) <= 3: continue
+		if m.attempt == FALLBACK and not finale_fb and absi(p.y - 11) <= 3: continue
 		if not reserved.has(p) and R.terr(h.q, h.r) == null: available[p] = _key(R, p)
-	for kind in wanted:
+	for wi: int in range(wanted.size()):
+		var kind: String = str(wanted[wi])
 		if available.is_empty(): return false
+		if finale_fb:
+			var n_fb: int = mini(4, maxi(1, available.size() - (wanted.size() - 1 - wi)))
+			for p: Vector2i in _grow_cloud(R, available, _finale_cloud_start(available, _cell(m.deadstar)), n_fb):
+				R.B.terrain[available[p]] = kind
+				available.erase(p)
+			continue
 		var col := int(R.ri(6, 23))
 		var u: float = R.rnd()
 		var row := 3 if u < 0.5 else 18
@@ -718,8 +754,9 @@ static func _in_pull(R, u: Dictionary, well: Dictionary) -> bool:
 
 static func validate(R) -> bool:
 	var m = R.B.map
-	if R.B.cfg.get("map") == "station" and not m.has("station"): return false
-	if R.B.cfg.get("map") == "planet" and m.enc != "defend" and not m.has("planet"): return false
+	if not R.jt(R.B.cfg.get("finaleWell")):
+		if R.B.cfg.get("map") == "station" and not m.has("station"): return false
+		if R.B.cfg.get("map") == "planet" and m.enc != "defend" and not m.has("planet"): return false
 	if R.B.spawnCleared != 0 or not separated(R) or not _valid_landmarks(R): return false
 	var ring := _disk(2)
 	var occ = R.occMap()
