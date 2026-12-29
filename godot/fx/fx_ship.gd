@@ -60,6 +60,7 @@ var hull: HULL
 var dead = false:
 	set(value):
 		if value and not dead:
+			_stop_drive_light()
 			_shed_intact_skin()   # issue 4355: before the death reads any surface
 		dead = value
 var gone = false
@@ -69,6 +70,11 @@ var busy_until = -1.0
 var engine_level = 1.0
 var _eng_cur = 1.0
 var _eng_node: MeshInstance3D = null
+var _drive_light: Dictionary = {}
+var _drive_offset := Vector3.ZERO
+var _drive_cool_s := 0.0
+var _drive_left := 0.0
+var _drive_heat := 0.0
 var _eng_mat: ShaderMaterial
 var _eng_rib_mat: ShaderMaterial
 var _eng_gate_written := -1.0
@@ -591,6 +597,7 @@ func remove_collider() -> void:
 
 
 func _hide_attachments() -> void:
+	_stop_drive_light()
 	remove_collider()
 	_clear_wing_smoke()
 	for node in [_dmg_root, _eng_node, _shield_mi, _shield_refract_mi]:
@@ -802,6 +809,8 @@ static func throat_card_d(shape: String, r: float, inner_r: float, nz_w: float, 
 func _build_engines(fx) -> void:
 	if is_instance_valid(_eng_node):
 		_eng_node.queue_free()
+	_drive_offset = Vector3.ZERO
+	_drive_cool_s = SHIP_VIEW.THRUST.of(faction)["cool_s"]
 	var b = POOLS.Batch.new()
 	var rb = POOLS.Batch.new()
 	var eng: Color = fac["engine"]
@@ -836,6 +845,7 @@ func _build_engines(fx) -> void:
 		var np: Vector3 = nz["p"]
 		var r: float = nz["r"]
 		var nd: Vector3 = nz.get("d", Vector3(-1, 0, 0))
+		_drive_offset += np + nd * 1.5   # just aft of the working bells, facing the stern armour
 		var shape: String = str(nz.get("shape", default_shape))
 		if not hull.nozzles_from_kit:
 			shape = default_shape
@@ -898,6 +908,13 @@ func _build_engines(fx) -> void:
 	holder.name = "fx_engines"
 	_attach(holder)
 	_eng_node = holder
+	if _nozzle_layout.is_empty():
+		_stop_drive_light()
+	else:
+		_drive_offset /= float(_nozzle_layout.size())
+		if not _drive_light.is_empty():
+			_drive_light["node"] = holder
+			_drive_light["off"] = _drive_offset
 	b_main.build(_eng_mat, holder, "fx_eng_cores")
 	rb_main.build(_eng_rib_mat, holder, "fx_eng_plumes")
 	if sick_nozzle >= 0:
@@ -911,6 +928,47 @@ func _build_engines(fx) -> void:
 	else:
 		_sick_mat = null
 		_sick_rib_mat = null
+
+
+func _stop_drive_light() -> void:
+	if not _drive_light.is_empty():
+		_drive_light["on"] = false   # _update_lights compacts it out so calm frames can skip the pool
+		_drive_light = {}
+
+
+func _step_drive_light(fx, dt: float, burning: bool) -> void:
+	if dead or fx.quality == "low" or _nozzle_layout.is_empty() or not is_instance_valid(_eng_node) \
+			or not _eng_node.is_visible_in_tree() or (_rift_start >= 0.0 and (_rift_in or fx.now >= _rift_start)):
+		_stop_drive_light()
+		return
+	if burning:
+		# Keep the visible heat on relight, then limit the fall while the nozzle catches up.
+		var carry := 0.0
+		if not _drive_light.is_empty():
+			carry = _drive_heat - dt / _drive_cool_s
+			if _drive_left < _drive_cool_s:
+				carry = _drive_heat * smoothstep(0.0, _drive_cool_s, _drive_left)
+		_drive_heat = maxf(carry, clampf((_eng_cur - IDLE_GLOW) / 1.1, 0.0, 1.0))
+		_drive_left = _drive_cool_s
+		if _drive_light.is_empty():
+			if _drive_heat <= 0.0:
+				return
+			# Count only on ignition. Cooling drives still occupy one of the two slots.
+			var live := 0
+			for src: Dictionary in fx._lsrc:
+				if src.get("drive", false) and src["on"] and is_instance_valid(src["node"]):
+					live += 1
+					if live >= 2:
+						return
+			_drive_light = fx.light_source(_eng_node, _drive_offset, fac["engine"], 0.0, 0.0, 18.0, 0.0)
+			_drive_light["drive"] = true
+	else:
+		_drive_left -= dt
+		if _drive_left <= 0.0:
+			_stop_drive_light()
+			return
+	var power := 2.0 * _drive_heat * smoothstep(0.0, _drive_cool_s, _drive_left)
+	_drive_light["base"] = power * (fx.CALM_LIGHT_K if fx.reduce_flashing else 1.0)
 
 
 func _build_trails(fx) -> void:
@@ -1017,6 +1075,10 @@ func update(fx, dt: float) -> void:
 		want = _eng_cur
 	# rise gently, drop fast: a burn's plume cuts off within about 0.1 s instead of fading over half a second (G2)
 	_eng_cur = lerpf(_eng_cur, want, clampf(dt * (4.0 if want > _eng_cur else (30.0 if dead else 14.0)), 0.0, 1.0))
+	# Like the wake, use this frame's motion. _moving holds on for 0.4 s after the stop.
+	var burning: bool = engine_level > 1.05 or (moved > 1e-4 and engine_level > 0.35)
+	if burning or not _drive_light.is_empty():
+		_step_drive_light(fx, dt, burning)
 	if _eng_mat != null:
 		var g := clampf(_eng_cur, 0.0, 2.0)
 		if fx.now < _stutter_until:
