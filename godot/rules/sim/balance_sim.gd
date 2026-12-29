@@ -38,24 +38,29 @@ var pair_seed := ""
 var pair_index := 0
 var build := {}
 var build_enabled := false
-var alternating := true
+var alternating := true; var cli_persona := ""
 var failed := false
 var unbalanced := 0
 
 
-func _initialize() -> void:
-	var args: Array[String] = []; var flags: Array[String] = []
-	for a in OS.get_cmdline_user_args():
-		if a.begins_with("--"): flags.append(a)
+func _persona_arg() -> String:
+	return cli_persona if not cli_persona.is_empty() else (OS.get_environment("SIM_PERSONA") if not OS.get_environment("SIM_PERSONA").is_empty() else OS.get_environment("PERSONA"))
+func _parse_args(raw: PackedStringArray) -> Dictionary:
+	var args: Array[String] = []; var flags: Array[String] = []; var p := ""; var i := 0; var usage := "Usage: balance_sim.gd -- [campaign|campaignrewards|fmatrix|run] [count per cell] [--classic] [--bot-lock-react] [--persona <name|all|matrix>]"
+	while i < raw.size():
+		var a := raw[i]
+		if a == "--persona" and i + 1 < raw.size() and not raw[i + 1].begins_with("--"): p = raw[i + 1]; i += 2; continue
+		if a.begins_with("--persona=") and a.length() > 10: p = a.substr(10)
+		elif a in ["--classic", "--bot-lock-react"]: flags.append(a)
+		elif a.begins_with("--"): return {"error": usage}
 		else: args.append(a)
-	if args.size() > 2 or flags.any(func(f): return f not in ["--classic", "--bot-lock-react"]):
-		_fail("Usage: balance_sim.gd -- [campaign|campaignrewards|fmatrix|run] [count per cell] [--classic] [--bot-lock-react]")
-		return
-	var mode := args[0] if not args.is_empty() else "campaign"
-	var persona := OS.get_environment("PERSONA")
-	if persona not in ["", "matrix"] and persona not in Personas.IDS:
-		_fail("Unknown PERSONA: " + persona)
-		return
+		i += 1
+	return {"args": args, "flags": flags, "persona": p} if args.size() <= 2 else {"error": usage}
+func _initialize() -> void:
+	var parsed := _parse_args(OS.get_cmdline_user_args()); if parsed.has("error"): _fail(str(parsed.error)); return
+	var args: Array = parsed.args; var flags: Array = parsed.flags; cli_persona = str(parsed.persona)
+	var mode: String = str(args[0]) if not args.is_empty() else "campaign"; var persona := _persona_arg()
+	if not Personas.is_valid(persona): _fail("Unknown persona: %s (use all, matrix, or %s)." % [persona, ", ".join(Personas.IDS)]); return
 	if mode != "run" and (persona not in ["", "baseline"] or OS.get_environment("DECISION_LOG") == "1"):
 		_fail("PERSONA and DECISION_LOG require full campaigns (-- run N).")
 		return
@@ -144,8 +149,9 @@ func _full_runs(count: int, ai: String, seed_base: int) -> void:
 		return
 	var factions: Array = campaign.RUN_FACTIONS if selected.is_empty() else [selected]
 	var levels := ["standard", "veteran"] if ai.is_empty() else [ai]
-	var selected_persona := OS.get_environment("PERSONA")
-	var pilots := Personas.IDS if selected_persona == "matrix" else [selected_persona if selected_persona else "baseline"]
+	var selected_persona := _persona_arg()
+	if not Personas.is_valid(selected_persona): _fail("Unknown persona: %s (use all, matrix, or %s)." % [selected_persona, ", ".join(Personas.IDS)]); return
+	var pilots: Array = Personas.resolve(selected_persona)
 	var log_decisions := OS.get_environment("DECISION_LOG") == "1"
 	var engine_errors := 0
 	unbalanced = 0

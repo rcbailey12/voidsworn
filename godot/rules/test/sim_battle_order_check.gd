@@ -6,6 +6,7 @@ const API = preload("res://rules/battle_api.gd")
 const Rules = preload("res://rules/rules.gd")
 const SimBattle = preload("res://rules/sim/sim_battle.gd")
 const SimBot = preload("res://rules/sim/sim_bot.gd")
+const Personas = preload("res://rules/sim/sim_personas.gd")
 const TABLES := "res://rules/data/tables.json"
 
 
@@ -44,6 +45,15 @@ class RetreatBot extends SimBot:
 		return true
 
 
+class FireOrderSim extends "res://rules/sim/sim_battle.gd":
+	var fired_ids: Array[String] = []
+
+	func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
+		if u.side == "player" and not jt(u.get("isSq")) and not jt(opts.get("intercept")):
+			fired_ids.append(str(u.weapons[wi].id))
+		return super.fireWeapon(u, wi, t, opts)
+
+
 func _initialize() -> void:
 	GUARD.arm(self, "sim_battle_order_check")
 	var ok := _check("fastest then roster tail", 2, [1, 5, 3], [["wing", "e1"], ["e0", "e2"]])
@@ -54,6 +64,8 @@ func _initialize() -> void:
 	ok = _check_classic_bot_parity() and ok
 	ok = _check_lock_react() and ok
 	ok = _check_blast_cancel_and_no_lock_identity() and ok
+	ok = _check_persona_tactics() and ok
+	ok = _check_multiseed_persona_battles() and ok
 	quit(0 if ok else 1)
 
 
@@ -349,4 +361,206 @@ func _check_blast_cancel_and_no_lock_identity() -> bool:
 
 	var ok := cancel_ok and id_ok and inst_ok
 	print("PASS " if ok else "FAIL ", "blast cancel_escort=", cancel_ok, " no_lock_identity=", id_ok, " instant_excluded=", inst_ok)
+	return ok
+
+
+func _check_persona_tactics() -> bool:
+	var boss_cfg := {"seed": 5097, "kind": "boss", "fac": "sunward", "col": 6, "obj": "rout",
+		"dep": "line", "shape": "open", "map": "open", "enemies": [{"tpl": "ascendant"}]}
+	# T1: novice cannot accidentally dodge/brace Daybreak even with lock_react=true; minmax always dodges with lock_react=false.
+	var s_nov := _stage_sim("vex", "sunward", ["penitent", "penitent"], boss_cfg)
+	var b_nov: Dictionary = s_nov.caps("enemy")[0]
+	var ps_nov := s_nov.caps("player")
+	b_nov.merge({"q": 4, "r": 6, "facing": 0, "hp": 370}, true)
+	ps_nov[0].merge({"q": 10, "r": 2, "facing": 3, "abCd": 2}, true)
+	ps_nov[1].merge({"q": 9, "r": 6, "facing": 3, "hp": 40, "shp": 0, "sh": [0, 0, 0, 0], "mp": 0, "turnsLeft": 0, "abCd": 2}, true)
+	s_nov.B["locked_blast"] = {"center": {"q": 9, "r": 6}, "shooter": b_nov.id, "due_round": 2}
+	var bot_nov := SimBot.new(s_nov)
+	bot_nov.command_enabled = false
+	bot_nov.lock_react = true
+	bot_nov.persona = Personas.new("novice", 5097, false)
+	var nov_pick_default := is_same(bot_nov.pick_activation(ps_nov), ps_nov[0])
+	s_nov._run_player_ship(bot_nov, ps_nov[1], false)
+	var nov_ok: bool = not bot_nov._lock_react_active() and nov_pick_default and not s_nov.jt(ps_nov[1].get("braced"))
+
+	var s_mm := _stage_sim("vex", "sunward", ["penitent"], boss_cfg)
+	var b_mm: Dictionary = s_mm.caps("enemy")[0]
+	var p_mm: Dictionary = s_mm.caps("player")[0]
+	b_mm.merge({"q": 4, "r": 6, "facing": 0, "hp": 370}, true)
+	p_mm.merge({"q": 9, "r": 6, "facing": 3, "shp": 0, "sh": [0, 0, 0, 0], "mp": 4, "turnsLeft": 2, "abCd": 2}, true)
+	var mm_center := {"q": 9, "r": 6}
+	s_mm.B["locked_blast"] = {"center": mm_center, "shooter": b_mm.id, "due_round": 2}
+	var bot_mm := SimBot.new(s_mm)
+	bot_mm.command_enabled = false
+	bot_mm.lock_react = false
+	bot_mm.persona = Personas.new("minmax", 5097, false)
+	s_mm._run_player_ship(bot_mm, p_mm, false)
+	var mm_dodge_ok: bool = bot_mm._lock_react_active() and s_mm.hdist(p_mm, mm_center) > 1.0
+
+	# T2: Opus #5081 follow-up: multi-gun focus-kill on Daybreak before Brace (no single gun kills Daybreak, 1-HP escort competes).
+	var mg_cfg := boss_cfg.merged({"enemies": [{"tpl": "ascendant"}, {"tpl": "warden"}, {"tpl": "cathedral"}]}, true)
+	var s_mg := _stage_sim("kassar", "meridian", ["h_vanguard"], mg_cfg)
+	var b_mg: Dictionary = s_mg.caps("enemy")[0]
+	var esc_mg: Dictionary = s_mg.caps("enemy")[1]
+	var hvy_mg: Dictionary = s_mg.caps("enemy")[2]
+	var p_mg: Dictionary = s_mg.caps("player")[0]
+	b_mg.merge({"q": 4, "r": 6, "facing": 0, "shp": 0, "sh": [0, 0, 0, 0], "armor": 0.0}, true)
+	esc_mg.merge({"q": 7, "r": 7, "facing": 3, "hp": 1, "shp": 0, "sh": [0, 0, 0, 0]}, true)
+	hvy_mg.merge({"q": 6, "r": 6, "facing": 0, "hp": 220}, true)
+	for w in hvy_mg.weapons:
+		w.acc = 100
+	p_mg.merge({"q": 8, "r": 6, "facing": 3, "hp": 20, "shp": 0, "sh": [0, 0, 0, 0], "mp": 0, "turnsLeft": 0, "abCd": 2}, true)
+	for w in p_mg.weapons:
+		w.acc = 500; w.shots = 4; w.dmg = 8
+	var single_max := 0.0; var sum_est := 0.0
+	for w in p_mg.weapons:
+		if s_mg.canFire(p_mg, w, b_mg):
+			var h_est: float = float(s_mg.expectedVs(p_mg, w, b_mg).hull)
+			single_max = maxf(single_max, h_est); sum_est += h_est
+	b_mg.hp = int(ceilf(single_max + (sum_est - single_max) * 0.45))
+	s_mg.B["locked_blast"] = {"center": {"q": 8, "r": 6}, "shooter": b_mg.id, "due_round": 2}
+	var bot_mg := SimBot.new(s_mg)
+	bot_mg.command_enabled = false
+	bot_mg.lock_react = true
+	var mg_would_brace := s_mg.botShouldBrace(p_mg)
+	var mg_multi_needed: bool = single_max < float(b_mg.hp) and sum_est >= float(b_mg.hp)
+	s_mg._run_player_ship(bot_mg, p_mg, false)
+	var mg_ok: bool = mg_would_brace and mg_multi_needed and not s_mg.jt(p_mg.get("braced")) and b_mg.dead and s_mg.blast_stats.cancel_death == 1
+
+	# T3: aggro post-move ram in BOTH Alternating and Classic.
+	var ram_cfg := {"seed": 5097, "kind": "battle", "fac": "sunward", "col": 3, "obj": "rout",
+		"dep": "line", "shape": "open", "map": "open", "enemies": [{"tpl": "warden"}]}
+	var aggro_ram_ok := true
+	for is_classic in [false, true]:
+		var s_ag := _stage_sim("grax", "hullbreakers", ["c_marauder"], ram_cfg)
+		s_ag.matrix = true
+		var p_ag: Dictionary = s_ag.caps("player")[0]
+		var e_ag: Dictionary = s_ag.caps("enemy")[0]
+		p_ag.merge({"q": 4, "r": 5, "facing": 1, "mp": 5, "turnsLeft": 2, "abCd": 2}, true)
+		e_ag.merge({"q": 8, "r": 5, "facing": 3, "hp": 20, "shp": 0, "sh": [0, 0, 0, 0]}, true)
+		var no_pre_ram: bool = s_ag.ramInfo(p_ag) == null
+		var bot_ag := SimBot.new(s_ag)
+		bot_ag.command_enabled = false
+		bot_ag.persona = Personas.new("aggro", 5097, false)
+		s_ag._run_player_ship(bot_ag, p_ag, is_classic)
+		aggro_ram_ok = aggro_ram_ok and no_pre_ram and int(s_ag.matrix_stats.rams.player) >= 1
+
+	# T4: kite avoids Hollow Sun WELL_RIM and Braces under threat.
+	var well_cfg := {"seed": 5097, "kind": "battle", "fac": "sunward", "col": 3, "obj": "rout",
+		"dep": "line", "shape": "open", "map": "open", "enemies": [{"tpl": "warden"}]}
+	var kite_well_ok := true
+	for style in ["kite", "minmax"]:
+		var s_w := _stage_sim("vex", "sunward", ["penitent"], well_cfg)
+		var w_pos := {"q": 8, "r": 6}
+		s_w.B["well"] = w_pos
+		var p_w: Dictionary = s_w.caps("player")[0]
+		var e_w: Dictionary = s_w.caps("enemy")[0]
+		p_w.merge({"q": 7, "r": 6, "facing": 3, "mp": 5, "turnsLeft": 2, "abCd": 2}, true)
+		e_w.merge({"q": 4, "r": 10, "facing": 0, "hp": 50}, true)
+		var bot_w := SimBot.new(s_w)
+		bot_w.command_enabled = false
+		bot_w.persona = Personas.new(style, 5097, false)
+		s_w._run_player_ship(bot_w, p_w, false)
+		kite_well_ok = kite_well_ok and s_w.hdist(p_w, w_pos) > float(s_w.WELL_RIM)
+	var kb_cfg := well_cfg.merged({"enemies": [{"tpl": "cathedral"}, {"tpl": "cathedral"}]}, true)
+	var s_kb := _stage_sim("vex", "sunward", ["penitent"], kb_cfg)
+	var p_kb: Dictionary = s_kb.caps("player")[0]
+	p_kb.merge({"q": 6, "r": 6, "facing": 0, "mp": 0, "turnsLeft": 0, "abCd": 2, "hp": 40, "shp": 0, "sh": [0, 0, 0, 0]}, true)
+	s_kb.caps("enemy")[0].merge({"q": 9, "r": 6, "facing": 3}, true)
+	s_kb.caps("enemy")[1].merge({"q": 9, "r": 7, "facing": 3}, true)
+	for e_kb in s_kb.caps("enemy"):
+		for w in e_kb.weapons:
+			w.acc = 100
+	var bot_kb := SimBot.new(s_kb)
+	bot_kb.command_enabled = false
+	bot_kb.persona = Personas.new("kite", 5097, false)
+	s_kb._run_player_ship(bot_kb, p_kb, false)
+	var kite_brace_ok: bool = s_kb.jt(p_kb.get("braced"))
+
+	# T5: minmax aiGunOrder fires ion before turbo on h_vanguard, b_claim post-fire slip, and unactivated-kill priority.
+	var ord_cfg := {"seed": 5097, "kind": "battle", "fac": "sunward", "col": 3, "obj": "rout",
+		"dep": "line", "shape": "open", "map": "open", "enemies": [{"tpl": "cathedral"}]}
+	var first_fired := {}
+	for style in ["baseline", "minmax"]:
+		var fo := FireOrderSim.new()
+		if not fo.load_tables(TABLES).is_empty(): return false
+		fo.AI_LEVEL = "standard"; fo.rng.rnd_seed(5097)
+		fo.RUN = _make_run(fo, "kassar", "meridian", ["h_vanguard"])
+		fo.startBattle(ord_cfg); fo.B.terrain.clear()
+		var pf: Dictionary = fo.caps("player")[0]
+		var ef: Dictionary = fo.caps("enemy")[0]
+		pf.merge({"q": 8, "r": 6, "facing": 3, "hp": 500, "maxHp": 500, "mp": 0, "turnsLeft": 0, "abCd": 2}, true)
+		ef.merge({"q": 4, "r": 6, "facing": 0, "hp": 220, "shp": 80, "sh": [80, 80, 80, 80]}, true)
+		var b_fo := SimBot.new(fo)
+		b_fo.command_enabled = false; b_fo.brace_enabled = false
+		if style == "minmax": b_fo.persona = Personas.new("minmax", 5097, false)
+		fo._run_player_ship(b_fo, pf, false)
+		first_fired[style] = fo.fired_ids[0] if not fo.fired_ids.is_empty() else ""
+	var gun_order_ok: bool = first_fired.get("baseline") == "turbo" and first_fired.get("minmax") == "ion"
+
+	var s_cl := SimBattle.new()
+	if not s_cl.load_tables(TABLES).is_empty(): return false
+	s_cl.AI_LEVEL = "standard"; s_cl.rng.rnd_seed(5097)
+	var run_cl := _make_run(s_cl, "vex", "sunward", ["penitent"])
+	run_cl.relics = ["b_claim"]
+	s_cl.RUN = run_cl
+	s_cl.startBattle(well_cfg.merged({"enemies": [{"tpl": "warden"}, {"tpl": "cathedral"}]}, true))
+	s_cl.B.terrain.clear()
+	s_cl.B["side"] = "player"
+	var p_cl: Dictionary = s_cl.caps("player")[0]
+	var e_w1: Dictionary = s_cl.caps("enemy")[0]
+	var e_c1: Dictionary = s_cl.caps("enemy")[1]
+	p_cl.merge({"q": 6, "r": 6, "facing": 3, "mp": 0, "turnsLeft": 2, "abCd": 2}, true)
+	for w in p_cl.weapons:
+		w.acc = 500
+	e_w1.merge({"q": 6, "r": 8, "facing": 0, "hp": 1, "shp": 0, "sh": [0, 0, 0, 0]}, true)
+	e_c1.merge({"q": 10, "r": 6, "facing": 3, "hp": 220}, true)
+	var bot_cl := SimBot.new(s_cl)
+	bot_cl.command_enabled = false; bot_cl.brace_enabled = false
+	bot_cl.persona = Personas.new("minmax", 5097, false)
+	s_cl._run_player_ship(bot_cl, p_cl, false)
+	var claim_slip_ok: bool = e_w1.dead and (int(p_cl.q) != 6 or int(p_cl.r) != 6)
+
+	var s_act := _stage_sim("vex", "sunward", ["penitent", "penitent"], well_cfg)
+	s_act.B.alt = true
+	var ps_act := s_act.caps("player")
+	var e_act: Dictionary = s_act.caps("enemy")[0]
+	ps_act[0].merge({"q": 1, "r": 1, "facing": 0, "abCd": 2}, true)
+	ps_act[1].merge({"q": 8, "r": 6, "facing": 3, "abCd": 2}, true)
+	e_act.merge({"q": 5, "r": 6, "facing": 0, "hp": 1, "shp": 0, "sh": [0, 0, 0, 0], "activated": false}, true)
+	var bot_act := SimBot.new(s_act)
+	bot_act.persona = Personas.new("minmax", 5097, false)
+	var unact_prio_ok: bool = is_same(bot_act.pick_activation(ps_act), ps_act[1])
+
+	var ok := nov_ok and mm_dodge_ok and mg_ok and aggro_ram_ok and kite_well_ok and kite_brace_ok and gun_order_ok and claim_slip_ok and unact_prio_ok
+	print("PASS " if ok else "FAIL ", "persona_tactics nov=", nov_ok, " mm_dodge=", mm_dodge_ok, " multi_gun=", mg_ok,
+		" aggro_ram=", aggro_ram_ok, " well=", kite_well_ok, " kite_brace=", kite_brace_ok, " gun_ord=", gun_order_ok,
+		" b_claim=", claim_slip_ok, " unact_prio=", unact_prio_ok)
+	return ok
+
+
+func _check_multiseed_persona_battles() -> bool:
+	var ok := true
+	for s in range(5100, 5106):
+		var cfg := {"seed": s, "kind": "battle", "fac": "meridian", "col": 2, "obj": "rout",
+			"dep": "line", "shape": "open", "map": "open", "enemies": [{"tpl": "warden"}, {"tpl": "warden"}]}
+		for alt in [true, false]:
+			var sa := _stage_sim("vex", "sunward", ["penitent", "harrow"], cfg)
+			var sb := _stage_sim("vex", "sunward", ["penitent", "harrow"], cfg)
+			var ba := SimBot.new(sa)
+			var bb := SimBot.new(sb)
+			bb.persona = Personas.new("baseline", s, false)
+			sa.fight(ba, alt)
+			sb.fight(bb, alt)
+			var sn_a: Array = sa.B.units.map(func(u): return [u.q, u.r, u.facing, u.hp, u.get("shp")])
+			var sn_b: Array = sb.B.units.map(func(u): return [u.q, u.r, u.facing, u.hp, u.get("shp")])
+			ok = ok and sa.rng.rng_u32() == sb.rng.rng_u32() and var_to_bytes(sn_a) == var_to_bytes(sn_b)
+		var pid: String = ["novice", "aggro", "kite", "minmax"][(s - 5100) % 4]
+		for alt in [true, false]:
+			var sp := _stage_sim("vex", "sunward", ["penitent", "harrow"], cfg)
+			var bp := SimBot.new(sp)
+			bp.persona = Personas.new(pid, s, false)
+			sp.fight(bp, alt)
+			ok = ok and sp.not_ported.is_empty() and (sp.jt(sp.B.over) or int(sp.B.round) >= SimBattle.MAX_ROUNDS)
+	print("PASS " if ok else "FAIL ", "multiseed_persona_battles (6 seeds x Alt/Classic)")
 	return ok
