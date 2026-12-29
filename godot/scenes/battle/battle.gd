@@ -126,7 +126,7 @@ const TIPS := [
 	["threat", "Threat map", "Press R to see enemy fire next turn. Darker hexes take more fire."],
 	["reinforce_warn", "More ships are coming", "A glowing strip on the map edge marks where reinforcements will enter. New arrivals act in the turn order like any other ship."],
 	["close", "Ram", "Press X to ram an enemy dead ahead. Check the recoil before committing."],
-	["objective", "Objectives", "This fight's goal sits beside the round counter at the top left. Completing it wins the battle even with enemy ships still on the board."],
+	["objective", "Objectives", "This fight's goal sits at the top left, under YOUR TURN. Completing it wins the battle even with enemy ships still on the board."],
 	["resolve", "Admiral's Command", "Hover over Command to see its effect and what waiting adds. Press twice to give the order."],
 ]
 # Issue 4554: a sector flagship fight is won by none of the ways the player has learned, so its card comes before the others.
@@ -136,7 +136,7 @@ const TIP_NO_SHIELDS := {   # faction -> [title, body]: every hull of theirs has
 	"chorus": ["Regrowth", "Your ships have no shields, only hull. Every damaged ship regrows some of it at the start of each round."],
 	"eclipse": ["Rising hulls", "Your ships have no shields, only hull. A ship marked RISES reassembles the round after it is destroyed."],
 }
-const TIP_SELECT_NO_BRACE := "Click a blue hex to plan your move, Q or E to turn, and Enter or Space to confirm. Moving 3 or more hexes makes you harder to hit."
+const TIP_SELECT_NO_BRACE := "Click a blue hex to plan your move, Q or E to turn, and Enter or Space to confirm. Moving 2 or more hexes makes you much harder to hit."
 
 var args := {}
 var api
@@ -8927,7 +8927,7 @@ func _well_line(q: int, r: int) -> String:
 
 # Council item 23 (issue 1403): the Hold objective's rule in one sentence, for the hover on the relay hex and the six hexes
 # around it (the rules count a ship within 1 hex, objectiveTick), and for the map key. Fighters never count.
-const RELAY_RULE := "Start a round with a ship on the relay or next to it and no enemy ship there to score 1 (fighters do not count); first to 3 wins, or break their fleet."
+const RELAY_RULE := "Start a round with a ship on the relay or next to it and no enemy ship there to score 1 (Wings do not count). First to 3 wins, or break their fleet."
 const RELAY_COL := "#ffc759"   # board.gd RELAY_LABEL_COL, the relay hex's gold
 
 
@@ -9525,7 +9525,7 @@ func _arm(i: int, from_hotkey := false) -> void:
 	# its guns (armed_preview_test).
 	if str(u["weapons"][i].get("kind", "")) == "flak":
 		hud.toast("Planned shot keeps its guns. Cancel the plan to change weapons." if from_hotkey and atk != null \
-			else "Point defense fires on its own at incoming torpedoes and strike craft.")
+			else "Point defense fires on its own at incoming torpedoes and Wings.")
 		return
 	armed = -1 if armed == i else i
 	sfx.play("ui_click")
@@ -12257,10 +12257,10 @@ func _card_info() -> Dictionary:
 		say = "No movement left. Click an enemy on a red hex to target it."
 	elif mleft > 0:
 		hint = "Click a blue hex to plan a move. The red aim hexes update for the marked hex." + (" %s braces instead." % k_brace if can_brace else "")
-		say = "Click a blue hex to move. No gun bears from here yet."
+		say = "Click a blue hex to move. No gun can fire on an enemy from here yet."
 	else:
-		hint = "No movement left and no gun bears. Turn with %s/%s" % [k_tl, k_tr] + (", brace (%s)" % k_brace if can_brace else "") + " or end the ship (%s)." % k_end
-		say = "No movement left and no gun bears. Turn" + (", brace" if can_brace else "") + " or end the ship."
+		hint = "No movement left and no gun can fire on an enemy. Turn with %s/%s" % [k_tl, k_tr] + (", brace (%s)" % k_brace if can_brace else "") + " or end the ship (%s)." % k_end
+		say = "No movement left and no gun can fire on an enemy. Turn" + (", brace" if can_brace else "") + " or end the ship."
 	if not braced and can_brace:
 		btns.append({"text": "Brace (%s)" % k_brace, "act": "brace", "on": true, "tip": _brace_tip(ru)})
 	if u.get("ab") != null and bool(ui.get("ability", {}).get("useful", false)):
@@ -12686,7 +12686,7 @@ func _weapon_desc(ru, rw, arc_name: String) -> String:
 	if _jt(rw.get("ion")):
 		t += ", shreds shields"
 	if float(_z0(rw.get("vsSq"))) > 1.0:
-		t += ", anti-squadron"
+		t += ", anti-wing"
 	if _jt(rw.get("cd")):
 		t += ", reload %d" % int(rw["cd"])
 	if float(_z0(rw.get("evMult"))) > 1.0 and rw.get("trait") not in ["rockets", "star"]:
@@ -14327,7 +14327,7 @@ func _tip_body(t: Array) -> String:
 			var k_tr := KeyBindings.key_label(&"vs_turn_right")
 			var k_confirm := KeyBindings.confirm_keys()
 			if _jt(TBL.get("FAC_GATES", {}).get(_player_fac(), {}).get("noBrace")):
-				return "Click a blue hex to plan your move, %s or %s to turn, and %s to confirm. Moving 3 or more hexes makes you harder to hit." % [k_tl, k_tr, k_confirm]
+				return "Click a blue hex to plan your move, %s or %s to turn, and %s to confirm. Moving 2 or more hexes makes you much harder to hit." % [k_tl, k_tr, k_confirm]
 			return "Click a blue hex to plan your move, %s or %s to turn, and %s to confirm. Moving 3 or more hexes makes you harder to hit, and Brace trades firing for less hull damage." % [k_tl, k_tr, k_confirm]
 		"target":
 			return "Click an enemy on a red hex to aim, then click it again or press %s to fire. Keys %s arm one gun, and Esc clears the plan." % [KeyBindings.confirm_keys(), KeyBindings.weapon_keys_plain()]

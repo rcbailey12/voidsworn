@@ -294,7 +294,7 @@ func check_hovers() -> void:
 func check_facts() -> void:
 	await window(HD, 1.0)
 	await pick_faction("sunward")
-	check(cards()[0].find_child("TraitRow", true, false).get_child(1).text == "Broadsides" and cards()[0].find_child("TraitRow", true, false).get_child(2).text == "+15%", "Vex reads Broadsides +15%")
+	check(cards()[0].find_child("TraitRow", true, false).get_child(1).text == "Flank guns" and cards()[0].find_child("TraitRow", true, false).get_child(2).text == "+15%", "Vex reads Flank guns +15%")
 	check(cards()[3].find_child("AdmiralName", true, false).text == "Thale" and cards()[3].find_child("UnlockAdmiral", true, false).text == "80 Renown", "Thale costs 80 Renown")
 	check((await tip(rect("FactionRule").get_center())).ends_with("Carriers cost 10% more here."), "the Crusade's price note is on the rule's hover")
 	await window(HD, 1.3)

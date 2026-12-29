@@ -1595,7 +1595,7 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 		var in_volley := bool(gun.get("in_volley", false))
 		var excluded := bool(gun.get("excluded", false))
 		if is_flak:
-			tip += "\nPoint defense: it fires on its own at incoming torpedoes and strike craft in range. It never aims at a ship."
+			tip += "\nPoint defense: it fires on its own at incoming torpedoes and Wings in range. It never aims at a ship."
 		elif mine and in_volley:
 			tip += "\nIn this volley. Click to remove from volley."
 		elif mine and excluded:

@@ -109,7 +109,7 @@ const RE_EVERY_THREE = /\bevery\s+\w+[^.,\n]*?,\s+every\s+\w+[^.,\n]*?,\s+and\s+
 // "Nemesis" is retired (R575), code uses hunter now.
 const RETIRED_WORDS = [
   'Nemesis', 'auspex', 'cogitator',
-  'broadside', 'helmsman', 'lifeboat', 'keel\\s+over',
+  'broadsides?', 'helmsman', 'lifeboat', 'keel\\s+over',
 ];
 const RE_RETIRED = new RegExp('\\b(' + RETIRED_WORDS.join('|') + ')\\b', 'gi');
 

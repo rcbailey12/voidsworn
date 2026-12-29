@@ -132,6 +132,8 @@ expectRuleClean('V09_unicode_minus', 'Repairs -25% this sector.');
 // V10 retired or sea words. Single-word UI labels (Nemesis) must fire too (Neon R1 Blocker 3).
 expectRuleFires('V10_retired', 'The Nemesis watches from the void.');
 expectRuleFires('V10_retired', 'A long broadside roars down the lane.');
+expectRuleFires('V10_retired', 'Broadsides', 'plural retired label');
+expectRuleFires('V10_retired', 'Both broadsides converge on the target.', 'plural broadsides in prose');
 expectRuleFires('V10_retired', 'Nemesis', 'single-word retired label');
 expectRuleClean('V10_retired', 'The Hunter watches from the void.');
 

@@ -36,7 +36,7 @@ const MOVES := {
 	"meridian": "Fire as one",
 }
 const TIPS := {
-	"sunward": "Move, then turn the whole line on one target. The flagship's bow lance and both broadsides converge, and side guns hit harder after moving at least 2 hexes.",
+	"sunward": "Move, then turn the whole line on one target. The flagship's bow lance and flank guns converge, and flank guns hit harder after moving 2 or more hexes.",
 	"hullbreakers": "Close the gap with rocket salvos. Line up a long, straight run for a heavy ram.",
 	"glasswrights": "Shoot from range, then slip away before the reply. A ship that is not struck since its last turn refills its shields.",
 	"eclipse": "A broken hull comes back. A fallen ship reassembles from its wreck next round at 35% hull (never the flagship), and fold drives pass through ships and rocks.",
