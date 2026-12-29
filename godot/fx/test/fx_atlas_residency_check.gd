@@ -568,7 +568,7 @@ func _test_vram_format_accounting_and_defaults() -> void:
 	]
 	for row: Array in fixtures:
 		var fmt: Image.Format = row[1]
-		var img := Image.create_empty(2048, 2048, bool(row[2]), fmt)
+		var img := Image.create_empty(2048, 2048, row[2] is bool and row[2], fmt)
 		var tex := ImageTexture.create_from_image(img)
 		var got := ATLAS_STOCK._estimate_bytes(tex)
 		var want := int(row[3])

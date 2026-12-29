@@ -147,7 +147,7 @@ static func _mat_uses_evicted(mat: Variant, evicted_texs: Dictionary) -> bool:
 	var sm := mat as ShaderMaterial
 	if sm == null or sm.shader == null: return false
 	for u in sm.shader.get_shader_uniform_list():
-		if int((u as Dictionary).get("type", TYPE_NIL)) == TYPE_OBJECT:
+		if (u as Dictionary).get("type") is int and int((u as Dictionary).get("type")) == TYPE_OBJECT:
 			var v: Variant = sm.get_shader_parameter(str((u as Dictionary).get("name", "")))
 			if v is Texture2D and evicted_texs.has((v as Object).get_instance_id()): return true
 	return false
@@ -156,7 +156,8 @@ static func _prune_fx_refs(fx: Node, evicted_paths: Dictionary, evicted_texs: Di
 	var ds: Variant = fx.get("dstate") if "dstate" in fx else null
 	if not (ds is Dictionary): return
 	var dstate := ds as Dictionary; var ships: Variant = fx.get("ships")
-	if not bool(fx.get("warmed")) and (not (ships is Dictionary) or (ships as Dictionary).is_empty()) and not (fx.has_method("_parked") and bool(fx._parked())): return
+	var wv: Variant = fx.get("warmed"); var pk: Variant = fx._parked() if fx.has_method("_parked") else false
+	if not (wv is bool and wv) and (not (ships is Dictionary) or (ships as Dictionary).is_empty()) and not (pk is bool and pk): return
 	for key in ["death_vfx_atlases", "core_atlases", "combat_vfx_textures", "weapon_atlases", "death_atlases", "production_atlases", "route_atlases"]:
 		var dm: Variant = dstate.get(key)
 		if not (dm is Dictionary): continue
@@ -164,7 +165,7 @@ static func _prune_fx_refs(fx: Node, evicted_paths: Dictionary, evicted_texs: Di
 			var v: Variant = (dm as Dictionary)[k]
 			if evicted_paths.has(normalize_path(str(k))) or (v is Texture2D and evicted_texs.has((v as Object).get_instance_id())): (dm as Dictionary).erase(k)
 	var pics: Variant = dstate.get("pics")
-	if pics != null and pics.get("free_by_key") is Dictionary:
+	if pics is Object and pics.get("free_by_key") is Dictionary:
 		var fbk := pics.get("free_by_key") as Dictionary
 		for bank in fbk.keys():
 			if not (fbk[bank] is Array): continue
@@ -179,14 +180,15 @@ static func _prune_fx_refs(fx: Node, evicted_paths: Dictionary, evicted_texs: Di
 		for bk in (fb as Dictionary).keys():
 			var b: Variant = (fb as Dictionary)[bk]; var ok_b := b is Object or b is Dictionary
 			var sl: Variant = b.get("slots") if ok_b else null; var bn: Variant = b.get("node") if ok_b else null
-			if (sl == null or not (sl is Object or sl is Dictionary) or sl.get("count") in [null, 0]) and is_instance_valid(bn) and bn is GeometryInstance3D and _mat_uses_evicted((bn as GeometryInstance3D).material_override, evicted_texs):
+			var cnt: Variant = sl.get("count") if (sl is Object or sl is Dictionary) else 0
+			if (cnt == null or (cnt is int and cnt == 0)) and is_instance_valid(bn) and bn is GeometryInstance3D and _mat_uses_evicted((bn as GeometryInstance3D).material_override, evicted_texs):
 				(bn as GeometryInstance3D).material_override = null; (bn as Node).queue_free(); (fb as Dictionary).erase(bk)
 	for pair in [[dstate.get("pilot_warm_resources"), false], [fx.get("_pilot_stock"), true]]:
 		if not (pair[0] is Array): continue
 		var marr := pair[0] as Array; var hit := false
 		for i in range(marr.size() - 1, -1, -1):
 			if _mat_uses_evicted(marr[i], evicted_texs): marr.remove_at(i); hit = true
-		if hit and bool(pair[1]) and "_pilot_stock_key" in fx: fx.set("_pilot_stock_key", "")
+		if hit and pair[1] is bool and pair[1] and "_pilot_stock_key" in fx: fx.set("_pilot_stock_key", "")
 
 static func _prune_stage_fxs(evicted_paths: Dictionary, evicted_texs: Dictionary) -> void:
 	var seen := {}
@@ -199,7 +201,7 @@ static func _prune_stage_fxs(evicted_paths: Dictionary, evicted_texs: Dictionary
 		for h in [tree.root, tree.root.get_node_or_null("Main")]:
 			if h == null: continue
 			for c in (h as Node).get_children():
-				if bool(c.get("stage_mode")) and c.get("gfx") is Node:
+				if c.get("stage_mode") is bool and c.get("stage_mode") and c.get("gfx") is Node:
 					var g := c.get("gfx") as Node; seen[g.get_instance_id()] = g
 	for fx_n in seen.values(): _prune_fx_refs(fx_n as Node, evicted_paths, evicted_texs)
 
