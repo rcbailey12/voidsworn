@@ -195,10 +195,9 @@ func _check_music_handoff_and_fade_in() -> void:
 	_check(old_sting.playing and old_sting.stream != null, "victory sting starts playing")
 	m.play_title()
 	var fresh_sting: AudioStreamPlayer = m.get("_sting")
+	var handed_sting := (m.get("_old") as Array).any(func(o): return o["p"] == old_sting and is_equal_approx(float(o["dur"]), Music.TRANSITION_FADE_S))
 	_check(fresh_sting != old_sting and not fresh_sting.playing and fresh_sting.stream == null
-		and (m.get("_old") as Array).any(func(o): return o["p"] == old_sting
-			and is_equal_approx(float(o["dur"]), Music.TRANSITION_FADE_S))
-		and not old_sting.finished.is_connected(Callable(m, "_on_sting_done")),
+		and handed_sting and not old_sting.finished.is_connected(Callable(m, "_on_sting_done")),
 		"interrupted victory sting hands off to _old, disconnects finished, and leaves _sting idle")
 	_step(m, Music.TRANSITION_FADE_S + 0.1)
 	_check(not old_sting.playing and old_sting.stream == null and old_sting.is_queued_for_deletion()
@@ -227,7 +226,7 @@ func _check_music_handoff_and_fade_in() -> void:
 
 
 func _check_calm_retreat_and_end_flow() -> void:
-	var m: Node = TrackMusic.new()
+	var m := TrackMusic.new()
 	m.set_process(false)
 	root.add_child(m)
 	await process_frame
@@ -415,7 +414,7 @@ func _check_breach_accent_and_burn_tick() -> void:
 		and is_zero_approx(float(s.get("_ambient_duck"))),
 		"playing burn_tick starts cleanly without music ducking, ambient ducking, or explosion_pending")
 	s.cue_started.disconnect(on_start)
-	s.stop_all()
+	s.stop_all(true)
 	s.free()
 	await process_frame
 
@@ -454,8 +453,11 @@ func _check_music_property_fuzz() -> void:
 			if not is_instance_valid(op) or op.finished.is_connected(Callable(m, "_on_sting_done")):
 				inv_ok = false
 		if bool(m.get("_retreat_calm")):
-			if not is_zero_approx(float(m.call("_intensity_floor"))) or not is_zero_approx(float(m.call("_intensity_target"))) \
-					or not is_zero_approx(float(m.get("_min_hot_gain"))) or bool(m.get("_ending")):
+			var retreat_clean := (is_zero_approx(float(m.call("_intensity_floor")))
+				and is_zero_approx(float(m.call("_intensity_target")))
+				and is_zero_approx(float(m.get("_min_hot_gain")))
+				and not bool(m.get("_ending")))
+			if not retreat_clean:
 				inv_ok = false
 		if bool(m.get("_stem_pair")) and String(m.get("_mode")) == "battle" and float(m.get("_battle_target")) > 0.0:
 			if not (m.get("_calm") as AudioStreamPlayer).playing or not (m.get("_hot") as AudioStreamPlayer).playing:
