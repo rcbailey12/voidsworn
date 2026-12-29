@@ -1453,7 +1453,7 @@ func startSideTurn(side) -> int:
 		if jt(u.get("dead")) or u["side"] != side: continue
 		if jt(u.get("isSq")) or jt(u.get("activated")): u["activated"] = false
 		u["braced"] = false; u["coverBy"] = null; u["postFire"] = false; u["postMp"] = 0; u["pivotUsed"] = false; u["moved"] = false
-		u.erase("stillMp")
+		u.erase("stillMp"); u.erase("claimMp")
 		u["focus"] = false; u["noTurn"] = false; u["evBuff"] = 0; u["order"] = null; u["ramBoost"] = 0
 		u["mp"] = max(1, u["speed"] - u["st"]["engine"]); u["turnsLeft"] = u["turns"]
 		if side == "enemy" and not jt(u.get("isSq")): _pkg3aEnemyMp(u); _pkg3aTempExpire(u)   # issue 4049 Package 3A
@@ -1464,7 +1464,7 @@ func startSideTurn(side) -> int:
 		if side == "player" and B["round"] == 1 and not jt(u.get("isSq")) and rfx("quiet") > 0: flt(u, "Shrouded", "#9fe3ff", -40)   # issue 1653 Cold-Hull Dampener
 		if side == "player" and (B["round"] == 1 or held_back.has(u["id"])) and not jt(u.get("treeOff")) and not jt(u.get("isSq")) and rfx("foldOpen") > 0: u["fold"] = true; flt(u, "Fold ready", ECL_VIOLET, -56)   # issue 4942 Unsetting Fold Anchor
 		if side == "player" and u.get("claimNextMp") != null:   # issue 5051: Claim surge won when the ship could no longer move
-			u["mp"] = u["mp"] + u["claimNextMp"]; u.erase("claimNextMp"); flt(u, "Claim surge", "#ff9f3a", -52)
+			u["mp"] = u["mp"] + u["claimNextMp"]; u["claimMp"] = u["claimNextMp"]; u.erase("claimNextMp"); flt(u, "Claim surge", "#ff9f3a", -52)
 		if pinned(u): u["mp"] = 0   # issue 1650 Pinned in the Swarm
 		if u.get("m3EvR") != null and u["m3EvR"] == B["round"]: u["evBuff"] = min(float(TB.FX_CAPS.ev), z0(u.get("evBuff")) + 10.0)   # issue 1650 Archived Evasion
 		if side == "player" and u.get("burnCarry") != null:
@@ -2319,7 +2319,7 @@ func chorusFeed(t, by) -> void:
 		if not jt(share): continue
 		chorusRegrow(u, JSM.jsround(u["maxHp"] * share), "Feeds")
 func chorusRegrow(u, amt, label, stat := "feed") -> float:
-	if u == null or jt(u.get("dead")) or jt(u.get("pyre")) or jt(u.get("burning")) or amt <= 0: return 0.0   # issue 4552: a burning boss (escortsBreak) no longer repairs, whatever the source
+	if u == null or jt(u.get("dead")) or u["hp"] <= 0 or jt(u.get("pyre")) or jt(u.get("burning")) or amt <= 0: return 0.0   # issue 4552: a burning boss (escortsBreak) no longer repairs, whatever the source
 	amt = treeMend(u, amt)
 	if u.get("fedR") != B["round"]:
 		u["fedR"] = B["round"]; u["fed"] = 0
@@ -2885,7 +2885,7 @@ func torpImpact(S, wi, wGun, live, keep, b0) -> bool:
 			if not jt(x.get("isSq")) and x["hp"] > 0 and hdist(x, t) <= 1: near.append(x)
 		if near.size() > 0:
 			logm(tv(w.get("n")) + " from " + String(gh["name"]) + " burst against " + String(t["name"]) + ", catching " + ns(near.size()) + " ship" + ("s" if near.size() > 1 else "") + ".", "p" if S["side"] == "player" else "e")
-			var spread_targets := []; var br_kills := []
+			var spread_targets := []; var br_kills := []; var held := _end_hold   # issue 5051: one burst, one blow
 			for x in near:
 				if jt(x.get("dead")) or x["hp"] <= 0: continue
 				var qS = shieldQuad(x, gh); var shSp = float(z0(x.get("shp"))); var mS := events.size()
@@ -2893,9 +2893,11 @@ func torpImpact(S, wi, wGun, live, keep, b0) -> bool:
 				var brk := _on_shield_break(gh, x, shSp, br_kills, _combat_source(shooter, w), qS)
 				spread_targets.append({"unit": x["id"], "hull": r.hull, "shield": r.shield, "absorbed": r.hull <= 0 and r.shield > 0})
 				if x["hp"] <= 0:
-					x["killCause"] = "big"; killUnit(x, shooter, false, r.combat_event if brk.fatal.is_empty() else brk.fatal)   # Spread Pattern
+					_end_hold = true; x["killCause"] = "big"; killUnit(x, shooter, false, r.combat_event if brk.fatal.is_empty() else brk.fatal)   # Spread Pattern
 					if jt(x.get("dead")): x["splashKill"] = true   # issue 2095: the wreck card credits only a hull this burst actually killed
 			_settle_break(br_kills, shooter)
+			if _end_hold != held:
+				_end_hold = held; checkEnd()
 			if not spread_targets.is_empty():
 				emit_structured({"t": "aoe_blast", "kind": "e_spread", "origin": {"q": int(t["q"]), "r": int(t["r"])}, "faction": str(S["fac"]), "targets": spread_targets})
 	if real != null and not jt(real.get("dead")) and not jt(res.get("hits")): treeSecondKnife(real, wi)   # Sable T2b: a torpedo that misses reloads one turn sooner than normal
@@ -4094,7 +4096,7 @@ func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 			u["postMp"] = (u["mp"] if treeFullFade(u) else floor(u["mp"] * 0.5)) if canFade(u) else 0
 			if treeFullFade(u) and not held: treeFx(u, "splitThree", "the light splits three ways")
 		if held:
-			if u.get("stillMp") == null: u["stillMp"] = 1.0
+			if u.get("stillMp") == null: u["stillMp"] = 1.0 + z0(u.get("claimMp"))   # issue 5051: Claim surge won before this shot is not part of the slip it costs
 			u["postMp"] = _limitPostMp(u, z0(u.get("postMp")))
 	if not jt(opts.get("intercept")) and u["side"] == "player" and not jt(u.get("isSq")) and (u.get("ab") == "launch" or z0(u.get("hangar")) > 0): B["tr"]["carrierLast"][u["id"]] = t["id"]   # Tamsa T1a
 	if not jt(opts.get("intercept")) and torpSalvo(w, u):   # R364: torpedoes fire now
@@ -4357,6 +4359,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 	var applied := 0.0   # issue 4397: the hull this volley really took, overkill left out
 	var origin := _combat_source(o["by"] if o.get("by") != null else u, w)
 	var bf_kill := []   # ships an Arc Flash in this volley left with no hull
+	var held := _end_hold
 	var knives_hit := false; var private_hit := false   # issue 4567: these two capstones cover the whole volley, so both are spent after its last shot
 	for h in shots:
 		var shotIdx = hiL; hiL += 1
@@ -4577,7 +4580,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 				var warm := _on_shield_break(u, adj, shA, bf_kill, origin, qA)
 				for pair in bf_kill:
 					if is_same(pair[0], t) and fatal.is_empty(): fatal = pair[1]
-				if adj["hp"] <= 0: adj["killCause"] = "big"; killUnit(adj, u, false, rr.combat_event if warm.fatal.is_empty() else warm.fatal)
+				if adj["hp"] <= 0: _end_hold = true; adj["killCause"] = "big"; killUnit(adj, u, false, rr.combat_event if warm.fatal.is_empty() else warm.fatal)
 				treeFx(u, "arcsWarm", "the corona splashes")
 		var bs3 = treeSkill("burnStays")
 		if bs3 != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == "player" and u["side"] == "player" and not jt(u.get("isSq")) and t["side"] == "enemy":
@@ -4628,12 +4631,12 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 		if jt(u.get("hunter")) and t["side"] == "player" and not jt(u.get("isSq")) and hdist(u, t) <= 2: hunterTrip("brawl")
 	if res.shield > 0:
 		flt(t, "−" + ns(res.shield) + " shield", "#62ccff", -18)
-		if t["shMax"] > 0 and float(z0(t.get("shp"))) <= 0.5 and shBefore > 0.5:
-			if not _shDownSince(t["id"], evMark): emit({"t": "shield_down", "unit": t["id"], "quad": quad})
-			flt(t, "Shields down", "#9fe2ff", -40)
-			var brk := _on_shield_break(u, t, shBefore, bf_kill, origin, quad)
-			if fatal.is_empty(): fatal = brk.fatal
-			res.hull += brk.hull; applied += brk.applied
+	if shBefore > 0.5 and float(z0(t.get("shMax"))) > 0.0 and float(z0(t.get("shp"))) <= 0.5:   # issue 5051: also when a piercing shot absorbs nothing and destroys the generator
+		if not _shDownSince(t["id"], evMark): emit({"t": "shield_down", "unit": t["id"], "quad": quad})
+		flt(t, "Shields down", "#9fe2ff", -40)
+		var brk := _on_shield_break(u, t, shBefore, bf_kill, origin, quad)
+		if fatal.is_empty(): fatal = brk.fatal
+		res.hull += brk.hull; applied += brk.applied
 	if res.hull > 0: flt(t, "−" + ns(res.hull) + " hull", "#ffd27a" if res.crits else "#ffae42", 0)
 	if res.hits == 0: flt(t, "Near miss" if jt(o.get("burst")) else "Miss", "#9a9384", 0)   # issue 3111: a torpedo burst still lands
 	if jt(res.crits): flt(t, "Critical", "#f0b35a", 18)
@@ -4657,7 +4660,6 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 	var tail = ": " + ", ".join(parts) + "." + ((" " + String(res.sys) + "!") if jt(res.sys) else "")
 	if jt(o.get("torp")): logm("Torpedoes from " + String(u["name"]) + " reach " + String(t["name"]) + (" (a stray hit in the lane)" if jt(o.get("stray")) else "") + tail, pp(u))
 	else: logm(String(u["name"]) + " " + ("intercepts with" if jt(o.get("intercept")) else "fires") + " " + tv(w.get("n")) + " at " + String(t["name"]) + tail, pp(u))
-	var held := _end_hold
 	if not jt(o.get("torp")) and res.hits > 0 and jt(t.get("braced")) and not jt(t.get("dead")) and not jt(u.get("dead")) and not jt(o.get("intercept")) and t["side"] != u["side"]:
 		var rp = ownerFx(t).get("riposte")
 		if jt(rp):
@@ -4669,7 +4671,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 			else: flt(u, "Counter-fire: -" + ns(rp), "#f0b35a", -40)   # issue 4940: a Mk III hull or Seveth, never the protocol's count
 			emit_structured({"t": "reflect", "unit": u["id"], "from": t["id"], "kind": "riposte", "hull": rp, "hp": u["hp"]})
 			if u["hp"] <= 0:
-				_end_hold = held or t["hp"] <= 0 or not bf_kill.is_empty()   # issue 4552: the shot and the reply kill each other in one blow
+				_end_hold = _end_hold or t["hp"] <= 0 or not bf_kill.is_empty()   # issue 4552: the shot and the reply kill each other in one blow
 				killUnit(u, t, false, reply)
 	var killer = o["by"] if o.get("by") != null else u
 	var defer_bf := not bf_kill.is_empty()
@@ -4979,6 +4981,7 @@ func _trophyKill(k) -> void:
 		var jugg: bool = jt(k.get("rammed")) and jt(g(k.get("fx"), "juggBrace")) and not jt(TB.FAC_GATES.get(k["fac"], {}).get("noBrace"))
 		if B["side"] != k["side"] or jt(k.get("activated")) or jt(k.get("braced")) or jugg: k["claimNextMp"] = z0(k.get("claimNextMp")) + surge
 		else:
+			k["claimMp"] = z0(k.get("claimMp")) + surge   # for a still shot that comes later this turn
 			if k.get("stillMp") != null: k["stillMp"] = k["stillMp"] + surge   # the still shot's one-hex limit is not this movement's
 			addMp(k, surge, jt(k.get("postFire")))
 		if k["abCd"] > 0: k["abCd"] = k["abCd"] - 1

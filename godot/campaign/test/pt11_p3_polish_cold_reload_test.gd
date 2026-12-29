@@ -36,10 +36,13 @@ func _run() -> void:
 	_mutual_ram()
 	_shield_breaks()
 	_break_edges()
+	_generator()
+	_one_blow()
 	_reserve_folds()
 	_false_hulls()
 	_fold_rules()
 	_claims()
+	_still_orders()
 	_khepra()
 	_yard()
 	_cold_reload()
@@ -85,9 +88,14 @@ func _gun(id: String, change := {}) -> Dictionary:
 	return gun
 
 
-func _fire(u: Dictionary, t: Dictionary) -> bool:
-	u["weapons"][0].merge({"fired": false, "cdLeft": 0}, true)
-	return R.fireWeapon(u, 0, t)
+func _fire(u: Dictionary, t: Dictionary, gun := 0, opts := {}) -> bool:
+	u["weapons"][gun].merge({"fired": false, "cdLeft": 0}, true)
+	return R.fireWeapon(u, gun, t, opts)
+
+
+func _land(u: Dictionary, gun: Dictionary, t: Dictionary) -> void:   # one shot that hits, with no roll to aim it
+	R.landVolley(u, gun, t, {"quad": R.shieldQuad(t, u), "shBefore": float(t["shp"]), "shots": [true], "called": null,
+		"res": {"shield": 0, "hull": 0, "crits": 0, "hits": 0, "misses": 0, "sys": null}})
 
 
 func _stat(id: String) -> int:
@@ -132,6 +140,16 @@ func _heals() -> void:
 	R.killUnit(P[0], E[0])
 	var rallied := P.slice(1).map(func(x): return float(x["hp"]))
 	check(R.jt(P[0].get("dead")) and rallied == [0.0, 65.0, 50.0], "The Chalked Roll: 15%% hull for a hurt ship alone, none for a wreck or a burning ship %s" % [rallied])
+	var fed := []
+	for row: Dictionary in rows:
+		_battle(["b_brood"], 3, {"admiral": "matriarch", "fac_player": "chorus"})
+		R.useCommand("player")
+		var spore: Dictionary = R.makeWing(P[0], {"q": 7, "r": 8}, R.wingKind(P[0]))
+		P[0]["maxHp"] = 100.0
+		P[0].merge(row, true)
+		_land(spore, spore["weapons"][0], E[0])
+		fed.append(float(P[0]["hp"]))
+	check(R.riderOn("matriarch") and fed == [0.0, 53.0, 50.0], "Spore feast: a wing's hit feeds 3 hull to a hurt pod alone, none to a wreck or a burning one %s" % [fed])
 	var lit := []
 	for hull in [1.0, 500.0]:
 		_battle(["penitent"], 3, {"boons": [{"id": "d_arcflash", "r": 0}]})
@@ -188,8 +206,7 @@ func _splash(u: Dictionary) -> void:   # Corona splash: one weak beam on the fir
 	u["weapons"] = [beam]
 	R.B["tree"] = [{"k": "arcsWarm", "key": "t5051:arcsWarm", "n": 60.0}]
 	R.B["volleyMul"] = {"side": "player", "m": 1}
-	R.landVolley(u, beam, E[0], {"quad": R.shieldQuad(E[0], u), "shBefore": float(E[0]["shp"]), "shots": [true], "called": null,
-		"res": {"shield": 0, "hull": 0, "crits": 0, "hits": 0, "misses": 0, "sys": null}})
+	_land(u, beam, E[0])
 
 
 func _shorts() -> Array:
@@ -243,6 +260,52 @@ func _break_edges() -> void:
 		_break("ion", ZAP, 1.5, {"hp": 5.0}, {"relics": relics})
 		cooldown.append(float(R.abilityCd(P[0])) - float(P[0]["abCd"]))
 	check(cooldown == [0.0, 1.0], "an ion pulse whose flash kills still gets the trophy's shorter cooldown %s" % [cooldown])
+
+
+# A lance that ignores shields drains none, but the hit it lands amidships destroys the generator and the pool with it.
+func _generator() -> void:
+	_battle(["penitent"], 4, {"boons": ZAP + [{"id": "L_star", "r": 3}]})
+	_place(E[0], 8, 8, 3, {"shp": 200.0})
+	E[0]["sec"]["mid"]["hp"] = 1.0
+	P[0].merge({"crit": -999.0, "dmg": 1.0}, true)
+	P[0]["weapons"] = [_gun("lance")]
+	R.events.clear()
+	for i in 20:   # a called shot can miss, and a miss changes nothing
+		_fire(P[0], E[0], 0, {"called": "mid"})
+		if R.jt(E[0]["sec"]["mid"].get("broken")): break
+	var shots: Array = R.events.filter(func(ev): return ev.get("t") == "hit" and ev.get("target") == E[0]["id"] and str(ev.get("weapon")) == "lance")
+	var downs: Array = R.events.filter(func(ev): return ev.get("t") == "shield_down" and ev.get("unit") == E[0]["id"])
+	check(shots.size() == 1 and float(shots[0]["shield"]) == 0.0 and float(shots[0]["hull"]) > 0.0 and float(E[0]["shp"]) == 0.0, "One Clean Line amidships absorbs nothing and still empties 200 shields %s" % [shots])
+	check(_storm() == [1, 1, 1] and _shorts() == [E[0]["id"]] and downs.size() == 1 and float(E[1]["hp"]) == 485.0 and _settled(), "a destroyed generator sets off the storm protocols once %s, %d shorts, %d breaks" % [_storm(), _shorts().size(), downs.size()])
+
+
+# Two ships are left of three. One blow kills the first and its Arc Flash the second, so the fleet is gone. It does not break and flee.
+func _last_two(ship: String, seed_n: int, boons: Array, hurt: int) -> bool:
+	_battle([ship], 3, {"seed": seed_n, "boons": boons})
+	for x in E: x["weapons"] = x["weapons"].filter(func(w): return w["k"] != "flak")   # no point defense against the torpedoes
+	R.killUnit(E[2], P[0])
+	E[hurt].merge({"hp": 10.0, "shp": 2.0}, true)
+	E[1 - hurt]["hp"] = 5.0
+	R.syncShields(E[hurt])
+	P[0].merge({"crit": -999.0, "dmg": 1.0}, true)
+	return not R.jt(R.B.get("over"))
+
+
+func _one_blow() -> void:
+	var flash := {"id": "d_arcflash", "r": 0}
+	for way in ["spread", "splash"]:
+		var going := false
+		if way == "splash":
+			going = _last_two("penitent", 5051, [flash], 1)
+			_splash(P[0])
+		else:
+			for i in 20:   # until every torpedo misses, which is what makes them burst
+				going = _last_two("c_reaver", 5051 + i, [flash, {"id": "e_spread", "r": 0}], 0)
+				P[0]["weapons"] = [_gun("torp", {"acc": -9999})]
+				_fire(P[0], E[0])
+				if R.events.any(func(ev): return ev.get("t") == "aoe_blast" and ev.get("kind") == "e_spread"): break
+		var end := [str(R.B.get("over")), str(R.end_cause), R.jt(R.B.get("routed")), _stat("d_arcflash"), E.all(func(x): return R.jt(x.get("dead")))]
+		check(going and end == ["win", "enemy_gone", false, 1, true] and R.deferred.is_empty() and not R._end_hold, "%s: the last two ships fall in one blow, and the fleet is gone, not routed %s" % [way, end])
 
 
 # ---------------- P1-1: the Unsetting Fold Anchor ----------------
@@ -357,6 +420,29 @@ func _claims() -> void:
 	R.B["side"] = "enemy"
 	R.killUnit(E[0], P[0])
 	check(not P[0].has("claimNextMp"), "without the trophy nothing is banked")
+
+
+# Stationary Volley pays the turret alone, so the fore lance leaves the whole slip and the turret's shot then cuts it to 1 hex.
+func _still_orders() -> void:
+	var left := {}
+	for order in ["turret, then the kill", "the kill, then turret", "a banked kill, then turret", "the turn after"]:
+		_battle(["i_song"], 3, {"fac_player": "glasswrights", "relics": ["b_claim"], "boons": [{"id": "i_still", "r": 0}]})
+		var u: Dictionary = P[0]
+		u["weapons"] = [_gun("pulsar", {"dmg": 10, "shots": 4}), _gun("turret")]
+		if order == "turret, then the kill": _fire(u, E[0], 1)
+		if order == "a banked kill, then turret":
+			R.B["side"] = "enemy"
+			R.killUnit(E[0], u)
+			R.B["side"] = "player"
+		else:
+			E[0]["hp"] = 1.0
+			_fire(u, E[0])
+		if order in ["a banked kill, then turret", "the turn after"]:
+			R.B["round"] = 2
+			R.startSideTurn("player")
+		if order != "turret, then the kill": _fire(u, E[1], 1)
+		left[order] = [R.jt(E[0].get("dead")), R.jt(u.get("postFire")), float(R.postFireMp(u))]
+	check(left.values() == [[true, true, 3.0], [true, true, 3.0], [true, true, 3.0], [true, true, 1.0]], "the trophy's 2 hexes survive a still shot in either order and from the bank, for one turn only %s" % [left])
 
 
 # ---------------- P1-8 and P1-10 ----------------
