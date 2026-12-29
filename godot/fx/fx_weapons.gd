@@ -2262,10 +2262,13 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 		# Attached plumes and star tails expand in view space. Clip their actual corners after the pixel floor and lift.
 		code = SH.patch(code, "uniform float looping = 0.0;", "uniform float looping = 0.0;\nuniform vec4 flight_plane = vec4(0.0);")
 		code = SH.patch(code, "particle_depth -= root_lift;", """particle_depth -= root_lift;
-	if (dot(flight_plane.xyz, flight_plane.xyz) > 0.5) {
-		vec3 corner = (INV_VIEW_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0)).xyz;
-		float past = dot(corner, flight_plane.xyz) - flight_plane.w;
-		view_c -= mat3(VIEW_MATRIX) * flight_plane.xyz * max(past + 0.001, 0.0);
+	if (length(flight_plane.xyz) > 0.5) {
+		// Remove the view translation so the rotated normal still measures from the world origin.
+		vec3 plane_axis = (VIEW_MATRIX * vec4(flight_plane.xyz, 0.0)).xyz;
+		vec3 corner = view_c + vec3(offset, 0.0) - VIEW_MATRIX[3].xyz;
+		vec3 projected = corner * plane_axis;
+		float past = projected.x + projected.y + projected.z - flight_plane.w;
+		view_c -= plane_axis * max(past + 0.001, 0.0);
 		particle_depth = -view_c.z;
 	}""")
 		# Issue 281 run 5: the baked muzzle/impact gas plays all 16 frames in order (bright core at birth, then it cools

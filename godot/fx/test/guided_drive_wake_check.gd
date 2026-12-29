@@ -1,6 +1,7 @@
 extends SceneTree
 # Refs #5043. Inspect the visible drive and actual pooled cards on the shipped launch clock.
 const GUARD := preload("res://tools/ci/check_guard.gd")
+const PROBE := preload("res://tools/ci/vertex_probe.gd")
 const FX := preload("res://fx/fx.gd")
 const W := preload("res://fx/fx_weapons.gd")
 const TRAIL := preload("res://fx/layers/trail.gd")
@@ -69,6 +70,32 @@ func _wake(fx: FX, p: Dictionary, low: bool) -> void:
 		_check(axis.dot(offset) + radius < 0.0 and axis.dot(offset + velocity * life) + radius < 0.0, "expanded wake clears plate")
 		_check(card.get_meta("pic_key", "") == ("wburst|cool" if low else PLUME) and life < step, "one non-overlapping bake")
 	_check(count == 1, "one card per sample, got %d" % count)
+
+
+# Put the live card across the plate. An identity projection leaves POSITION in view space.
+func _drive_corners(mat: ShaderMaterial, p: Dictionary, time: float) -> void:
+	var axis: Vector3 = p.axis
+	var eye := Transform3D(Basis(Vector3.UP, 0.45), Vector3(42, 6, 40))
+	var model := Transform3D((p.mesh as Node3D).global_basis, p.c)
+	var probe := PROBE.new(mat, {"scene_t": time, "fx_px": 1.0, "fx_calm": 0.0, "fx_gain": 1.0,
+		"VIEW_MATRIX": Projection(eye.affine_inverse()), "MODEL_MATRIX": Projection(model),
+		"PROJECTION_MATRIX": Projection(Transform3D.IDENTITY)})
+	var plane: Vector4 = mat.get_shader_parameter("flight_plane")
+	var clipped := 0
+	for i in 4:
+		var corner := Vector3(float(i % 2) - 0.5, float(i >> 1) - 0.5, 0.0)
+		var raw: Vector4 = probe.run({"VERTEX": corner, "flight_plane": Vector4.ZERO}).get("POSITION", Vector4.ZERO)
+		var got: Vector4 = probe.run({"VERTEX": corner, "flight_plane": plane}).get("POSITION", Vector4.ZERO)
+		if not probe.trouble.is_empty():
+			_check(false, probe.trouble)
+			return
+		var before := eye * Vector3(raw.x, raw.y, raw.z)
+		var after := eye * Vector3(got.x, got.y, got.z)
+		var past := axis.dot(before - p.c)
+		clipped += int(past > 0.0)
+		_check(axis.dot(after - p.c) < 0.0 and after.distance_to(before - axis * maxf(past + 0.001, 0.0)) < 0.0001,
+			"drawn corner clears plate without sliding along it")
+	_check(clipped > 0 and clipped < 4, "card straddles plate before clipping")
 
 
 func _case(faction: String, low: bool, pd: bool) -> void:
@@ -141,6 +168,7 @@ func _case(faction: String, low: bool, pd: bool) -> void:
 		_wake(fx, p, low)
 	_at(fx, stop - 0.04)
 	_check(star or is_equal_approx(float(mat.get_shader_parameter("extent")), body.scale.x * 0.5), "80 ms fall")
+	_drive_corners(mat, p, fx.now)
 	var plane: Vector4 = mat.get_shader_parameter("flight_plane")
 	var bounds: AABB = body.get_meta("solid_bounds", AABB())
 	for i in 8:
