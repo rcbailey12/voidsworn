@@ -3496,10 +3496,13 @@ func effectiveDefenses(t: Dictionary) -> Dictionary:
 # the armour a hit meets: spines strip it (shredded), gauss ignores half of it, Voice T3a acid finds the seams below half hull
 func hitArmor(att, w, t) -> float:
 	var seams: bool = treeSkill("acidSeams") != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == "player" and att != null and att["side"] == "player" and t["side"] == "enemy" and t["hp"] < t["maxHp"] / 2.0   # Voice T3a
-	return 0.0 if seams else max(0, t["armor"] - z0(t.get("shredded")) - m3Strip(t) - riderArmor(t)) * (1.0 - gunPierce(att, w))
-# The share of armor a gun ignores. Issue 4942: the player's Unfinished Prism Core adds "prism", up to 85%. A ram has no gun and flak only
-# meets unarmored wings, so neither gains any. The battle HUD and the Shipyard read this too, so a card shows what a hit does.
-func gunPierce(att, w) -> float: return armorPierceOf(w, rfx("prismPierce") if att != null and att.get("side") == "player" else 0.0)
+	return 0.0 if seams else max(0, t["armor"] - z0(t.get("shredded")) - m3Strip(t) - riderArmor(t)) * (1.0 - gunPierce(att, w, t))
+# The share of armor a gun ignores. Issue 4942: the player's Unfinished Prism Core adds "prism", up to 85%, against enemies only: a friend
+# caught by a Spinal cannon keeps its full armor. A station's batteries are not the fleet's, a ram has no gun and flak only meets unarmored
+# wings, so none of them gains any. The battle HUD and the Shipyard name no target (t), so a card shows what a hit on an enemy does.
+func gunPierce(att, w, t = null) -> float:
+	var cored: bool = att != null and att.get("side") == "player" and w.get("id") != "station" and (t == null or t.get("side") != "player")
+	return armorPierceOf(w, rfx("prismPierce") if cored else 0.0)
 func armorPierceOf(w, prism: float) -> float:
 	var own := float(z0(w.get("armorPierce")))
 	return own if w.is_empty() or w.get("k") == "flak" else maxf(own, minf(0.85, own + prism))

@@ -125,6 +125,25 @@ func _pierce() -> void:
 	var got := [["ours", {"k": "gun"}], ["ours", {"k": "gun", "armorPierce": 0.5}], ["ours", {"k": "gun", "armorPierce": 1.0}], ["ours", {}], ["theirs", {"k": "gun"}]].map(func(row): return _gain("b_unfinished", armor.bindv(row)))
 	check(got == [-0.14, -0.14, 0.0, 0.0, 0.0], "Unfinished: guns pass 35%% more of 40%% armor, up to 85%%, and rams and enemies pass no more %s" % [got])
 
+func _friends() -> void:   # "All fleet weapons ignore 35% more enemy armor": never a friend's armor, and never from a station's battery
+	for core in 2:
+		_board(["b_unfinished"].slice(0, core), "ascendant")
+		var ally: Dictionary = R.caps("player")[1]
+		ally.merge({"q": 11, "r": 7, "facing": 3}, true)
+		for x in R.alive():
+			x.merge({"hp": 1000.0, "maxHp": 1000.0, "shp": 0.0, "armor": 0.4}, true)
+			R.syncShields(x)
+		u.merge({"abCd": 0, "dmg": 5.0, "crit": -999.0}, true)
+		var own := [ally, e].map(func(x): return roundi(100.0 * R.hitArmor(u, {"k": "gun", "armorPierce": 0.5}, x)))
+		check(own == [20, 20 - 14 * core], "%d Core: a gun that passes half of 40%% armor leaves a friend 20%% and an enemy %d%% %s" % [core, 20 - 14 * core, own])
+		var fired: bool = R.useAbility(u, {"hex": {"q": 12, "r": 7}})
+		var hurt := [ally, e].map(func(x): return 1000.0 - x["hp"])
+		check(fired and hurt == [60.0, 60.0 + 14.0 * core], "%d Core: one Spinal cannon blast costs a friend 60 hull and an enemy %d %s" % [core, 60 + 14 * core, hurt])
+		e["hp"] = 1000.0
+		R.B["obj"] = {"type": "defend", "hex": {"q": 10, "r": 8}}
+		R.stationFire([])
+		check(e["hp"] == 993.0, "%d Core: a station's battery costs an enemy 7 hull (%s left)" % [core, e["hp"]])
+
 func _readouts() -> void:   # the battle hover, the yard's card and a real hit give one figure
 	_launch(4942)
 	var ship: Dictionary = C.derive(C.RUN["fleet"][0])
@@ -192,6 +211,7 @@ func _run() -> void:
 	_vault()
 	_opening()
 	_pierce()
+	_friends()
 	_readouts()
 	_kills()
 	await _cards()
