@@ -109,7 +109,7 @@ func _exercise(fx: FX, slots: int) -> void:
 	target.root = Node3D.new()
 	root.add_child(target.root)
 	var times := _shot(fx, target)
-	_check(times == [0.25, 0.55, 0.05, 0.25] and fx.pools["rib"].emitted == 0, "original clock and no ribbon")
+	_check(times == [0.25, 0.55, 0.05, 0.25, 0.0] and fx.pools["rib"].emitted == 0, "original clock and no ribbon")
 	_travel(pool, fx.pools["stk"].last_packet)
 	var track: Dictionary = fx.dstate["round_tracks"][0]
 	var part: Dictionary = track["wake"]
