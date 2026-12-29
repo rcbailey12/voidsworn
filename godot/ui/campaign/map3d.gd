@@ -338,9 +338,8 @@ func release_for_battle() -> void:
 		var prev_sig := _sig if not _sig.is_empty() else (_sector_sig() if run_now is Dictionary and run_now.get("map") is Dictionary else "")
 		var prev_cam := {"uz": _uz_t, "pan": _pan_t}
 		if root3 != null and ResourceLoader.has_cached("res://render/mesh_retire.gd"): load("res://render/mesh_retire.gd").detach_tree(root3)
-		if loading or _building: _leave_load(); _resume = false
-		else: _drop_build()
-		_suspended = {"sig": prev_sig, "cam": prev_cam, "run": run_now if run_now is Dictionary else {}}
+		if loading or _building: _leave_load(); _resume = false; _suspended.clear()
+		else: _drop_build(); _suspended = {"sig": prev_sig, "cam": prev_cam, "run": run_now if run_now is Dictionary else {}}
 		if ResourceLoader.has_cached(SHIP_VIEW): load(SHIP_VIEW).clear_look_cache()
 		if ResourceLoader.has_cached("res://fx/fx_hull.gd"): load("res://fx/fx_hull.gd").prune_dead.call_deferred()
 func restore_after_battle() -> void:

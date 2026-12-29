@@ -1721,6 +1721,7 @@ func _battle_suspend(reads: HeldReads) -> void:
 	map.sync()
 	await _settle(map)
 	await _frames(2)
+	var want_default := _shown_shot(map)
 	map._uz_t = 0.78
 	map._pan_t = Vector3(5.0, 0.0, -3.0)
 	await _frames(2)
@@ -1778,8 +1779,8 @@ func _battle_suspend(reads: HeldReads) -> void:
 		await _settle(m_mid)
 		await _frames(2)
 		var mid_got := _shown_shot(m_mid)
-		if mid_got != want:
-			mid_bad.append("frame %d rebuild diff: %s" % [cut_frames, first_change(want, mid_got)])
+		if mid_got != want_default:
+			mid_bad.append("frame %d rebuild diff: %s" % [cut_frames, first_change(want_default, mid_got)])
 		await _drop(m_mid)
 	_check(mid_bad.is_empty(), "B release during first load (frames 1, 3) cancels cleanly and rebuilds whole %s" % str(mid_bad))
 	await _reads_over(reads.scenes.keys())
