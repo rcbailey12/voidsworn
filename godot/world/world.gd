@@ -384,7 +384,7 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	elif env != null and env.sky != null and env.sky.sky_material is ShaderMaterial and (env.sky.sky_material as ShaderMaterial).get_shader_parameter("pano") is Texture2D:
 		_pano = (env.sky.sky_material as ShaderMaterial).get_shader_parameter("pano")
 	if env != null:
-		_make_sky(env, true, not title_backdrop)
+		_make_sky(env, true, not title_backdrop or quality == "max")
 	load_step = "sky done"   # issue 1434: for the frame log before a close (main.gd)
 	if world_slice_due():
 		await get_tree().process_frame
@@ -684,29 +684,49 @@ func build_gallery(env: Environment, cam: Camera3D, opts: Dictionary) -> void:
 
 # ---------------------------------------------------------------- sky
 
+func _resolve_sky_quality(q: String) -> String:
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility": return "low"
+	var req := q.to_lower()
+	return req if req in ["low", "medium", "high", "max"] else "high"
+
+
 ## Menu backdrop: the same dead star and per-pixel stars as battle, without a sector sky bake or board.
-func build_hollow_sun_backdrop(env: Environment, center: Vector3, scale_factor: float) -> void:
-	quality = "low" if RenderingServer.get_current_rendering_method() == "gl_compatibility" else "high"
+func build_hollow_sun_backdrop(env: Environment, center: Vector3, scale_factor: float, q := "high") -> void:
+	quality = _resolve_sky_quality(q)
 	setting = SKY.setting({}, "sunward", "open", true, 7)
 	_make_sky(env, false)
+	if env != null and env.sky != null: env.sky.radiance_size = SKY.battle_radiance_size(quality)
 	_dead_star_body = dead_star(center, scale_factor)
 
 
 # The six gantries supply their own faction light. Keep one cool, dim sky
 # behind them, independent of the enemy and biome. The sun still follows campaign progress.
 const BAY_SKY_GAIN := 0.32
+var _bay_sky_cfg := {}
 
 
-func build_bay_sky(env: Environment, run: Dictionary, sun_dir: Vector3, viewport_height: float) -> void:
-	quality = "low" if RenderingServer.get_current_rendering_method() == "gl_compatibility" else "high"
+func build_bay_sky(env: Environment, run: Dictionary, sun_dir: Vector3, viewport_height: float, q := "high") -> void:
+	quality = _resolve_sky_quality(q)
 	setting = SKY.setting({}, "meridian", "open", false, 7)
 	setting["deadstar"] = false
 	_yaw = 0.0
 	_baker = BAKER.service(get_tree())
 	_make_sky(env)
+	if env != null and env.sky != null: env.sky.radiance_size = SKY.battle_radiance_size(quality)
 	_dim_visible_sky(env, BAY_SKY_GAIN)
-	_configure_sky({"stage": sky_stage(run.get("sector", 1)), "companion": "P1", "star_style": "STB", "quality": quality, "hs_dir_world": sun_dir,
-		"viewport_height": viewport_height, "force_on_deadstar": true})
+	_bay_sky_cfg = {"stage": sky_stage(run.get("sector", 1)), "companion": "P1", "star_style": "STB", "quality": quality, "hs_dir_world": sun_dir,
+		"viewport_height": viewport_height, "force_on_deadstar": true}
+	_configure_sky(_bay_sky_cfg)
+
+
+func set_bay_sky_quality(q: String) -> void:
+	var prev_q := quality
+	quality = _resolve_sky_quality(q)
+	if _sky_env != null and _sky_env.sky != null: _sky_env.sky.radiance_size = SKY.battle_radiance_size(quality)
+	if quality == prev_q or _sky_mat == null or _bay_sky_cfg.is_empty(): return
+	_bay_sky_cfg["quality"] = quality
+	_configure_sky(_bay_sky_cfg)
+	if _baker != null and not _sky_lamps.is_empty(): _bake_sky(_sky_lamps)
 
 
 # Issue 4282: dim the sky on screen only. Environment.background_energy_multiplier would dim the hulls' reflections twice
@@ -725,8 +745,8 @@ func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary 
 	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
 		bake_q = "low"
 	quality = bake_q
-	var req_q := String(opts.get("quality", quality))
-	var shader_q := "low" if (quality == "low" or req_q.to_lower() == "low") else ("medium" if req_q.to_lower() == "medium" else quality)
+	var req_q := String(opts.get("quality", quality)).to_lower()
+	var shader_q := "low" if (quality == "low" or req_q == "low") else (req_q if req_q in ["medium", "high", "max"] else quality)
 	setting = sector_setting(run) if run.get("map") is Dictionary else SKY.setting({}, "sunward", "open", false, 7)
 	setting["deadstar"] = false
 	_yaw = 0.0
@@ -789,6 +809,8 @@ func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary 
 		"local_t": float(opts.get("local_t", 0.0)),
 	}
 	_make_sky(env, bool(opts.get("bake", true)))
+	if bool(opts.get("radiance_parity", false)) and env != null and env.sky != null:
+		env.sky.radiance_size = SKY.battle_radiance_size(shader_q)
 	var lm := _configure_sky(_sky_player_cfg)
 	lm["map_sky_comp"] = comp
 	if _sky_mat != null:
@@ -910,7 +932,7 @@ func _load_sky(lamps: Array) -> void:
 	if ephemeral and not _ephemeral_bakes.has(req_key):
 		_ephemeral_bakes.append(req_key)
 	var img: Image = await _baker.result(req_key)
-	if not is_inside_tree() or img == null or not is_instance_valid(mat) or mat != _sky_mat:
+	if not is_inside_tree() or img == null or not is_instance_valid(mat) or mat != _sky_mat or req_key != sky_bake_key:
 		if ephemeral:
 			BAKER.evict_ephemeral(req_key)
 		return
