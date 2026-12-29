@@ -604,8 +604,7 @@ static func _tables() -> Dictionary:
 			for key: String in pair[1]: _catalog[key] = (src as Dictionary).get(key, {}) if src is Dictionary and (src as Dictionary).get(key) is Dictionary else {}
 	return _catalog
 static func _fac_label(fm: Dictionary, bm: Dictionary, fac: String, id: String) -> String:
-	var f: Variant = fm.get(fac); var b: Variant = bm.get(id); var n := str((f as Dictionary).get(id, "")) if f is Dictionary else ""
-	return n if n != "" else (str((b as Dictionary).get("n", id)) if b is Dictionary else id)
+	var f: Variant = fm.get(fac); var b: Variant = bm.get(id); var n := str((f as Dictionary).get(id, "")) if f is Dictionary else ""; return n if n != "" else (str((b as Dictionary).get("n", id)) if b is Dictionary else id)
 static func _icon_of(t: Dictionary, key: String, fb: String) -> String:
 	var e: Variant = t.get(key); return str((e as Dictionary).get("icon", fb)) if e is Dictionary else fb
 func _box(kind: int, sep: float, kids: Array = [], expand := false) -> Container:
@@ -631,18 +630,18 @@ func _seal_mark(kind: String) -> Control:
 func _history() -> void:
 	var all_rows := _valid_history(); var matches: Array = []; var wins := 0; var filt := str(_hist["filter"])
 	for i in range(all_rows.size() - 1, -1, -1):
-		var r: Dictionary = all_rows[i]; var won: bool = r.get("victory", false) == true and r.get("abandoned", false) != true
-		if won: wins += 1
+		var r: Dictionary = all_rows[i]; var won: bool = r.get("victory", false) == true and r.get("abandoned", false) != true; wins += int(won)
 		if filt == "all" or won: matches.append(i)
-	var cnt := lbl("", 17, BONE2, regular, false); cnt.size_flags_vertical = Control.SIZE_SHRINK_CENTER; cnt.visible = false; _hist.merge({"all": all_rows, "idx": matches, "openers": {}, "list": null, "more": null, "count": cnt}, true)
-	var b_all := _btn("All  %d" % all_rows.size(), _set_history_filter.bind("all"), filt == "all"); var b_win := _btn("Victories  %d" % wins, _set_history_filter.bind("victories"), filt == "victories"); b_all.name = "HistoryFilterAll"; b_win.name = "HistoryFilterVictories"
-	var bar := _box(2, 12, [b_all, b_win, cnt]); bar.name = "HistoryFilters"; body.add_child(bar)
+	var cnt := lbl("", 17, BONE2, regular, false); cnt.size_flags_vertical = Control.SIZE_SHRINK_CENTER; cnt.visible = false; _hist.merge({"all": all_rows, "idx": matches, "openers": {}, "list": null, "more": null, "count": cnt}, true); var b_all := _btn("All  %d" % all_rows.size(), _set_history_filter.bind("all"), filt == "all"); var b_win := _btn("Victories  %d" % wins, _set_history_filter.bind("victories"), filt == "victories"); b_all.name = "HistoryFilterAll"; b_win.name = "HistoryFilterVictories"; var bar := _box(2, 12, [b_all, b_win, cnt]); bar.name = "HistoryFilters"; body.add_child(bar)
 	if all_rows.is_empty() or matches.is_empty(): body.add_child(lbl("No runs recorded yet." if all_rows.is_empty() else "No victories in recent history.", 17, BONE3)); return
 	var list := _box(0, 10, [], true) as VBoxContainer; list.name = "HistoryRows"; _hist["list"] = list; body.add_child(list); var more := _btn("", _load_more_history.bind(false)); more.name = "HistoryLoadMore"; more.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN; _hist["more"] = more; body.add_child(more)
 	more.gui_input.connect(func(e: InputEvent) -> void:
 		if not is_queued_for_deletion() and not ModalFocus.covered(self) and e is InputEventKey and more.visible:
 			var ke := e as InputEventKey; var key: int = int(ke.keycode) if ke.keycode != KEY_NONE else int(ke.physical_keycode)
-			if ke.pressed and not ke.echo and not ke.ctrl_pressed and not ke.alt_pressed and not ke.meta_pressed and key == KEY_DOWN: _load_more_history(true); more.accept_event())
+			if ke.pressed and not ke.echo and not ke.ctrl_pressed and not ke.alt_pressed and not ke.meta_pressed and key == KEY_DOWN:
+				if is_instance_valid(scroll) and scroll.get_global_rect().intersects(more.get_global_rect()): _load_more_history(true)
+				elif is_instance_valid(scroll): scroll.grab_focus(); _scroll_by_key(KEY_DOWN)
+				more.accept_event())
 	_append_history_to(maxi(HISTORY_PAGE, int(_hist["shown"])), false); var op_box: Variant = (_hist["openers"] as Dictionary).get(int(_hist["open"]), null)
 	if int(_hist["open"]) >= 0 and op_box is Control and is_instance_valid(op_box): T3.set_fold(op_box as Control, true, true)
 func _set_history_filter(mode: String) -> void:
@@ -894,8 +893,7 @@ func _wire_history_focus(filters: Node, body_items: Array[Control], top_back: Co
 func _scroll_max_y(recheck := false) -> int:
 	var bar: VScrollBar = scroll.get_v_scroll_bar() if is_instance_valid(scroll) else null; var m := (bar.max_value - bar.page) if bar != null else 0.0; return maxi(0, int(ceilf(maxf(m, body.get_combined_minimum_size().y - scroll.size.y) if recheck and is_instance_valid(scroll) and is_instance_valid(body) else m)))
 func _set_scroll_y(target_y: int, to_end: bool) -> void:
-	if tab != "history" or not is_instance_valid(scroll): return
-	var m := _scroll_max_y(); scroll.scroll_vertical = m if to_end else clampi(target_y, 0, m)
+	if tab == "history" and is_instance_valid(scroll): scroll.scroll_vertical = _scroll_max_y() if to_end else clampi(target_y, 0, _scroll_max_y())
 func _hist_scroll_key(key: int, max_y: int, page_step: int, line_step: int) -> bool:
 	var list := _hist["list"] as VBoxContainer; var matches: Array = _hist["idx"]; var more := _hist["more"] as Button; var hist_more := is_instance_valid(list) and list.get_child_count() < matches.size(); _hist["sgen"] = int(_hist["sgen"]) + 1; _hist["lfn"] = Callable(); _hist["lhops"] = 0
 	var vp: Viewport = get_viewport(); var fo: Control = vp.gui_get_focus_owner() if vp != null else null; var in_body := fo != null and is_instance_valid(body) and body.is_ancestor_of(fo); var to_end := key == KEY_END
@@ -903,7 +901,9 @@ func _hist_scroll_key(key: int, max_y: int, page_step: int, line_step: int) -> b
 		var tgt: Control = (_opener_at(0) if _opener_at(0) != null else body.find_child("HistoryFilterVictories" if str(_hist["filter"]) == "victories" else "HistoryFilterAll", true, false) as Control) if in_body else null
 		if tgt != null: tgt.grab_focus()
 		scroll.scroll_vertical = 0; return true
-	if not to_end and not (hist_more and ((key == KEY_PAGEDOWN and scroll.scroll_vertical + page_step >= max_y - line_step) or (key == KEY_DOWN and scroll.scroll_vertical >= max_y))): return false
+	if not to_end and not (hist_more and ((key == KEY_PAGEDOWN and scroll.scroll_vertical + page_step >= max_y - line_step) or (key == KEY_DOWN and scroll.scroll_vertical >= max_y))):
+		if fo == more and key in [KEY_PAGEUP, KEY_PAGEDOWN, KEY_UP, KEY_DOWN]: scroll.grab_focus()
+		return false
 	var target_y := scroll.scroll_vertical + (page_step if key == KEY_PAGEDOWN else line_step)
 	if hist_more: _append_history_to(matches.size() if to_end else list.get_child_count() + HISTORY_PAGE); max_y = _scroll_max_y(true)
 	if to_end and in_body and not matches.is_empty(): (_opener_at(matches.size() - 1) if _opener_at(matches.size() - 1) != null else scroll).grab_focus()

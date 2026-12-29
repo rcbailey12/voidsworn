@@ -508,6 +508,29 @@ func _history_builds_test() -> void:
 		await settle()
 		check(rows.get_child_count() == 20 and scr.scroll.scroll_vertical > sv_pgdn and root.gui_get_focus_owner() == scr.scroll,
 			"hist5102: Down after PageDown from Show More scrolls page 2 without re-firing unseen Load More")
+		# PageUp while Show More is focused transfers focus to scroll so Down scrolls one line and keeps 20 rows.
+		var line_step_a: int = maxi(1, int(scr.px(72.0)))
+		more.grab_focus()
+		await settle()
+		var sv_at_more: int = scr.scroll.scroll_vertical
+		await _tap_key(KEY_PAGEUP)
+		await settle()
+		var sv_pgup: int = scr.scroll.scroll_vertical
+		check(rows.get_child_count() == 20 and scr.scroll.has_focus() and sv_pgup < sv_at_more,
+			"hist5102: PageUp while Show More is focused moves focus to scroll and scrolls up")
+		await _tap_key(KEY_DOWN)
+		await settle()
+		check(rows.get_child_count() == 20 and scr.scroll.has_focus() and scr.scroll.scroll_vertical - sv_pgup == line_step_a,
+			"hist5102: Down after PageUp from Show More moves one line and keeps 20 rows (delta %d, want %d)" % [scr.scroll.scroll_vertical - sv_pgup, line_step_a])
+		# Offscreen Show More belt-and-suspenders guard (e.g. mouse-wheel scroll away): Down moves focus to scroll and scrolls one line instead of loading.
+		more.grab_focus()
+		await settle()
+		scr.scroll.scroll_vertical = 0
+		await settle()
+		await _tap_key(KEY_DOWN)
+		await settle()
+		check(rows.get_child_count() == 20 and scr.scroll.has_focus() and scr.scroll.scroll_vertical == line_step_a,
+			"hist5102: Down on offscreen Show More moves focus to scroll and scrolls one line instead of loading")
 		more.grab_focus()
 		await settle()
 		await _tap_key(KEY_DOWN)
