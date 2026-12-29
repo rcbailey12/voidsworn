@@ -197,6 +197,14 @@ class CutAbort extends RefCounted:
 		_lock.unlock()
 		return stopped or (not is_same(_battle, null) and _battle.cancelled())
 
+	# Issue 5021: the stop question for a queued job. This Callable holds the abort to the end of the job, as CutTurn.run
+	# holds its turn (issue 4335). One of cancelled itself keeps no reference: the abort was freed under the worker asking.
+	func stop_check() -> Callable:
+		return is_cancelled.bind(self)
+
+	static func is_cancelled(abort: CutAbort) -> bool:
+		return abort.cancelled()
+
 	# A cancellation during the final mesh upload must win before the base becomes visible.
 	func publish_base(work: CutWork, pieces: Array, meshes: Array[ArrayMesh]) -> bool:
 		_lock.lock()
