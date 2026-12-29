@@ -39,7 +39,7 @@ func _warning() -> void:
 		if cd:
 			check("SUNWARD WRATH" in words and "1 ROUND" in words and "SPINAL CANNON" in words and "2 ROUNDS" in words, "note_030 simultaneous clocks")
 		else:
-			check("CAN FIRE ON ACTIVATION" in words and "3-9" in words and "READY NOW" not in words, "note_028 conditional cannon and range")
+			check("NO TARGET YET" in words and "3-9" in words and "READY NOW" not in words, "note_028 conditional cannon and range")
 	pill.free()
 	kit.close()
 

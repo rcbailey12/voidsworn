@@ -194,13 +194,13 @@ static func _cannon(R, foe: Dictionary, ship, alternating: bool) -> Dictionary:
 	var out := {"kind": &"cannon", "unit": str(foe["id"]), "name": str(R.ABILITIES["nova"]["n"]), "icon": "nova", "fact": "%d DMG" % raw, "raw": raw,
 		"when": &"ready_in" if rounds > 0 else &"ready", "rounds": rounds, "counter": "FLANK REAR", "cut": 0, "counter_icon": "rear",
 		"say": CANNON_SAY, "when_tip": ""}
-	var shot: Dictionary = R.B.get("locked_blast", {})
-	if shot.get("shooter") == foe.id:
+	var shot = R.B.get("locked_blast")
+	if shot is Dictionary and valid_blast(shot) and shot.shooter == foe.id and not R.jt(foe.get("fled")) and R._onBoard_raw(shot.center.q, shot.center.r):
 		out.when = &"locked"
 		out.rounds = maxi(0, int(shot.due_round) - int(R.B.round))
 		out.counter = "MOVE CLEAR"
 		out.counter_icon = "move"
-	elif rounds == 0 and R.daybreakBoss(foe) and (int(R.B.round) == 1 or foe.get("noNovaTarget", false)):
+	elif rounds == 0 and R.daybreakBoss(foe):
 		out.when = &"seeking"
 	return out
 

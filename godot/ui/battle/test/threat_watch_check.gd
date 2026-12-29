@@ -349,16 +349,29 @@ func c_edges() -> void:
 		check(Watch.timing(opening.get("cannon", opening)) == ["NO TARGET", "YET"], "a loaded Daybreak cannot fire an opening shell")
 		warn()
 		var foe: Dictionary = K.boss()
+		var cd1_want := ["READY IN", "1 ROUND"] if alt else ["NO TARGET", "YET"]
 		foe.abCd = 1
 		var both := facts("read")
-		check(both.rounds == 1 and both.cannon.rounds == int(alt), "only Classic ticks before the next activation")
-		R.B.locked_blast = {"shooter": foe.id, "center": {"q": 12, "r": 8}, "due_round": 4}
-		var locked := facts("read")
-		check(Watch.timing(locked) == Watch.timing(both) and locked.counter == both.counter, "the Command keeps its own clock and counter")
-		check(" ".join(Watch.timing(locked.cannon)) == "BOSS'S NEXT TURN" and locked.cannon.counter == "MOVE CLEAR", "the marked shell has its own clock even before ready")
-		check(facts("plan").threat == locked, "the plan and pill agree on both threats")
+		check(both.rounds == 1 and both.cannon.rounds == int(alt) and Watch.timing(both.cannon) == cd1_want and facts("plan").threat == both, "only Classic ticks before the next activation")
+		foe.abCd = 0
+		var both0 := facts("read")
+		check(Watch.timing(both0) == Watch.timing(both) and both0.counter == both.counter and Watch.timing(both0.cannon) == ["NO TARGET", "YET"] and facts("plan").threat == both0, "loaded Daybreak seeks under warning")
+		foe.abCd = 1
+		for due in [3, 4]:
+			R.B.locked_blast = {"shooter": foe.id, "center": {"q": 12, "r": 8}, "due_round": due}
+			var locked := facts("read")
+			check(Watch.timing(locked) == Watch.timing(both) and locked.counter == both.counter, "the Command keeps its own clock and counter")
+			check(Watch.timing(locked.cannon) == ["BOSS'S", "NEXT TURN"] and locked.cannon.rounds == due - 3 and locked.cannon.counter == "MOVE CLEAR", "the marked shell has its own clock even before ready")
+			check(facts("plan").threat == locked, "the plan and pill agree on both threats")
 		check_blast(foe)
-		R.B.erase("locked_blast")
+		for bad_shot in ["bad", 7, {}, {"shooter": foe.id, "center": {"q": 12.5, "r": 8}, "due_round": 4}, {"shooter": foe.id, "center": {"q": 99, "r": 8}, "due_round": 4}, {"shooter": K.E[1].id, "center": {"q": 12, "r": 8}, "due_round": 4}]:
+			R.B.locked_blast = bad_shot
+			var rej := facts("read")
+			check(Watch.timing(rej) == Watch.timing(both) and rej.counter == both.counter and Watch.timing(rej.cannon) == cd1_want and rej.cannon.counter == "FLANK REAR" and facts("plan").threat == rej, "invalid lock ignored: %s" % [bad_shot])
+		R.B.locked_blast = {"shooter": foe.id, "center": {"q": 12, "r": 8}, "due_round": 4}; foe.fled = true
+		var fled_r := facts("read")
+		check(Watch.timing(fled_r.cannon) == cd1_want and fled_r.cannon.counter == "FLANK REAR", "fled Daybreak ignores lock")
+		foe.erase("fled"); R.B.erase("locked_blast")
 		foe.abCd = 0
 		R.giveOrder(foe, "brace")
 		R.B.side = "enemy"
@@ -372,6 +385,14 @@ func c_edges() -> void:
 		check(R.canAbility(foe) and Watch.timing(facts("read").cannon) == ["NO TARGET", "YET"], "after a skip or Brace a loaded Daybreak has no announced shot")
 		foe.dead = true
 		check(facts("read").is_empty(), "death clears both clocks")
+		deal("sunward", "sunward", 3, {"alt": alt}); foe = K.boss()
+		R.B.cmdENext = null; R.B.cmdEUsed = true; R.B.round = 4; R.B.side = "player"; R.B.erase("locked_blast"); foe.erase("noNovaTarget")
+		for row in [[1, cd1_want], [0, ["NO TARGET", "YET"]]]:
+			foe.abCd = row[0]; var solo := facts("read")
+			check(solo.kind == &"cannon" and Watch.timing(solo) == row[1] and facts("plan").threat == solo, "round 4 unlocked Daybreak cd=%d" % row[0])
+		for due in [4, 5]:
+			R.B.locked_blast = {"shooter": foe.id, "center": {"q": 12, "r": 8}, "due_round": due}; var solo_lk := facts("read")
+			check(Watch.timing(solo_lk) == ["BOSS'S", "NEXT TURN"] and solo_lk.rounds == due - 4 and solo_lk.counter == "MOVE CLEAR" and facts("plan").threat == solo_lk, "round 4 valid lock due %d" % due)
 	K.deal({"seed": 3, "admiral": admiral_of("sunward"), "fleet": FLEETS["sunward"], "fac": "meridian", "enemies": FLEETS["meridian"]}); uncrown()
 	check(facts("read").is_empty() and facts("plan").is_empty(), "no boss and no Hunter, no threat")
 	var held = R.B; R.B = null
