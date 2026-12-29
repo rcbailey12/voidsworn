@@ -5,6 +5,7 @@ extends SceneTree
 const HUD := preload("res://ui/battle/hud.gd")
 const Deck := preload("res://ui/battle/test/deck_fleet_check.gd")
 const Plate := preload("res://ui/battle/ship_plate.gd")
+const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const Battle := preload("res://scenes/battle/battle.gd")
 const CamRig := preload("res://render/camera_rig.gd")
 
@@ -112,6 +113,61 @@ func _run() -> void:
 				float_ov += 1
 	_check(float_ov == 0, "combat floats de-overlap vertically (%d overlaps)" % float_ov)
 	b.queue_free()
+	await process_frame
+
+	# 6. Compact marker status glyphs separate ACID, FIRE, FOLDED and MARKED by shape and WCAG contrast.
+	var acid := Plate.urgent_glyph_spec(Plate.ACID)
+	var fire := Plate.urgent_glyph_spec(Plate.FIRE)
+	var folded := Plate.urgent_glyph_spec(Plate.FOLDED)
+	var marked := Plate.urgent_glyph_spec(Plate.MARKED)
+	var folded_lethal := Plate.urgent_glyph_spec(Plate.FOLDED | Plate.LETHAL)
+	var specs: Array[Dictionary] = [acid, fire, folded, marked]
+	_check(acid.get("kind", "") == "acid" and fire.get("kind", "") == "fire"
+		and folded.get("kind", "") == "folded" and marked.get("kind", "") == "marked"
+		and Plate.urgent_glyph_spec(0).is_empty(), "urgent_glyph_spec classifies urgent statuses")
+	var distinct_shapes := true
+	var bounds_ok := true
+	var contrast_ok := UiF2.contrast_ratio(folded_lethal["color"] as Color, Plate.MARKER_INK) >= 4.5
+	for i in specs.size():
+		var pts: Array[Vector2] = specs[i]["points"]
+		bounds_ok = bounds_ok and pts.size() >= 5 and pts.all(func(v: Vector2) -> bool: return v.x >= 0.0 and v.x <= 9.0 and v.y >= 3.0 and v.y <= 15.0)
+		contrast_ok = contrast_ok and UiF2.contrast_ratio(specs[i]["color"] as Color, Plate.MARKER_INK) >= 4.5
+		for j in range(i + 1, specs.size()):
+			if specs[i]["points"] == specs[j]["points"]:
+				distinct_shapes = false
+	_check(distinct_shapes and bounds_ok, "ACID, FIRE, FOLDED and MARKED have distinct compact silhouettes")
+	var acid_col: Color = acid["color"]
+	var fire_col: Color = fire["color"]
+	var lum_gap := absf(UiF2.relative_luminance(acid_col) - UiF2.relative_luminance(fire_col))
+	_check(contrast_ok and acid_col != fire_col and acid_col != (folded["color"] as Color) and fire_col != (folded["color"] as Color)
+		and acid_col != (marked["color"] as Color) and fire_col != (marked["color"] as Color) and lum_gap >= 0.2,
+		"ACID and FIRE colors stay distinct, WCAG >= 4.5:1 on MARKER_INK, and luminance-separated (dL=%.2f)" % lum_gap)
+	var both := Plate.urgent_glyph_spec(Plate.ACID | Plate.FIRE)
+	var lethal_fire := Plate.urgent_glyph_spec(Plate.FOLDED | Plate.LETHAL | Plate.FIRE)
+	var nonlethal_fire := Plate.urgent_glyph_spec(Plate.FOLDED | Plate.FIRE)
+	_check(both["kind"] == "acid" and both["points"] == acid["points"] and both["color"] == acid_col
+		and lethal_fire["kind"] == "fire" and lethal_fire["points"] == fire["points"] and lethal_fire["color"] == fire_col
+		and nonlethal_fire["kind"] == "folded" and nonlethal_fire["color"] == folded["color"]
+		and folded_lethal["kind"] == "folded" and folded_lethal["points"] == folded["points"] and folded_lethal["color"] == Plate.LOST,
+		"urgent_glyph_spec priority matches urgent_tags (ACID > FIRE, LETHAL FIRE > FOLDED, fallback LOST)")
+	var mplate := Plate.new()
+	mplate.visible = true
+	root.add_child(mplate)
+	var base_data := {"name": "Destroyer 1", "friend": false, "disabled": false, "crippled": false, "spent": false,
+		"shield": 28.0, "shield_max": 28.0, "generator_lost": false, "hunter": false, "hull_fraction": 1.0,
+		"up": false, "sections": [], "odds": -1}
+	var parity_ok := true
+	for mask: int in [Plate.ACID, Plate.FIRE, Plate.ACID | Plate.FIRE, Plate.FOLDED | Plate.LETHAL | Plate.FIRE, Plate.FOLDED | Plate.FIRE, Plate.MARKED]:
+		var d := base_data.duplicate()
+		d["urgent"] = mask
+		mplate.present(d, false, 170.0, 1.0)
+		var tags := mplate.urgent_tags()
+		parity_ok = parity_ok and not tags.is_empty() and tags[0] == str(Plate.urgent_glyph_spec(mask)["kind"]).to_upper() and mplate.size.is_equal_approx(Vector2(62.0, 19.0))
+		await process_frame
+	mplate.present(base_data, false, 170.0, 1.0)
+	await process_frame
+	_check(parity_ok and mplate.size.is_equal_approx(Vector2(50.0, 19.0)), "compact plate layout and live draw match urgent_tags priority")
+	mplate.queue_free()
 	await process_frame
 	print("READABILITY_3540 fails=%d" % fails)
 	quit(1 if fails > 0 else 0)

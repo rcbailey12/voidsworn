@@ -458,12 +458,12 @@ func gantry(parent: Node3D, L: float, H: float, W: float, base: Color, accent: C
 			spot(root, Vector3(sx * L * 0.45, H, sz * W * 0.5), Vector3(0, H * 0.3, 0), preset.get("spot_color", Color(1.0, 0.93, 0.8)), 2.5, H * 2.5)
 	for i in 3: light(root, Vector3(-L * 0.5 + L * i / 2.0, H + 0.15, 0), preset.get("beacon_amber", Color(1.0, 0.6, 0.15)), 0.35, true)
 	return root
-# welding sparks: small hot flickering points on the work
+# welding sparks: small hot flickering points on the work (period >= 0.55 s keeps flashes <= 1.82 Hz)
 func sparks(parent: Node3D, center: Vector3, spread: float, n: int) -> void:
 	for i in n:
 		var p = center + Vector3(sys.rng.randf_range(-1, 1), sys.rng.randf_range(-0.4, 0.4), sys.rng.randf_range(-1, 1)) * spread
 		var g = light(parent, p, Color(0.7, 0.85, 1.0), 0.45, true)
-		blinkers[blinkers.size() - 1][2] = sys.rng.randf_range(0.25, 0.6)
+		blinkers[blinkers.size() - 1][2] = sys.rng.randf_range(0.55, 1.15)
 
 # ---------------------------------------------------------------- dock frame (a closed lattice box round a docked hull)
 func dock_frame(parent: Node3D, L: float, H: float, W: float, base: Color, accent: Color) -> Node3D:
