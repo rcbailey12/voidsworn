@@ -19,6 +19,7 @@ const LOW_POINTS := 6       # Low quality: fewer segments, cards only (Low has n
 const FLOATS := 12          # floats per segment in the uniform
 const SEG := 12.0           # a ship's newest segment is closed off at this length and a new one starts at its end
 const FADE_S := 3.0         # the gas is calm again this long after the ship left it
+const RISE_S := 0.1         # a blast opens over 100 ms on the effects clock
 const RAMP := 8.0           # a trail eases in over its first this-many units of travel, so a ship starting off never pops
 const BOW := 0.4            # the trail runs to the bow: this many hull lengths ahead of the ship's centre
 const BOW_MIN := 0.35       # at the bow the gas is already stirred this much, building to full by about mid-hull
@@ -44,7 +45,9 @@ var _last := {}             # ship key -> {p: its centre last frame, t: clock wh
 var _trails := {}           # ship key -> number of its current trail
 var clock := 0.0
 var held := false           # benches only (hold_full): every segment stays at full strength
-var _laid := 0              # benches only: trails laid by lay_trail, each its own ship
+var _laid := 0              # unique negative groups for finished bench trails and pulses
+var _pulse_clock := 0.0
+var _pulses := false
 
 
 func _init(quality: String) -> void:
@@ -158,8 +161,7 @@ void fragment() {
 
 # The GLSL both gas shaders share: wake_at(w) returns xyz, how far the gas at w is pushed (world units), w: how much it is
 # thinned (0 to 1), read from the field texture (two fetches, no loop).
-static func glsl(_n: int) -> String:
-	return """
+const READ_FIELD := """
 uniform sampler2D wake_tex : filter_linear, repeat_disable;
 // the field's world box on the board: x and z of its corner, its x and z size (size 0: no wake anywhere)
 uniform vec4 wake_rect = vec4(0.0);
@@ -180,6 +182,10 @@ vec4 wake_at(vec3 w) {
 	return vec4(push.x * vert, 0.0, push.y * vert, a.b * vert);
 }
 """ % [float(FIELD * 2), PUSH_SCALE, Y_SCALE, R_SCALE]
+
+
+static func glsl(_n: int) -> String:
+	return READ_FIELD
 
 
 const SHIFT := "// WAKE_SHIFT"
@@ -214,8 +220,11 @@ static func into_fog(code: String, n: int) -> String:
 # Called every frame with the battle's ship views; stretches each moving ship's newest segment to its bow. A ship only
 # takes a trail slot once it moves (Artoo on PR 1181: a parked fleet used to fill every slot, so a moving ship got no
 # trail); where every ship was is kept apart from the slots.
-func update(dt: float, ships: Array) -> void:
+func update(dt: float, ships: Array, effect_time := -1.0, allow_pulses := true) -> void:
 	clock += dt
+	_pulse_clock = clock if effect_time < 0.0 else effect_time
+	if _pulses:
+		_expire_pulses(not allow_pulses)
 	var seen := {}
 	for sv in ships:
 		if not is_instance_valid(sv) or not (sv is Node3D) or not (sv as Node3D).is_visible_in_tree():
@@ -272,6 +281,50 @@ func update(dt: float, ships: Array) -> void:
 			_close(key)
 			_last.erase(key)
 			_trails.erase(key)
+
+
+func _expire_pulses(all: bool) -> void:
+	_pulses = false
+	for i in points:
+		if _ring[i].has("born"):
+			if all or _pulse_clock - float(_ring[i].born) >= FADE_S:
+				_ring[i] = _empty()
+			else:
+				_pulses = true
+
+
+func pulse_limit() -> int:
+	return 2 if points == LOW_POINTS else 4
+
+
+# Finished segments only. Never call _free_slot here: even a full ring of moving ships keeps every bow.
+func pulse(a: Vector3, b: Vector3, radius: float, born := -1.0) -> void:
+	var start := _pulse_clock if born < 0.0 else born
+	if held or _pulse_clock - start >= FADE_S or radius <= 0.0:
+		return
+	var slot := -1
+	var oldest := -1
+	var count := 0
+	for i in points:
+		var e: Dictionary = _ring[i]
+		if int(e.owner) >= 0 or _head.has(e.ship):
+			continue
+		if e.has("born"):
+			count += 1
+			if oldest < 0 or int(e.ship) > int(_ring[oldest].ship):
+				oldest = i
+		elif slot < 0 or float(e.tb) < float(_ring[slot].tb):
+			slot = i
+	if count >= pulse_limit() or slot < 0:
+		slot = oldest
+	if slot < 0:
+		return
+	# Coincident ends give zero along-axis in field_at: a circular blast, with no bow compression.
+	var r := minf(radius, R_MAX)
+	_ring[slot] = {"a": a, "b": b, "ta": clock, "tb": clock, "born": start, "r": r, "m": push(r),
+		"from": 0.0, "trail": -1, "ramp": 1.0, "tipend": a.distance_to(b) + r, "ship": -2 - _laid, "owner": -1}
+	_laid += 1
+	_pulses = true
 
 
 # A new newest segment for a ship, starting (and for now ending) at `at`, the bow there at time t, `from` units along
@@ -335,6 +388,7 @@ static func push(r: float) -> float:
 # Benches only: forget every segment and every ship's trail (after a bench moves ships into place).
 func forget() -> void:
 	held = false
+	_pulses = false
 	_head.clear()
 	_last.clear()
 	_trails.clear()
@@ -381,7 +435,12 @@ func uniforms() -> PackedFloat32Array:
 		var bb: Vector3 = e.b
 		var age_a := clock - float(e.ta)
 		var age_b := clock - float(e.tb)
-		if held:
+		if e.has("born"):
+			# Run the shader's smooth fade backwards for the rise. This eases both push and thinning.
+			var age := _pulse_clock - float(e.born)
+			age_a = FADE_S * (1.0 - age / RISE_S) if age < RISE_S else remap(age, RISE_S, FADE_S, 0.0, FADE_S)
+			age_b = age_a
+		elif held:
 			age_a = 0.5
 			age_b = 0.5
 		elif a.distance_to(bb) < 0.01:

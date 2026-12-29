@@ -6,6 +6,7 @@ extends SceneTree
 #   godot --path godot --fixed-fps 30 --script res://world/nebula_wake_capture.gd -- OUT shots [max|high|low] [W H [camera radius]]
 #   godot --path godot --script res://world/nebula_wake_capture.gd -- OUT timing        (run through tmo.bat, GPU solo)
 #   godot --path godot --script res://world/nebula_wake_capture.gd -- OUT still [max|high|low] [W H]
+#   OUT shove [tier] [W H [camera radius]] at --fixed-fps 30: four strips. OUT dust_timing runs timing on debris alone.
 # still: OUT/still_<tier>_c<radius>_<off|on|off_again>.jpg, one frozen moment, the frigate and capital mid-line with
 # their trails: no wake points, the wake on, then no points again (the two offs must match: the wake is the only change).
 # Camera radius defaults to 170, the battle camera (Artoo on PR 1181); 120 is the closer extra view.
@@ -16,11 +17,13 @@ const SCENE = preload("res://scenes/battle/battle.tscn")
 const API = preload("res://rules/battle_api.gd")
 const BL = preload("res://world/board_look.gd")
 const PG = preload("res://render/placeholder_guard.gd")
+const PIC := preload("res://tools/picture_provenance.gd")
 const CLIP_FRAMES := 330      # 11 s at 30 frames a second
 const FRIGATE_GO := 30        # the frigate's flight starts at 1 s and takes 3.5 s
 const CAPITAL_GO := 105       # the capital's at 3.5 s and takes 4 s
 var out := ""
 var mode := ""
+var moment := ""
 var rows: Array = []
 var b = null
 var focus := Vector3.ZERO
@@ -48,7 +51,17 @@ func _run() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)
 	AudioServer.set_bus_mute(0, true)
-	if mode == "still":
+	if mode == "shove":
+		var tier := argv[2] if argv.size() > 2 else "max"
+		root.size = Vector2i(int(argv[3]), int(argv[4])) if argv.size() > 4 else Vector2i(1280, 720)
+		root.content_scale_size = Vector2i.ZERO
+		if argv.size() > 5: cam_r = float(argv[5])
+		for kind in ["torp", "lance", "ram", "death"]:
+			moment = kind
+			if not await _battle(tier, true): return
+			if not await _shove_strip(tier): return
+			await _close()
+	elif mode == "still":
 		var tier := argv[2] if argv.size() > 2 else "max"
 		var size := Vector2i(int(argv[3]), int(argv[4])) if argv.size() > 4 else Vector2i(1280, 720)
 		if argv.size() > 5: cam_r = float(argv[5])
@@ -93,12 +106,20 @@ func _battle(tier: String, wake: bool) -> bool:
 	Engine.max_fps = 0
 	var sc := {"seed": 4103, "sector": 1, "admiral": "vex", "fleet": ["ascendant", "harrow", "warden", "warden"], "fac": "glasswrights",
 		"obj": "rout", "shape": "open", "map": "storm", "dep": "line", "kind": "battle"}
+	if mode == "shove":
+		sc.fleet = ["harrow" if moment in ["ram", "torp"] else "cathedral", "warden"]
 	var api = API.new()
 	if api.load_rules() != "":
 		quit(1)
 		return false
 	api.new_battle_scenario(sc, 4103)
 	api.R.B.terrain = api.R.genTerrain("storm", "open", {"cond": {"terr": "neb"}})
+	var fixture := mode in ["shove", "dust_timing"]
+	if fixture:
+		api.R.B.terrain.clear()
+		for q in range(7, 14):
+			for r in range(9, 14):
+				api.R.B.terrain["%d,%d" % [q, r]] = "debris" if moment == "ram" or mode == "dust_timing" else "neb"
 	api.R.B.map = api.R.TERRAIN_META.duplicate(true)
 	api.R.B.biome = {"rock": "ice", "planet": 7, "station": "ring"}
 	b.battle_cfg = sc
@@ -119,7 +140,7 @@ func _battle(tier: String, wake: bool) -> bool:
 	b.set_process_input(false)
 	b.set_process(false)
 	b.cam.screen_shift = 0.0
-	focus = _nebula_focus()
+	focus = b.board.hex_world(10, 11) if fixture else _nebula_focus()
 	b.cam.a = -PI / 2.0
 	b.cam.b = 0.85
 	b.cam.r = cam_r
@@ -128,6 +149,54 @@ func _battle(tier: String, wake: bool) -> bool:
 	# Same start for both runs: the gas clock, the storm bolts' schedule and the effect clock.
 	_zero_clock()
 	return true
+
+
+func _shove_strip(tier: String) -> bool:
+	var pair := _pair()
+	var living = b.world._living
+	var fx = b.gfx
+	living.set_process(false)
+	fx.manual = true
+	for sv in b.views.values():
+		sv.set_process(false)
+		sv.visible = sv == pair[1] or (sv == pair[0] and moment != "death")
+	var offsets := Vector2(28.0 if moment == "lance" else 5.0, -34.0)
+	if moment == "ram": offsets.y = -float(pair[1].L) * 0.5 - 1.2
+	if moment == "death": offsets.y = 0.0
+	for i in 2:
+		var sv = pair[i]
+		sv.rotation.y = PI if i == 0 else 0.0
+		sv.position += focus + Vector3.RIGHT * offsets[i] - sv.visual_position()
+	living._wake.forget()
+	living._process(0.0)
+	var prefix := out.path_join("%s_c%d_%s_" % [tier, int(cam_r), moment])
+	var hit := -1.0
+	var marks := [200, 1500, 3000]
+	for frame in 600:
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var left := hit + float(marks[0]) / 1000.0 - float(fx.now)
+		if hit >= 0.0 and left <= 0.000001:
+			PIC.save_png(root.get_texture().get_image(), prefix + "%d.png" % marks.pop_front(), PIC.capture_stage())
+			if marks.is_empty(): return not _stop()
+			left = 1.0
+		fx.step(minf(1.0 / 30.0, left) if hit >= 0.0 else 1.0 / 30.0)
+		if frame == 0:
+			var source := str(pair[1].u.id)
+			if moment == "death":
+				fx.death(source, "blast")
+			else:
+				if moment == "ram": pair[1].position.x += 1.2
+				fx.volley(source, "lance" if moment == "lance" else "torp", str(pair[0].u.id),
+					{"weapon_id": moment, "shots": [true], "slot": 2 if moment == "lance" else (0 if moment == "torp" else -1)})
+		if hit < 0.0 and not fx.space_shoves.is_empty():
+			# The last frame is still on screen, immediately before the real contact or core flash.
+			hit = fx.space_shoves[0].born
+			PIC.save_png(root.get_texture().get_image(), prefix + "minus33.png", PIC.capture_stage())
+		living._process(fx.dt)
+	push_error("Missing shove strip: " + moment)
+	quit(1)
+	return false
 
 
 func _zero_clock() -> void:
@@ -246,7 +315,7 @@ func _still(tier: String, size: Vector2i) -> void:
 		wake.forget()
 		if pass_i == 1:
 			wake._ring = trail.duplicate(true)
-		wake.apply(living._wake_mats)
+		wake.apply(living._wake_receivers)
 		for i in 12: await process_frame
 		await RenderingServer.frame_post_draw
 		var tag: String = ["off", "on", "off_again"][pass_i]
@@ -278,7 +347,9 @@ func _timing(tier: String, wake: bool, session: int) -> void:
 		for case in (["flying", "held"] if wake else ["flying"]):
 			var living = b.world._living
 			if case == "held":
-				living._wake.hold_full(b.world._terr_pts["neb"])
+				living._wake.hold_full(b.world._terr_pts["debris" if mode == "dust_timing" else "neb"])
+			elif wake:
+				living._wake.forget()   # the previous resolution ended with the field held full
 			var k := 0
 			for i in 180:
 				_fly(pair, k, true); k += 1

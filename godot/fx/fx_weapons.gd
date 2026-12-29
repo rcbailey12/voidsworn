@@ -1636,6 +1636,11 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			ti = T0 + 0.3
 	_recoil_glare(fx, booked, from, mn, dir, ka, col, lk, w >= 2)
 	var beam_end: float = tend if lk in _BEAM_LOOKS else 0.0
+	if not beam.is_empty() and w >= 3 and lk != "needle" and fx.can_shove():
+		# Leave one furrow on the final live span, even when the target moved during the charge.
+		fx.later(tend, func l_beam_shove() -> void:
+			_refresh_beam(beam)
+			fx.space_shove(beam["from"], beam["contact"]["p"], 7.0 * ka))
 	if follow:
 		_track_rounds(fx, Tg, tg, from, ti)
 		fx.round_log = null
@@ -5737,6 +5742,11 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	# beams sell their weight with heat, the brownout and the ring instead (Ryan's pick 1A).
 	var heavy_pen := hull_damage and not glance and not shield_only and not torp and not beam \
 		and (w >= 3 or (w >= 2 and lk in ["gauss", "macro"]))
+	if fx.can_shove() and not beam and not glance:
+		if lk == "ram" and _special_source(hd) != "ram_splash":
+			fx.later(T, fx.space_shove.bind(p - dir * 6.0, p + dir * 6.0, 12.0 * k))
+		elif torp or heavy_pen or (shield_only and w >= 3):
+			fx.later(T, fx.space_shove.bind(p, p, (15.0 if torp else 9.0) * k))
 	var pilot_surface: bool = tg.get("pilot_surface_hit", false)
 	var frame = tg.get("surface_frame")
 	var surface := frame is Transform3D
