@@ -491,27 +491,35 @@ func _history_builds_test() -> void:
 		"hist5102: counts span all 40 validated rows and ignore invalid/abandoned rows")
 	check(rows != null and rows.get_child_count() == 10 and more != null and more.visible and "30 left" in more.text,
 		"hist5102: default All starts at HISTORY_PAGE = 10")
-	# Summary-only page fallback: Down on Load More when the appended page has 0 openers moves focus to scroll, reveals row 11, and next Down scrolls instead of re-firing unseen Load More.
+	# Keyboard traversal to Show More (4, Down, Down): PageDown moves focus to scroll preserving page step so next Down scrolls (keeps 20 rows); direct Down on Show More reveals row 21 with scroll focus.
 	if more != null and rows != null:
+		await _tap_key(KEY_DOWN)
+		await settle()
+		await _tap_key(KEY_DOWN)
+		await settle()
+		var sv_before_pgdn: int = scr.scroll.scroll_vertical
+		check(root.gui_get_focus_owner() == more, "hist5102: Down, Down from History tab reaches Show More on summary-only page 1")
+		await _tap_key(KEY_PAGEDOWN)
+		await settle()
+		var sv_pgdn: int = scr.scroll.scroll_vertical
+		check(rows.get_child_count() == 20 and more.visible and root.gui_get_focus_owner() == scr.scroll and sv_pgdn > sv_before_pgdn,
+			"hist5102: PageDown from Show More appends to 20 rows, moves focus to scroll and preserves page step")
+		await _tap_key(KEY_DOWN)
+		await settle()
+		check(rows.get_child_count() == 20 and scr.scroll.scroll_vertical > sv_pgdn and root.gui_get_focus_owner() == scr.scroll,
+			"hist5102: Down after PageDown from Show More scrolls page 2 without re-firing unseen Load More")
 		more.grab_focus()
 		await settle()
 		await _tap_key(KEY_DOWN)
 		await settle()
-		var first_sum: Control = rows.get_child(10) as Control if rows.get_child_count() > 10 else null
-		check(rows.get_child_count() == 20 and root.gui_get_focus_owner() == scr.scroll and _in_scroll(scr, first_sum),
-			"hist5102: summary-only page append moves focus to scroll and reveals row 11 in viewport")
+		var first_sum: Control = rows.get_child(20) as Control if rows.get_child_count() > 20 else null
+		check(rows.get_child_count() == 30 and root.gui_get_focus_owner() == scr.scroll and _in_scroll(scr, first_sum),
+			"hist5102: Down on Show More on summary-only page moves focus to scroll and reveals row 21 in viewport")
 		var sv_sum: int = scr.scroll.scroll_vertical
 		await _tap_key(KEY_DOWN)
 		await settle()
-		check(rows.get_child_count() == 20 and scr.scroll.scroll_vertical > sv_sum and root.gui_get_focus_owner() == scr.scroll,
-			"hist5102: Down after summary-only append scrolls page 2 without re-firing unseen Load More")
-		# PageDown at boundary crosses into page 3 (20 -> 30 rows).
-		var bar_a: VScrollBar = scr.scroll.get_v_scroll_bar()
-		scr.scroll.scroll_vertical = maxi(0, int(ceilf(bar_a.max_value - bar_a.page)))
-		await settle()
-		await _tap_key(KEY_PAGEDOWN)
-		await settle()
-		check(rows.get_child_count() == 30, "hist5102: PageDown at page boundary loads next page (20 -> 30 rows)")
+		check(rows.get_child_count() == 30 and scr.scroll.scroll_vertical > sv_sum and root.gui_get_focus_owner() == scr.scroll,
+			"hist5102: Down after summary-only append scrolls page 3 without re-firing unseen Load More")
 	if f_win != null:
 		f_win.pressed.emit()
 		await settle()

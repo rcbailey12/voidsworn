@@ -907,7 +907,7 @@ func _hist_scroll_key(key: int, max_y: int, page_step: int, line_step: int) -> b
 	var target_y := scroll.scroll_vertical + (page_step if key == KEY_PAGEDOWN else line_step)
 	if hist_more: _append_history_to(matches.size() if to_end else list.get_child_count() + HISTORY_PAGE); max_y = _scroll_max_y(true)
 	if to_end and in_body and not matches.is_empty(): (_opener_at(matches.size() - 1) if _opener_at(matches.size() - 1) != null else scroll).grab_focus()
-	elif not to_end and fo == more and (not is_instance_valid(more) or not more.visible): scroll.grab_focus()
+	elif not to_end and fo == more: scroll.grab_focus()
 	scroll.scroll_vertical = max_y if to_end else clampi(target_y, 0, max_y); _queue_layout(_set_scroll_y.bind(target_y, to_end), 2); return true
 
 func _can_arrow_scroll() -> bool:
