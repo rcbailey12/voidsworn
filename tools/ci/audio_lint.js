@@ -158,6 +158,9 @@ function inspect({ references, calls, sfx, music, layout, cues, index, files, st
       ['bus', 'salvo', 'tail', 'pj', 'layers', 'synth', 'variants', 'take_gain_db', 'duration', 'lead', 'loop']);
     need(names.has(cue.bus), id + ': invalid bus ' + cue.bus);
     need(Number.isInteger(cue.max) && cue.max > 0 && cue.gap >= 0 && cue.defer >= 0, id + ': invalid max/gap/defer');
+    need(Number.isInteger(cue.pri) && cue.pri >= 0 && cue.pri <= 4, id + ': invalid pri ' + cue.pri);
+    if (cue.defer > 0 && cue.gap > 0)
+      need(cue.defer + 1e-9 >= 1.65 * cue.gap, id + ': defer ' + cue.defer + ' < 1.65 * gap (' + cue.gap + ')');
     need(cue.salvo === null || typeof cue.salvo === 'string' && cue.salvo.length, id + ': invalid salvo');
     if (cue.salvo || own(cue, 'tail')) need(Number.isFinite(cue.tail), id + ': invalid tail');
     if (!cue.salvo && own(cue, 'tail')) debt.idleTail.push(id);

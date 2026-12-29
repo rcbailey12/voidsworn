@@ -1393,16 +1393,17 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 		"capital quiet hold ducks battle_sfx, death, and music_duck by 26 dB while leaving sfx and ui clear")
 	s.stop_all()
 
-	# Heavy fire saturation: all 12 faction+craft engine loops survive a full 34-voice gun/explosion storm,
+	# Heavy fire saturation: all 12 faction+craft engine loops survive a full 64-voice gun/explosion storm,
 	# and higher-priority combat cues outrank pri-0 cooling tails in the one-shot pool.
+	_check(s.max_voices == 64, "5030 desktop one-shot voice pool is 64 (got %d)" % s.max_voices)
 	var anchor := func() -> Vector3: return Vector3.ZERO
 	for fac in FACTIONS:
 		s.move_engine("storm_ship_" + fac, anchor, fac, 0.75, false, false)
 		s.move_engine("storm_craft_" + fac, anchor, fac, 0.34, false, true)
 	_check((s.by_cue.get("engine", []) as Array).size() == 12, "all 12 faction and craft engine loops start together")
 
-	# Fill the 34-voice one-shot pool starting with low-priority pri=0 cues, then flood with guns and shield breaks.
-	for cue_name in ["chunk_cool", "death_vent", "hulk_vent", "shot_pass_by", "acid_sizzle"]:
+	# Fill the 64-voice one-shot pool starting with low-priority pri=0 cues, then flood with guns, lances, torps, and breaks.
+	for cue_name in ["chunk_cool", "patter_hull", "patter_shield", "hit_debris_settle", "shot_pass_by", "acid_sizzle"]:
 		for i in int(s.cues[cue_name]["max"]):
 			s.last.clear()
 			s.play(cue_name, {"pos": Vector3(200.0 + float(i) * 10.0, 0.0, 0.0), "duration": 2.0})
@@ -1410,11 +1411,11 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 	_check(pri0_before > 0, "pri-0 voices enter the one-shot pool (%d)" % pri0_before)
 
 	for cue_name in ["gun_shell", "gun_las", "gun_plasma", "gun_rail", "gun_needle", "gun_spine",
-			"gun_flak", "gun_tracer", "hit", "hit_heavy", "shield", "shield_break", "boom_l", "boom_m", "boom_s"]:
+			"gun_flak", "gun_tracer", "lance", "torp", "hit", "hit_heavy", "shield", "shield_break", "boom_l", "boom_m", "boom_s"]:
 		for i in int(s.cues[cue_name]["max"]):
 			s.last.clear()
 			s.play(cue_name, {"pos": Vector3(float(i) * 5.0, 0.0, 0.0), "duration": 2.0})
-	_check(s.active.size() == s.max_voices, "heavy fire saturates all 34 one-shot voice slots (%d)" % s.active.size())
+	_check(s.active.size() == s.max_voices, "heavy fire saturates all 64 one-shot voice slots (%d)" % s.active.size())
 	var pri0_after: int = s.active.filter(func(v): return int(v["pri"]) == 0).size()
 	var hi_pri_alive: int = s.active.filter(func(v): return int(v["pri"]) >= 2).size()
 	_check(pri0_after == 0, "guns and explosions evict all pri-0 voices under full saturation (%d -> %d)" % [pri0_before, pri0_after])
@@ -1441,7 +1442,7 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 	for key in alerts:
 		_check(s.cues[key].pri > s.cues.gun_shell.pri and s.active.any(func(v): return v.name == key and v.tag == "alert"),
 			key + " enters a full pool and survives sustained fire")
-	_check(s.active.size() == 34, "alerts replace voices within the cap")
+	_check(s.active.size() == s.max_voices, "alerts replace voices within the cap")
 
 	# A new pri-0 request cannot evict guns or explosions once the pool is saturated by pri >= 1 voices.
 	s.last.clear()
@@ -1451,7 +1452,68 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 
 	var engines_alive: Array = s.by_cue.get("engine", [])
 	_check(engines_alive.size() == 12 and engines_alive.all(func(v): return v["players"][0].playing),
-		"all 12 faction and craft engine loops stay playing under full 34-voice heavy fire")
+		"all 12 faction and craft engine loops stay playing under full 64-voice heavy fire")
+	s.stop_all()
+
+	# Issue 5030: priority stratification 0..4, looped death_bed 0.35 s steal fade, and hero ceilings under 64-voice load.
+	_check(s.cues.values().all(func(c): return int(c["pri"]) >= 0 and int(c["pri"]) <= 4),
+		"5030 every cue priority is stratified in 0..4")
+	_check(int(s.cues["patter_hull"]["pri"]) == 0 and int(s.cues["gun_shell"]["pri"]) == 1
+		and int(s.cues["lance"]["pri"]) == 2 and int(s.cues["torp"]["pri"]) == 2 and int(s.cues["hit_heavy"]["pri"]) == 2
+		and int(s.cues["boom_m"]["pri"]) == 3 and int(s.cues["evt_ram_impact"]["pri"]) == 3
+		and int(s.cues["boom_l"]["pri"]) == 4 and int(s.cues["bass_drop"]["pri"]) == 4 and int(s.cues["shield_break"]["pri"]) == 4,
+		"5030 stratified priority tiers 0..4 match spec")
+	_check(is_equal_approx(Sfx.DEATH_BED_STEAL_FADE_S, 0.35) and is_equal_approx(Sfx.STEAL_FADE_S, 0.06),
+		"5030 looped death_bed steal fade is 0.35 s while one-shots keep 0.06 s")
+	s.play("death_bed", {"pos": Vector3.ZERO, "duration": 4.0, "death": true})
+	s.play("death_bed", {"pos": Vector3(10.0, 0.0, 0.0), "duration": 4.0, "death": true})
+	var stolen_bed: AudioStreamPlayer3D = s.by_cue["death_bed"][0]["players"][0]
+	s.play("death_bed", {"pos": Vector3(20.0, 0.0, 0.0), "duration": 4.0, "death": true})
+	await create_timer(0.14).timeout
+	_check(is_instance_valid(stolen_bed) and stolen_bed.playing, "5030 stolen looped death_bed stays active mid-fade at 140 ms")
+	await create_timer(0.28).timeout
+	_check(not is_instance_valid(stolen_bed), "5030 stolen looped death_bed frees after 0.35 s fade")
+	s.stop_all()
+
+	var bass_heard: Array = []
+	var count_bass := func(cname: String, _o: Dictionary) -> void:
+		if cname == "bass_drop":
+			bass_heard.append(cname)
+	s.cue_started.connect(count_bass)
+	s.play("bass_drop", {"pos": Vector3.ZERO, "death": true})
+	s.play("bass_drop", {"pos": Vector3(30.0, 0.0, 0.0), "death": true})
+	await create_timer(float(s.cues["bass_drop"]["defer"]) + 0.1).timeout
+	s.cue_started.disconnect(count_bass)
+	_check(bass_heard.size() == 2, "5030 two rapid capital bass_drop calls stagger and both fire (%d)" % bass_heard.size())
+	s.stop_all()
+
+	var noop_sched := func(_at: float, _fn: Callable) -> void: pass
+	for i in 6:
+		s.impact("torp", "meridian", Vector3(float(i) * 40.0, 0.0, 0.0), Weight.Severity.HEAVY, noop_sched, "sunward", "torp")
+	_check((s.by_cue.get("hit_heavy", []) as Array).size() == 6,
+		"5030 six simultaneous hit_heavy impacts fire cleanly without drop (%d)" % (s.by_cue.get("hit_heavy", []) as Array).size())
+	s.stop_all()
+
+	for cue_name in ["patter_hull", "patter_shield", "hit_debris_settle", "chunk_cool",
+			"gun_shell", "gun_las", "gun_plasma", "gun_needle", "gun_spine", "gun_flak", "gun_tracer", "gun_glob",
+			"hit", "hit_las", "hit_plasma", "hit_rail", "hit_wet", "hit_glass", "shield"]:
+		for i in int(s.cues[cue_name]["max"]):
+			if s.active.size() >= s.max_voices:
+				break
+			s.last.clear()
+			s.play(cue_name, {"pos": Vector3.ZERO, "duration": 2.0})
+	_check(s.active.size() == 64, "5030 pri 0/1 pool fills all 64 slots (%d)" % s.active.size())
+	for spec in [["bass_drop", 2], ["shield_break", 4], ["lance", 2], ["torp", 2]]:
+		for i in int(spec[1]):
+			s.last.clear()
+			s.play(str(spec[0]), {"pos": Vector3(float(i) * 15.0, 0.0, 0.0), "duration": 2.0, "tag": "hero_5030"})
+	for cue_name in ["patter_hull", "chunk_cool", "gun_shell", "gun_las", "hit"]:
+		for i in int(s.cues[cue_name]["max"]):
+			s.last.clear()
+			s.play(cue_name, {"pos": Vector3.ZERO, "duration": 2.0})
+	for spec in [["bass_drop", 2], ["shield_break", 4], ["lance", 2], ["torp", 2]]:
+		var kept: int = (s.by_cue.get(str(spec[0]), []) as Array).filter(func(v): return v.tag == "hero_5030").size()
+		_check(kept == int(spec[1]), "5030 %s never starved or evicted by pri 0/1 chatter (%d/%d)" % [spec[0], kept, int(spec[1])])
 	s.stop_all()
 
 

@@ -143,7 +143,7 @@ func _metal() -> void:
 		_check(borrowed.size() == 1 and borrowed[0][0] == "hit_heavy" and plain.size() == 1 and plain[0][0] == "hit"
 			and is_equal_approx(borrowed[0][1], want) and is_equal_approx(plain[0][1], want),
 			"metal: a solid torpedo on %s asks for one pitch, borrowed or fallen back (%s, %s)" % [fleet, str(borrowed), str(plain)])
-		_check(crits.size() == 3 and s.by_cue["hit_heavy"] == crits and not heard.is_empty() and int(heard[0][1].get("pri", -1)) == Sfx.BORROWED_PRI
+		_check(crits.size() == int(s.cues["hit_heavy"]["max"]) and s.by_cue["hit_heavy"] == crits and not heard.is_empty() and int(heard[0][1].get("pri", -1)) == Sfx.BORROWED_PRI
 			and not heard[0][1].has("gain"), "metal: that fallback cuts off no critical and keeps its rank and level")
 
 	for stem in {"voidsworn": 0.94, "corsair": 0.99, "hegemony": 1.06}:   # R590: the old ids still name the same fleets

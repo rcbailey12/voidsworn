@@ -781,40 +781,43 @@ func _torpedo_hits() -> void:
 		_check(heard.size() == 1 and is_equal_approx(float(heard[0][1].weight), force) and not heard[0][1].has("gain") and trims.has(str(band))
 			and WeaponMix.profile("hit_heavy", band) == WeaponMix.profile("hit", band), "B18A: %s lands at a solid hit's level (band %d)" % [wid, band])
 
-	# three criticals hold every hit_heavy voice; a solid torpedo elsewhere leaves them alone and is still heard
+	# criticals hold every hit_heavy voice; a solid torpedo elsewhere leaves them alone and is still heard
+	var heavy_cap := int(s.cues["hit_heavy"]["max"])
 	_fresh()
-	for i in 3:
+	for i in heavy_cap:
 		s.impact("torp", "meridian", FAR * i, Weight.Severity.HEAVY, at_once, "sunward", "torp")
 	var crits: Array = _voices("hit_heavy").duplicate()
-	s.impact("torp", "meridian", FAR * 4.0, solid, at_once, "sunward", "torp")
-	_check(crits.size() == 3 and _voices("hit_heavy") == crits, "B18A: a solid torpedo hit takes no voice from a critical")
+	s.impact("torp", "meridian", FAR * float(heavy_cap + 1), solid, at_once, "sunward", "torp")
+	_check(crits.size() == heavy_cap and _voices("hit_heavy") == crits, "B18A: a solid torpedo hit takes no voice from a critical")
 	_check(_voices("hit").size() == 1, "B18A: with no heavy voice free it keeps the plain contact, never silence")
 	# Review of PR 4654: the same with the whole mix full, at the normal limit and with room for the criticals alone
 	var limit := int(s.max_voices)
-	for voices in [limit, 3]:
+	for voices in [limit, heavy_cap]:
 		_fresh()
 		s.max_voices = voices
-		for i in 3:
+		for i in heavy_cap:
 			s.impact("torp", "meridian", FAR * i, Weight.Severity.HEAVY, at_once, "sunward", "torp")
 		crits = _voices("hit_heavy").duplicate()
 		for cue in s.cues:
+			if cue == "hit_heavy":
+				continue
 			if int(s.cues[cue]["pri"]) > 1:
 				for i in int(s.cues[cue]["max"]):
 					if s.active.size() < voices:
 						s._start(cue, {}, [])
 		var full: Array = s.active.duplicate()
-		s.impact("torp", "meridian", FAR * 4.0, solid, at_once, "sunward", "torp")
-		_check(crits.size() == 3 and full.size() == voices and s.active == full,
-			"B18A: with all %d voices in use a solid torpedo hit cuts off nobody (%d of 3 criticals left)" % [voices, _voices("hit_heavy").size()])
+		s.impact("torp", "meridian", FAR * float(heavy_cap + 1), solid, at_once, "sunward", "torp")
+		_check(crits.size() == heavy_cap and full.size() == voices and s.active == full,
+			"B18A: with all %d voices in use a solid torpedo hit cuts off nobody (%d of %d criticals left)" % [voices, _voices("hit_heavy").size(), heavy_cap])
 		s.max_voices = voices + 1
-		s.impact("torp", "meridian", FAR * 5.0, solid, at_once, "sunward", "torp")
+		s.impact("torp", "meridian", FAR * float(heavy_cap + 2), solid, at_once, "sunward", "torp")
 		_check(_voices("hit_heavy") == crits and _voices("hit").size() == 1 and s.active.size() == voices + 1,
 			"B18A: with one voice to spare after %d it is heard as the plain contact" % voices)
 	s.max_voices = limit
 	_fresh()
-	for i in 3:
+	for i in heavy_cap:
 		s.impact("torp", "meridian", FAR * i, solid, at_once, "sunward", "torp")
-	s.impact("torp", "meridian", FAR * 4.0, Weight.Severity.HEAVY, at_once, "sunward", "torp")
-	_check(_voices("hit_heavy").size() == 3 and _voices("hit_heavy").any(func(v: Dictionary) -> bool: return v.pos == FAR * 4.0),
+	s.impact("torp", "meridian", FAR * float(heavy_cap + 1), Weight.Severity.HEAVY, at_once, "sunward", "torp")
+	_check(_voices("hit_heavy").size() == heavy_cap and _voices("hit_heavy").any(func(v: Dictionary) -> bool: return v.pos == FAR * float(heavy_cap + 1)),
 		"B18A: a critical takes its voice from a solid torpedo hit")
 	finished.append("B18A")
