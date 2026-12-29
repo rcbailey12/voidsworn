@@ -96,7 +96,8 @@ var sheet_veil: TextureRect
 var overlay: Control
 var card: PanelContainer      # the hover tip: the only box on the map
 var card_box: VBoxContainer
-var quality := "high"         # "high" or "low" (ui.map_quality)
+var quality := "high"         # "max", "high" or "low" (ui.map_quality)
+var _ui_quality := ""         # tracks ui.map_quality so explicit set_quality("max") is not clobbered
 var backdrop := false:        # true: drawn behind another page (no labels, no hover, no input)
 	set(value):
 		backdrop = value
@@ -243,12 +244,31 @@ func _ready() -> void:
 		if not _hot_by_key and not _flying and intel != null: _set_hot(""))
 
 func _C(): return ui.C if is_instance_valid(ui) else null
+func _effective_quality() -> String:
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility" or quality == "low": return "low"
+	if quality == "max": return "max"
+	if quality == "high":
+		var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
+		if shell != null and "settings" in shell and shell.settings is Dictionary and str(shell.settings.get("quality", "")).to_lower() == "max":
+			return "max"
+	return quality
+
 func _apply_quality() -> void:
-	var hi = quality != "low" and RenderingServer.get_current_rendering_method() != "gl_compatibility"
+	var eff := _effective_quality()
+	var hi := eff != "low"
+	var is_max := eff == "max"
 	vp.msaa_3d = Viewport.MSAA_4X if hi else Viewport.MSAA_2X
-	vp.positional_shadow_atlas_size = 4096 if hi else 0   # High: the Hollow Sun's light casts soft shadows
+	vp.positional_shadow_atlas_size = 4096 if hi else 0   # High/Max: the Hollow Sun's light casts soft shadows
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	env.set_glow_level(4, hi)
+	env.ssao_enabled = is_max
+	if is_max:
+		env.ssao_radius = 1.2; env.ssao_intensity = 1.0; env.ssao_detail = 0.5
+	if is_instance_valid(_mini_key):
+		_mini_key.shadow_enabled = is_max
+		if is_max:
+			_mini_key.shadow_bias = float(Look.v2_of("bias")); _mini_key.shadow_normal_bias = float(Look.v2_of("normal_bias"))
+			_mini_key.shadow_blur = float(Look.v2_of("shadow_blur")); _mini_key.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 func _reduce_motion() -> bool:
 	var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
 	if shell != null and "settings" in shell and shell.settings is Dictionary:
@@ -301,8 +321,12 @@ func restore_after_battle() -> void:
 func released_for_battle() -> bool:
 	return not _battle_released.is_empty()
 func set_quality(qv: String) -> void:
+	if is_instance_valid(ui) and ui.get("map_quality") != null:
+		_ui_quality = str(ui.map_quality)
 	if qv == quality: return
 	quality = qv; _sig = ""   # rebuild with the new detail
+	if vp != null and env != null and _battle_released.is_empty():
+		_apply_quality()
 	if visible: sync()
 # Presentation coordinates only. The route graph, node records and random streams stay in the campaign.
 func _polar(n: Dictionary) -> Vector2:
@@ -325,8 +349,12 @@ func sync() -> void:
 	if C == null or C.RUN == null: return
 	if intel == null or intel.C != C: intel = Intel.new(C)
 	intel.ai_level = ui.ai_level
-	if ui.get("map_quality") != null and str(ui.map_quality) != quality:
-		quality = str(ui.map_quality); _sig = ""
+	if ui.get("map_quality") != null:
+		var ui_q := str(ui.map_quality)
+		if ui_q != _ui_quality:
+			_ui_quality = ui_q
+			if ui_q != quality:
+				quality = ui_q; _sig = ""
 	var sig := _sector_sig()
 	if sig != _sig:
 		if not loading: _load_sector(sig)
@@ -339,7 +367,7 @@ func sync() -> void:
 
 func _sector_sig() -> String:
 	var C = _C(); var m = C.RUN["map"]
-	return str(C.RUN["sector"]) + "|" + FactionIds.stem(m.get("fac")) + "|" + str(m["edges"].hash()) + "|" + str(m.get("region")) + "|" + quality
+	return str(C.RUN["sector"]) + "|" + FactionIds.stem(m.get("fac")) + "|" + str(m["edges"].hash()) + "|" + str(m.get("region")) + "|" + _effective_quality()
 
 func _load_sector(sig: String) -> void:
 	_resume = not is_inside_tree()
@@ -646,8 +674,9 @@ func _build(sig: String) -> void:
 	props = Props.new(sys)
 	if gen != 0: _aim_wide(m)
 	sector_world = World.new(); root3.add_child(sector_world)
+	var eff_q := _effective_quality()
 	var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
-	var bake_quality := str(shell.settings.get("quality", "max")) if shell != null and "settings" in shell and shell.settings is Dictionary else ("low" if quality == "low" else "max")
+	var bake_quality := str(shell.settings.get("quality", "max")) if shell != null and "settings" in shell and shell.settings is Dictionary else ("low" if eff_q == "low" else "max")
 	var r_motion := _reduce_motion()
 	var r_flashing := _reduce_flashing()
 	sys.set_cloud_accessibility(r_flashing)
@@ -656,7 +685,8 @@ func _build(sig: String) -> void:
 	# stage 1/2/3), scaled to the map lens and dimmed by BACKDROP_K so routes, stops and words stay crisp.
 	sector_world.build_campaign_map_sky(env, C.RUN, {
 		"bake_quality": bake_quality,
-		"quality": quality,
+		"quality": eff_q,
+		"radiance_parity": true,
 		"region": sys.region,
 		"layout_seed": hash(base_sig),
 		"fov": cam.fov,
@@ -674,7 +704,7 @@ func _build(sig: String) -> void:
 	sys.sector_world = sector_world
 	if not await _breath(gen): return
 	var hs = sys.hollow_sun(root3, SUN_R, {
-		"quality": quality,
+		"quality": eff_q,
 		"stage": int(C.RUN["sector"]),
 		"reduce_motion": r_motion,
 		"reduce_flashing": r_flashing,

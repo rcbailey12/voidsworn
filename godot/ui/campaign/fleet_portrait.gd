@@ -17,6 +17,21 @@ static func preview_environment() -> Environment:
 	env.glow_enabled = false
 	return env
 
+static func _portrait_msaa(parent: Node = null) -> Viewport.MSAA:
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		return Viewport.MSAA_DISABLED
+	var tree: SceneTree = parent.get_tree() if parent != null and parent.is_inside_tree() else Engine.get_main_loop() as SceneTree
+	var q := "max"
+	if tree != null and tree.root != null:
+		var shell := tree.root.get_node_or_null("Main")
+		if shell != null and "settings" in shell and shell.settings is Dictionary:
+			q = str(shell.settings.get("quality", "max")).to_lower()
+	match q:
+		"low": return Viewport.MSAA_DISABLED
+		"medium": return Viewport.MSAA_2X
+		_: return Viewport.MSAA_4X
+
+
 static func make(parent: Node, C, ship: Dictionary, pixels: Vector2i, live := false, target: Object = null) -> Dictionary:
 	var info := _resolve_code(C, ship)
 	var code: String = info["code"]
@@ -29,6 +44,7 @@ static func make(parent: Node, C, ship: Dictionary, pixels: Vector2i, live := fa
 	var built := _load_installed(code)
 	if built == null and info["cls"] != "Squadron": return {"code": code, "installed": false, "texture": null}
 	var vp = SubViewport.new(); vp.size = pixels; vp.own_world_3d = true
+	vp.msaa_3d = _portrait_msaa(parent)
 	vp.transparent_bg = true
 	vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if live else SubViewport.UPDATE_ONCE
 	parent.add_child(vp)

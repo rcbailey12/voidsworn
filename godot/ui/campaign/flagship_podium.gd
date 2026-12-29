@@ -67,6 +67,24 @@ func setup(C, ship: Dictionary, accent: Color, still := false, gantry := false) 
 		ready.connect(_build.bind(C, ship, accent, still), CONNECT_ONE_SHOT)
 
 
+func _player_settings() -> Dictionary:
+	var tree: SceneTree = get_tree() if is_inside_tree() else Engine.get_main_loop() as SceneTree
+	var shell: Node = tree.root.get_node_or_null("Main") if tree != null and tree.root != null else null
+	return shell.settings if shell != null and "settings" in shell and shell.settings is Dictionary else {}
+
+
+func _podium_quality() -> String:
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility": return "low"
+	var preset := str(_player_settings().get("quality", "max")).to_lower()
+	return preset if preset in ["low", "medium", "high", "max"] else "max"
+
+
+func _sync_c37_sky_px() -> void:
+	if _gantry or _env == null or _env.sky == null or not (_env.sky.sky_material is ShaderMaterial) or not is_instance_valid(_camera): return
+	var vp_h := float(_vp.size.y) if is_instance_valid(_vp) and _vp.size.y > 0 else size.y
+	(_env.sky.sky_material as ShaderMaterial).set_shader_parameter("px", deg_to_rad(_camera.fov) / maxf(vp_h, 720.0))
+
+
 func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	_stop_dof()
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -83,6 +101,9 @@ func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	if Ship.manifest().get("ships", {}).has(tpl):
 		code = tpl
 	var length := HT.drawn_length(code, cls)
+	var quality := _podium_quality()
+	var hi_q := quality in ["high", "max"]
+	var calm := bool(_player_settings().get("reduce_flashing", false))
 
 	var box := SubViewportContainer.new()
 	box.stretch = true
@@ -91,13 +112,14 @@ func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_vp = SubViewport.new()
 	_vp.own_world_3d = true
-	_vp.msaa_3d = Viewport.MSAA_4X
+	_vp.msaa_3d = Viewport.MSAA_4X if hi_q else (Viewport.MSAA_2X if quality == "medium" else Viewport.MSAA_DISABLED)
 	_vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 	box.add_child(_vp)
 	var world := World.new()
 	_vp.add_child(world)
 	var env := WorldEnvironment.new()
 	var e := Portrait.preview_environment()
+	_env = e
 	env.environment = e
 	world.add_child(env)
 
@@ -107,10 +129,23 @@ func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	var rim := DirectionalLight3D.new()
 	world.add_child(rim)
 	Look.apply_ship_stage_env(e, key, rim, 42.0)   # issue 4440: one rig on every ship picture
+	e.glow_enabled = hi_q
+	if hi_q:
+		e.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+		e.glow_hdr_threshold = 1.15 if calm else 1.0
+		e.glow_hdr_scale = 2.0
+		e.glow_intensity = 0.24 if calm else 0.40
+		e.glow_strength = 0.85 if calm else 0.95
+		e.glow_bloom = 0.0
+		for lv in 7: e.set_glow_level(lv, [0.0, 0.55, 0.85, 0.35, 0.0, 0.0, 0.0][lv])
+	key.shadow_enabled = hi_q
+	if hi_q:
+		key.shadow_bias = float(Look.v2_of("bias")); key.shadow_normal_bias = float(Look.v2_of("normal_bias"))
+		key.shadow_blur = float(Look.v2_of("shadow_blur")); key.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	rim.shadow_enabled = false
 	rim.light_color = Color.WHITE.lerp(accent, 0.42)
 	_softbox = _make_studio_softbox(world, Color(1.0, 0.96, 0.90).lerp(accent, 0.15), 1.45, 1.55)
-	var shell := get_node_or_null("/root/Main") if is_inside_tree() else null
-	if shell != null and "settings" in shell and shell.settings is Dictionary and str(shell.settings.get("quality", "max")) == "low":
+	if quality == "low":
 		_softbox.visible = false
 
 	_pivot = Node3D.new()
@@ -161,7 +196,8 @@ func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	_fit_camera()
 	# Frame the hole above and past the ship. Its disc may bleed out of the stage, but not into the refit column.
 	var star_center := _camera.to_global(length * Vector3(0.69, 0.93, -8.0))
-	world.build_hollow_sun_backdrop(e, star_center, length * 0.52 / 15.0)
+	world.build_hollow_sun_backdrop(e, star_center, length * 0.52 / 15.0, quality)
+	_sync_c37_sky_px()
 	if installed and Look.post_fx_opt_in("DOF"): # stays opt in outside the battle (issue 3062)
 		# Keep the whole turning hull sharp. The live star is the distant subject of the optional blur.
 		var lens := CameraRig.far_dof(-local_center.z, Vector2(footprint, half_height).length())
@@ -194,6 +230,7 @@ func _fit_camera() -> void:
 		if is_instance_valid(_silhouette):
 			_silhouette.offset_left = SILHOUETTE_INSET + maxf(0.0, shift * 2.0)
 			_silhouette.offset_right = -SILHOUETTE_INSET + minf(0.0, shift * 2.0)
+		_sync_c37_sky_px()
 
 
 func _light_engines(view: Ship) -> void:
@@ -304,13 +341,27 @@ func _show_silhouette(hull_code: String, accent: Color) -> void:
 	_silhouette = tr
 
 
+func _bay_spot_shadows_on() -> bool:
+	return _bay_quality == "max" and RenderingServer.get_current_rendering_method() != "gl_compatibility"
+
+
 func _apply_bay_quality(quality: String) -> void:
 	_bay_quality = quality
+	var eff := "low" if RenderingServer.get_current_rendering_method() == "gl_compatibility" else quality
 	Look.apply(_env, _key, _fill, {"quality": quality})
 	_base_key_energy = _key.light_energy
 	_base_fill_energy = _fill.light_energy
-	if is_instance_valid(_softbox):
-		_softbox.visible = quality != "low" and RenderingServer.get_current_rendering_method() != "gl_compatibility"
+	if is_instance_valid(_vp):
+		_vp.msaa_3d = Viewport.MSAA_DISABLED if eff == "low" else (Viewport.MSAA_2X if eff == "medium" else Viewport.MSAA_4X)
+		_vp.positional_shadow_atlas_size = 4096 if eff == "max" else (2048 if eff == "high" else 0)
+	if is_instance_valid(_softbox): _softbox.visible = eff != "low"
+	if _env != null and _env.sky != null: _env.sky.radiance_size = World.SKY.battle_radiance_size(eff)
+	if is_instance_valid(_bay_world) and _bay_world.has_method("set_bay_sky_quality"): _bay_world.set_bay_sky_quality(eff)
+	if is_instance_valid(_bay_root):
+		var spot_shadows := _bay_spot_shadows_on()
+		for idx in 4:
+			var lamp := _bay_root.get_node_or_null("BaySpot_%d" % idx) as SpotLight3D
+			if lamp != null: lamp.shadow_enabled = spot_shadows
 
 
 # Issue 4337 (Pilot A): Godot 4.7 shadowless AreaLight3D studio softbox for smooth strip reflections on the flagship.
@@ -448,8 +499,8 @@ func show_gantry_ship(C, ship: Dictionary, accent: Color, still: bool, candidate
 	var shell := get_node_or_null("/root/Main") if is_inside_tree() else null
 	var quality := "max"
 	if shell != null and "settings" in shell and shell.settings is Dictionary:
-		var preset := str(shell.settings.get("quality", "max"))
-		if preset in ["low", "high", "max"]: quality = preset
+		var preset := str(shell.settings.get("quality", "max")).to_lower()
+		if preset in ["low", "medium", "high", "max"]: quality = preset
 	var changed := _vp == null or _bay_fac != next_fac or _bay_quality != quality
 	if _vp == null:
 		_init_bay(C.RUN if C.RUN is Dictionary else {}, quality)
@@ -514,7 +565,7 @@ func _bay_sky(world, e: Environment, run: Dictionary) -> void:
 	var up := right.cross(forward)
 	# Keep the bright disc above the 30 degree lens, with only its limb lighting the opening.
 	var sun_dir := (forward + right * tan(deg_to_rad(18.0)) + up * tan(deg_to_rad(23.0))).normalized()
-	world.build_bay_sky(e, run, sun_dir, 0.0)
+	world.build_bay_sky(e, run, sun_dir, 0.0, _bay_quality)
 	# Star and sun sizes follow this lens: the sky's pixel angle is set for the battle's 45 degree view, and the bay's
 	# 30 degree view drew every star half again too big (Neon: "snowstorm" stars).
 	if e.sky != null and e.sky.sky_material is ShaderMaterial and is_instance_valid(_camera):
@@ -1062,7 +1113,9 @@ func _add_bay_spotlights(bay: Node3D, ship_center: Vector3, k: float, spot_side:
 		lamp.spot_range = 11.5 * k
 		lamp.spot_angle = 30.0
 		lamp.spot_attenuation = 0.8
-		lamp.shadow_enabled = false
+		lamp.shadow_enabled = _bay_spot_shadows_on()
+		lamp.shadow_bias = 0.05
+		lamp.shadow_normal_bias = 1.0
 		var from: Vector3 = bay.transform * positions[idx]
 		lamp.transform = Transform3D(Basis.looking_at((ship_center - from).normalized(), Vector3.UP), from)
 

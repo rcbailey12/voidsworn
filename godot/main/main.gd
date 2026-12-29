@@ -1790,7 +1790,13 @@ func _prefetch_showcase_resources(paths: Array[String], gen: int, t0_id: int) ->
 	return true
 
 
-static func _showcase_non_kit_paths(view: Dictionary) -> Array[String]:
+func _showcase_quality() -> String:
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		return "low"
+	return "max" if str(settings.get("quality", "max")) == "max" else "high"
+
+
+static func _showcase_non_kit_paths(view: Dictionary, include_kits := false) -> Array[String]:
 	var out: Array[String] = []
 	var sv_script := load("res://render/ship_view.gd")
 	if sv_script == null:
@@ -1801,8 +1807,8 @@ static func _showcase_non_kit_paths(view: Dictionary) -> Array[String]:
 		var p: String = str(sv_script.hull_path(u))
 		if p.is_empty():
 			p = str(sv_script.wing_res(u))
-		# Leave uncached kit .res files to battle.gd _load_title_kit (CACHE_MODE_IGNORE + 1024px mip strip).
-		if p.is_empty() or p in out or sv_script.is_kit_res(p) or ResourceLoader.has_cached(p) or not ResourceLoader.exists(p):
+		# High leaves uncached kit .res files to battle.gd _load_title_kit (1024px mip strip); Max caches full-res kits.
+		if p.is_empty() or p in out or (not include_kits and sv_script.is_kit_res(p)) or ResourceLoader.has_cached(p) or not ResourceLoader.exists(p):
 			continue
 		out.append(p)
 	return out
@@ -1843,9 +1849,10 @@ func _start_showcase() -> void:
 	var sc := _instantiate_battle(true)
 	if sc == null:
 		return
+	var want_q := _showcase_quality()
 	sc.showcase = true
-	sc.title_backdrop = true   # issue 1434: capped at High, silent, no combat warm-up
-	sc.args["quality"] = "high"
+	sc.title_backdrop = true   # silent, no combat warm-up; Max restores full sky/texture parity below
+	sc.args["quality"] = want_q
 	sc.args["fac"] = next_showcase_fac()
 	sc.args["map"] = ["open", "planet", "station", "storm"][randi() % 4]  # open fields: the dense belts hide the ships at this height
 	_apply_comfort(sc)
@@ -1869,6 +1876,15 @@ func _start_showcase() -> void:
 		showcase = sc
 		add_child(sc)
 		move_child(sc, 0)
+		if want_q == "max":
+			sc.args["quality"] = "max"
+			if sc.has_method("_apply_quality"):
+				sc._apply_quality("max")
+			if "env" in sc and sc.env is Environment:
+				var kl := sc.get("key_light") as DirectionalLight3D
+				LOOK.apply(sc.env, kl, sc.get("fill_light") as DirectionalLight3D, {"quality": "max", "cinema": false})
+				if kl != null:
+					kl.directional_shadow_max_distance = 600.0
 		showcase_stage_slices += 1
 		await get_tree().process_frame
 		if not _showcase_alive(gen, t0_id) or not is_instance_valid(sc) or sc != showcase:
@@ -1909,9 +1925,9 @@ func _start_showcase() -> void:
 			if not _showcase_alive(gen, t0_id) or not is_instance_valid(sc) or sc != showcase:
 				_abort_staged_showcase(sc, gen)
 				return
-			# Slice 5: threaded-prefetch any non-kit ship/wing assets 1 per frame before starting _begin().
+			# Slice 5: threaded-prefetch ship/wing assets 1 per frame before starting _begin() (Max keeps full-res kits).
 			if DisplayServer.get_name() != "headless":
-				var ship_paths := _showcase_non_kit_paths(api_inst.view())
+				var ship_paths := _showcase_non_kit_paths(api_inst.view(), want_q == "max")
 				if not ship_paths.is_empty():
 					if not await _prefetch_showcase_resources(ship_paths, gen, t0_id):
 						_abort_staged_showcase(sc, gen)
@@ -1948,8 +1964,11 @@ var _showcase_gen := 0   # bumped by each rebuild request, so only the newest pe
 
 
 func restart_showcase() -> void:
-	if (is_instance_valid(showcase) or is_instance_valid(_staging_showcase)) and _showcase_wanted():
-		return   # switching between High and Max never changes the backdrop or rebuilds it
+	var active: Node = showcase if is_instance_valid(showcase) else (_staging_showcase if is_instance_valid(_staging_showcase) else null)
+	if active != null and _showcase_wanted():
+		var cur_q: String = str(active.args.get("quality", "high")) if "args" in active and active.args is Dictionary else _showcase_quality()
+		if cur_q == _showcase_quality():
+			return
 	_cancel_showcase_staging()
 	if showcase != null and is_instance_valid(showcase):
 		if showcase.has_method("stop_build"):
