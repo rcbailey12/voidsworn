@@ -15,6 +15,7 @@ var rules
 var ship: Dictionary
 var enemy: Dictionary
 var ally: Dictionary
+var _edge_builds: Array[Dictionary] = []
 
 
 func _init() -> void:
@@ -272,6 +273,12 @@ func _modal_focus() -> void:
 	await process_frame
 
 
+func _record_edge_build(child: Node) -> void:
+	# Each rebuild replaces the previous mesh. Record the footprint as the new mesh enters.
+	if child.name == &"TerrainEdges":
+		_edge_builds.append(battle.board.wrecks.duplicate())
+
+
 func _wreck() -> void:
 	var campaign := Campaign.new()
 	if not _campaign_fixture(campaign):
@@ -280,16 +287,21 @@ func _wreck() -> void:
 	ship.merge({"q": 12, "r": 8, "facing": 0, "hp": 0}, true)
 	rules.B["terrain"].clear()
 	api.take_events()
+	battle.board.child_entered_tree.connect(_record_edge_build)
 	rules.killUnit(ship, null)
 	await battle._play_batch({"events": api.take_events(), "view": api.view()})
 	_check(battle.board.VW["terrain"].get("12,8") == "hulk" and battle.board.VW["terrain"].get("13,8") == "hulk", "both cells of the dead two-hex hull become board wreck terrain")
 	var id := str(ship["id"])
 	var cells := {id: "12,8", id + ":bow": "13,8"}
 	_check(battle.board.wrecks == cells, "stern and bow receive visible markers under the same kill wreck id")
+	_check(_edge_builds.size() == 1 and _edge_builds[0] == cells, "the kill rebuilds terrain edges once with both wreck cells in place")
+	_edge_builds.clear()
 	# Exercise the normal burnt-hulk fallback with no main death pieces, as on an install with no cut for this hull.
 	battle.gfx.clear_wreck(id)
 	battle.gfx.remove_ship(id)
 	await battle._lay_wreck(id)
+	battle.board.child_entered_tree.disconnect(_record_edge_build)
+	_check(_edge_builds.is_empty(), "the burnt-hulk fallback adds no terrain edge rebuild")
 	var look := _wreck_look()
 	var hulks := {id: true, id + ":bow": true}
 	_check(look.size() >= 6 and battle.board.wreck_hulls == hulks, "fixture: the kill leaves burnt hulks and torn plates on both cells")
@@ -339,6 +351,35 @@ func _wreck() -> void:
 		"Continue restores the kill wreck id and both scene markers")
 	_check(battle.board.wreck_hulls == hulks and _wreck_look() == look,
 		"Continue rebuilds the same burnt hulks and plates, not two unrelated map hulks")
+	_check_wreck_updates()
+
+
+func _check_wreck_updates() -> void:
+	# Use spare cells only after checking the saved and restored wreck.
+	var board = battle.board
+	var stern := Vector2i(10, 8)
+	var bow := Vector2i(11, 8)
+	_edge_builds.clear()
+	board.child_entered_tree.connect(_record_edge_build)
+	board.add_wreck("probe", stern.x, stern.y, false, "sunward")
+	_check(_edge_builds.size() == 1 and board.wrecks.get("probe") == "10,8"
+		and board.VW["terrain"].get("10,8") == "hulk", "a fresh single wreck rebuilds terrain edges once")
+	_edge_builds.clear()
+	board.add_wreck("probe", stern.x, stern.y, false, "sunward")
+	_check(_edge_builds.is_empty(), "repeating a single wreck leaves terrain edges alone")
+	_edge_builds.clear()
+	board.add_wreck_pair("probe", stern, bow, "sunward")
+	_check(_edge_builds.size() == 1 and board.wrecks.get("probe:bow") == "11,8"
+		and board.VW["terrain"].get("11,8") == "hulk", "adding only the missing bow rebuilds terrain edges once")
+	_edge_builds.clear()
+	board.add_wreck_pair("probe", stern, bow, "sunward")
+	_check(_edge_builds.is_empty(), "repeating a complete wreck pair leaves terrain edges alone")
+	board.add_wreck("reverse:bow", 15, 8, false, "sunward")
+	_edge_builds.clear()
+	board.add_wreck_pair("reverse", Vector2i(14, 8), Vector2i(15, 8), "sunward")
+	_check(_edge_builds.size() == 1 and board.wrecks.get("reverse") == "14,8"
+		and board.VW["terrain"].get("14,8") == "hulk", "adding only the missing stern rebuilds terrain edges once")
+	board.child_entered_tree.disconnect(_record_edge_build)
 
 
 func _campaign_fixture(campaign: Campaign) -> bool:
