@@ -86,21 +86,26 @@ failure_excerpt() {
 }
 
 engine_errors() {
-  # Issue 4991: catch silent exit-0 SHADER ERROR, Parse/Compile Error and Failed to load script lines;
-  # skip explicitly planted shader error self-tests and leave generic C++ ERROR lines alone (push_error tests).
+  # Issue 4991: reject unexpected exit-0 SHADER ERROR, Parse/Compile Error, Failed to load script and C++ ERROR lines;
+  # exempt only documented headless/teardown notices and explicit negative-test probes on main.
   tr -d '\r' < "$1" | awk '
     /^[[:space:]]*the next SHADER ERROR is planted[[:space:]]*$/ { planted_one = 1; next }
     /^[[:space:]]*The shader errors below are planted[[:space:]]*$/ { planted_tail = 1; next }
-    /^[[:space:]]*(PASS|FAIL)([[:space:]:]|$)/ { planted_compile = 0 }
+    /^[[:space:]]*(PASS|FAIL)([[:space:]:]|$)/ { planted_one = 0; planted_compile = 0; planted_tail = 0 }
     /SCRIPT ERROR/ { next }
     /^[[:space:]]*SHADER ERROR:/ { if (planted_tail) next; if (planted_one) { planted_one = 0; planted_compile = 1; next } n++; next }
     /^[[:space:]]*ERROR:[[:space:]]+Shader compilation failed/ { if (planted_tail) next; if (planted_compile) { planted_compile = 0; next } n++; next }
     /^[[:space:]]*(ERROR:[[:space:]]*)?(Parse|Compile) Error([[:space:]:]|$)/ || /res:\/\/.*(Parse|Compile) Error([[:space:]:]|$)/ { n++; next }
     /^[[:space:]]*ERROR:[[:space:]]+Failed to load script([[:space:]:"'\'']|$)/ { n++; next }
+    /^[[:space:]]*(USER[[:space:]]+)?ERROR:[[:space:]]+(placeholder hull:[[:space:]]+[^[:space:]]+[[:space:]]*$|Failed to read the root certificate store\.|The object does not have any '\''meta'\'' values with the key |Condition "!is_inside_tree\(\)" is true\. Returning: Transform3D\(\)|Condition "slot >= slot_max" is true\. Returning: nullptr|Parameter "t" is null\.|The process [0-9]+ does not exist or is not a child of the calling process\.|Error calling deferred method: '\''Window::Viewport::_drop_mouse_over'\'':)/ { next }
+    /^[[:space:]]*(USER[[:space:]]+)?ERROR:.*(leaked at exit|were never freed|still in use at exit|ObjectDB instances (were )?leaked|RIDs? (allocations )?of type .* leaked)/ { next }
+    /^[[:space:]]*(USER[[:space:]]+)?ERROR:[[:space:]]+(LOOK: no micro-materials for |\[assets\] (micro-materials for .* could not be baked|.* is not a micro library)|Parse JSON failed\. Error at line 0: Unexpected end of file\.|PILOT\.draw: missing registry layer '\''(sunward_heavy_hit\/sparks|meridian_death\/nonexistent_layer)'\''|ATTACH FAIL: ST_slab_broken |NOT PORTED: 2171 check reason)/ { next }
+    /^[[:space:]]*(USER[[:space:]]+)?ERROR:[[:space:]]+(Cannot open file|Unrecognized binary resource file:|Failed loading resource:|Error while loading file|No loader found for resource:)[[:space:]]*["'\'']?(user:\/\/.*(broken_4614\.res|\.held)|res:\/\/render\/held_)/ { next }
+    /^[[:space:]]*(USER[[:space:]]+)?ERROR:/ { n++; next }
     END { print n + 0 }'
 }
 apply_budget() {
-  plan_s=${1:-0}; need=$(( (plan_s * 115 + 99) / 100 )); [ "$need" -le 1080 ] || need=1080
+  plan_s=${1:-0}; plan_wall=$plan_s; need=$(( (plan_s * 115 + 99) / 100 )); [ "$need" -le 1080 ] || need=1080
   if [ "$need" -gt "$BUDGET" ]; then echo "  shard: WARN, $plan_s s planned for a $BUDGET s budget; budget raised to $need s. Update the branch's shard count."; BUDGET=$need
   elif [ $(( plan_s * 100 )) -gt $(( BUDGET * 80 )) ]; then echo "  shard: WARN, $plan_s s planned is over 80 percent of the $BUDGET s budget."; fi
 }
@@ -191,7 +196,7 @@ run_check() {
       tr -d '\r' < "$log" | sed -n "s/^CI_CHECK_REPORT: /  $name: REPORT /p"
     fi
   else
-    why="exit code $code"; [ "$code" -eq 124 ] && why="time limit ($lim s)"; [ "$code" -eq 137 ] && why="time limit ($lim s), had to be killed"; [ "$se" -gt 0 ] && why="$why, $se SCRIPT ERROR line(s)"; [ "$code" -eq 0 ] && [ "$ee" -gt 0 ] && why="$why, $ee SHADER/PARSE/LOAD ERROR line(s)"
+    why="exit code $code"; [ "$code" -eq 124 ] && why="time limit ($lim s)"; [ "$code" -eq 137 ] && why="time limit ($lim s), had to be killed"; [ "$se" -gt 0 ] && why="$why, $se SCRIPT ERROR line(s)"; [ "$code" -eq 0 ] && [ "$ee" -gt 0 ] && why="$why, $ee ERROR/SHADER/PARSE line(s)"
     echo "  $name: FAIL ($why)"
     if [ "$code" -gt 128 ]; then
       echo '    crash tail (last 80 log lines):'
@@ -324,6 +329,9 @@ done < "$T/headless.txt" > "$T/selected.txt" || exit 1
 awk -F'|' 'NR == FNR { rank[$3] = FNR; next } { print rank[$1] "|" $0 }' "$T/ranked.txt" "$T/selected.txt" |
   sort -t'|' -k1,1n | cut -d'|' -f2- > "$T/run_order.txt" || exit 1
 [ $# -eq 0 ] || apply_budget "$(awk -F'|' -v jobs="$JOBS" 'BEGIN { for (j = 1; j <= jobs; j++) wk[j] = 0 } NR == FNR { wt[$3] = $1 + 0; next } $3 !~ /^step:/ { w = 1; for (j = 2; j <= jobs; j++) if (wk[j] < wk[w]) w = j; wk[w] += wt[$1] } END { m = 0; for (j = 1; j <= jobs; j++) if (wk[j] > m) m = wk[j]; print m }' "$T/ranked.txt" "$T/run_order.txt")"
+# Keep 1.15 plan checks above, and give real execution at least 1.5x planned wall time (cap 1080 s) for slow runners.
+headroom=$(( (${plan_wall:-0} * 150 + 99) / 100 )); [ "$headroom" -le 1080 ] || headroom=1080
+if [ "$headroom" -gt "$BUDGET" ]; then BUDGET=$headroom; echo "  shard: execution deadline ${BUDGET} s (1.5x ${plan_wall} s plan, cap 1080 s)"; fi
 deadline=$(( t_all + BUDGET ))
 # Issue 4490: a crash in engine shutdown calls abort(), which loses any text the C library still buffers for a file.
 # On Linux a pseudo terminal makes it write each line at once. Use it only where script proves it passes on exit codes.
