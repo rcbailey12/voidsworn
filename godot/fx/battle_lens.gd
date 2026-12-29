@@ -9,7 +9,7 @@ layout(set = 0, binding = 2) uniform sampler2D scene_depth;
 layout(push_constant, std430) uniform Params {
 	vec4 bounds; // pixel origin and extent
 	vec4 lens;   // center in pixels, radius in pixels, time of flight (negative for the Dead Star)
-	vec4 state;  // foreground depth limit, copy-back switch, padding
+	vec4 state;  // foreground depth limit, copy-back switch, vertical shift scale, padding
 } p;
 
 vec4 sample_color(vec2 at, ivec2 limit) {
@@ -41,7 +41,7 @@ void main() {
 		: (1.0 - smoothstep(0.0, 0.19, abs(d - 0.8))) * (1.0 - p.lens.w);
 	if (wave > 0.0 && (!well || texelFetch(scene_depth, pixel, 0).r <= p.state.x)) {
 		ivec2 limit = imageSize(scene_color) - 1;
-		float shift = min(well ? 3.0 : 4.0, radius * 0.07) * wave;
+		float shift = min((well ? 3.0 : 4.0) * max(p.state.z, 1.0), radius * 0.07) * wave;
 		vec2 src = vec2(pixel) + normalize(radial) * shift;
 		// Reverse Z. Foreground ships and the opaque core are excluded at both ends of the sample.
 		if (!well || texelFetch(scene_depth, clamp(ivec2(round(src)), ivec2(0), limit), 0).r <= p.state.x) {
@@ -52,9 +52,10 @@ void main() {
 }
 """
 
+const MAX_SHOCKS := 4
 var _mutex := Mutex.new()
 var _well := Vector4.ZERO
-var _shock := Vector4.ZERO
+var _shocks: Array[Vector4] = []
 var _well_depth := 0.0
 var _rd: RenderingDevice
 var _shader := RID()
@@ -75,18 +76,52 @@ func _init() -> void:
 	enabled = false
 
 
+static func shift_scale(size: Vector2i) -> float:
+	return clampf(float(size.y) / 1080.0, 1.0, 4.0)
+
+
+static func scratch_size_for(size: Vector2i) -> Vector2i:
+	return size
+
+
 func set_lenses(well: Vector4, well_depth: float, shock: Vector4) -> void:
+	set_lenses_multi(well, well_depth, [shock] if shock.is_finite() and shock.z > 0.0 else [])
+
+
+func set_lenses_multi(well: Vector4, well_depth: float, shocks: Array) -> void:
+	var active_shocks: Array[Vector4] = []
+	for s in shocks:
+		if s is Vector4:
+			var v: Vector4 = s
+			if v.is_finite() and v.z > 0.0:
+				active_shocks.append(v)
+				if active_shocks.size() >= MAX_SHOCKS:
+					break
 	_mutex.lock()
-	_well = well
-	_well_depth = well_depth
-	_shock = shock
+	_well = well if well.is_finite() else Vector4.ZERO
+	_well_depth = well_depth if is_finite(well_depth) else 0.0
+	_shocks = active_shocks
 	_mutex.unlock()
 	_sync_enabled()
 
 
+func active_shock_count() -> int:
+	_mutex.lock()
+	var count := _shocks.size()
+	_mutex.unlock()
+	return count
+
+
+func shock_slots() -> Array[Vector4]:
+	_mutex.lock()
+	var copy: Array[Vector4] = _shocks.duplicate()
+	_mutex.unlock()
+	return copy
+
+
 func _sync_enabled() -> void:
 	_mutex.lock()
-	var active := _well.z > 0.0 or _shock.z > 0.0 or _warming
+	var active := _well.z > 0.0 or not _shocks.is_empty() or _warming
 	_mutex.unlock()
 	if enabled != active:
 		enabled = active
@@ -159,11 +194,11 @@ func _prepare() -> bool:
 func _render_callback(_type: int, data: RenderData) -> void:
 	_mutex.lock()
 	var well := _well
-	var shock := _shock
+	var shocks: Array[Vector4] = _shocks.duplicate()
 	var depth := _well_depth
 	var warming := _warming
 	_mutex.unlock()
-	if well.z <= 0.0 and shock.z <= 0.0 and not warming:
+	if well.z <= 0.0 and shocks.is_empty() and not warming:
 		return
 	if not _prepare():
 		if warming:
@@ -179,7 +214,7 @@ func _render_callback(_type: int, data: RenderData) -> void:
 	var depth_texture := buffers.get_depth_layer(0)
 	if not color.is_valid() or not depth_texture.is_valid():
 		return
-	var scratch_size := Vector2i(ceilf(size.x * 0.5), ceilf(size.y * 0.5))
+	var scratch_size := scratch_size_for(size)
 	var scratch := buffers.create_texture(&"battle_lens", &"scratch", RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
 		RenderingDevice.TEXTURE_USAGE_STORAGE_BIT, RenderingDevice.TEXTURE_SAMPLES_1, scratch_size, 1, 1, true, false)
 	if not scratch.is_valid():
@@ -196,7 +231,8 @@ func _render_callback(_type: int, data: RenderData) -> void:
 		warm_dispatches += 1
 		_arm_warm.call_deferred(false)
 	_dispatch(uniforms, size, scratch_size, well, depth)
-	_dispatch(uniforms, size, scratch_size, shock, 0.0)
+	for shock in shocks:
+		_dispatch(uniforms, size, scratch_size, shock, 0.0)
 
 
 static func _uniform(binding: int, type: int, ids: Array[RID]) -> RDUniform:
@@ -208,23 +244,33 @@ static func _uniform(binding: int, type: int, ids: Array[RID]) -> RDUniform:
 	return uniform
 
 
-func _dispatch(uniforms: RID, size: Vector2i, scratch_size: Vector2i, lens: Vector4, depth: float) -> void:
-	var radius := minf(lens.z * size.y, float(mini(scratch_size.x, scratch_size.y) - 2) * 0.5)
-	if radius < 2.0:
-		return
+static func dispatch_constants(size: Vector2i, scratch_size: Vector2i, lens: Vector4, depth: float) -> PackedFloat32Array:
+	var max_radius := float(maxi(size.x, size.y)) if scratch_size.x >= size.x and scratch_size.y >= size.y \
+		else float(mini(scratch_size.x, scratch_size.y) - 2) * 0.5
+	var radius := minf(lens.z * size.y, max_radius)
+	if radius < 2.0 or not is_finite(radius):
+		return PackedFloat32Array()
 	var center := Vector2(lens.x * size.x, lens.y * size.y)
+	if not center.is_finite():
+		return PackedFloat32Array()
 	var extent := Vector2.ONE * radius
 	var min_corner := Vector2i((center - extent).floor()).clamp(Vector2i.ZERO, size)
 	var max_corner := Vector2i((center + extent).ceil()).clamp(Vector2i.ZERO, size)
-	var rect := max_corner - min_corner
+	var rect := (max_corner - min_corner).clamp(Vector2i.ZERO, scratch_size)
 	if rect.x <= 0 or rect.y <= 0:
-		return
-	var constants := PackedFloat32Array([
+		return PackedFloat32Array()
+	return PackedFloat32Array([
 		min_corner.x, min_corner.y, rect.x, rect.y,
 		center.x, center.y, radius, lens.w,
-		depth, 0.0, 0.0, 0.0,
+		depth, 0.0, shift_scale(size), 0.0,
 	])
-	var groups := Vector2i(ceilf(rect.x / 8.0), ceilf(rect.y / 8.0))
+
+
+func _dispatch(uniforms: RID, size: Vector2i, scratch_size: Vector2i, lens: Vector4, depth: float) -> void:
+	var constants := dispatch_constants(size, scratch_size, lens, depth)
+	if constants.is_empty():
+		return
+	var groups := Vector2i(ceilf(constants[2] / 8.0), ceilf(constants[3] / 8.0))
 	var list := _rd.compute_list_begin()
 	_rd.compute_list_bind_compute_pipeline(list, _pipeline)
 	_rd.compute_list_bind_uniform_set(list, uniforms, 0)

@@ -21,7 +21,7 @@ const WALL_RINGS := 4
 const VERTICES := 2 * CAP + 2 * RIM * WALL_RINGS
 const DATA_COLUMNS := 9
 const INTERIOR_ROW := DATA_COLUMNS * 4 - 1
-const FINISH_SLOTS := 8
+const FINISH_SLOTS := 16
 const COMPAT_FINISH_SLOTS := 3
 const PROFILES := [
 	# Buckled armour, one folded corner and one deep bite.

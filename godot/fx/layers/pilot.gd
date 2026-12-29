@@ -237,7 +237,9 @@ static func _number(value: Variant) -> bool:
 # The pilot camera baked +U along the jet. Rotate the card in projected space and put the measured bake origin on
 # the true contact, without mirroring the flow vectors. Scorch instead rides a plane tangent to the contacted metal.
 static func _shader() -> String:
-	return SH.DEATH_FLIPBOOK.replace("varying float elapsed;", """
+	return SH.DEATH_FLIPBOOK.replace("uniform sampler2D atlas : source_color, filter_linear_mipmap, repeat_disable;",
+		"#define PILOT_LINEAR_ATLAS\nuniform sampler2D atlas : source_color, filter_linear, repeat_disable;") \
+		.replace("varying float elapsed;", """
 uniform vec2 pilot_origin = vec2(0.5);
 uniform bool pilot_surface = false;
 uniform bool pilot_attached = false;
