@@ -35,7 +35,8 @@ const SHADER_BANK_VER := 1
 # Issue 4372: how a ship map's smaller mip levels are made. Colour averages light, not sRGB bytes, and roughness takes up
 # the relief its normal map loses (Toksvig). It is in the pool key of both and in every ship row: a hull built before it
 # rebuilds once, because its source stamp alone would keep the old maps for good.
-const TEX_MIP_VER := 1
+# Issue 5018: bump to 2 so sRGB BC7/S3TC maps re-encode with Image.COMPRESS_SOURCE_SRGB and never reuse generic pool keys.
+const TEX_MIP_VER := 2
 # Issue 4169 (issue 3065 Layer 1): hull plate tone and soot in COLOR_0 (bake_plates). Bump the version when the method
 # changes; a number in PLATES shifts _plate_sig by itself. Per faction:
 #   span         how far the darkest plate sits under the paint (1 - span .. 1.0, linear). Most plates stay near 1, so a
@@ -377,8 +378,11 @@ func _compress(img: Image, normal := false, srgb := true, paired_normal: Image =
 		# normal source compresses the two normal channels as RGTC_RG (BC5, 8 bits each), measured in
 		# render/test/ship_look_v2_check.gd, which fails if that ever changes.
 		img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_NORMAL)
-	elif img.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC) != OK:
-		img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_GENERIC)
+	else:
+		# Issue 5018: use sRGB perceptual/channel handling for colour/emissive maps; keep linear data maps generic.
+		var src := Image.COMPRESS_SOURCE_SRGB if srgb else Image.COMPRESS_SOURCE_GENERIC
+		if img.compress(Image.COMPRESS_BPTC, src) != OK:
+			img.compress(Image.COMPRESS_S3TC, src)
 	return ImageTexture.create_from_image(img)
 
 
