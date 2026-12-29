@@ -54,8 +54,7 @@ static func arm_star(fx, shot: Dictionary, node: Node3D) -> void:
 # Match px_world in the card and sprite shaders. Bound depth through the end of the drift.
 static func pixel_floor(fx, at: Vector3, pixels: float, travel: float) -> float:
 	var cam: Camera3D = fx.camera
-	if not is_instance_valid(cam) or not cam.is_inside_tree():
-		return 0.0
+	if not is_instance_valid(cam) or not cam.is_inside_tree(): return 0.0
 	var projection := cam.get_camera_projection()
 	var depth := 1.0 if projection.w.w > 0.5 else cam.global_position.distance_to(at) + travel
 	return pixels * fx.min_px * depth / (540.0 * maxf(absf(projection.y.y), 0.0001))
@@ -63,33 +62,34 @@ static func pixel_floor(fx, at: Vector3, pixels: float, travel: float) -> float:
 
 static func sample(fx, shot: Dictionary, at: Vector3, dir: Vector3, time: float) -> void:
 	var lk := String(shot.get("lk", ""))
-	var stop := minf(float(shot["t1"]), float(shot.get("dead_at", INF)))
-	if lk not in ["torp", "rockets"] or maxf(time, fx.now) >= stop:
+	if maxf(time, fx.now) >= minf(float(shot["t1"]), float(shot.get("dead_at", INF))):
 		return
 	var ribbon := shot.has("trail")
 	if ribbon and (shot.has("baked_wake") or lk != "torp" or fx.quality == "low"):
 		return
-	var gap_s := TORP_IGNITION_GAP_S if lk == "torp" else ROCKET_IGNITION_GAP_S
-	var step_s := (TORP_STEP_S if lk == "torp" else ROCKET_STEP_S) * (LOW_STEP if fx.quality == "low" else 1.0)
-	if time < float(shot["t0"]) + gap_s or time < float(shot.get("combat_wake_last", -INF)) + step_s:
-		return
-	shot["combat_wake_last"] = time
-	var tint: Color = shot["eng"]
-	if lk == "rockets":
-		tint = tint.lerp(Color(0.30, 0.27, 0.25), 0.8)
-	if fx.quality == "low":
-		_low_puff(fx, shot, tint, at, dir, time)
-		return
-	if ribbon:
-		shot["trail"]["hist"].clear()
-		fx.rng.randf() # the retired faction puff's draw
-	var extent: float = 1.65 * 1.15 * float(shot["k"]) if ribbon else BOOK.flight_size(fx, shot)
-	if shot.has("axis"):
-		# The far corner is under one extent (0.39 across, 0.68 along). Include the 9 px floor
-		# and the full 220 ms of drift, even if the round is turning away from the contact.
-		var axis: Vector3 = shot["axis"]
-		var travel: float = 1.6 * float(shot["k"]) * fx.unit * 0.22
-		var reach := maxf(extent * fx.unit, pixel_floor(fx, at, 9.0, travel))
-		reach += travel * maxf(-dir.dot(axis), 0.0)
-		at -= axis * maxf((at - Vector3(shot["c"])).dot(axis) + reach, 0.0)
-	COMBAT_VFX.trail_exhaust(fx, at, -dir, time, float(shot["k"]), tint, lk, false, extent)
+	if lk in ["torp", "rockets"]:
+		var t0 := float(shot.get("t0", 0.0))
+		var gap_s := TORP_IGNITION_GAP_S if lk == "torp" else ROCKET_IGNITION_GAP_S
+		var step_s := TORP_STEP_S if lk == "torp" else ROCKET_STEP_S
+		if fx.quality == "low": step_s *= LOW_STEP
+		if time < t0 + gap_s or time < float(shot.get("combat_wake_last", -INF)) + step_s:
+			return
+		shot["combat_wake_last"] = time
+		var tint: Color = shot["eng"]
+		if lk == "rockets":
+			tint = tint.lerp(Color(0.30, 0.27, 0.25), 0.8)
+		if fx.quality == "low":
+			_low_puff(fx, shot, tint, at, dir, time)
+			return
+		if ribbon:
+			shot["trail"]["hist"].clear()
+			fx.rng.randf() # the retired faction puff's draw
+		var extent: float = 1.65 * 1.15 * float(shot["k"]) if ribbon else BOOK.flight_size(fx, shot)
+		if shot.has("axis"):
+			# Keep the whole expanded quad on the approach side of the contact, even for a grazing flight.
+			var axis: Vector3 = shot["axis"]
+			var travel: float = 1.6 * float(shot["k"]) * fx.unit * 0.22
+			var reach := maxf(extent * fx.unit, pixel_floor(fx, at, 9.0, travel)) + travel * maxf(-dir.dot(axis), 0.0)
+			at -= axis * maxf((at - Vector3(shot["c"])).dot(axis) + reach, 0.0)
+		# Stage 2 (Issue 3563): single canonical wpn_trail_exhaust_plume wake (0 byte-identical baked_wake aliases).
+		COMBAT_VFX.trail_exhaust(fx, at, -dir, time, float(shot["k"]), tint, lk, false, extent)

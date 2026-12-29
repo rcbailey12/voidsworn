@@ -37,14 +37,26 @@ func _nozzle(body: Node3D, lit: bool) -> void:
 		_check(row[0].get_surface_override_material(row[1]) == row[2 if lit else 3], "nozzle lit=%s" % lit)
 
 
-func _sunward_seat(body: Node3D, plume: MeshInstance3D) -> void:
-	var casing: AABB = body.get_meta("solid_bounds", AABB())
+func _kit_seat(body: Node3D, plume: MeshInstance3D, faction: String) -> void:
+	var kit := body.get_node_or_null("kit_body") as Node3D
+	if kit == null:
+		_check(false, "missing powered kit")
+		return
+	# Measure the meshes independently of the cached contact box and the detached wake marker.
+	var lip := INF
+	for part: MeshInstance3D in kit.get_children():
+		var box: AABB = kit.transform * part.transform * part.get_aabb()
+		lip = minf(lip, box.position.x)
 	var inside := false
-	for row: Array in body.get_node("kit_body").get_meta("nozzles", []):
+	for row: Array in kit.get_meta("nozzles", []):
 		var port := row[0] as MeshInstance3D
-		var throat: AABB = port.transform * port.get_aabb()
-		inside = inside or throat.has_point(plume.position)
-	_check(inside and plume.position.x > casing.position.x + 0.08, "plume starts inside the glowing throat, past the lip")
+		var throat: AABB = kit.transform * port.transform * port.get_aabb()
+		inside = inside or (throat.has_point(plume.position) and plume.position.x <= throat.get_center().x + 0.00001)
+	var inset := plume.position.x - lip
+	_check(inside and inset > 0.0 and inset <= 0.14001 and is_zero_approx(plume.position.y) and is_zero_approx(plume.position.z),
+		"drive must start on axis inside the lit throat, lip=%f plume=%s" % [lip, plume.position])
+	if faction == "sunward":
+		_check(is_equal_approx(inset, 0.14), "preserve Sunward throat overlap")
 
 
 func _star_geometry(body: Node3D) -> void:
@@ -67,9 +79,12 @@ func _star_geometry(body: Node3D) -> void:
 	var probe := PROBE.new(core.material_override as ShaderMaterial, {"scene_t": 1.0, "fx_px": 0.0,
 		"VIEW_MATRIX": Projection(view), "MODEL_MATRIX": Projection(core.transform), "PROJECTION_MATRIX": Projection(Transform3D.IDENTITY)})
 	for v: Vector3 in [near_side, far_side]:
-		var got: Vector4 = probe.run({"VERTEX": v, "flight_plane": Vector4.ZERO}).get("POSITION", Vector4.ZERO)
+		var drawn := probe.run({"VERTEX": v, "UV": Vector2(0.5, 0.5), "flight_plane": Vector4.ZERO})
+		var got: Vector4 = drawn.get("POSITION", Vector4.ZERO)
 		_check(probe.trouble.is_empty() and Vector3(got.x, got.y, got.z).distance_to(view * (core.transform * v)) < 0.0001,
 			"drawn crystal retains its depth " + probe.trouble)
+		if v == far_side:
+			_check((drawn["UV"] as Vector2).distance_to(Vector2(0.5, 0.5)) > 0.1, "fin samples the etched glass away from the single baked UV")
 
 
 # Project the actual braid at battle range. The minimum pixel size must not hold the tail open.
@@ -208,13 +223,14 @@ func _case(faction: String, low: bool, pd: bool) -> void:
 			_check(piece.is_visible_in_tree() and _braid(mat, fx.now).is_equal_approx(full * Vector3(1, power, power)),
 				"braid length and glow track cutoff at %f s" % remaining)
 	else:
+		_check(is_equal_approx(float(mat.get_shader_parameter("stretch_seat")), W.VENT_SEAT), "vent texture starts at the plume origin")
 		_at(fx, t + 0.03)
-		if faction == "sunward": _sunward_seat(body, plume)
+		_kit_seat(body, plume, faction)
 		_check(is_equal_approx(float(mat.get_shader_parameter("extent")), body.scale.x * 0.5), "60 ms rise")
 		var lengths: Array[float] = []
 		for age: float in [0.06, 0.10, 0.14]:
 			_at(fx, t + age)
-			if faction == "sunward": _sunward_seat(body, plume)
+			_kit_seat(body, plume, faction)
 			lengths.append(float(mat.get_shader_parameter("aspect")))
 			_check(is_equal_approx(float(mat.get_shader_parameter("extent")), body.scale.x)
 				and mat.get_shader_parameter("intensity") == 2.0, "steady full drive")
@@ -228,6 +244,7 @@ func _case(faction: String, low: bool, pd: bool) -> void:
 		fx.reduce_flashing = false
 		_wake(fx, p, low)
 		_at(fx, stop - 0.04)
+		_kit_seat(body, plume, faction)
 		_check(is_equal_approx(float(mat.get_shader_parameter("extent")), body.scale.x * 0.5), "80 ms fall")
 		_drive_corners(mat, p, fx.now)
 	var plane: Vector4 = mat.get_shader_parameter("flight_plane")
