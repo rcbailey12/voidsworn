@@ -101,6 +101,7 @@ static var _debris_warmed := {}   # not GPU: render-state sig -> Dictionary of S
 # Issue 1079 prototype (off by default): ships disturb the calm nebula as they pass. Storm gas is never touched.
 var _wake = null
 var _wake_mats: Array[ShaderMaterial] = []
+var _wake_receivers: Array[ShaderMaterial] = []   # calm gas plus debris dust, built once
 
 # Issue 368, R270: route A is the default. today is retained only for historical bench pairs.
 var gas_route := selected_route()
@@ -653,6 +654,7 @@ shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 // Issue 2048: layered debris dust flecks with slow tumble and warm sun glints, plus wispy tan haze clouds.
 // Linear #d4bf86, with actual alpha rather than the old grey additive specks.
+""" + WAKE.READ_FIELD + """
 uniform vec3 col = vec3(0.658, 0.521, 0.238);
 varying vec2 vQ;
 varying vec3 vW;
@@ -668,6 +670,8 @@ void vertex() {
 	// 20 percent of the recorded gas drift (0.193 u/s). Wrap only behind a faded footprint edge.
 	origin.xz = vHex + mod(origin.xz - vHex + vec2(0.032, 0.018667) * TIME + 10.0, 20.0) - 10.0;
 	origin.y = mod(origin.y + 0.010667 * TIME + 5.0, 7.0) - 5.0;
+	// One sample pair per corner, none with an idle field. Move the whole fleck together.
+	origin += wake_at(origin).xyz * 0.38;
 	vec4 c = VIEW_MATRIX * vec4(origin, 1.0);
 	vA = INSTANCE_CUSTOM.y;
 	vSize = INSTANCE_CUSTOM.x;
@@ -875,6 +879,11 @@ func build(world) -> void:
 		W.begin_world_slice()
 	if not (pts["debris"] as Array).is_empty():
 		_debris(pts["debris"])
+	_wake_receivers.append_array(_wake_mats)
+	if not _wake_receivers.is_empty():
+		var effects = _find_effects()
+		if effects is FX:
+			effects.set_shove_limit(_wake.pulse_limit())
 	if W.world_slice_due():
 		await get_tree().process_frame
 		if not is_inside_tree():
@@ -2137,11 +2146,17 @@ func _process(dt: float) -> void:
 		(g[0] as ShaderMaterial).set_shader_parameter("gas_time", clock)
 	for m in fog_mats:
 		m.set_shader_parameter("gas_time", clock)
-	if _wake != null and not _wake_mats.is_empty():
-		var views = W.get_parent().get("views") if W.get_parent() != null else null
-		_wake.update(dt, (views as Dictionary).values() if views is Dictionary else [])
-		_wake.apply(_wake_mats)
 	var effects = _find_effects()
+	if not _wake_receivers.is_empty():
+		var views = W.get_parent().get("views") if W.get_parent() != null else null
+		var active: bool = effects is FX and effects.can_shove()
+		_wake.update(dt, (views as Dictionary).values() if views is Dictionary else [], effects.now if active else -1.0, active)
+		if effects is FX and not effects.space_shoves.is_empty():
+			if active:
+				for event in effects.space_shoves:
+					_wake.pulse(event.a, event.b, event.r, event.born)
+			effects.space_shoves.clear()
+		_wake.apply(_wake_receivers)
 	var reduced := (is_instance_valid(_tick_presenter) and bool(_tick_presenter.get("reduce_flashing"))) \
 		or (is_instance_valid(effects) and bool(effects.get("reduce_flashing")))
 	var calm_f := 1.0 if reduced else 0.0
@@ -2450,6 +2465,8 @@ func _debris(ps: Array) -> void:
 		mi.multimesh = mm
 		var m := ShaderMaterial.new()
 		m.shader = SHADER_CACHE.for_code(DUST_SHADER)
+		if _wake != null:
+			_wake_receivers.append(m)
 		mi.material_override = m
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.extra_cull_margin = 10.0
@@ -3253,6 +3270,8 @@ func _install_chunks() -> void:
 	W.notes.append("painted hull debris: %d cached chunks, %d instances" % [meshes.size(), index])
 
 func _exit_tree() -> void:
+	if not _wake_receivers.is_empty() and is_instance_valid(_cached_effects) and _cached_effects is FX:
+		_cached_effects.set_shove_limit(0)
 	for mat in _legacy_debris_mats:
 		mat.set_shader_parameter("living_terrain", false)
 	var tids: Array = []

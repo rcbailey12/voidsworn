@@ -313,6 +313,8 @@ var apply_shake = true
 
 # --- clock
 var now = 0.0
+var space_shoves: Array[Dictionary] = []
+var shove_limit := 0   # living terrain opts in only with a wake and something to move
 var dt := 0.0          # effect seconds advanced by the most recent step
 var _speed = 1.0
 var _pause_until = -1.0   # effect time; checks hold a pause open with it
@@ -514,6 +516,7 @@ func _on_child_leaving(node: Node) -> void:
 
 
 func release(wait := true) -> void:
+	set_shove_limit(0)
 	keep_surface_paint(self)   # the whole battle is about to be deleted
 	released = true
 	var t_rel := Time.get_ticks_usec()
@@ -985,6 +988,7 @@ func _reclaim_attached_pics() -> void:
 
 # The battle's ships and jobs, as release() drops them, without freeing the pools or shaders. deadline 0: never waits.
 func _drop_encounter(deadline: int) -> void:
+	set_shove_limit(0)
 	_clear_opening_cuts()
 	var tids: Array = []
 	var keep: Array = []
@@ -4306,10 +4310,28 @@ func shake(t: float, amount: float, pos: Vector3) -> void:
 	_shakes.append([t, amount, pos, maxf(amount / 2.4, SHAKE_S)])
 
 
+func set_shove_limit(limit: int) -> void:
+	space_shoves.clear()
+	shove_limit = limit
+
+
+func can_shove() -> bool:
+	return shove_limit > 0 and not closed and not reduce_motion
+
+
+func space_shove(a: Vector3, b: Vector3, radius: float) -> void:
+	if not can_shove():
+		return
+	if space_shoves.size() >= shove_limit:
+		space_shoves.pop_front()
+	space_shoves.append({"a": a, "b": b, "r": radius, "born": now})
+
+
 # The one heavy beat of a big kill (F03): the zoom punch and the longest shake, on the core flash and the slow beat.
 # Issue 4748: a boss or flagship kicks hardest, a cruiser a little less than a capital.
 const BIG_KICK := {"cruiser": [0.014, 0.42], "capital": [0.018, 0.45], "flagship": [0.024, 0.55]}   # [punch, shake]
 func _big_death_kick(p: Vector3, tier := "capital") -> void:
+	space_shove(p, p, 19.0 if tier == "cruiser" else 26.0)
 	var row: Array = BIG_KICK[tier if BIG_KICK.has(tier) else "capital"]
 	punch(now, row[0], p)
 	shake(now, row[1], p)
