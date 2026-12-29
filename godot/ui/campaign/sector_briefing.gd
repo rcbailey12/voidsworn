@@ -209,7 +209,10 @@ static func gate_command(fac: String) -> String:
 # Where the gate is fought: the last column of the region's route, in the map's own words. "" with no region.
 static func gate_field(C, region: String) -> String:
 	var leg = C.regionMap(region, JUMPS - 1, JUMPS)
-	return "Gate battlefield: %s. " % C.MAP_NAME[leg] if C.MAP_NAME.has(leg) else ""
+	if not C.MAP_NAME.has(leg): return ""
+	if C.RUN is Dictionary and int(float(C.z0(C.RUN.get("sector")))) >= SECTORS:
+		return "Gate battlefield: %s. " % View.finale_place_label(C, C.finale_map_place(null, leg))
+	return "Gate battlefield: %s. " % C.MAP_NAME[leg]
 
 
 # The battlefield most of this region's jumps are fought in: {leg, label, emblem, pills, detail}, or {} with no route. It

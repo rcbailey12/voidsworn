@@ -21,6 +21,10 @@ extends RefCounted
 const Rules := preload("res://rules/rules.gd")
 
 
+static func finale_place_label(C, eff_map: String) -> String:
+	return "Hollow Sun, " + str(C.MAP_NAME[eff_map]) if eff_map == "storm" and C.MAP_NAME.has(eff_map) else "Hollow Sun"
+
+
 static func _jt(v) -> bool:
 	return v != null and not (v is bool and v == false) and not (v is float and v == 0.0) and not (v is int and v == 0) and not (v is String and v == "")
 
@@ -498,7 +502,9 @@ static func stop(C, n) -> Dictionary:
 			row["mod"] = str(C.NODE_MODS[n["mod"]]["n"])
 			var md_d := str(C.NODE_MODS[n["mod"]]["d"])
 			row["mod_d"] = md_d.replace("credits", C.hullWord()) if is_ch else md_d
-	if _jt(n.get("map")) and C.MAP_NAME.has(n["map"]): row["place"] = str(C.MAP_NAME[n["map"]])
+	if C.is_sector3_finale_stop(n):
+		row["place"] = finale_place_label(C, C.finale_map_place(n))
+	elif _jt(n.get("map")) and C.MAP_NAME.has(n["map"]): row["place"] = str(C.MAP_NAME[n["map"]])
 	var who := fac_in_sentence(C, fac)
 	if row["hunter"]:
 		var h_read = hunter_read(C)
