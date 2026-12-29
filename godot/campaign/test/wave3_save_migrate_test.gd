@@ -67,6 +67,7 @@ func _init() -> void:
 	_campaign_two_pending()
 	_career_failed_reload()
 	_text_playtest_bridge()
+	_decided_outcome_migration_and_guards()
 	if failures == 0: print("Wave 3 save migrate: PASS (%d checks)" % checks)
 	else: printerr("Wave 3 save migrate: %d of %d checks failed" % [failures, checks])
 	quit(1 if failures > 0 else 0)
@@ -1255,3 +1256,105 @@ func _cli(args: Array) -> Dictionary:
 	var out := []
 	var code := OS.execute(OS.get_executable_path(), full, out, true)
 	return {"code": code, "text": str(out[0]) if not out.is_empty() else ""}
+
+
+# Issue 5071: a decided-outcome battle snapshot from before Wave 3 migrates B.cfg (legacy nemesis and old faction stems)
+# and B.units faction stems, while malformed decided-outcome snapshots are rejected cleanly back to the checkpoint.
+func _decided_outcome_migration_and_guards() -> void:
+	var c := _campaign()
+	c.rng.rnd_seed(5071)
+	c.newRun("vex", "sunward")
+	c.RUN["hunterAssign"] = ["meridian", "hullbreakers", "glasswrights"]
+	var h: Dictionary = c.newHunter("meridian")
+	c.RUN["hunter"] = h
+	c.RUN["hunters"] = {"meridian": h}
+	c.mapScreen()
+	var node: Dictionary = c.RUN["map"]["cols"][0][0]
+	node["rw"] = {"k": "cred"}
+	c.RUN["pos"] = node["id"]
+	c.RUN["curNode"] = node["id"]
+	c.saveRun()
+	c.battleScreen({"kind": "battle", "fac": "meridian", "col": 0, "node": node["id"], "hunter": c.hunterBattleCfg()})
+	for u in c.B["units"]:
+		if u["side"] == "enemy":
+			u["dead"] = true
+			u["killCause"] = "blast"
+	c.B["round"] = 3
+	c.B["usage"] = {"kind": {}, "ion": 0, "ram": 0, "fire": {}}
+	c.B["over"] = "win"
+	c.B["campaign"] = true
+	var hcfg = c.B["cfg"]["hunter"]
+	c.B["cfg"].erase("hunter")
+	hcfg["fac"] = "hegemony"
+	c.B["cfg"]["nemesis"] = hcfg
+	c.B["cfg"]["fac"] = "hegemony"
+	for u in c.B["units"]:
+		if u["side"] == "enemy": u["fac"] = "hegemony"
+	var packed := BattleSnap.pack({"B": c.B, "run": c.RUN})
+	check(not packed.has("error"), "decided outcome legacy: snapshot packs cleanly")
+	if packed.has("error"): return
+	var save_dict: Dictionary = JSON.parse_string(c.save_text())
+	save_dict["battle"] = {"campaignRng": c.rng.rng_s, "node": node["id"], "t0": Campaign._id_text(c.RUN.get("t0")),
+		"round": 1, "fp": "pre_wave3", "size": packed["size"], "data": Marshalls.raw_to_base64(packed["bytes"]), "outcome": "win"}
+	var c_peek := _campaign()
+	c_peek.load_save_text(JSON.stringify(save_dict))
+	var unpacked_legacy: Dictionary = c_peek._unpack_outcome(c_peek.saved_battle)
+	check(not unpacked_legacy.has("error"), "decided outcome legacy: _unpack_outcome succeeds on pre-Wave-3 snapshot")
+	if not unpacked_legacy.has("error"):
+		var ub: Dictionary = unpacked_legacy["B"]
+		var ucfg: Dictionary = ub["cfg"]
+		check(ucfg.get("fac") == "meridian" and ucfg.has("hunter") and not ucfg.has("nemesis")
+			and ucfg["hunter"].get("fac") == "meridian",
+			"decided outcome legacy: _unpack_outcome migrates B.cfg fac and legacy nemesis key")
+		var enemy_units: Array = ub["units"].filter(func(u): return u.get("side") == "enemy")
+		check(not enemy_units.is_empty() and enemy_units.all(func(u): return u.get("fac") == "meridian"),
+			"decided outcome legacy: _unpack_outcome migrates B.units faction stems")
+	var c2 := _campaign()
+	c2.load_save_text(JSON.stringify(save_dict))
+	c2.titleScreen()
+	c2.act("continueRun")
+	var rcfg = c2.W.get("rewardCfg")
+	check(c2.RUN is Dictionary and int(c2.RUN["hunter"].get("beaten", 0)) == 1,
+		"decided outcome legacy: cfg.nemesis migrates to cfg.hunter and settles the Hunter fight")
+	check(rcfg is Dictionary and rcfg.get("fac") == "meridian" and rcfg.has("hunter") and not rcfg.has("nemesis"),
+		"decided outcome legacy: B.cfg migrates old faction stems and legacy nemesis key")
+	var wrecks: Array = c2.W.get("wrecks", [])
+	check(wrecks.all(func(w): return w.get("fac") == "meridian"),
+		"decided outcome legacy: any surviving wrecks carry migrated faction ids (%s)" % str(wrecks.map(func(w): return w.get("fac"))))
+
+	var bad_cases := [
+		["non-dict unit", func(b, _r): b["units"] = [123]],
+		["bad unit ship", func(b, _r): b["units"] = [{"side": "player", "ship": "not_a_dict"}]],
+		["missing cfg.kind", func(b, _r): b["cfg"].erase("kind")],
+		["bad B.round", func(b, _r): b["round"] = "bad"],
+		["unplayable run", func(_b, r): r["fleet"] = []],
+	]
+	for item in bad_cases:
+		var label: String = item[0]
+		var mut: Callable = item[1]
+		var cb := _campaign()
+		cb.rng.rnd_seed(5072)
+		cb.newRun("vex", "sunward")
+		cb.mapScreen()
+		var st: Dictionary = cb.RUN["map"]["cols"][0][0]
+		cb.RUN["pos"] = st["id"]
+		cb.RUN["curNode"] = st["id"]
+		cb.saveRun()
+		cb.battleScreen({"kind": "battle", "fac": "meridian", "col": 0, "node": st["id"]})
+		cb.B["round"] = 2
+		cb.B["over"] = "win"
+		mut.call(cb.B, cb.RUN)
+		var bp := BattleSnap.pack({"B": cb.B, "run": cb.RUN})
+		check(not bp.has("error"), "decided outcome malformed (%s): fixture packs" % label)
+		if bp.has("error"): continue
+		var sd: Dictionary = JSON.parse_string(cb.save_text())
+		sd["battle"] = {"campaignRng": cb.rng.rng_s, "node": st["id"], "t0": Campaign._id_text(cb.RUN.get("t0")),
+			"round": 1, "fp": "older", "size": bp["size"], "data": Marshalls.raw_to_base64(bp["bytes"]), "outcome": "win"}
+		var r := _campaign()
+		r.load_save_text(JSON.stringify(sd))
+		var unpacked := r._unpack_outcome(r.saved_battle)
+		check(unpacked.has("error"), "decided outcome malformed (%s): _unpack_outcome rejects it" % label)
+		r.titleScreen()
+		r.act("continueRun")
+		check(r.saved_battle == null and r.RUN is Dictionary and int(r.RUN["stats"].get("battles", 0)) == 0,
+			"decided outcome malformed (%s): Continue falls back cleanly to SAVED_RUN" % label)

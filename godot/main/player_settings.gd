@@ -23,7 +23,11 @@ static func _valid(key: String, value: Variant) -> bool:
 	if key in VOLUMES:
 		return (value is float or value is int) and is_finite(value) and value >= 0 and value <= 1
 	for option in CHOICES[key]:
-		if typeof(value) == typeof(option[0]) and value == option[0]:
+		var opt: Variant = option[0]
+		if (value is float or value is int) and (opt is float or opt is int):
+			if is_finite(float(value)) and float(value) == float(opt):
+				return true
+		elif typeof(value) == typeof(opt) and value == opt:
 			return true
 	return false
 
@@ -48,14 +52,17 @@ static func read_file(path: String, salvage := false) -> Variant:
 	return safe
 
 
-static func read_saved() -> Dictionary:
-	for path in [PATH, PATH + ".bak"]:
-		var saved: Variant = read_file(path)
+static func read_saved(path: String = PATH) -> Dictionary:
+	for candidate in [path, path + ".bak"]:
+		var saved: Variant = read_file(candidate)
 		if saved is Dictionary:
 			return saved
-	# Neither copy is intact. Only override defaults for usable fields in the primary.
-	var partial: Variant = read_file(PATH, true)
-	return partial if partial is Dictionary else {}
+	# Neither copy is intact. Salvage usable fields from primary, or from backup if primary is unreadable.
+	for candidate in [path, path + ".bak"]:
+		var partial: Variant = read_file(candidate, true)
+		if partial is Dictionary:
+			return partial
+	return {}
 
 
 static func key_bindings_from(settings: Dictionary) -> Dictionary:
@@ -74,12 +81,8 @@ static func apply_key_bindings(settings_or_overrides: Variant = {}) -> Dictionar
 
 
 static func load_and_apply_key_bindings(path: String = PATH) -> Dictionary:
-	var saved: Variant = read_file(path)
-	if not (saved is Dictionary):
-		saved = read_file(path + ".bak")
-	if not (saved is Dictionary):
-		saved = read_file(path, true)
-	var overrides: Dictionary = saved.get(KEY_BINDINGS_KEY, {}) if saved is Dictionary else {}
+	var saved := read_saved(path)
+	var overrides: Dictionary = saved.get(KEY_BINDINGS_KEY, {})
 	return KeyBindings.apply(overrides)
 
 
