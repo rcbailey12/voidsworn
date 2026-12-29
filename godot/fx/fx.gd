@@ -703,7 +703,7 @@ func encounter_nodes() -> Array:
 func reset_encounter() -> void:
 	_pace_workers(false)   # a reset without a park leaves no gate behind for the next battle's cover
 	_drop_encounter(0)
-	cut_abort = DEATH.CutAbort.new()
+	cut_abort.cancel(); cut_abort = DEATH.CutAbort.new()   # issue 5021: a reset without a park stops the old jobs too
 	closed = false
 	stage_parked = false
 	if is_instance_valid(camera) and _fov_base > 0.0 and camera is Camera3D:
@@ -5113,7 +5113,7 @@ func submit_death_cut(work: Callable) -> int:
 	var ship := next_cut_for
 	next_cut_for = null
 	if ship == null:
-		var stop := cut_abort.cancelled if not is_same(cut_abort, null) else Callable()
+		var stop := cut_abort.stop_check() if not is_same(cut_abort, null) else Callable()   # issue 5021: held by the task
 		var plain := WorkerThreadPool.add_task(UPLOAD_GATE.run_cpu.bind(work, false, stop))
 		_death_cut_tasks[plain] = true
 		return plain
