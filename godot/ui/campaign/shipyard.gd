@@ -1019,6 +1019,7 @@ class PodiumHold extends RefCounted:
 	var run: Dictionary
 	var sector: int
 	var stop: Variant
+	var _released := false
 
 	func _stop_key() -> Variant:
 		var yard: Dictionary = ui.C.page.data.node
@@ -1042,8 +1043,15 @@ class PodiumHold extends RefCounted:
 			release()
 
 	func release() -> void:
-		ui.remove_meta(PODIUM_HOLD)
+		if _released: return
+		_released = true
+		if is_instance_valid(ui) and ui.has_meta(PODIUM_HOLD):
+			ui.remove_meta(PODIUM_HOLD)
 		if is_instance_valid(podium): podium.free()
+		if ResourceLoader.has_cached("res://render/ship_view.gd"):
+			load("res://render/ship_view.gd").clear_look_cache()
+		if ResourceLoader.has_cached("res://fx/fx_hull.gd"):
+			load("res://fx/fx_hull.gd").prune_dead.call_deferred()
 
 
 func _build_bay() -> Control:

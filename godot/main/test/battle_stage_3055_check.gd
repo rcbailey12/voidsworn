@@ -726,3 +726,16 @@ func _map3d_release() -> void:
 	_check(m.vpc.stretch and m.vp.msaa_3d == Viewport.MSAA_4X and m.vp.positional_shadow_atlas_size == 4096
 		and not m.released_for_battle(), "Map3D's target comes back as it was")
 	m.free()
+	var host := StageHost.new()
+	root.add_child(host)
+	host._ahead_kept = {"res://a": Curve.new(), "res://b": Curve.new(), "res://c": Curve.new()}
+	host._ahead_todo.assign(["res://d"])
+	host._ahead_wanted = {"res://a": true}
+	host._ahead_factions = ["sunward"]
+	host._trim_ahead_for_battle(["res://b"])
+	_check(host._ahead_kept.keys() == ["res://b"] and host._ahead_todo.is_empty()
+		and host._ahead_wanted.is_empty() and host._ahead_factions.is_empty(),
+		"_trim_ahead_for_battle keeps only requested paths and clears pending ahead queue")
+	host._trim_ahead_for_battle()
+	_check(host._ahead_kept.is_empty(), "_trim_ahead_for_battle with no keep list clears _ahead_kept")
+	host.free()

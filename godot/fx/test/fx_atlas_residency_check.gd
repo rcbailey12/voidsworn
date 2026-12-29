@@ -536,6 +536,78 @@ func _test_encounter_state_reset_and_shutdown(world: Node3D, cam: Camera3D) -> v
 		"StaticCaches.clear_all releases all cached textures, pending requests, LRU state and caps")
 
 
+func _write_ctex_hdr(path: String, w: int, h: int, flags: int, data_fmt: int, mips: int, img_fmt: int) -> void:
+	var buf := PackedByteArray()
+	buf.resize(52)
+	buf.encode_u32(0, 0x32545347)
+	buf.encode_u32(4, 1)
+	buf.encode_u32(8, w)
+	buf.encode_u32(12, h)
+	buf.encode_u32(16, flags)
+	buf.encode_u32(36, data_fmt)
+	buf.encode_u16(40, w)
+	buf.encode_u16(42, h)
+	buf.encode_u32(44, mips)
+	buf.encode_u32(48, img_fmt)
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f != null:
+		f.store_buffer(buf)
+		f.close()
+
+
+func _test_vram_format_accounting_and_defaults() -> void:
+	STATIC_CACHES.clear_all()
+	_check(ATLAS_STOCK.MAX_FACTION_BUCKETS == 3 and ATLAS_STOCK.MAX_FACTION_VRAM_BYTES == 384 * 1024 * 1024
+		and ATLAS_STOCK.max_faction_buckets == 3 and ATLAS_STOCK.max_faction_vram_bytes == 384 * 1024 * 1024,
+		"default faction caps are 3 buckets and 384 MiB")
+	var fixtures := [
+		["rgba8_nomip", Image.FORMAT_RGBA8, false, 16 * 1024 * 1024],
+		["rgba8_mip", Image.FORMAT_RGBA8, true, int((16 * 1024 * 1024 * 4) / 3.0)],
+		["bptc_nomip", Image.FORMAT_BPTC_RGBA, false, 4 * 1024 * 1024],
+		["bptc_mip", Image.FORMAT_BPTC_RGBA, true, int((4 * 1024 * 1024 * 4) / 3.0)],
+	]
+	for row: Array in fixtures:
+		var fmt: Image.Format = row[1]
+		var img := Image.create_empty(2048, 2048, bool(row[2]), fmt)
+		var tex := ImageTexture.create_from_image(img)
+		var got := ATLAS_STOCK._estimate_bytes(tex)
+		var want := int(row[3])
+		_check(absf(float(got - want)) <= float(want) * 0.001,
+			"_estimate_bytes(%s 2048x2048) matches format bytes (got=%d want=%d)" % [str(row[0]), got, want])
+	var ctex_path := "user://ctex_hdr_5093.ctex"
+	_write_ctex_hdr(ctex_path, 2048, 2048, 0x0C800000, 0, 11, Image.FORMAT_BPTC_RGBA)
+	var bptc_hdr := ATLAS_STOCK._ctex_header_bytes(ctex_path, 1, 1)
+	_write_ctex_hdr(ctex_path, 2048, 2048, 0x0C000000, 2, 0, Image.FORMAT_RGBA8)
+	var rgba_hdr := ATLAS_STOCK._ctex_header_bytes(ctex_path, 1, 1)
+	_write_ctex_hdr(ctex_path, 2048, 2048, 1 << 23, 3, 0, Image.FORMAT_RGBA8)
+	var basis_hdr := ATLAS_STOCK._ctex_header_bytes(ctex_path, 1, 1)
+	DirAccess.remove_absolute(ctex_path)
+	_check(bptc_hdr == int((4 * 1024 * 1024 * 4) / 3.0) and rgba_hdr == 16 * 1024 * 1024
+		and basis_hdr == int((4 * 1024 * 1024 * 4) / 3.0) and ATLAS_STOCK._ctex_header_bytes(ctex_path, 1, 1) == -1,
+		"GST2 .ctex header parser decodes BPTC, unmipped RGBA8, Basis Universal and missing path cleanly")
+	STATIC_CACHES.clear_all()
+	ATLAS_STOCK.set_active_factions([])
+	var common_p := "res://fx/atlases/death/small/flash_color.png"
+	var p_sun := DEATH_VFX.tex_path("death_sunward_core", "color")
+	var p_hul := DEATH_VFX.tex_path("death_hullbreaker_core", "color")
+	var p_mer := DEATH_VFX.tex_path("death_meridian_arc_blast", "color")
+	var p_gla := DEATH_VFX.tex_path("death_glasswright_shatter", "color")
+	ATLAS_STOCK.fetch(common_p, ATLAS_STOCK.COMMON_BUCKET)
+	ATLAS_STOCK.fetch(p_sun, "sunward")
+	ATLAS_STOCK.fetch(p_hul, "hullbreakers")
+	ATLAS_STOCK.fetch(p_mer, "meridian")
+	ATLAS_STOCK.fetch(p_gla, "glasswrights")
+	_check(ATLAS_STOCK.resident_factions() == ["hullbreakers", "meridian", "glasswrights"]
+		and not ATLAS_STOCK.has_cached(p_sun) and ATLAS_STOCK.has_cached(common_p),
+		"default 3-faction cap auto-evicts oldest faction on 4th fetch while keeping common resident")
+	_check(ATLAS_STOCK.common_vram_bytes() > 0 and ATLAS_STOCK.faction_vram_bytes() > 0
+		and ATLAS_STOCK.common_vram_bytes() + ATLAS_STOCK.faction_vram_bytes() == ATLAS_STOCK.total_vram_bytes(),
+		"common_vram_bytes + faction_vram_bytes equals total_vram_bytes")
+	_check(ATLAS_STOCK.bucket_vram_bytes("sunward") == 0 and ATLAS_STOCK.bucket_vram_bytes("glasswrights") > 0
+		and ATLAS_STOCK.bucket_vram_bytes("corsair") == ATLAS_STOCK.bucket_vram_bytes("hullbreakers"),
+		"bucket_vram_bytes reports canonical per-bucket bytes accurately")
+
+
 func _run() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -548,6 +620,7 @@ func _run() -> void:
 	await _test_faction_and_loadout_scoping(world, cam)
 	await _test_sliced_async_warmup(world, cam)
 	_test_lru_eviction_and_budget()
+	_test_vram_format_accounting_and_defaults()
 	_test_dictionary_ship_entries(world, cam)
 	_test_encounter_state_reset_and_shutdown(world, cam)
 

@@ -179,6 +179,48 @@ func _run() -> void:
 	await e[1].prepare_battle_hulls()
 	_check(DEATH.session_cut_hits == hits, "clear_static empties the store")
 	_end(e)
+
+	# Issue 5093 (V3.3): prune_session_cuts drops off-sector factions and trims by LRU count/bytes.
+	var count0 := DEATH._session_cut_count
+	var bytes0 := DEATH._session_cut_bytes
+	var dropped_fac := DEATH.prune_session_cuts(["hullbreakers"])
+	_check(count0 == 2 and dropped_fac == 1 and DEATH._session_cut_count == 1
+		and DEATH._session_cut_bytes > 0 and DEATH._session_cut_bytes < bytes0,
+		"prune_session_cuts drops meridian while keeping hullbreakers (%d dropped, %d bytes left)" % [dropped_fac, DEATH._session_cut_bytes])
+	var p := _battle(["s1", "s2"])
+	var hits_p := DEATH.session_cut_hits
+	await p[1].prepare_battle_hulls()
+	_check(DEATH.session_cut_hits == hits_p + 1, "follow-up battle keeps warm hullbreakers hit and re-cuts meridian")
+	_end(p)
+	var newest_fac := ""
+	var newest_at := -1
+	var newest_bytes := 0
+	for bk: Variant in DEATH._session_cuts:
+		var bucket: Array = DEATH._session_cuts[bk]
+		for entry: Dictionary in bucket:
+			if int(entry["at"]) > newest_at:
+				newest_at = int(entry["at"])
+				newest_fac = str((bk as Array)[0])
+				newest_bytes = int(entry["bytes"])
+	var dropped_cnt := DEATH.prune_session_cuts(["hullbreakers", "meridian"], -1, 1)
+	var kept_fac := str((DEATH._session_cuts.keys()[0] as Array)[0]) if DEATH._session_cuts.size() == 1 else ""
+	_check(dropped_cnt == 1 and DEATH._session_cut_count == 1 and DEATH._session_cut_bytes == newest_bytes and kept_fac == newest_fac,
+		"prune_session_cuts max_count=1 keeps newest stamped entry (%s)" % kept_fac)
+	var q := _battle(["s1", "s2"])
+	await q[1].prepare_battle_hulls()
+	_end(q)
+	var newest_at2 := -1
+	var newest_bytes2 := 0
+	for bk2: Variant in DEATH._session_cuts:
+		var bucket2: Array = DEATH._session_cuts[bk2]
+		for entry2: Dictionary in bucket2:
+			if int(entry2["at"]) > newest_at2:
+				newest_at2 = int(entry2["at"])
+				newest_bytes2 = int(entry2["bytes"])
+	var dropped_b := DEATH.prune_session_cuts(["hullbreakers", "meridian"], newest_bytes2, -1)
+	_check(dropped_b == 1 and DEATH._session_cut_count == 1 and DEATH._session_cut_bytes == newest_bytes2,
+		"prune_session_cuts max_bytes trims oldest entry to fit byte budget (%d bytes)" % DEATH._session_cut_bytes)
+
 	DEATH.clear_static()
 	print("session_cut_3038_check: %d failures" % failures)
 	quit(1 if failures else 0)

@@ -16,8 +16,8 @@ extends RefCounted
 const FactionIds := preload("res://rules/faction_ids.gd")
 
 const COMMON_BUCKET := "common"
-const MAX_FACTION_BUCKETS := 6
-const MAX_FACTION_VRAM_BYTES := 1024 * 1024 * 1024
+const MAX_FACTION_BUCKETS := 3
+const MAX_FACTION_VRAM_BYTES := 384 * 1024 * 1024
 
 static var _entries: Dictionary = {}        # normalized res:// path -> Texture2D
 static var _entry_bytes: Dictionary = {}    # normalized res:// path -> estimated VRAM bytes
@@ -58,13 +58,56 @@ static func _threaded_allowed() -> bool:
 	return DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() != "dummy"
 
 
+static func _format_bytes(w: int, h: int, fmt: int, has_mips: bool) -> int:
+	var texels := maxi(w, 1) * maxi(h, 1)
+	var base := texels * 4
+	match fmt:
+		Image.FORMAT_DXT1, Image.FORMAT_RGTC_R:
+			base = maxi(texels >> 1, 1)
+		Image.FORMAT_BPTC_RGBA, Image.FORMAT_RGTC_RG, Image.FORMAT_DXT5, Image.FORMAT_DXT3, \
+				Image.FORMAT_BPTC_RGBF, Image.FORMAT_BPTC_RGBFU, Image.FORMAT_L8, Image.FORMAT_R8:
+			base = texels
+		Image.FORMAT_RG8, Image.FORMAT_LA8:
+			base = texels * 2
+		Image.FORMAT_RGBH, Image.FORMAT_RGBAH:
+			base = texels * 8
+		Image.FORMAT_RGBF, Image.FORMAT_RGBAF:
+			base = texels * 16
+	return int((base * 4) / 3.0) if has_mips else base
+
+
+static func _ctex_header_bytes(load_path: String, fallback_w: int, fallback_h: int) -> int:
+	if load_path.is_empty():
+		return -1
+	var f := FileAccess.open(load_path, FileAccess.READ)
+	if f == null:
+		return -1
+	var hdr := f.get_buffer(52)
+	f.close()
+	if hdr.size() < 52 or hdr.decode_u32(0) != 0x32545347:
+		return -1
+	var hw := hdr.decode_u32(8)
+	var hh := hdr.decode_u32(12)
+	var img_fmt := Image.FORMAT_BPTC_RGBA if hdr.decode_u32(36) == 3 else hdr.decode_u32(48)
+	var has_mips := hdr.decode_u32(44) > 0 or (hdr.decode_u32(16) & (1 << 23)) != 0
+	return _format_bytes(hw if hw > 0 else fallback_w, hh if hh > 0 else fallback_h, img_fmt, has_mips)
+
+
 static func _estimate_bytes(tex: Texture2D) -> int:
 	if tex == null:
 		return 0
 	var w := maxi(tex.get_width(), 1)
 	var h := maxi(tex.get_height(), 1)
-	# VRAM BPTC (1 byte/texel) plus mipmap chain (+1/3), matching weapon_atlas_warm_3123_check.gd.
-	return int((w * h * 4) / 3)
+	if tex is ImageTexture or not _threaded_allowed():
+		var img := tex.get_image()
+		if img != null:
+			return _format_bytes(w, h, img.get_format(), img.has_mipmaps())
+	if tex is CompressedTexture2D:
+		var ctex := tex as CompressedTexture2D
+		var parsed := _ctex_header_bytes(ctex.load_path, w, h)
+		if parsed > 0:
+			return parsed
+	return _format_bytes(w, h, Image.FORMAT_RGBA8, false)
 
 
 static func _inc_stat(key: String, delta := 1) -> void:
@@ -99,6 +142,20 @@ static func faction_vram_bytes() -> int:
 		if pset.has(COMMON_BUCKET):
 			continue
 		total += int(_entry_bytes.get(p, 0))
+	return total
+
+
+static func common_vram_bytes() -> int:
+	return total_vram_bytes() - faction_vram_bytes()
+
+
+static func bucket_vram_bytes(bucket: String) -> int:
+	var b := normalize_bucket(bucket)
+	var paths: Dictionary = _buckets.get(b, {})
+	var total := 0
+	for p in paths:
+		if _entries.has(p):
+			total += int(_entry_bytes.get(p, 0))
 	return total
 
 
