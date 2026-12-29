@@ -150,7 +150,7 @@ const DEATH_FLIPBOOK := """
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
 """ + COMMON + SMOKE_LIGHT + """
-uniform sampler2D atlas : source_color, filter_linear, repeat_disable;
+uniform sampler2D atlas : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2D motion : filter_linear, repeat_disable;
 uniform sampler2D thickness : filter_linear, repeat_disable;
 #ifndef COMPAT
@@ -261,7 +261,12 @@ void fragment() {
 	vec2 fb = (texture(motion, cell_uv(uv, b)).ba - 0.5) * 0.25;
 	vec2 ua = cell_uv(uv - fa * blend, a);
 	vec2 ub = cell_uv(uv - fb * (1.0 - blend), b);
+	vec2 atlas_dx = clamp(pic_x * 0.25, vec2(-0.04), vec2(0.04));
+	vec2 atlas_dy = clamp(pic_y * 0.25, vec2(-0.04), vec2(0.04));
+	// Keep the verbatim gas line for pilot.gd's meridian_no_flow patch and feel_shaders_burn5_check.
+#define texture(tex_s, tex_uv) textureGrad(tex_s, tex_uv, atlas_dx, atlas_dy)
 	vec4 gas = mix(texture(atlas, ua), texture(atlas, ub), blend);
+#undef texture
 	vec3 thick = mix(texture(thickness, ua).rgb, texture(thickness, ub).rgb, blend);
 	// Thickness gradients make a coarse volume normal, shaded by the battle sun (issue 4205: the real one, SMOKE_LIGHT).
 	vec2 e = vec2(1.0 / float(textureSize(thickness, 0).x), 0.0);
@@ -328,7 +333,7 @@ const DAMAGE_PLUME := """
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
 """ + COMMON + """
-uniform sampler2D colour_atlas : filter_linear, repeat_disable;
+uniform sampler2D colour_atlas : filter_linear_mipmap, repeat_disable;
 uniform sampler2D heat_atlas : filter_linear, repeat_disable;
 #ifndef COMPAT
 uniform sampler2D plume_depth : hint_depth_texture, filter_nearest;
@@ -368,7 +373,9 @@ vec4 vent_cell(sampler2D sheet, vec2 uv, float frame) {
 	float f = floor(frame);
 	vec2 a = vec2(mod(f, 4.0), floor(f / 4.0));
 	vec2 b = vec2(mod(f + 1.0, 4.0), floor((f + 1.0) / 4.0));
-	return mix(texture(sheet, (a + uv) * 0.25), texture(sheet, (b + uv) * 0.25), fract(frame));
+	vec2 dux = clamp(dFdx(uv) * 0.25, vec2(-0.04), vec2(0.04));
+	vec2 duy = clamp(dFdy(uv) * 0.25, vec2(-0.04), vec2(0.04));
+	return mix(textureGrad(sheet, (a + uv) * 0.25, dux, duy), textureGrad(sheet, (b + uv) * 0.25, dux, duy), fract(frame));
 }
 
 void vertex() {

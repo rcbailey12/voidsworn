@@ -16,8 +16,8 @@ extends RefCounted
 const FactionIds := preload("res://rules/faction_ids.gd")
 
 const COMMON_BUCKET := "common"
-const MAX_FACTION_BUCKETS := 3
-const MAX_FACTION_VRAM_BYTES := 256 * 1024 * 1024
+const MAX_FACTION_BUCKETS := 6
+const MAX_FACTION_VRAM_BYTES := 1024 * 1024 * 1024
 
 static var _entries: Dictionary = {}        # normalized res:// path -> Texture2D
 static var _entry_bytes: Dictionary = {}    # normalized res:// path -> estimated VRAM bytes
