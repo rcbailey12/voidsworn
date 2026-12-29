@@ -185,6 +185,7 @@ func _run() -> void:
 	_sway_checks()
 	_authored_lamp_shader_checks()
 	_lamp_material_checks()
+	_board_lamp_seat_checks()
 	_trim_nozzle_checks()
 	_sunward_3140_interaction_checks()
 	world = Node3D.new()
@@ -474,6 +475,44 @@ func _lamp_material_checks() -> void:
 			apart = apart and ((sp[i]["p"] as Vector3) - (sp[j]["p"] as Vector3)).length() >= IDLE.SPOT_GAP
 	check(apart and sp.size() == 2, "running-light spots stay at least SPOT_GAP apart (%d spots)" % sp.size())
 	holder.queue_free()
+
+
+func _board_lamp_seat_checks() -> void:
+	var holder := Node3D.new()
+	root.add_child(holder)
+	var body := Node3D.new()
+	holder.add_child(body)
+	var mi := MeshInstance3D.new()
+	mi.mesh = _box(Vector3(24, 5, 8), 3)
+	body.add_child(mi)
+	var core_hp := Node3D.new()
+	core_hp.name = "hp_core"
+	body.add_child(core_hp)
+	for row in [
+		["hp_board_0", Vector3(0.0, 0.5, -4.0), 0.0],
+		["hp_board_1", Vector3(0.0, 0.5, 4.0), PI],
+		["hp_rcs_0", Vector3(9.0, 1.0, -4.0), 0.0],
+		["hp_rcs_1", Vector3(9.0, 1.0, 4.0), PI],
+	]:
+		var hp := Node3D.new()
+		hp.name = str(row[0])
+		hp.position = row[1]
+		hp.rotation.y = float(row[2])
+		body.add_child(hp)
+	var h = preload("res://fx/fx_hull.gd").new()
+	h.fx_class = "Cruiser"
+	h.analyse(body, [mi], 0)
+	var board_pts: Array = h.points.get("board", [])
+	check(board_pts.size() == 2, "hp_board_* nodes parse into h.points[\"board\"] (got %d)" % board_pts.size())
+	var stern_lamps := [{"p": Vector3(-12.0, 0.0, 0.0), "n": Vector3(-1.0, 0.0, 0.0), "tier": 0}]
+	var picked := IDLE.spots(h, IDLE.motion_of("meridian"), false, stern_lamps)
+	check(picked.size() == 3
+		and (picked[0]["p"] as Vector3).distance_to(Vector3(0.0, 0.5, -4.0)) < 0.01
+		and (picked[1]["p"] as Vector3).distance_to(Vector3(0.0, 0.5, 4.0)) < 0.01,
+		"IDLE.spots() seats port/stbd on hp_board_* (tier 2) ahead of hp_rcs_* (tier 3)")
+	check(IDLE.spots(h, IDLE.motion_of("meridian"), false, []).is_empty(),
+		"IDLE.spots() keeps empty lamps (Eclipse / bare hull) dark even with hp_board_* seats")
+	holder.free()
 
 
 func _trim_nozzle_checks() -> void:

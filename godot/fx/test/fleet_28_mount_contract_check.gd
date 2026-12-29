@@ -25,8 +25,8 @@ const PARENT_MOUNTS := {
 }
 # Exact per-bearing outcome signatures (F,A,P,S order for T): h=hp, r=ray, s=skip; plus raw_missing_slot for V1b_r_23 slot 4.
 const BASELINE_EXCEPTIONS := {
-	"V1b_r_23:4": "raw_missing_slot", "b_razor_s:1": "hsss", "b_razor_e:0": "hsss", "h_picket_i:0": "hrrr",
-	"h_interdictor_e:3": "rrrr", "i_song_w:0": "hrrr", "i_song_w:1": "rrrr", "vs_penitent_g:2": "hrhh", "vs_penitent_l:2": "hrhh",
+	"V1b_r_23:4": "raw_missing_slot", "b_razor_e:0": "hrrr", "h_picket_i:0": "hrrr",
+	"h_interdictor_e:3": "rrrr", "i_song_w:0": "hrrr", "vs_penitent_g:2": "hrhh", "vs_penitent_l:2": "hrhh",
 }
 const ARC_DIRS := {"F": [Vector3(1.0, 0.0, 0.0)], "P": [Vector3(0.0, 0.0, -1.0)], "S": [Vector3(0.0, 0.0, 1.0)], "T": [Vector3(1.0, 0.0, 0.0), Vector3(-1.0, 0.0, 0.0), Vector3(0.0, 0.0, -1.0), Vector3(0.0, 0.0, 1.0)]}
 var failures := 0
@@ -154,6 +154,9 @@ func _audit_fleet() -> Vector4i:
 		for sv_item in (by_code.get(code, []) as Array):
 			var sv: Dictionary = sv_item; var sv_h: Dictionary = sv["h"]; var sv_tpl := str(sv["tpl"])
 			_check(str(sv_h.get("base", "")) == tpl and FactionIds.canon(str(sv_h.get("fac", ""))) == fac, "%s base/faction matches %s" % [sv_tpl, tpl]); _sweep(hull, sv_tpl, sv_h.get("w", []) as Array, false, found)
+		if code == "I15_11":
+			hull.jam_turret(0, 0.0, 0.0, 1.0)
+			_check(hull.guns(1, "turret", Vector3(-40.0, 0.0, 0.0), 1) == [{}], "i_song_w:1 jammed fitted socket skips cleanly")
 		hull = null; ship.free()
 	for k in found: _check(BASELINE_EXCEPTIONS.has(str(k)) and str(BASELINE_EXCEPTIONS[str(k)]) == str(found[k]), "mount break %s=%s (expected %s)" % [str(k), str(found[k]), str(BASELINE_EXCEPTIONS.get(str(k), "none"))])
 	for k in BASELINE_EXCEPTIONS: _check(found.has(str(k)), "stale allowlist entry (remove from BASELINE_EXCEPTIONS): %s" % str(k))
