@@ -172,16 +172,32 @@ func _chain(sv: SV, steps: Array, opts: Dictionary, tag: String) -> void:
 	_check(change.x < 0.001 and change.y < 0.02, tag + " continuous first frame")
 
 
+func _to_arrival(sv: SV, lead := 0.0) -> void:
+	# path_dur stays at the full duration. Any excess step advances recovery.
+	var left := (1.0 - sv.gl_p) * sv.path_dur
+	_check(left > lead, "glide still in progress before sample")
+	sv._step_motion(left - lead + 1e-8)
+	_check(sv.burning() == (lead > 0.0), "glide ends on the arrival sample")
+
+
 func _interruptions() -> void:
 	var sv := _view("sunward")
+	var peak := float(SV.THRUST.POSE.sunward.yaw)
 	sv.play_glide([{"kind": "turn", "yaw": PI / 3.0, "w": 0.65}], UNIT)
 	sv._step_motion(sv.path_dur)
 	_check(_read(sv).y > 1.0, "first turn at peak swing")
 	_chain(sv, [{"kind": "turn", "yaw": 2.0 * PI / 3.0, "w": 0.65}], {}, "turn to turn")
-	sv._step_motion(0.18)
+	sv._step_motion(0.09)
+	var fading := _read(sv).y
+	_check(fading > 0.0 and fading < peak, "first swing fades during second turn")
+	sv._step_motion(0.09)
 	_check(absf(_read(sv).y) < EPS, "old swing eases out")
-	sv._step_motion(sv.path_dur)
+	_to_arrival(sv, 0.10)
+	var rising := _read(sv).y
+	_check(rising > 0.0 and rising < peak, "second swing builds before arrival")
+	_to_arrival(sv)
 	_check(_read(sv).y > 1.0, "second turn has its own swing")
+	_check(absf(_read(sv).y - peak) < EPS, "second turn reaches full faction swing")
 	sv.snap_to(Vector3.ZERO, 0.0)
 	_check(_read(sv) == Vector2.ZERO, "snap clears chained swing")
 	var ahead := [{"kind": "move", "p": Vector3.RIGHT * 18.0, "w": 1.0}]
@@ -190,7 +206,7 @@ func _interruptions() -> void:
 	_check(_read(sv).x < 0.0, "drawn hull gathering")
 	sv.calm = true
 	_check(_read(sv) == Vector2.ZERO, "live toggle removes gather immediately")
-	sv._step_motion(sv.path_dur)
+	_to_arrival(sv)
 	_check(sv.hull.transform == Transform3D.IDENTITY, "no calm carry")
 	sv.calm = false
 	sv.play_glide([{"kind": "move", "p": Vector3.ZERO, "w": 1.0, "slide": true}], UNIT, {"thrusters": true})
@@ -198,7 +214,7 @@ func _interruptions() -> void:
 	_check(_read(sv).x < -0.02, "back-off carries astern")
 	var gap := func() -> float: return 1.25
 	_chain(sv, ahead, {"charge": true, "ram_gap": gap}, "move to ram")
-	sv._step_motion(sv.path_dur)
+	_to_arrival(sv)
 	_check(sv.hull.position == Vector3.RIGHT * 1.25, "ram replaces carry and keeps full contact reach")
 	sv.ram_hit()
 	sv._step_motion(SV.RAM_RETURN + 0.01)
