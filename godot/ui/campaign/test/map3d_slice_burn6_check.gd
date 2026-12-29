@@ -1714,13 +1714,13 @@ func _battle_suspend(reads: HeldReads) -> void:
 	map._pan_t = Vector3(5.0, 0.0, -3.0)
 	await _frames(2)
 	var want := _shown_shot(map)
-	var had_wrecks := not map._wreck_assets.is_empty()
+	var had_wrecks: bool = not map._wreck_assets.is_empty()
 	map.release_for_battle()
 	_check(map.root3 == null and map._wreck_assets.is_empty() and map._nodes.is_empty()
 		and map.vp.size == Vector2i(2, 2) and map.released_for_battle() and not map.loading,
 		"B release_for_battle suspends Boneyard hulls, wrecks and viewport (had_wrecks=%s)" % str(had_wrecks))
 	map.restore_after_battle()
-	var want_msaa := Viewport.MSAA_4X if map._effective_quality() != "low" else Viewport.MSAA_2X
+	var want_msaa: Viewport.MSAA = Viewport.MSAA_4X if str(map._effective_quality()) != "low" else Viewport.MSAA_2X
 	_check(map.vpc.stretch and map.vp.msaa_3d == want_msaa and map.root3 == null and not map.released_for_battle(),
 		"B restore_after_battle restores viewport without eager sector rebuild")
 	map.backdrop = true
@@ -1736,8 +1736,8 @@ func _battle_suspend(reads: HeldReads) -> void:
 	var got := _shown_shot(map)
 	_check(got == want, "B map return rebuilds bit-identical Boneyard %s" % first_change(want, got))
 	_check(reads.here.is_empty(), "B map return reads zero models on main thread %s" % str(reads.here.keys()))
-	_check(is_equal_approx(map._uz_t, 0.78) and map._pan_t.is_equal_approx(Vector3(5.0, 0.0, -3.0)),
-		"B map return preserves pre-battle camera zoom/pan (uz=%.2f pan=%s)" % [map._uz_t, str(map._pan_t)])
+	_check(is_equal_approx(float(map._uz_t), 0.78) and (map._pan_t as Vector3).is_equal_approx(Vector3(5.0, 0.0, -3.0)),
+		"B map return preserves pre-battle camera zoom/pan (uz=%.2f pan=%s)" % [float(map._uz_t), str(map._pan_t)])
 	await _drop(map)
 	await _frames(2)
 	await _reads_over(reads.scenes.keys())

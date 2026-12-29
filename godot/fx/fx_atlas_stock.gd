@@ -77,7 +77,7 @@ static func _format_bytes(w: int, h: int, fmt: int, has_mips: bool) -> int:
 
 
 static func _ctex_header_bytes(load_path: String, fallback_w: int, fallback_h: int) -> int:
-	if load_path.is_empty():
+	if load_path.is_empty() or not FileAccess.file_exists(load_path):
 		return -1
 	var f := FileAccess.open(load_path, FileAccess.READ)
 	if f == null:
