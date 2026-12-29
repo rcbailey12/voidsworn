@@ -685,7 +685,7 @@ def build(K):
     K.rcs_from_thrusters()
     for i, side in enumerate((1, -1)):
         K.point('board', 'hp_board_%d' % i, (-2.2, side * (RY + RHW + 0.05), 0.2), side='port' if side > 0 else 'stbd')
-    K.point('bay', 'hp_bay_0', (-2.45, 0.0, BAY['z1'] + 0.08), note='the drone bay doors: drones launch up', dir=(0, 0, 1))
+    # h_dominion has hangar 0 in tables.json (PR #5091 export_slots): keep sealed door geometry B1/hangar room without hp_bay_0
 
     for m_ in getattr(HP, 'METALLIC', ()):
         if m_ in bpy.data.materials:

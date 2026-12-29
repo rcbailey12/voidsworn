@@ -1,4 +1,5 @@
 """Stage 7 regression tests using only in-memory glTF nodes and the real rules."""
+import ast
 import json
 from pathlib import Path
 import sys
@@ -227,6 +228,49 @@ class ExportSlots(unittest.TestCase):
         vg_errors = '\n'.join(export_slots.check(vg.g, 0, 'h_vanguard_g', vg_w, vg_req)[0])
         self.assertIn('has no hangar', vg_errors)
         self.assertIn('2 hp_bay_<n>', vg_errors)
+
+    def test_hegemony_h10_and_zero_hangar_sheets_have_no_orphan_bay(self):
+        # H10_23 (h_dominion) has hangar=0; build sheet, parity baseline, and Stage 7 must agree.
+        self.assertEqual(gamedata.ship_attr('h_dominion', 'hangar', default=0), 0)
+        ship = Ship('hegemony_H10')
+        ship.turret(0, 0, 'hturbo', 'F')
+        ship.turret(1, 1, 'hturbo', 'F')
+        ship.exit(2, 'ion', 'F')
+        ship.turret(2, 3, 'flak', 'T')
+        self.assertEqual(ship.problems(), [])
+        ship.add('hp_bay_0', kind='bay', hangar=0)
+        self.assertEqual(ship.problems(), ['h_dominion has no hangar (hangar 0) but exports 1 hp_bay_<n> node(s)'])
+
+        sheets_dir = HERE.parent / 'blender/build_sheets/ships'
+        checked = set()
+        for recipe_file in sorted((HERE / 'ships').glob('*.json')):
+            if recipe_file.stem.startswith('_'):
+                continue
+            recipe = json.loads(recipe_file.read_text(encoding='utf-8'))
+            sheet, game_ship = recipe.get('sheet'), recipe.get('game_ship')
+            if not sheet or not game_ship or gamedata.ship_attr(game_ship, 'base'):
+                continue
+            if int(gamedata.ship_attr(game_ship, 'hangar', default=0) or 0) != 0:
+                continue
+            checked.add(sheet)
+            tree = ast.parse((sheets_dir / f'{sheet}.py').read_text(encoding='utf-8-sig'))
+            bay_lines = []
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'point':
+                    kind = node.args[0] if node.args else next((kw.value for kw in node.keywords if kw.arg == 'kind'), None)
+                    if isinstance(kind, ast.Constant) and kind.value == 'bay':
+                        bay_lines.append(node.lineno)
+            self.assertEqual(bay_lines, [], f'{sheet}.py ({game_ship}, hangar=0) still emits K.point("bay", ...) at {bay_lines}')
+        self.assertIn('hegemony_H10', checked)
+
+        selftest_tree = ast.parse((HERE.parent / 'blender/kits/hegemony/identity_selftest.py').read_text(encoding='utf-8'))
+        parity = next(
+            ast.literal_eval(node.value)
+            for node in selftest_tree.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == 'ORIGIN_MAIN_PARITY' for t in node.targets)
+        )
+        self.assertEqual(parity['hegemony_H10']['r209_hp']['bays'], [])
 
 
 if __name__ == '__main__':
