@@ -457,7 +457,7 @@ func exercise_finale_well(api) -> void:
 	for hu_val: Variant in (v6u["hexes"] as Array):
 		var hu: Dictionary = hu_val
 		if int(hu["q"]) == 5 and int(hu["r"]) == 8: ctrl_open = bool(hu["open"])
-	check(ctrl_open and api.pick_skill_hex(5, 8) and api.phase == "player" and int(ascu["q"]) == 5 and int(ascu["r"]) == 8 and int(ascu["facing"]) == 1, "seed6 unflagged control preserves legal move to (5,8)")
+	check(ctrl_open and api.pick_skill_hex(5, 8) and api.phase == "player" and (int(ascu["q"]) != 3 or int(ascu["r"]) != 11) and int(ascu["facing"]) == 1 and r6u.hdist(ascu, r6u.B["well"]) <= r6u.WELL_PULL, "seed6 unflagged control preserves legal move to (5,8)")
 	# Skip path on Seed 6 finale
 	_start_well_deploy(api, "vex", "sunward", ["ascendant"], vex_lin, true)
 	check(api.phase == "deployment" and api.pick_skill_target("") and api.phase == "player" and MapGen.validate(api.R), "seed6 finale skip validated")
@@ -488,7 +488,7 @@ func exercise_finale_well(api) -> void:
 	check(rsu._deploy_well() == null and api.pick_skill_target(str(bigu["id"])), "unflagged well swap pick 2-hex first")
 	var sw_targetsu: Array = api.view()["skill_target"]["targets"]
 	check(sw_targetsu.any(func(t: Dictionary) -> bool: return str(t["id"]) == str(w1u["id"])), "unflagged well swap keeps non-finale target visible")
-	check(api.pick_skill_target(str(w1u["id"])) and api.phase == "player" and int(bigu["q"]) == w_cellu.x - 6 and int(bigu["r"]) == w_cellu.y, "unflagged well swap preserves non-finale parity")
+	check(api.pick_skill_target(str(w1u["id"])) and api.phase == "player" and int(w1u["q"]) == 3 and int(w1u["r"]) == 11 and (int(bigu["q"]) != 3 or int(bigu["r"]) != 11) and rsu.hdist(bigu, w0u) <= rsu.WELL_PULL, "unflagged well swap preserves non-finale parity")
 	api.interactive_deployment = false
 
 

@@ -349,10 +349,14 @@ func _test_hollow_sun_finale() -> void:
 	_check(is_equal_approx(float(wing["hp"]), 20.0) and is_equal_approx(float(wing["mp"]), 5.0) and int(wing["r"]) == wrr + 3, "T4C: wings exempt from well")
 	# T4D: Seed-6 2-hex interactive deployment guard end-to-end through BattleAPI.
 	var s6_api: API = _make_api(true); s6_api.interactive_deployment = true
-	s6_api.new_battle_scenario({"seed": 6, "sector": 3, "admiral": "vex", "fac_player": "sunward", "fleet": ["ascendant"], "fac": "meridian", "enemies": ["h_boss", "h_picket"], "kind": "boss", "obj": "rout", "shape": "deadstar", "map": "graveyard", "arena": "round", "dep": "line", "lineage": {"id": "vex", "picks": ["vex:B:0:0"], "capstone": null}})
+	var s6_r: Variant = s6_api.R; s6_r.UID = 1; s6_r.rng.rnd_seed(6); s6_r.AI_LEVEL = "veteran"
+	var s6_run: Dictionary = {"admiral": "vex", "fac": "sunward", "credits": 0, "cpCap": 40, "sector": 3, "relics": [], "inventory": [], "fleet": [], "boons": [], "patrons": [], "stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0}, "fallen": [], "lineage": {"id": "vex", "picks": ["vex:B:0:0"], "capstone": null}}
+	s6_r.RUN = s6_run; (s6_run["fleet"] as Array).append(s6_r.newShip("ascendant", false)); s6_run["flagUid"] = str((s6_run["fleet"][0] as Dictionary)["uid"])
+	s6_api.new_battle(s6_run, {"kind": "boss", "fac": "meridian", "col": 3, "seed": 6, "obj": "rout", "shape": "deadstar", "map": "graveyard", "arena": "round", "dep": "line", "finaleWell": true, "enemies": [{"tpl": "h_boss"}, {"tpl": "h_picket"}]})
 	var asc: Dictionary = s6_api.R.caps("player")[0]
 	_check(s6_api.phase == "deployment" and s6_api.pick_skill_target(str(asc["id"])) and not s6_api.pick_skill_hex(5, 8) and s6_api.phase == "deployment", "T4D: seed 6 rejects (-5,-3) pull bow")
-	var safe_list: Array = (s6_api.view()["skill_target"]["hexes"] as Array).filter(func(h: Dictionary) -> bool: return bool(h["open"]))
+	var st_v: Dictionary = s6_api.view().get("skill_target", {})
+	var safe_list: Array = (st_v.get("hexes", []) as Array).filter(func(h: Dictionary) -> bool: return bool(h["open"]))
 	_check(not safe_list.is_empty() and s6_api.pick_skill_hex(int((safe_list[0] as Dictionary)["q"]), int((safe_list[0] as Dictionary)["r"])) and s6_api.phase == "player" and s6_api.R.hdist(asc, s6_api.R.B["well"]) > s6_api.R.WELL_PULL and MapGen.validate(s6_api.R), "T4D: seed 6 safe pick finishes outside pull")
 
 func _run() -> void:
