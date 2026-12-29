@@ -246,6 +246,7 @@ var record: Dictionary
 var retreats: Dictionary
 var persona: Persona
 var ledger: Ledger
+var alternating := true
 # Compatibility for existing drivers. These inputs all use the game defaults.
 var balance_pack := ""
 
@@ -254,10 +255,12 @@ static func valid_balance_pack(raw: String) -> bool:
 	return raw.strip_edges().to_lower() in ["", "0", "off", "false", "pkg3a", "1"]
 
 
-func _init(rules: Campaign, pilot_battle: SimBattle, pilot: Bot) -> void:
+func _init(rules: Campaign, pilot_battle: SimBattle, pilot: Bot, is_alternating := true) -> void:
 	campaign = rules
 	battle = pilot_battle
 	bot = pilot
+	alternating = is_alternating
+	battle.campaign_alternating = alternating
 	policy = Policy.new(rules)
 	policy.act = _act
 	campaign.battle_mode = "external"
@@ -270,7 +273,7 @@ func new_record(faction: String, difficulty: String, admiral: String, seed: int,
 	return {"faction": faction, "difficulty": difficulty, "admiral": admiral, "seed": seed, "arm": arm, "cohort": cohort,
 		"terminal_reason": "engine_error", "sector": 1, "battles_fought": 0, "boss_fights": 0,
 		"boss_credits": null, "boss_biomass": null, "shop_buys": {}, "abilities_fired": {},
-		"enemy_abilities_fired": {}, "enemy_ai": SimBattle.new_enemy_ai(),
+		"enemy_abilities_fired": {}, "enemy_ai": SimBattle.new_enemy_ai(), "blast_stats": SimBattle.new_blast_stats(),
 		"battle_timeouts": 0, "retreats": 0}
 
 
@@ -314,6 +317,7 @@ func _play_campaign(row: Dictionary) -> void:
 	campaign.toasts.clear()
 	campaign.tel_log.clear()
 	battle.AI_LEVEL = row.difficulty
+	battle.campaign_alternating = alternating
 	campaign.rng.rnd_seed(row.seed)
 	campaign.picked_faction = row.faction
 	campaign.picked_admiral = row.admiral
@@ -381,13 +385,14 @@ func _fight() -> String:
 			record.boss_credits = run.credits
 			record.boss_biomass = run.get("bio", 0)
 			ledger.enter_last_boss()
-	battle.fight(bot, true)
+	battle.fight(bot, alternating)
 	if not battle.not_ported.is_empty():
 		record.error = battle.not_ported
 		return "engine_error"
 	SimBattle.add_counts(record.abilities_fired, battle.player_abilities_fired())
 	SimBattle.add_counts(record.enemy_abilities_fired, battle.enemy_abilities)
 	SimBattle.add_counts(record.enemy_ai, battle.enemy_ai)
+	SimBattle.add_counts(record.blast_stats, battle.blast_stats)
 	if persona != null and persona.logging:
 		var rounds := mini(int(battle.B.round), SimBattle.MAX_ROUNDS)
 		persona.pace.rounds += rounds

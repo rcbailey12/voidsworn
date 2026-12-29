@@ -44,9 +44,12 @@ var unbalanced := 0
 
 
 func _initialize() -> void:
-	var args := OS.get_cmdline_user_args()
-	if args.size() > 3 or (args.size() == 3 and args[2] != "--classic"):
-		_fail("Usage: balance_sim.gd -- [campaign|campaignrewards|fmatrix|run] [count per cell] [--classic]")
+	var args: Array[String] = []; var flags: Array[String] = []
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--"): flags.append(a)
+		else: args.append(a)
+	if args.size() > 2 or flags.any(func(f): return f not in ["--classic", "--bot-lock-react"]):
+		_fail("Usage: balance_sim.gd -- [campaign|campaignrewards|fmatrix|run] [count per cell] [--classic] [--bot-lock-react]")
 		return
 	var mode := args[0] if not args.is_empty() else "campaign"
 	var persona := OS.get_environment("PERSONA")
@@ -72,7 +75,9 @@ func _initialize() -> void:
 			_fail("Count per cell must be a positive integer.")
 			return
 		count = int(args[1])
-	alternating = args.size() < 3
+	alternating = not flags.has("--classic") and OS.get_environment("SIM_CLASSIC") != "1"
+	bot.lock_react = flags.has("--bot-lock-react") or OS.get_environment("BOT_LOCK_REACT") == "1"
+	battle.campaign_alternating = alternating
 	var error := battle.load_tables("res://rules/data/tables.json")
 	if error.is_empty():
 		error = campaign.load_tables()
@@ -107,8 +112,8 @@ func _initialize() -> void:
 	bot.command_enabled = OS.get_environment("BOTCMD") != "0"
 	bot.brace_enabled = OS.get_environment("BOTBRACE") != "0"
 	if mode == "run":
-		if not alternating or not OS.get_environment("SIM_BUILD").is_empty():
-			_fail("Run mode uses the Monte Carlo campaign policy and does not take --classic or SIM_BUILD.")
+		if not OS.get_environment("SIM_BUILD").is_empty():
+			_fail("Run mode uses the Monte Carlo campaign policy and does not take SIM_BUILD.")
 			return
 		_full_runs(count, ai, int(pair_seed if not pair_seed.is_empty() else seed))
 	elif not _load_build():
@@ -146,6 +151,8 @@ func _full_runs(count: int, ai: String, seed_base: int) -> void:
 	unbalanced = 0
 	if _cohort() != "fresh":
 		print("COHORT ", _cohort())
+	if not alternating: print("TURN_MODE classic")
+	if bot.lock_react: print("BOT_LOCK_REACT 1")
 	for pilot in pilots:
 		if pilot != "baseline" or pilots.size() > 1:
 			print("PERSONA ", pilot)
@@ -162,7 +169,7 @@ func _full_runs(count: int, ai: String, seed_base: int) -> void:
 func _run_grid(factions: Array, levels: Array, count: int, seed_base: int, pilot: String,
 		log_decisions: bool, matrix: bool) -> int:
 	var arm := OS.get_environment("SIM_ARM")
-	var driver := SimRun.new(campaign, battle, bot)
+	var driver := SimRun.new(campaign, battle, bot, alternating)
 	var summaries := []
 	var engine_errors := 0
 	for faction in factions:
@@ -182,6 +189,8 @@ func _run_grid(factions: Array, levels: Array, count: int, seed_base: int, pilot
 				OS.add_logger(errors)
 				if pilot != "baseline" or log_decisions or matrix:
 					row.persona = pilot
+				if not alternating: row.turn_mode = "classic"
+				if bot.lock_react: row.bot_lock_react = true
 				driver.play(row, log_decisions)
 				OS.remove_logger(errors)
 				if not errors.first.is_empty():
@@ -307,7 +316,7 @@ func _campaign(count: int, carry_rewards: bool) -> void:
 func _campaign_cell(player_faction: String, cell: Array, count: int, carry_rewards: bool) -> void:
 	battle.timed = true
 	var totals := {"wins": 0, "rounds": 0, "hull": 0.0, "lost": 0, "timeouts": 0, "player": 0, "enemy": 0,
-		"fired": {}, "enemy_abilities": {}, "enemy_ai": SimBattle.new_enemy_ai()}
+		"fired": {}, "enemy_abilities": {}, "enemy_ai": SimBattle.new_enemy_ai(), "blast_stats": SimBattle.new_blast_stats()}
 	var carried := {"boons": 0, "relics": 0, "refits": 0, "marks": 0, "credits": 0.0, "top": {}}
 	var arm := OS.get_environment("SIM_ARM")
 	var trial_cell := {"mode": "campaignrewards" if carry_rewards else "campaign", "sector": cell[0],
@@ -329,7 +338,10 @@ func _campaign_cell(player_faction: String, cell: Array, count: int, carry_rewar
 		var record := {"faction": player_faction, "difficulty": battle.AI_LEVEL, "cell": trial_cell,
 			"seed": seed, "arm": arm if not arm.is_empty() else "single", "terminal_reason": reason, "abilities_fired": fired,
 			"enemy_abilities_fired": battle.enemy_abilities.duplicate() if has_usage else {},
-			"enemy_ai": battle.enemy_ai.duplicate() if has_usage else SimBattle.new_enemy_ai()}
+			"enemy_ai": battle.enemy_ai.duplicate() if has_usage else SimBattle.new_enemy_ai(),
+			"blast_stats": battle.blast_stats.duplicate() if has_usage else SimBattle.new_blast_stats()}
+		if not alternating: record.turn_mode = "classic"
+		if bot.lock_react: record.bot_lock_react = true
 		for metric in ["rounds", "hull", "lost"]:
 			if stats.has(metric):
 				record[metric] = stats[metric]
@@ -341,6 +353,7 @@ func _campaign_cell(player_faction: String, cell: Array, count: int, carry_rewar
 		SimBattle.add_counts(totals.fired, fired)
 		SimBattle.add_counts(totals.enemy_abilities, record.enemy_abilities_fired)
 		SimBattle.add_counts(totals.enemy_ai, record.enemy_ai)
+		SimBattle.add_counts(totals.blast_stats, record.blast_stats)
 		for metric in ["player", "enemy", "rounds", "hull", "lost"]:
 			totals[metric] += stats[metric]
 		totals.wins += int(reason == "completed_win")
@@ -435,6 +448,10 @@ func _print_campaign(player_faction: String, cell: Array, count: float, totals: 
 	print("   player abilities fired per battle: " + _count_labels(totals.fired, count))
 	print("   enemy abilities fired per battle: " + _count_labels(totals.enemy_abilities, count))
 	print("   enemy tactics per battle: " + _count_labels(totals.enemy_ai, count))
+	var bs: Dictionary = totals.get("blast_stats", {})
+	if int(bs.get("locks_announced", 0)) > 0 or int(bs.get("shots_fired", 0)) > 0:
+		var fsr: String = "%.1f" % (float(bs.first_shot_round_sum) / bs.first_shot_battles) if bs.first_shot_battles > 0 else "none"
+		print("   blast: locks %d, fired %d (hit %d, dodged %d), 1st rd %s, cancels w=%d e=%d i=%d d=%d b=%d" % [bs.locks_announced, bs.shots_fired, bs.shots_hit, bs.shots_dodged, fsr, bs.cancel_wing, bs.cancel_escort, bs.cancel_invalid_aim, bs.cancel_death, bs.cancel_battle_end])
 	var first := "%.1f" % (float(tempo.first_loss) / tempo.first_count) if tempo.first_count > 0 else "none"
 	print("   tempo: enemy activations per player activation %.2f, enemy ships firing per round %.1f, first player ship lost in round %s" %
 		[tempo.enemy / maxf(1.0, tempo.player), tempo.fire / rounds, first])
