@@ -213,7 +213,8 @@ func _fit(data: Dictionary) -> void:
 		else: _blocked_face(data.face)
 	if not data.held: _cost(plan.price, plan.purse)
 	var b: Button = yard._campaign_button("Equip", "equip" if data.held else "buyFitMod", "%d:%s" % [data.slot, uid], data.mod)
-	if not plan.reason.is_empty(): b.disabled = true
+	if data.held: b.disabled = not plan.reason.is_empty()
+	elif not plan.reason.is_empty(): b.disabled = true
 	if b.disabled:
 		b.icon = Icons.glyph("lock", true)
 		b.expand_icon = true

@@ -178,6 +178,7 @@ func _parity(fac: String) -> void:
 				if not C.canFitModule(yard.selected, mod_id):
 					check(offers.detail.get_node_or_null("BlockedFace") != null and buttons[key].disabled and buttons[key].icon != null and not yard.diagram.has_proposal(), tag + " blocked face and lock " + mod_id)
 					if not held and kind != "poor": check(not buttons["buyMod/%d" % i].disabled, tag + " To hold stays open " + mod_id)
+				elif not buttons[key].disabled: check(buttons[key].icon == null, tag + " unlocked Equip has no lock " + mod_id)
 			elif kind == "poor":
 				var short_msg: String = "Not enough biomass." if fac == "chorus" else "Not enough credits."
 				var detail_words: Array = _words(offers.detail)
