@@ -547,11 +547,12 @@ func _build_world() -> void:
 		if LOOK.fleet_lighting_enabled():
 			pano.set_shader_parameter("sun_dir", LOOK.sun_direction())
 			pano.set_shader_parameter("fleet_reflections", true)
+			pano.set_shader_parameter("studio_enabled", not title_backdrop)
 			pano.set_shader_parameter("fleet_reflections_v2", LOOK.ship_look_v2_enabled())   # issue 1777
 			pano.set_shader_parameter("fleet_shade_floor", LOOK.shade_spec_floor())   # issue 3020 r2
 		var sky := Sky.new()
 		sky.sky_material = pano
-		sky.radiance_size = Sky.RADIANCE_SIZE_512 if _cinema_enabled() else Sky.RADIANCE_SIZE_256
+		sky.radiance_size = Sky.RADIANCE_SIZE_256 if title_backdrop else WORLD_SKY.battle_radiance_size(str(args.get("quality", "max")))
 		env.sky = sky
 		if ResourceLoader.exists("res://world/world.gd") and not args.has("noworld"):
 			# issue 1434 (LOAD17 and LOAD19: the title's first frame 720 to 800 ms in the draw, no pipelines): the world
@@ -662,6 +663,11 @@ func _cinema_enabled() -> bool:
 		and (_jt(args.get("cinema", false)) or OS.get_environment("VS_BATTLE_CINEMA") == "1")
 
 
+static func sun_shadow_size(q: String) -> int:
+	if q == "max": return 8192
+	return 2048 if q == "low" else 4096
+
+
 func _apply_quality(q: String) -> void:
 	_shadow_low = q == "low"
 	var vp := get_viewport()
@@ -673,7 +679,7 @@ func _apply_quality(q: String) -> void:
 	# pipelines: the render buffers and their passes made again), so the backdrop leaves the viewport's AA as the menu
 	# had it (no write at all; Artoo on b21535a6), and stop_build still puts the saved state back
 	if title_backdrop:
-		RenderingServer.directional_shadow_atlas_set_size(2048 if q == "low" else 4096, true)   # the rest of apply_quality_to
+		RenderingServer.directional_shadow_atlas_set_size(sun_shadow_size(q), true)   # the rest of apply_quality_to
 	else:
 		apply_quality_to(vp, q, _jt(args.get("taa", false)), -1, str(args.get("battle_aa", "default")))
 		LOOK.apply_roughness_limiter(q == "max")
@@ -693,7 +699,7 @@ static func apply_quality_to(vp: Viewport, q: String, taa: bool, msaa := -1, aa 
 	# issue 1437 (item 8): the whole AA state every time (the viewport is the game's own, shared by every later screen
 	# and battle), so Low then Max no longer leaves FXAA on
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q == "low" and not fsr2 else Viewport.SCREEN_SPACE_AA_DISABLED
-	RenderingServer.directional_shadow_atlas_set_size(2048 if q == "low" else 4096, true)
+	RenderingServer.directional_shadow_atlas_set_size(sun_shadow_size(q), true)
 	# Temporal AA (settings, off by default as in the browser): Max and High only
 	vp.use_taa = taa and q != "low" and not fsr2
 	if fsr2:
@@ -4566,6 +4572,9 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			await _play_move(e["unit"], e["path"], true, str(e["target"]))
 			if _stale(gen):
 				return
+			var charging: ShipView = views.get(e["unit"])
+			if is_instance_valid(charging):
+				charging.ram_hit()
 			var struck: Dictionary = VU.get(e["target"], {})
 			var struck_hull := float(_z0(struck.get("maxHp")))
 			sfx.ram(_pos(e["target"]), _unit_fx_band(struck), float(_z0(e.get("dmg"))) / struck_hull if struck_hull > 0.0 else 0.0)
@@ -4911,6 +4920,8 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 		gopts["time_scale"] = mv_speed
 		if movement == "brisk":
 			gopts["duration"] = minf((per * maxf(s, 0.001) + lerpf(MOVE_LEAD[0], MOVE_LEAD[1], float(gopts["mass"]))) * (0.72 if charge else 1.0), MOVE_CAP) / 1000.0
+			if gopts.has("ram_gap"):
+				gopts["duration"] = maxf(0.05, float(gopts["duration"]) - 0.10)
 		sv.calm = reduce_motion
 		live_us = _live_cpu_start()
 		sv.play_glide(plan_data["steps"], plan_data["unit_s"], gopts)
@@ -5724,7 +5735,7 @@ static func volley_end(evs: Array, i: int) -> int:
 # hits walking back from itself, the last victim first; a hit a volley already plays, or one another blast claimed, is not
 # its own. A blast with no hit of its own (the ion pulse) is not listed and plays where the rules put it.
 const BLAST_WALK_STOPS := ["activation", "round", "side", "move", "undo"]
-const QUIET_BLASTS := ["chain_boom", "pyre_nova", "ram_splash"]   # their hits carry the blast's kind (rules.gd _quietHit)
+const QUIET_BLASTS := ["chain_boom", "pyre_nova", "ram_splash", "arc_flash"]   # their hits carry the blast's kind (rules.gd _quietHit)
 static func blast_leads(evs: Array) -> Dictionary:
 	var out := {}
 	if not evs.any(func(e): return e["t"] == "aoe_blast"):
@@ -6885,6 +6896,8 @@ func _start_death(e: Dictionary, batch_view: Dictionary, slow: bool) -> float:
 		death_audio.fx = gfx
 		death_audio.watch(str(id), p)
 		var sound_ship = gfx.ship(str(id)) if gfx.has_method("ship") else null
+		if sound_ship != null and sv is ShipView:
+			sv.ram_death_rebound(sound_ship)
 		# Issue 4746: the score lifts once per capital. A staged death lifts it on its core flash (death_audio.gd). A burnt-out
 		# hulk has no core, so it lifts here. The ship's own mark decides, not the cause: a Chorus hull that burns out ruptures.
 		var staged: bool = sound_ship != null and not bool(sound_ship.get_meta("death_hulk", false))
@@ -7999,6 +8012,7 @@ func _preview_flight(u: Dictionary, path: Array, charge: bool, ram_target := "")
 		data = {"steps": FLIGHT._move_segments(self, sv, path, mass, flip), "mass": mass}
 	else:
 		data = _glide_plan_data(sv, u, path, charge, ram_target)
+		data["opts"].erase("ram_gap")   # no live hull references in the preview cache
 	# The solver inputs include the actual nearby hull and rock boxes, not just a rules version.
 	# A pose, route, Reduce motion or obstacle change can't reuse a stale flight.
 	# issue 2471: the live eased rest pose too, since the glide leaves from where the hull is drawn
@@ -13422,12 +13436,14 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 			pc.note(u, d, base_state, plate_odds.get(sid, -1), shown_plates.get(sid), false)
 		if sid == bracket_id and not kill_cut and not friend:
 			target_box = _ship_target_box(sv, vs)
-	if not cutting and is_instance_valid(hud) and hud.get("target_card") != null and is_instance_valid(hud.target_card):
+	if not cutting and is_instance_valid(hud) and hud.get("target_card") != null and is_instance_valid(hud.target_card) \
+			and (_hud_is_target_pinned() or not hud.target_card.hover_data.is_empty()):
 		var pin_id := _hud_pinned_target_id()
 		var pin_sp := _ship_screen_pos(pin_id) if _hud_is_target_pinned() else Vector2.INF
-		var hov_sp := _ship_screen_pos(_hover_uid) if _hover_uid != "" else Vector2.INF
+		var hov_on: bool = _hover_uid != "" and not hud.target_card.hover_data.is_empty()
+		var hov_sp := _ship_screen_pos(_hover_uid) if hov_on else Vector2.INF
 		var pin_box := _ship_keepout_box(pin_id) if _hud_is_target_pinned() else Rect2()
-		var hov_box := _ship_keepout_box(_hover_uid) if _hover_uid != "" else Rect2()
+		var hov_box := _ship_keepout_box(_hover_uid) if hov_on else Rect2()
 		hud.update_target_card_anchors(pin_sp, hov_sp, pin_box, hov_box)
 	# Seat plates against this frame's card and hover pill, including camera moves.
 	var blockers: Array = hud.label_blockers()

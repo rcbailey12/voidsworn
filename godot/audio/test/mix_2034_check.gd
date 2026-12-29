@@ -286,6 +286,7 @@ func _stealing() -> void:
 		and not held_clicks.has(clicks.back()), "2: an unplaced click replaces only the oldest voice")
 	# the global cap: a lower priority voice goes first, and among equals the least audible one
 	_fresh()
+	var prev_cap := int(s.max_voices)
 	s.max_voices = 6
 	var keep := Vector3(10, 0, 0)
 	s.play("gun_shell", {"pos": keep})
@@ -300,7 +301,7 @@ func _stealing() -> void:
 	await create_timer(0.02).timeout
 	_ok(s.active.size() <= 6, "2: the global cap holds (%d)" % s.active.size())
 	_ok(not _voice_at("gun_shell", keep).is_empty(), "2: the nearest voice survives the global steal (the oldest, equal priority)")
-	s.max_voices = 34
+	s.max_voices = prev_cap
 	_fresh()
 
 func _refused_salvo() -> void:
@@ -433,7 +434,8 @@ func _fx_muzzle_gap() -> void:
 func _soak() -> void:
 	_fresh()
 	cam.global_position = Vector3(0, 220, 120)
-	await create_timer(0.3).timeout
+	await create_timer(maxf(0.3, Sfx.DEATH_BED_STEAL_FADE_S + 0.2)).timeout
+	await process_frame
 	var fx := FX.new()
 	var clock := func(at: float, f: Callable) -> void: fx.later(fx.now + at, f)
 	var base_kids := s.get_child_count()

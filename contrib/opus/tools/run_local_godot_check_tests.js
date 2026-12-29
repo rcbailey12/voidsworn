@@ -531,7 +531,11 @@ function poolCases() {
   const attempt = path.join(pc, 'playtest_export/out_1');
   const donorProject = path.join(attempt, 'checkout/godot');
   const work = path.join(tmp, 'pool work');
-  const shared = ['art.png', 'local.png', 'pinned.png'];
+  // Issue 4983: reproduce a 275-character donor path alongside the short outputs.
+  const pool = path.join(pc, 'slots/shared_godot');
+  const legacy = path.join(pool, 'import-' + 'a'.repeat(40) + '-' + 'b'.repeat(64), 'imported');
+  const deep = 'a'.repeat(Math.max(1, 275 - path.join(legacy, stem('.png') + '.ctex').length)) + '.png';
+  const shared = [deep, 'local.png', 'pinned.png'];
   put(path.join(donorProject, 'project.godot'), config);
   put(path.join(donorProject, 'pinned.png.import'), options('pinned.png'));
   put(path.join(work, 'godot/project.godot'), crlf(config));
@@ -553,7 +557,7 @@ function poolCases() {
   donorGit('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Fixture');
   put(path.join(attempt, 'status.txt'), 'PASS');
   put(path.join(attempt, 'checkouts.txt'), 'checkout ' + donorGit('rev-parse', 'HEAD') + '\n');
-  for (const asset of ['art.png', 'local.png']) put(path.join(donorProject, asset + '.import'), options(asset));
+  for (const asset of [deep, 'local.png']) put(path.join(donorProject, asset + '.import'), options(asset));
   const lib = path.join(repo, helper);
   const power = (params, script, ...args) => {
     put(path.join(tmp, 'pool.ps1'), 'param($lib, ' + params + ')\n$ErrorActionPreference = "Stop"\n. $lib\n' + script);
@@ -565,9 +569,13 @@ function poolCases() {
 if ($why) { throw $why }
 [IO.Directory]::Move($ready, (Join-Path $project '.godot/imported'))
 (Publish-SharedExportDonor $pc $project $exe).Lines`, lib, pc, donorProject, fake, ready), /published import-\S+ with 3 assets/);
-  const pool = path.join(pc, 'slots/shared_godot');
   let donor = path.join(pool, fs.readdirSync(pool).find(name => name.startsWith('import-')));
   const output = asset => path.join(donor, 'imported', stem(asset) + '.ctex');
+  assert(path.join(legacy, path.basename(output(deep))).length >= 275 && output(deep).length < 240, output(deep));
+  const manifest = JSON.parse(fs.readFileSync(path.join(donor, 'ready.json'), 'utf8'));
+  assert.equal(manifest.pin, donorGit('rev-parse', 'HEAD'));
+  assert.match(manifest.compat, /^[a-f0-9]{64}$/);
+  const setKey = compat => put(path.join(donor, 'ready.json'), JSON.stringify({ ...manifest, compat }));
   opts.env.POOL_LOCK = path.join(pool, '.lock');
 
   const copyCache = path.join(tmp, 'copy/.godot');
@@ -605,6 +613,11 @@ if ($why) { throw $why }
 
   check('matching donor', { linked: true, says: [/^Hard-linked 3 assets/m, /^Copied 2 assets/m, /^LOCK free/m] });
   check('matching donor, hashed', { linked: true, extra: ['-VerifyDonor'] });
+  setKey(manifest.compat.slice(0, 63) + (manifest.compat.endsWith('0') ? '1' : '0'));
+  check('matching prefix, wrong key', { linked: false, says: [/incompatible/, copying] });
+  setKey(undefined);
+  check('missing full key', { linked: false, says: [/identity/, copying] });
+  setKey(manifest.compat);
   check('named copy cache', { linked: false, extra: ['-VerifyDonor'], donorCache: copyCache });
   opts.env.VS_DONOR_CACHE = '';
   check('the PC build covers the rest', { linked: true, rest: 'build' });
@@ -671,12 +684,14 @@ if ($why) { throw $why }
     return power('$exe, $file', "Get-SharedImportCompat (Get-SharedGodotEngineHash $exe) (Get-SharedProjectHash $file) '--headless --import'",
       lib, fake, path.join(tmp, 'key.godot')).trim();
   };
-  const lfDonor = donor, crlfDonor = donor.replace(key(config), key(crlf(config)));
-  assert.notEqual(crlfDonor, lfDonor);
-  for (const [label, folder, text] of [['CRLF donor, CRLF worktree', crlfDonor, crlf(config)], ['CRLF donor, LF worktree', crlfDonor, config],
-    ['CRLF donor with a byte order mark', donor.replace(key(config), key('\uFEFF' + crlf(config))), '\uFEFF' + crlf(config)], ['LF donor, LF worktree', lfDonor, config]]) {
+  assert.equal(manifest.compat, key(config));
+  for (const [label, configText, text] of [['CRLF donor, CRLF worktree', crlf(config), crlf(config)], ['CRLF donor, LF worktree', crlf(config), config],
+    ['CRLF donor with a byte order mark', '\uFEFF' + crlf(config), '\uFEFF' + crlf(config)], ['LF donor, LF worktree', config, config]]) {
+    const compat = key(configText);
+    const folder = path.join(pool, 'import-' + manifest.pin + '-' + compat.slice(0, 16));
     if (folder !== donor) fs.renameSync(donor, folder);
     donor = folder;
+    setKey(compat);
     put(path.join(work, 'godot/project.godot'), text);
     check(label, { linked: true, says: [/^Hard-linked 3 assets/m] });
   }

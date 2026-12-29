@@ -30,12 +30,13 @@ const SKEEP := preload("res://render/shader_keep.gd")
 const GEN_VERSION := 3
 const ALBEDO_MEAN_VER := 1
 const SHIP_LOD_VER := 1
-const SHIP_TEX_VER := 1   # Issue 4929: role caps after full-resolution mip generation
+const SHIP_TEX_VER := 2   # Issue 4978: 4K hull ORM and 2K exterior emission
 const SHADER_BANK_VER := 1
 # Issue 4372: how a ship map's smaller mip levels are made. Colour averages light, not sRGB bytes, and roughness takes up
 # the relief its normal map loses (Toksvig). It is in the pool key of both and in every ship row: a hull built before it
 # rebuilds once, because its source stamp alone would keep the old maps for good.
-const TEX_MIP_VER := 1
+# Issue 5018: bump to 2 so sRGB BC7/S3TC maps re-encode with Image.COMPRESS_SOURCE_SRGB and never reuse generic pool keys.
+const TEX_MIP_VER := 2
 # Issue 4169 (issue 3065 Layer 1): hull plate tone and soot in COLOR_0 (bake_plates). Bump the version when the method
 # changes; a number in PLATES shifts _plate_sig by itself. Per faction:
 #   span         how far the darkest plate sits under the paint (1 - span .. 1.0, linear). Most plates stay near 1, so a
@@ -377,8 +378,11 @@ func _compress(img: Image, normal := false, srgb := true, paired_normal: Image =
 		# normal source compresses the two normal channels as RGTC_RG (BC5, 8 bits each), measured in
 		# render/test/ship_look_v2_check.gd, which fails if that ever changes.
 		img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_NORMAL)
-	elif img.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC) != OK:
-		img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_GENERIC)
+	else:
+		# Issue 5018: use sRGB perceptual/channel handling for colour/emissive maps; keep linear data maps generic.
+		var src := Image.COMPRESS_SOURCE_SRGB if srgb else Image.COMPRESS_SOURCE_GENERIC
+		if img.compress(Image.COMPRESS_BPTC, src) != OK:
+			img.compress(Image.COMPRESS_S3TC, src)
 	return ImageTexture.create_from_image(img)
 
 
@@ -2461,14 +2465,17 @@ class ShipSourceImages extends GLTFDocumentExtension:
 # Room separation only stamps fx_authored_interior later in the look bake.
 static func ship_map_cap(bm: BaseMaterial3D, prop: String) -> int:
 	var tags := bm.resource_name.get_slice(".", 0).to_lower().split("_")
-	if prop == "emission_texture" or "glow" in tags:
+	if "glow" in tags:
 		return 1024
 	var extras: Variant = bm.get_meta("extras", {})
 	if "inside" in tags or "interior" in tags or HULL.interior_material(bm) or (extras is Dictionary and extras.get("ps_inside", 0) == 1):
 		return 1024
-	if "parts" in tags or prop not in ["albedo_texture", "normal_texture"]:
+	if "parts" in tags:
 		return 2048
-	return 4096
+	if prop == "emission_texture":
+		return 2048 if "hull" in tags else 1024
+	# The hull's packed ORM (also imported as separate slots) must start at the normal's base mip.
+	return 4096 if "hull" in tags or prop in ["albedo_texture", "normal_texture"] else 2048
 
 
 # used_tex: null compresses inline (the gen/hi scenes, VS_SHARED_SHIP_TEX=0); a Dictionary takes each map from the gen/tex
@@ -2840,34 +2847,42 @@ static func collect_production_shaders() -> Dictionary:
 	var silhouette = load("res://render/ship_silhouette.gd")
 
 	# 1. Hull exterior, damage, wreck copy, power-down, and interior shaders (fx_hull.gd + fx_death.gd)
-	var ext_opaque: String = hull_script.EXTERIOR
-	var ext_alpha: String = hull_script.exterior_alpha_code()
-	var ext_opaque_bn: String = hull_script.exterior_bent_normal_code(false)
-	var ext_alpha_bn: String = hull_script.exterior_bent_normal_code(true)
-	_sb_add(out, ext_opaque, "fx_hull:exterior")
-	_sb_add(out, ext_alpha, "fx_hull:exterior_alpha")
-	_sb_add(out, ext_opaque_bn, "fx_hull:exterior_bent_normal")
-	_sb_add(out, ext_alpha_bn, "fx_hull:exterior_alpha_bent_normal")
+	var hull_bases := []
+	for feat in hull_script.PROD_FEATURES:
+		var fsuf: String = hull_script.feature_suffix(feat)
+		var all_fog: bool = feat == 0
+		var ext_opaque: String = hull_script.exterior_code(false, false, feat)
+		var ext_alpha: String = hull_script.exterior_code(true, false, feat)
+		var ext_opaque_bn: String = hull_script.exterior_code(false, true, feat)
+		_sb_add(out, ext_opaque, "fx_hull:exterior" + fsuf)
+		_sb_add(out, ext_alpha, "fx_hull:exterior_alpha" + fsuf)
+		_sb_add(out, ext_opaque_bn, "fx_hull:exterior_bent_normal" + fsuf)
+		hull_bases.append([ext_opaque, "opaque" + fsuf, all_fog])
+		hull_bases.append([ext_alpha, "alpha" + fsuf, all_fog])
+		hull_bases.append([ext_opaque_bn, "opaque_bn" + fsuf, all_fog])
+		if feat == 0 or feat == hull_script.FEAT_COAT:
+			var ext_alpha_bn: String = hull_script.exterior_code(true, true, feat)
+			_sb_add(out, ext_alpha_bn, "fx_hull:exterior_alpha_bent_normal" + fsuf)
+			hull_bases.append([ext_alpha_bn, "alpha_bn" + fsuf, all_fog])
 	_sb_add(out, hull_script.interior_code(false), "fx_hull:interior_live")
 	_sb_add(out, hull_script.interior_code(true), "fx_hull:interior_wreck")
 	var sample_dm: ShaderMaterial = hull_script.damage_material(null, Transform3D.IDENTITY, {}, 10.0, false, false)
 	# Issue 4174: every source a hull surface can wear, for the nebula's fog override below.
 	var hull_worn := {}   # code -> tag
-	for base_pair in [
-		[ext_opaque, "opaque"],
-		[ext_alpha, "alpha"],
-		[ext_opaque_bn, "opaque_bn"],
-		[ext_alpha_bn, "alpha_bn"],
-	]:
-		var bcode: String = base_pair[0]
-		var blabel: String = base_pair[1]
-		for fog in [false, true]:
+	var cold_hulls := []
+	for base_row in hull_bases:
+		var bcode: String = base_row[0]
+		var blabel: String = base_row[1]
+		var fog_modes: Array = [false, true] if bool(base_row[2]) else [true]
+		for fog in fog_modes:
 			for fixed_wreck in [false, true]:
 				var dcode: String = hull_script._damage_code(bcode, fog, fixed_wreck)
 				var dtag := "fx_hull:dmg_%s_%s_%s" % [blabel, "nofog" if fog else "fog", "wreck" if fixed_wreck else "live"]
 				_sb_add(out, dcode, dtag)
 				hull_worn[dcode] = dtag
-				if not fixed_wreck:
+				if fixed_wreck:
+					cold_hulls.append([dcode, "%s_%s" % [blabel, "nofog" if fog else "fog"]])
+				else:
 					var wcopy_sh: Shader = hull_script.wreck_copy_shader(SKEEP.of(dcode))
 					if wcopy_sh != null:
 						_sb_add(out, wcopy_sh.code, dtag + "_wreck_copy")
@@ -2898,19 +2913,10 @@ static func collect_production_shaders() -> Dictionary:
 	# Issue 4174: the cold wreck rule's copies (render/dead_wreck.gd cold_code), as hulks and field debris wear them: the
 	# cut hull (world/hull_debris.gd), its torn faces and rooms, and the board's rock wrecks (world/blocker_visuals.gd).
 	var dead_script = load("res://render/dead_wreck.gd")
-	for cold_pair in [
-		[hull_script._damage_code(ext_opaque, false, true), "opaque_fog"],
-		[hull_script._damage_code(ext_opaque, true, true), "opaque_nofog"],
-		[hull_script._damage_code(ext_alpha, false, true), "alpha_fog"],
-		[hull_script._damage_code(ext_alpha, true, true), "alpha_nofog"],
-		[hull_script._damage_code(ext_opaque_bn, false, true), "opaque_bn_fog"],
-		[hull_script._damage_code(ext_opaque_bn, true, true), "opaque_bn_nofog"],
-		[hull_script._damage_code(ext_alpha_bn, false, true), "alpha_bn_fog"],
-		[hull_script._damage_code(ext_alpha_bn, true, true), "alpha_bn_nofog"],
-		[hull_script.interior_code(true), "interior"],
-		[death_script.SLAG, "slag"],
-		[load("res://world/world_living.gd").WRECK_SHADER.replace("%NOISE%", load("res://world/world_shaders.gd").NOISE), "board_wreck"],
-	]:
+	cold_hulls.append([hull_script.interior_code(true), "interior"])
+	cold_hulls.append([death_script.SLAG, "slag"])
+	cold_hulls.append([load("res://world/world_living.gd").WRECK_SHADER.replace("%NOISE%", load("res://world/world_shaders.gd").NOISE), "board_wreck"])
+	for cold_pair in cold_hulls:
 		_sb_add(out, dead_script.cold_code(str(cold_pair[0])), "dead_wreck:" + str(cold_pair[1]))
 	var board = load("res://render/board.gd")
 	_sb_add(out, board.hatch_code(), "board:solid_hatch")
@@ -2960,14 +2966,16 @@ static func collect_production_shaders() -> Dictionary:
 		[conduit.SHADER, "render:fx_conduit"],
 		[silhouette.WRITER_SHADER, "render:ship_silhouette_writer"],
 		[silhouette.READER_SHADER, "render:ship_silhouette_reader"],
-		[hull_script.intact_code(false), "render:hull_surface_intact"],   # issue 4355
-		[hull_script.intact_code(true), "render:hull_surface_intact_bent"],
 		[rupture_layer.CHITIN, "fx_layers:rupture_chitin"],
 		[_sb_inject_defines(pilot_layer._shader(), "#define ROUTE_BAKED\n"), "fx_layers:pilot"],
 		[_sb_inject_defines(pilot_layer._shader_add(), "#define ROUTE_BAKED\n"), "fx_layers:pilot_add"],
 		[pilot_layer.SEAM_TELL, "fx_layers:pilot_seam_tell"],
 	]:
 		_sb_add(out, str(pair[0]), str(pair[1]))
+	for feat in hull_script.PROD_FEATURES:
+		var fsuf: String = hull_script.feature_suffix(feat)
+		_sb_add(out, hull_script.intact_code(false, feat), "render:hull_surface_intact" + fsuf)   # issue 4355 / 4979
+		_sb_add(out, hull_script.intact_code(true, feat), "render:hull_surface_intact_bent" + fsuf)
 
 	var gas_batched: String = gas_batch.batched_code(sh_script.DAMAGE_PLUME, false)
 	for compat_flag in [false, true]:

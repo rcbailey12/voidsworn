@@ -33,27 +33,37 @@ var FAC: Dictionary = {}        # faction id -> {n, glow}
 var FACS: Array = []            # the six run factions in order
 
 
+static var _catalog: Dictionary = _load_catalog() # not GPU: immutable JSON only
+
+
+static func _freeze(value: Variant) -> void:
+	if not (value is Dictionary or value is Array): return
+	for child in (value.values() if value is Dictionary else value):
+		_freeze(child)
+	value.make_read_only()
+
+
+static func _load_catalog() -> Dictionary:
+	var t: Dictionary = Career._json("res://rules/data/tables.json").get("tables", {})
+	var data := {"voices": Career._json("res://story/data/voices.json"), "situations": Career._json("res://story/data/situations.json"),
+		"admirals": {}, "factions": {}, "heat": t.get("HEAT", {}),
+		"order": t.get("RUN_FACTIONS", ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"])}
+	for id in t.get("ADMIRALS", {}):
+		var a: Dictionary = t["ADMIRALS"][id]
+		data.admirals[id] = {"n": str(a.get("n", id)), "fac": str(a.get("fac", "sunward")), "doc": str(a.get("doc", ""))}
+	for id in t.get("FACTIONS", {}):
+		data.factions[id] = {"n": str(t["FACTIONS"][id].get("n", id)), "glow": str(t["FACTIONS"][id].get("glow", "#d0a64b"))}
+	_freeze(data)
+	return data
+
+
 func _init() -> void:
-	var f := FileAccess.open("res://story/data/voices.json", FileAccess.READ)
-	if f != null:
-		var d = JSON.parse_string(f.get_as_text())
-		V = d if d is Dictionary else {}
-	var sf := FileAccess.open("res://story/data/situations.json", FileAccess.READ)
-	if sf != null:
-		var sd = JSON.parse_string(sf.get_as_text())
-		SIT = sd if sd is Dictionary else {}
-	# names only, read straight from the canonical rules tables so the career screen also works from the title (no campaign)
-	var t := FileAccess.open("res://rules/data/tables.json", FileAccess.READ)
-	if t != null:
-		var j = JSON.parse_string(t.get_as_text())
-		var T: Dictionary = j.get("tables", {}) if j is Dictionary else {}
-		for id in T.get("ADMIRALS", {}):
-			var a: Dictionary = T["ADMIRALS"][id]
-			ADM[id] = {"n": str(a.get("n", id)), "fac": str(a.get("fac", "sunward")), "doc": str(a.get("doc", ""))}
-		for id in T.get("FACTIONS", {}):
-			FAC[id] = {"n": str(T["FACTIONS"][id].get("n", id)), "glow": str(T["FACTIONS"][id].get("glow", "#d0a64b"))}
-		career.threat_rows = T.get("HEAT", {})
-		FACS = T.get("RUN_FACTIONS", ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"])
+	V = _catalog.voices
+	SIT = _catalog.situations
+	ADM = _catalog.admirals.duplicate(true) # Career can customize the roster and individual names.
+	FAC = _catalog.factions
+	FACS = _catalog.order
+	career.threat_rows = _catalog.heat.duplicate(true)
 
 
 # The career screen from anywhere (the title screen has no campaign): Story.open_standalone(parent).
@@ -271,7 +281,7 @@ func distinctions(run: Dictionary) -> Array:
 	var live: Dictionary = career.P["live"]
 	var lines := []
 	if live.get("key") != Career.run_key(run): return lines
-	if live.has("new_title"):
+	if live.get("new_title") is Dictionary and live.new_title.has_all(["n", "d"]):
 		lines.append("Title: %s. %s" % [live.new_title.n, live.new_title.d])
 	if live.get("arc_title", "") != "":
 		lines.append("Title: %s. Completed the faction story." % live.arc_title)

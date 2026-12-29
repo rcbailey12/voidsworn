@@ -1,59 +1,31 @@
-Saved manifest before: 31dd820199b535000581aafdb4a209586cf41bbc8f0613be086d6a6a65a2fd6d
-Saved manifest after: 7ecc85163528bfdef7ba92cb1d1192ccc3ae60538f4bef7d8f83c2ba9ad30a3c
+Saved manifest before: 10582b8ce699b9c7cae3e1e3cc59199a5311299b3856762e924d2d8a11f10568
+Saved manifest after: 8ad946ed35f9d1365af35d925c5c0171a1bacfc64fc51f5936f077d81fd67c69
 
-Refs #4895. Playable gravity wells against main at 40f5dfca81
+Refs #4940. Mk II and Mk III milestones, and SPARE-CAP-3
 
-The same battle seed now chooses the initial well even if a layout has to be
-retried. The 19 blocked hexes move two steps away from (10,11) in all seven
-saved archetype 12 battles. Starting combat RNG is identical in all seven.
+Three battles changed: t_ecl_nolayer, t_ecl_tenthousand and
+t_ecl_tenthousand_m3. All three fly Seveth, whose doctrine deals counter-fire
+while braced. None of them holds the Iron Discipline protocol, yet the old
+rules counted each counter-fire hit as that protocol's (boonStats i_brace).
+That wrong count is gone. It is the only field that moved in any record: dice,
+hulls, turns, record counts and results are the same.
 
-Six battles keep their original deployment and terrain. In s41 two ships
-start with different gravity assist and movement. Only s19 needs another
-layout attempt to keep the capital routes clear. Its changed deployment
-and terrain also affect the s19 threat map.
-
-Battle   Well      Previous result    New result
-s19      (11,9)    win 4              win 8
-s34      (9,10)    win 5              win 5
-s36      (9,10)    win 8              no winner after 12 rounds
-s39      (9,10)    loss 11            no winner after 12 rounds
-s40      (9,10)    loss 6             loss 6
-s41      (8,12)    loss 7             loss 8
-s1480    (12,10)   loss 4             loss 4
-
-The s36 and s39 recordings stop at the original scenario limit. All 373
-other battle records and seven other rules files are byte-identical.
+The other 377 battles and all eight auxiliary files matched byte for byte.
+After the refresh, the same run matched all 380 saved battles.
+No saved battle has a Mk II ship, so none of them shows a milestone.
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
-FAIL battle s19
-  turn 0, round 1, after tick player; unit x05 (player cathedral)
-  state.units[0].facing: 4 -> 0
-  later changed records: 219; total records: 130 -> 220
-FAIL battle s34
-  turn 0, round 1, after tick player; unit none (battle state)
-  state.b.map.deadstar.q: 10 -> 9
-  later changed records: 193; total records: 194 -> 180
-FAIL battle s36
-  turn 0, round 1, after tick player; unit none (battle state)
-  state.b.map.deadstar.q: 10 -> 9
-  later changed records: 491; total records: 362 -> 492
-FAIL battle s39
-  turn 0, round 1, after tick player; unit none (battle state)
-  state.b.map.deadstar.q: 10 -> 9
-  later changed records: 408; total records: 393 -> 409
-FAIL battle s40
-  turn 0, round 1, after tick player; unit none (battle state)
-  state.b.map.deadstar.q: 10 -> 9
-  later changed records: 288; total records: 271 -> 289
-FAIL battle s41
-  turn 0, round 1, after tick player; unit x05 (player cathedral)
-  state.units[0].gravAssist: false -> true
-  later changed records: 249; total records: 244 -> 250
-FAIL battle s1480
-  turn 0, round 1, after tick player; unit none (battle state)
-  state.b.map.deadstar.q: 10 -> 12
-  later changed records: 279; total records: 257 -> 280
-FAIL file threat_s19.json
-  map.1.-1,11: <missing> -> "4034e147ae147ae1"
-FAIL: saved Godot results; 380 battles checked, 7 changed, 1 other files changed, 8 failures; 24.860 s
+FAIL battle t_ecl_nolayer
+  turn 97, round 4, after fire x07; unit none (battle state)
+  state.b.boonStats: {"i_brace":1} -> <missing>
+  later changed records: 3; total records: 101 -> 101
+FAIL battle t_ecl_tenthousand
+  turn 87, round 3, after fire x011; unit none (battle state)
+  state.b.boonStats: {"i_brace":1} -> <missing>
+  later changed records: 69; total records: 157 -> 157
+FAIL battle t_ecl_tenthousand_m3
+  turn 123, round 4, after activation x010; unit none (battle state)
+  state.b.boonStats: {"i_brace":1} -> <missing>
+  later changed records: 48; total records: 172 -> 172
+FAIL: saved Godot results; 380 battles checked, 3 changed, 0 other files changed, 3 failures; 13.951 s

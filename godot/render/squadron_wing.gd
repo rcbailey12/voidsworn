@@ -127,6 +127,61 @@ func setup(fac: String, kind: String, size: float, count := 4, seed_value := 0.0
 	step(0.0)
 
 
+func clear_trails() -> void:
+	for tr: Dictionary in trails:
+		var hist: Array = tr["hist"]
+		while not hist.is_empty(): _spare_rows.append(hist.pop_back())
+		tr.erase("told")
+		var mat: ShaderMaterial = tr.get("mat") as ShaderMaterial
+		if mat != null:
+			mat.set_shader_parameter(&"clock_now", clock); mat.set_shader_parameter(&"anchor_ready", 0.0)
+			mat.set_shader_parameter(&"newest_birth", 0.0); mat.set_shader_parameter(&"oldest_birth", 0.0)
+		var rn = tr.get("node", null)
+		if is_instance_valid(rn):
+			if (rn as Node3D).is_inside_tree(): (rn as Node3D).global_transform = Transform3D.IDENTITY
+			_draw_trail(tr)
+
+const _GUN_CLEAR_KEYS := ["jam", "level_at", "level_from", "kicks", "busy"]
+
+func _reset_gun_mount() -> void:
+	var gun: Variant = get_meta("craft_gun") if has_meta("craft_gun") else null
+	if not (gun is Object): return
+	gun.turret_clock = 0.0
+	for tt: Dictionary in gun.turrets:
+		(tt["segs"] as Array).clear()
+		tt["yaw"] = 0.0; tt["aims"] = 0; tt["applied_yaw"] = 0.0; tt["applied_pitch"] = 0.0
+		for k in _GUN_CLEAR_KEYS: tt.erase(k)
+		if tt.has("rig"):
+			if is_instance_valid(tt["rig"]): (tt["rig"] as Skeleton3D).set_bone_pose_rotation(int(tt["bone"]), tt["bind"] as Quaternion)
+			for s: Array in tt["mouth_nodes"]:
+				if is_instance_valid(s[0]): (s[0] as Node3D).transform = s[1] as Transform3D
+		elif is_instance_valid(tt.get("node", null)):
+			(tt["node"] as Node3D).transform = tt["rest"] as Transform3D
+
+func rearm(size: float, seed_value := 0.0) -> void:
+	clock = 0.0; sample_t = 0.0; phase = seed_value; active = true; visible = false
+	transform = Transform3D.IDENTITY
+	patrol_limit = 0.0; patrol_target = 0.0; max_span = 0.0; _patrol_blend = 0.0; _path_k = 0; _path_ready = false
+	_attitudes.clear()
+	var resized := not is_equal_approx(length, size)
+	length = size
+	if trail_mat != null:
+		trail_mat.set_shader_parameter(&"trail_len", size); trail_mat.set_shader_parameter(&"clock_now", 0.0)
+	for i in craft.size():
+		var n := craft[i] as Node3D
+		if is_instance_valid(n):
+			n.visible = true
+			n.transform = Transform3D(Basis.from_scale(Vector3.ONE * size * (0.83 if faction == "chorus" and i % 2 else 1.0)), Vector3.ZERO)
+		if i < trails.size():
+			var mat: ShaderMaterial = trails[i].get("mat") as ShaderMaterial
+			if mat != null: mat.set_shader_parameter(&"trail_len", size)
+			if is_instance_valid(trails[i].get("node", null)): (trails[i]["node"] as Node3D).visible = true
+	clear_trails(); _reset_gun_mount()
+	if craft.size() == 1: rests = [Vector3.ZERO]
+	elif resized or rests.size() != craft.size(): fit_formation()
+	step(0.0)
+
+
 # R362 (docs/playbooks/ships.md section 9): strike craft take the hull finish, the same LOOK.hull pass ShipView gives a
 # hull (faction brightness band, material rim, and the "look_hull" mark that puts them under the rim light). One material
 # copy per source material and faction, shared by every craft of that kind; duplicates of the lead keep the overrides.

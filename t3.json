@@ -1,0 +1,7 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "scripts": [
+    { "name": "Setup Worktree", "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/pc/t3_worktree_setup.ps1", "icon": "configure", "runOnWorktreeCreate": true, "async": false },
+    { "name": "Restore Full Worktree", "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/pc/t3_worktree_setup.ps1 -FullCheckout", "icon": "configure", "runOnWorktreeCreate": false, "async": false }
+  ]
+}

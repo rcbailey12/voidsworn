@@ -34,13 +34,13 @@ static func make(parent: Node, C, ship: Dictionary, pixels: Vector2i, live := fa
 	parent.add_child(vp)
 	var world = Node3D.new(); vp.add_child(world)
 	var env = WorldEnvironment.new(); var e := preview_environment()
-	e.background_mode = Environment.BG_COLOR; e.background_color = Color.TRANSPARENT
 	env.environment = e; world.add_child(env)
 	var key := DirectionalLight3D.new()
 	world.add_child(key)
 	var fill := DirectionalLight3D.new()
 	world.add_child(fill)
 	Look.apply_ship_stage_env(e, key, fill, -30.0)   # issue 4440: one rig on every ship picture
+	_apply_card_sky(e, Color.TRANSPARENT)
 	var view = Ship.new(); world.add_child(view)
 	view.setup({"id": ship.get("uid", "portrait"), "fac": info["fac"], "cls": info["cls"], "tpl": ship["tpl"], "facing": 0}, Vector3.ZERO)
 	view.set_process(false)

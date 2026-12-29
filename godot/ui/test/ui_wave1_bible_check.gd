@@ -1,5 +1,5 @@
 extends SceneTree
-## Issue 4595 (Refs 4366), UI-BIBLE-LOCK-1 Wave 1: the 108 reward cards (Ryan's pick 1A) and the Sector Briefing (pick 2A).
+## Issue 4595 (Refs 4366), UI-BIBLE-LOCK-1 Wave 1: the 117 reward cards (Ryan's pick 1A) and the Sector Briefing (pick 2A).
 ##   1. Words: every card's pills and line are plain ASCII with one or two pills in the kit's tones, a line of six words or
 ##      fewer, and none of the words the bible retired.
 ##   2. Truth: real battle maps are generated and played. A wreck or a rock mass that a map starts with blocks fire and
@@ -7,7 +7,7 @@ extends SceneTree
 ##      and a loose asteroid cost the price the briefing prints (nothing for a ship with a fold drive, in any fleet), and no
 ##      ship ends its move on either. The gate fleet's hover says every clause of FAC_RULES that an enemy has, and how many
 ##      Eclipse ships return.
-##   3. Cards: all 108 faces, a protocol at all four rarities, at three windows by three UI scales. The digit stands in the
+##   3. Cards: all 117 faces, a protocol at all four rarities, at three windows by three UI scales. The digit stands in the
 ##      left gutter before the mark, the words follow, the pills end the card, and no two pieces of a card touch. The cards
 ##      of a real offer stand as tall as its tallest.
 ##   4. Briefing: the six gate fleets with every condition, none at all, and every region, at the same nine sizes. Its rows
@@ -35,7 +35,7 @@ const StaticCaches := preload("res://render/static_caches.gd")
 
 const WINDOWS := [Vector2i(1024, 768), Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const SCALES := [1.0, 1.15, 1.3]
-const FACES := 47 * 4 + 14 + 17 + 30
+const FACES := 56 * 4 + 14 + 17 + 30
 const MAX_WORDS := 6
 const RETIRED := ["squadron", "accuracy", "armour", "of pool", "the rest repair", "hex reach", "transit repairs", "jump complete", "clear lanes"]
 const WRECKS := "Map wrecks block fire and movement. Only ships destroyed in battle leave wrecks you can cross."
@@ -225,7 +225,7 @@ func _word_faults(face: Dictionary) -> Array:
 
 func _check_words() -> void:
 	var faces := _faces()
-	check(faces.size() == FACES and C.RELICS.size() == 30 and C.BOONS.size() == 47 and C.PERKS.size() == 14 and C.MODULES.size() == 17, "108 rewards, %d faces" % faces.size())
+	check(faces.size() == FACES and C.RELICS.size() == 30 and C.BOONS.size() == 56 and C.PERKS.size() == 14 and C.MODULES.size() == 17, "117 rewards, %d faces" % faces.size())
 	for row: Array in faces: check(_word_faults(row[1]).is_empty(), "%s: %s" % [row[0], _word_faults(row[1])])
 	check(str(C.REWARD_DEF["relic"]) == "Lasts this run", "the Vault says how long salvage lasts (\"%s\")" % str(C.REWARD_DEF["relic"]))
 	var good: Dictionary = faces[0][1]

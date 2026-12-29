@@ -212,11 +212,64 @@ func _hull_volleys() -> void:
 	print("  %d hull templates, %d volleys, %d skipped shots (%d stand-in hulls)" % [rules.HULLS.size(), volleys, skipped_shots, fixtures])
 	print("  %d mixed prism lance volleys checked for end flares" % beam_volleys)
 
+func _stage3_voice_caps() -> void:
+	_ok(s.max_voices == 64, "5030 desktop voice pool is 64 (got %d)" % s.max_voices)
+	# Simultaneous capital bass_drop (max=2, gap=0.15, defer=0.45) staggers without premature drop.
+	s.stop_all()
+	starts.clear()
+	s.play("bass_drop")
+	s.play("bass_drop")
+	await create_timer(float(s.cues["bass_drop"].defer) + 0.1).timeout
+	_ok(int(starts.get("bass_drop", 0)) == 2, "5030 two rapid bass_drop calls both fire (%d)" % int(starts.get("bass_drop", 0)))
+	s.stop_all()
+	for i in 2:
+		s.last.clear()
+		s.play("bass_drop", {"duration": 1.0})
+	_ok(s.by_cue.get("bass_drop", []).size() == 2, "5030 two simultaneous bass_drop voices stay active (%d)" % s.by_cue.get("bass_drop", []).size())
+	# Multi-hit hit_heavy (max=6) and hero lance/torp (max=5, defer=0.80) fire cleanly.
+	s.stop_all()
+	for i in 6:
+		s.last.clear()
+		s.play("hit_heavy", {"duration": 1.0})
+	_ok(s.by_cue.get("hit_heavy", []).size() == 6, "5030 six simultaneous hit_heavy voices stay active (%d)" % s.by_cue.get("hit_heavy", []).size())
+	s.stop_all()
+	starts.clear()
+	for i in 5:
+		s.play("lance")
+		s.play("torp")
+	await create_timer(float(s.cues["lance"].defer) + 0.15).timeout
+	_ok(int(starts.get("lance", 0)) == 5 and int(starts.get("torp", 0)) == 5,
+		"5030 five rapid lance and torp calls all fire (lance=%d torp=%d)" % [int(starts.get("lance", 0)), int(starts.get("torp", 0))])
+	# High-priority hero cues enter and survive 64-voice pri 0/1 filler saturation.
+	s.stop_all()
+	for cue_name in ["patter_hull", "patter_shield", "hit_debris_settle", "chunk_cool",
+			"gun_shell", "gun_las", "gun_plasma", "gun_needle", "gun_spine", "gun_flak", "gun_tracer", "gun_glob",
+			"hit", "hit_las", "hit_plasma", "hit_rail", "hit_wet", "hit_glass", "shield"]:
+		for i in int(s.cues[cue_name].max):
+			if s.active.size() >= s.max_voices:
+				break
+			s.last.clear()
+			s.play(cue_name, {"duration": 2.0})
+	_ok(s.active.size() == 64, "5030 pri 0/1 chatter saturates all 64 slots (%d)" % s.active.size())
+	for spec in [["bass_drop", 2], ["shield_break", 4], ["lance", 2], ["torp", 2]]:
+		for i in int(spec[1]):
+			s.last.clear()
+			s.play(str(spec[0]), {"duration": 2.0, "tag": "hero_5030"})
+	for cue_name in ["patter_hull", "chunk_cool", "gun_shell", "gun_las", "hit"]:
+		for i in int(s.cues[cue_name].max):
+			s.last.clear()
+			s.play(cue_name, {"duration": 2.0})
+	for spec in [["bass_drop", 2], ["shield_break", 4], ["lance", 2], ["torp", 2]]:
+		var kept: int = s.by_cue.get(str(spec[0]), []).filter(func(v): return v.tag == "hero_5030").size()
+		_ok(kept == int(spec[1]), "5030 %s survives 64-voice pri 0/1 saturation (%d/%d)" % [spec[0], kept, int(spec[1])])
+	s.stop_all()
+
 func _run() -> void:
 	s = Sfx.new()
 	root.add_child(s)
 	await process_frame
 	s.cue_started.connect(_started)
+	_ok(s.max_voices == 64, "desktop voice pool defaults to 64")
 	for name in s.cues:
 		if not name.begins_with("gun_"):
 			continue
@@ -227,10 +280,15 @@ func _run() -> void:
 	await _salvo_weight()
 	await _mixed_salvo_weight(["scatter", "flak", "flak", "flak"])
 	await _mixed_salvo_weight(["flak", "flak", "flak", "scatter"])
-	# Additional overload: every family together forces the global cap to bite.
+	# Additional overload: guns plus pri=1 impact voices push past 64 so the global cap bites without blocking any gun start.
 	s.stop_all()
 	starts.clear()
 	global_peak = 0
+	for filler in ["hit", "hit_las", "hit_plasma", "hit_rail", "hit_wet", "hit_glass", "hit_obsidian", "hit_acid", "hit_glance", "shield"]:
+		for i in int(s.cues[filler].max):
+			s.last.clear()
+			s.play(filler, {"duration": 2.0})
+	s.last.clear()
 	var longest := 0.0
 	for name in s.cues:
 		if name.begins_with("gun_"):
@@ -243,6 +301,7 @@ func _run() -> void:
 			_ok(int(starts.get(name, 0)) == 20, name + " loses no starts in mixed overload")
 	_ok(global_peak == s.max_voices, "mixed overload actually reaches the global cap")
 	print("  mixed overload 200/200 gun starts, global peak %d/%d" % [global_peak, s.max_voices])
+	await _stage3_voice_caps()
 	# stop_all must also cancel starts that have not yet come due.
 	s.stop_all()
 	starts.clear()

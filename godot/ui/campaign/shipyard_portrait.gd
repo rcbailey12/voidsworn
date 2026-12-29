@@ -16,6 +16,7 @@ static var _snapshot_lru: Array = []         # not GPU: oldest -> newest cache k
 static var _pending_snapshots: Array = []    # not GPU: pending 1-frame capture jobs
 static var _pins := {}                       # not GPU: top-down cache key -> {weapon slot: [Vector2, ...]} (issue 4760)
 static var _frame_hooked := false
+static var _card_sky: Sky
 
 
 static func cache_key(kind: String, tpl: String, code: String, pixels: Vector2i) -> String:
@@ -202,6 +203,7 @@ static func clear_static() -> void:
 	_snapshot_cache.clear()
 	_snapshot_lru.clear()
 	_pins.clear()
+	_card_sky = null
 
 
 ## Names the picture's hull without loading it, so a cached picture costs no scene load (issue 4588).
@@ -229,18 +231,44 @@ static func _load_installed(code: String) -> Resource:
 	return null
 
 
+## One static cubemap for both sets of cards. In the panorama, 0 is overhead and 0.5 is the horizon.
+## Both card cameras catch the broad warm band on deck, with a dark break before the cool horizon rim.
+## Finish every roughness level on the first draw, since a snapshot has no second frame.
+static func _apply_card_sky(env: Environment, background: Color) -> void:
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = background
+	if not Look.fleet_lighting_enabled(): return
+	if _card_sky == null:
+		var ramp := Gradient.new()
+		ramp.offsets = PackedFloat32Array([0.0, 0.16, 0.26, 0.33, 0.42, 0.49, 0.58, 1.0])
+		ramp.colors = PackedColorArray([Color("29354a"), Color("45546b"), Color("d0c6b6"), Color("938e86"),
+			Color("1b2330"), Color("7196c5"), Color("263346"), Color("101420")])
+		var strip := GradientTexture2D.new()
+		strip.width = 4
+		strip.height = 128
+		strip.fill_to = Vector2.DOWN
+		strip.gradient = ramp
+		var mat := PanoramaSkyMaterial.new()
+		mat.panorama = strip
+		_card_sky = Sky.new()
+		_card_sky.sky_material = mat
+		_card_sky.radiance_size = Sky.RADIANCE_SIZE_128
+		_card_sky.process_mode = Sky.PROCESS_MODE_QUALITY
+	env.sky = _card_sky
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+
+
 ## The shared ship stage rig (issue 4440) under a picture's own background, in place of two private Filmic setups.
 static func add_stage(world: Node3D, background: Color, yaw_deg: float) -> void:
 	var env := WorldEnvironment.new()
 	env.environment = Environment.new()
-	env.environment.background_mode = Environment.BG_COLOR
-	env.environment.background_color = background
 	world.add_child(env)
 	var key := DirectionalLight3D.new()
 	world.add_child(key)
 	var fill := DirectionalLight3D.new()
 	world.add_child(fill)
 	Look.apply_ship_stage_env(env.environment, key, fill, yaw_deg)
+	_apply_card_sky(env.environment, background)
 
 
 ## Bottom-left fleet cards, on the obsidian groove (Neon r7), lit as the ship is in battle.

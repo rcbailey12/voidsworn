@@ -595,6 +595,56 @@ for ds in DOOR_OBJS:
         t.data.calc_loop_triangles(); DOOR_TRIS += len(t.data.loop_triangles)
 
 # ---------------------------------------------------------------------------------------------------------------- materials and maps
+def quantize_normal_u8(normals, seed=0):
+    """Issue 5018: deterministic 1-LSB TPDF dither quantizer for (..., 3) float normals in [0, 1]."""
+    rgb = np.asarray(normals, dtype=np.float32)
+    if rgb.ndim < 2 or rgb.shape[-1] != 3:
+        raise ValueError(f'expected normal array of shape (..., 3), got {rgb.shape}')
+    rgb = rgb.copy()
+    bad = ~np.isfinite(rgb).all(axis=-1)
+    if np.any(bad): rgb[bad] = (0.5, 0.5, 1.0)
+    np.clip(rgb, 0.0, 1.0, out=rgb)
+    # Match exact (0.5, 0.5, 1.0) floats and 16-bit PNG round-trips (32767..32768 / 65535).
+    tol = 1.0 / 65535.0 + 1e-6
+    flat = (np.abs(rgb[..., 0] - 0.5) <= tol) & (np.abs(rgb[..., 1] - 0.5) <= tol) & (np.abs(rgb[..., 2] - 1.0) <= tol)
+    y = rgb * 255.0
+    rng = np.random.Generator(np.random.PCG64(int(seed)))
+    u1, u2 = rng.random(rgb.shape, dtype=np.float32), rng.random(rgb.shape, dtype=np.float32)
+    # Use 1-LSB TPDF on interior values and 1-LSB RPDF within 1 LSB of [0, 255] for zero clamp bias.
+    q = np.clip(np.where((y < 1.0) | (y > 254.0), np.floor(y + u1), np.floor(y + 0.5 + (u1 - u2))), 0.0, 255.0).astype(np.uint8)
+    if np.any(flat): q[flat] = (128, 128, 255)
+    return q
+
+
+def dither_float_normals(materials, seed=0):
+    """Quantize float/16-bit Blender normal images with TPDF dither to 8-bit before glTF export."""
+    converted = {}
+    for mat in materials:
+        if not mat or not getattr(mat, 'use_nodes', False) or mat.node_tree is None: continue
+        for node in mat.node_tree.nodes:
+            if node.type != 'NORMAL_MAP': continue
+            links = node.inputs['Color'].links
+            if not links or links[0].from_node.type != 'TEX_IMAGE': continue
+            tex = links[0].from_node; im = tex.image
+            if im is None or not (getattr(im, 'is_float', False) or getattr(im, 'depth', 0) > 32): continue
+            if im.name not in converted:
+                w, h = im.size
+                if w < 1 or h < 1: continue
+                buf = np.empty(w * h * 4, dtype=np.float32); im.pixels.foreach_get(buf)
+                q = quantize_normal_u8(buf.reshape(h, w, 4)[..., :3], seed=seed)
+                u8_name = im.name + '_u8'
+                old = bpy.data.images.get(u8_name)
+                if old is not None: bpy.data.images.remove(old)
+                out_im = bpy.data.images.new(u8_name, w, h, alpha=False, float_buffer=False)
+                out_im.colorspace_settings.name = 'Non-Color'
+                rgba = np.ones((h, w, 4), dtype=np.float32)
+                rgba[..., :3] = q.astype(np.float32) * (1.0 / 255.0)
+                out_im.pixels.foreach_set(rgba.ravel()); out_im.update()
+                converted[im.name] = out_im
+            tex.image = converted[im.name]
+    return converted
+
+
 def occlusion_group():
     ng = bpy.data.node_groups.get('glTF Material Output')
     if ng is None:
@@ -838,6 +888,8 @@ for c in [J, *J.children_recursive]:
     if c.type == 'MESH':
         if not UNBAKED and c.data.uv_layers and not c.data.shape_keys: triangulate_for_tangents(c)
         micro_id_on_paint(c.data)
+if not UNBAKED:
+    dither_float_normals([s.material for o in [J, *J.children_recursive] if o.type == 'MESH' for s in o.material_slots if s.material])
 # the exporter's own default writes a colour only when a material's nodes read one, and none of a ship's do
 mesh_options = dict(export_tangents=False) if UNBAKED else dict(export_tangents=True)
 if MICRO: mesh_options.update(export_vertex_color='NAME', export_vertex_color_name='micro_id', export_all_vertex_colors=False)

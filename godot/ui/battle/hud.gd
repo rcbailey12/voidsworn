@@ -418,6 +418,18 @@ var _lb_k := -1.0
 var _lb_ledger_on := false
 var _lb_ledger_rev := -1
 var _lb_ledger_ref: Variant = null
+var target_card_anchor_searches := 0
+var target_card_hull_searches := 0
+var target_card_anchor_recomputes := 0
+var _defer_tc_anchor := false
+var _in_layout := false
+var _tc_search_frame := -1
+var _tc_scales := Vector2(-1.0, -1.0)
+var _tc_key_cur: Array[int] = []
+var _tc_key_last: Array[int] = []
+var _tc_panels_buf: Array = []
+var _tc_last_pin_pos := Vector2.INF
+var _tc_last_hov_pos := Vector2.INF
 
 
 func _ready() -> void:
@@ -473,6 +485,7 @@ func reset_encounter() -> void:
 	# PR 3386 merge-order note (issues 3350 / 3370): the next battle starts with no H6-B pin, hover or called-shot pick
 	if target_card != null:
 		target_card.unpin()
+	invalidate_target_card_anchor_cache()
 	ledger.log_follow_folded = false
 	ledger.log_collapsed = log_collapsed
 	legend_open = false
@@ -666,6 +679,8 @@ func _rebuild() -> void:
 	_lb_simple = false
 	_lb_ledger_rev = -1
 	_lb_ledger_ref = null
+	_tc_key_last.clear()
+	_defer_tc_anchor = true
 	_scaled_fonts()
 	_build_all()
 	move_child(root, root_index)
@@ -712,6 +727,8 @@ func _rebuild() -> void:
 	toast_lbl.modulate.a = keep["toast_a"]
 	print("[hud] rebuilt for %d x %d (scale %.3f)" % [int(vs.x), int(vs.y), k])
 	rescaled.emit()
+	_defer_tc_anchor = false
+	_layout()
 
 
 # true when the project has been imported (or exported) and the imported data for this file is really there; a project
@@ -1044,7 +1061,9 @@ func set_target(info: Dictionary) -> void:
 	if target_card != null and target_card.is_pinned():
 		var tid := str(info.get("id", ""))
 		if tid != "" and tid == target_card.pinned_id:
-			target_card.set_pinned_ship(info, target_card.pinned_anchor, target_card.pinned_ship_rect)
+			_sync_target_card_dock()
+			target_card.set_pinned_ship(info, target_card.pinned_anchor, target_card.pinned_ship_rect, false)
+			update_target_card_anchors()
 
 
 # ---------------------------------------------------------------- H6-B hover readout & pinned target card (R570)
@@ -1067,6 +1086,11 @@ func _sync_target_card_dock() -> void:
 		ledger.mark()
 		ledger.ensure_layout()
 		target_card.set_dock(ledger.dock_slot, ledger.orders_r if shown else Rect2(), ledger.dock_raised, ledger.dock_room())
+	if target_card.pinned_card != null and target_card.pinned_card.visible:
+		var seat := target_card._dock_position(target_card.pinned_card.size)
+		if target_card.pinned_card.position != seat:
+			target_card.pinned_card.position = seat
+			target_card._sync_hover()
 
 
 func set_hover_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
@@ -1081,7 +1105,7 @@ func set_hover_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> v
 	if tip != null:
 		tip.visible = false
 	_sync_target_card_dock()
-	target_card.set_hover_ship(info, anchor, ship_box)
+	target_card.set_hover_ship(info, anchor, ship_box, false)
 	update_target_card_anchors()
 
 
@@ -1101,7 +1125,7 @@ func pin_target(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
 	if dtip != null:
 		dtip.visible = false
 	_sync_target_card_dock()
-	target_card.set_pinned_ship(info, anchor, ship_box)
+	target_card.set_pinned_ship(info, anchor, ship_box, false)
 	update_target_card_anchors()
 	if dtip != null and dtip.visible: _place_dtip()   # a gun under a still pointer says its new odds again, so its hover makes way for the card
 
@@ -1204,6 +1228,11 @@ func handle_empty_click(p: Vector2) -> bool:
 	return false
 
 
+func invalidate_target_card_anchor_cache() -> void:
+	_tc_key_last.clear()
+	if is_instance_valid(target_card): target_card._place_key_last.clear()
+
+
 func update_target_card_anchors(pinned_at := Vector2.INF, hovered_at := Vector2.INF, pinned_box := Rect2(), hovered_box := Rect2()) -> void:
 	if target_card == null or not root:
 		return
@@ -1211,11 +1240,55 @@ func update_target_card_anchors(pinned_at := Vector2.INF, hovered_at := Vector2.
 		return
 	# Issue 3999 (hybrid, from Arm B): the hover readout keeps off the planned spot too (target_card keep_spot), so its
 	# ghost and the exposure tag beside it stay in view at every UI scale and deck size.
-	_sync_target_card_dock()
 	target_card.keep_spot = wave_ghost_box()
-	var panels := _target_card_blockers()
+	target_card.sync_anchor_inputs(pinned_at, hovered_at, pinned_box, hovered_box)
+	if _defer_tc_anchor:
+		_sync_target_card_dock()
+		return
+	if not _in_layout:
+		var view_vs := get_viewport().get_visible_rect().size
+		if view_vs != _built_vs and (Engine.get_process_frames() < 30 or (_resize_t >= 0.0 and _resize_t <= maxf(get_process_delta_time(), 1.0 / 60.0))):
+			_resize_t = -1.0
+			var old_card := target_card
+			_rebuild()
+			if target_card != old_card: return
+		_in_layout = true
+		_layout_panels()
+		_in_layout = false
+	var panels := _tc_panels_buf
+	panels.clear()
+	_append_target_card_blockers(panels)
 	var vs := root.get_viewport_rect().size
-	target_card.update_anchors(pinned_at, hovered_at, panels, vs, pinned_box, hovered_box)
+	var place_ok := target_card.anchor_place_usable(panels, vs)
+	_tc_key_cur.assign(target_card._place_key_cur)
+	var pin_vis := target_card.pinned_card != null and target_card.pinned_card.visible
+	var hov_vis := target_card.hover_pill != null and target_card.hover_pill.visible
+	var has_plates := is_instance_valid(plates_root)
+	_tc_key_cur.append(1 if has_plates else 0)
+	if hov_vis and has_plates:
+		var count_idx := _tc_key_cur.size()
+		_tc_key_cur.append(0)
+		var hull_count := 0
+		for plate in plates_root.plates.values():
+			if plate.wanted and plate.avoid.has_area():
+				TargetCard.append_rect_key(_tc_key_cur, plate.avoid)
+				hull_count += 1
+		_tc_key_cur[count_idx] = hull_count
+	var scales := Vector2(k, target_card.k)
+	if place_ok and not _tc_key_last.is_empty() and scales == _tc_scales and _tc_key_cur == _tc_key_last \
+			and (not pin_vis or target_card.pinned_card.position == _tc_last_pin_pos) \
+			and (not hov_vis or target_card.hover_pill.position == _tc_last_hov_pos):
+		return
+	target_card_anchor_recomputes += 1
+	var before := target_card.anchor_search_count
+	target_card.place(panels, vs)
+	var searched := target_card.anchor_search_count > before
+	if searched: target_card_anchor_searches += 1
+	if searched: _tc_search_frame = Engine.get_process_frames()
+	_tc_key_last.assign(_tc_key_cur)
+	_tc_scales = scales
+	_tc_last_pin_pos = target_card.pinned_card.position if pin_vis else Vector2.INF
+	_tc_last_hov_pos = target_card.hover_pill.position if hov_vis else Vector2.INF
 	if not is_instance_valid(plates_root): return
 	# Issue 4269: the pinned card is docked and never moves. Only the hover readout tries other hull-safe positions,
 	# without feeding every ship through its expanding panel candidate list.
@@ -1229,8 +1302,14 @@ func update_target_card_anchors(pinned_at := Vector2.INF, hovered_at := Vector2.
 	var pin := target_card.pinned_rect()
 	if pin.has_area(): avoid.append(pin)
 	if _tip_cover(pill.grow(room), avoid) > 0:
+		target_card_hull_searches += 1
+		if not searched: target_card_anchor_searches += 1
+		_tc_search_frame = Engine.get_process_frames()
 		var at := clear_tip_position(pill.position, pill.size, bounds, avoid, room)
-		if at.is_finite(): target_card.hover_pill.position = at
+		if at.is_finite():
+			target_card.hover_pill.position = at
+			_tc_last_hov_pos = at
+			target_card.queue_redraw()
 
 
 func _append_target_card_blockers(out: Array) -> void:
@@ -3274,8 +3353,8 @@ func _process(dt: float) -> void:
 	if vs != _built_vs:
 		if _resize_t < 0.0:
 			_resize_t = 0.12
-		_resize_t -= dt
-		if _resize_t <= 0.0 or Engine.get_process_frames() < 30:
+		_resize_t = maxf(0.0, _resize_t - dt)
+		if (_resize_t <= 0.0 or Engine.get_process_frames() < 30) and _tc_search_frame != Engine.get_process_frames():
 			_resize_t = -1.0
 			_rebuild()
 	if _banner_dur > 0.0:
@@ -3295,6 +3374,7 @@ func _process(dt: float) -> void:
 		toast_lbl.modulate.a = (1.0 if _toast_t > 0.0 else 0.0) if comms_still else clampf(_toast_t / 0.4, 0.0, 1.0)
 	if root != null:
 		_layout()
+	_tc_search_frame = -1
 
 
 # Issue 4302: at the larger UI scales the deck fills the right side up to the enemy's block, so the terrain key or a tip
@@ -3386,6 +3466,7 @@ func _key_seat(right: float, below: float, card := Rect2()) -> Rect2:
 func _seat_key_and_card(right: float, below: float) -> void:
 	var key := _key_seat(right, below) if legend != null and legend.visible else Rect2()
 	if is_instance_valid(tipcard):
+		_refit(tipcard)
 		var size := tipcard.size
 		var under := key.end.y + s(10) if key.has_area() and key.position.y >= below - 1.0 else below
 		var card := Rect2(_clear_of_deck(Vector2(right - size.x, under + s(6)), size, key), size)
@@ -3444,9 +3525,11 @@ func _comms_home() -> Rect2:
 # Every frame: keep each part in its region (see the top of this file). Cheap: a handful of rects.
 
 
-func _layout() -> void:
+func _layout_panels() -> void:
 	var vs := root.get_viewport_rect().size
 	_refit_hovers()
+	_sync_plan()
+	_sync_target_card_dock()
 	var col := _column()
 	_layout_log()
 	_seat_watch()
@@ -3462,12 +3545,17 @@ func _layout() -> void:
 	var under_foe := below
 	below = _under_watch(below)
 	if is_instance_valid(plan_card) and plan_card.visible:
-		var bottom := below + plan_card.full_height + s(6)
-		if ledger.plan_bottom != bottom:
+		for _p in 2:
+			var bottom := below + plan_card.full_height + s(6)
+			if ledger.plan_bottom == bottom:
+				break
 			ledger.plan_bottom = bottom
 			ledger.mark()
 			_sync_target_card_dock()
 			_layout_log()
+			_seat_watch()
+			under_foe = (float(ledger.foe_r.end.y) + float(s(10))) if ledger.foe_r.has_area() else float(s(140))
+			below = _under_watch(under_foe)
 		var top: float = ledger.stack_top() - s(6)
 		# A second row can cost the armed ship its diagram. Try the space above the enemy panel.
 		if below > under_foe and top - below < BattlePlanCard.TIGHT_HEIGHT * k:
@@ -3511,9 +3599,15 @@ func _layout() -> void:
 	for m in [menu, endcard]:
 		if m != null and is_instance_valid(m):
 			(m as Control).position.x = roundf(clampf((col.x + col.y) * 0.5 - (m as Control).size.x * 0.5, col.x, maxf(col.x, col.y - (m as Control).size.x)))
+
+
+func _layout() -> void:
+	_in_layout = true
+	_layout_panels()
 	# Reuse the last projected anchors. A panel-only re-dock here would undo
 	# hull clearance after battle has already seated the plates.
 	update_target_card_anchors()
+	_in_layout = false
 	if tip.visible:
 		_place_tip()
 

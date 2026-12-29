@@ -51,6 +51,10 @@ func _run() -> void:
 		return
 	for folder in ["res://fx", "res://render", "res://scenes/battle"]:
 		_scan(folder, legacy)
+	var old_layers := OS.get_environment("VS_LAYER_SPLIT")
+	OS.set_environment("VS_LAYER_SPLIT", "")
+	LAYERS.reset()
+	_check_layer_set("default")
 	var fx := FX.new()
 	root.add_child(fx)
 	fx.manual = true
@@ -102,7 +106,10 @@ func _run() -> void:
 	var heavy := _shell_burst(fx, streaks, p, 1.75)
 	_check(heavy.x > small.x and heavy.y > small.y and heavy.z > small.z,
 		"heavier hits throw stronger, wider and longer-lived molten droplets")
+	_check(_curved_spark_count(fx) == 0, "shipped default emits zero curved lsp sparks during hull and burst checks")
 	_check_shield_sparks(fx, streaks, p)
+	OS.set_environment("VS_LAYER_SPLIT", old_layers)
+	LAYERS.reset()
 	fx.free()
 	FX.clear_static()
 	print("SHARED_SPARK %s: %d checks, %d failures" % ["PASS" if failures == 0 else "FAIL", checks, failures])
@@ -138,12 +145,25 @@ func _check_glass_shard_light(fx: FX, pool: POOLS.Pool) -> void:
 	root_node.free()
 
 
+func _check_layer_set(mode: String) -> void:
+	var got: Array = LAYERS.resolved()
+	if mode == "off":
+		_check(got.is_empty(), "layers %s: expected no active layers (got %s)" % [mode, got])
+	elif mode == "default":
+		_check(got == LAYERS.DEFAULT, "layers %s: expected FxLayers.DEFAULT %s (got %s)" % [mode, LAYERS.DEFAULT, got])
+	else:
+		var want: Array = LAYERS.LAYERS.filter(func(l): return not (l in LAYERS.NEVER_ALL))
+		_check(got == want, "layers %s: expected all non-scorch layers %s (got %s)" % [mode, want, got])
+
+
 func _check_shield_sparks(fx, streaks: POOLS.Pool, p: Vector3) -> void:
 	var old_layers := OS.get_environment("VS_LAYER_SPLIT")
 	var t0: float = fx.now
-	for mode in ["off", "all"]:
-		OS.set_environment("VS_LAYER_SPLIT", mode)
+	for arm in [["off", "off"], ["", "default"], ["all", "all"]]:
+		var mode: String = str(arm[1])
+		OS.set_environment("VS_LAYER_SPLIT", str(arm[0]))
 		LAYERS.reset()
+		_check_layer_set(mode)
 		# Issue 3323 (RULEBOOK 6.9a): breaking shield hits replace straight-line sparks with authored Blender
 		# impact-thread flipbooks; absorbed shield crits emit no spray or break threads.
 		for look in ["ion", "gauss"]:
@@ -159,6 +179,10 @@ func _check_shield_sparks(fx, streaks: POOLS.Pool, p: Vector3) -> void:
 			_check(streaks.emitted == before and _curved_spark_count(fx) == curved_before
 				and _authored_break_count(fx) == break_before,
 				label + ": a fully absorbed crit has no spark spray or break threads")
+			if look == "gauss":
+				var want_shield := mode != "off"
+				_check(_has_visible_pic(fx, "wgas_add|lw_shield_arc_gauss") == want_shield,
+					label + ": shield layer owns gauss arc=%s" % want_shield)
 			contact["breaking"] = true
 			var t_brk: float = fx.now + 1.0
 			WEAP._impact(fx, look, 3, null, contact, t_brk, Color.WHITE, Vector3.RIGHT, {"shield": 8}, 1.0, 0.15)
@@ -171,9 +195,37 @@ func _check_shield_sparks(fx, streaks: POOLS.Pool, p: Vector3) -> void:
 				"%s: a shield break throws authored flipbooks with zero legacy sparks (authored %d, shared %d, curved %d)" % [label, authored, shared, curved])
 			fx.now = t_brk + 2.0
 			fx._run_later()
+		_check_impact_ember_layer(fx, streaks, p, mode)
+		_check(not fx.dstate.has("lw_missing"), "layers %s: missing weapon layer atlases %s" % [mode, fx.dstate.get("lw_missing", {})])
 	fx.now = t0
 	OS.set_environment("VS_LAYER_SPLIT", old_layers)
 	LAYERS.reset()
+
+
+func _check_impact_ember_layer(fx, streaks: POOLS.Pool, p: Vector3, mode: String) -> void:
+	var log_before: int = (fx.dstate.get("impact_layer_log", []) as Array).size()
+	var streaks_before: int = streaks.emitted
+	var curved_before := _curved_spark_count(fx)
+	var t_emb: float = fx.now + 0.1
+	WEAP._impact_embers(fx, p, Vector3.UP, t_emb, 1.0, 6, "shell", WEAP._impact_response(null), null)
+	fx.now = t_emb + 0.1
+	fx._run_later()
+	var log_after: Array = fx.dstate.get("impact_layer_log", [])
+	var want_impact := mode != "off"
+	var log_ok := (log_after.size() == log_before + 1 and str(log_after[log_after.size() - 1][0]) == "lw_impact_embers") if want_impact else (log_after.size() == log_before)
+	var ember_pic := _has_visible_pic(fx, "wgas|lw_impact_embers")
+	_check(log_ok and ember_pic == want_impact and streaks.emitted == streaks_before
+		and _curved_spark_count(fx) == curved_before,
+		"layers %s: impact embers use impact layer=%s (log_ok=%s, visible=%s) with zero streak/curved sparks" % [mode, want_impact, log_ok, ember_pic])
+	fx.now = t_emb + 4.0
+	fx._run_later()
+
+
+func _has_visible_pic(fx, pic_key: String) -> bool:
+	for child in fx.get_children():
+		if child is MeshInstance3D and child.visible and str(child.get_meta("pic_key", "")) == pic_key:
+			return true
+	return false
 
 
 func _authored_break_count(fx) -> int:

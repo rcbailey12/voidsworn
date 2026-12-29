@@ -123,7 +123,7 @@ func tick_active_play(dt: float) -> void:
 # ======================= setup =======================
 # load_tables requires these keys in the merged Godot rules and campaign tables.
 # After editing either JSON file, run res://rules/tools/reseal_tables.gd.
-const REQUIRED_TABLES = ["ABILITIES", "ADMIRALS", "ARCHETYPES", "ARC_NAME", "ARC_VARIANT", "ASPECTS", "BEVENTS", "BOONS", "BOON_D", "BOON_FX", "BOON_NEED", "BOSS_DMG", "BOSS_ENC", "BOSS_FAC", "BOSS_SCALE", "CAPTAINS", "CAUSE_WORD", "CINDER_FIRST_RUN", "CINDER_PRIZES", "CMD_TEXT", "CORE_EAT_FX", "CORE_EAT_HULL", "DEEP_MAPS", "ENCOUNTERS", "ENC_POOL", "ENC_SPECIAL", "EVENTS", "EVENT_FALLBACK", "FACTIONS", "FAC_GATES", "FAC_MAP", "FAC_REGION", "FAC_VERBS", "FAC_WNAMES", "FAC_WTRAIT", "FAVOUR_TIERS", "FNAMES", "FX_CAPS", "HEAT", "HULLS", "HULL_VARIANTS", "KILL_CAUSES", "KIND_WORD", "LEGACY", "MAP_NAME", "MASTERY_PERKS", "LINEAGE_XP", "LINEAGE_TREES", "CAPSTONE_MASTERY_PERKS", "CAPSTONE_MASTERY_FX", "MASTERY_I_FX", "MODULES", "MOD_NAMES", "MOD_NEED", "MORE_SHIP_NAMES", "HUNTER_ADAPT", "HUNTER_ADAPT_FAC", "HUNTER_BEAT_WORD", "HUNTER_CLOCK", "HUNTER_FAC", "HUNTER_LINES", "HUNTER_PERSONA", "HUNTER_TRAITS", "HUNTER_VOICE", "HUNTER_WEAK", "NODE_INFO", "NODE_MODS", "PATRONS", "PERKS", "RAMP", "RANKS", "RANK_XP", "RARITY", "REGIONS", "REGION_BIOME", "RELICS", "RELIC_CARDS", "RELIC_NAMES", "REWARD_DEF", "REWARD_FACE", "ROCK_KINDS", "RUN_FACTIONS", "RUN_WORD", "SECTOR_CONDS", "SECTOR_POOL", "SHAPES", "SHIP_NAMES", "TREE_FX", "W", "WING_PERKS", "WING_XP", "WIN_TITLE", "WTRAITS", "LATE_SHOP", "CULLET", "BIO_KILL"]
+const REQUIRED_TABLES = ["ABILITIES", "ADMIRALS", "ARCHETYPES", "ARC_NAME", "ARC_VARIANT", "ASPECTS", "BEVENTS", "BOONS", "BOON_D", "BOON_FX", "BOON_NEED", "BOSS_DMG", "BOSS_ENC", "BOSS_FAC", "BOSS_SCALE", "CAPTAINS", "CAUSE_WORD", "CINDER_FIRST_RUN", "CINDER_PRIZES", "CMD_TEXT", "CORE_EAT_FX", "CORE_EAT_HULL", "DEEP_MAPS", "ENCOUNTERS", "ENC_POOL", "ENC_SPECIAL", "EVENTS", "EVENT_FALLBACK", "FACTIONS", "FAC_GATES", "FAC_MAP", "FAC_REGION", "FAC_VERBS", "FAC_WNAMES", "FAC_WTRAIT", "FAVOUR_TIERS", "FNAMES", "FX_CAPS", "HEAT", "HULLS", "HULL_VARIANTS", "KILL_CAUSES", "KIND_WORD", "LEGACY", "MAP_NAME", "MASTERY_PERKS", "LINEAGE_XP", "LINEAGE_TREES", "CAPSTONE_MASTERY_PERKS", "CAPSTONE_MASTERY_FX", "MASTERY_I_FX", "MK_TRAITS", "MODULES", "MOD_NAMES", "MOD_NEED", "MORE_SHIP_NAMES", "HUNTER_ADAPT", "HUNTER_ADAPT_FAC", "HUNTER_BEAT_WORD", "HUNTER_CLOCK", "HUNTER_FAC", "HUNTER_LINES", "HUNTER_PERSONA", "HUNTER_TRAITS", "HUNTER_VOICE", "HUNTER_WEAK", "NODE_INFO", "NODE_MODS", "PATRONS", "PERKS", "RAMP", "RANKS", "RANK_XP", "RARITY", "REGIONS", "REGION_BIOME", "RELICS", "RELIC_CARDS", "RELIC_NAMES", "REWARD_DEF", "REWARD_FACE", "ROCK_KINDS", "RUN_FACTIONS", "RUN_WORD", "SECTOR_CONDS", "SECTOR_POOL", "SHAPES", "SHIP_NAMES", "TREE_FX", "W", "WING_PERKS", "WING_XP", "WIN_TITLE", "WTRAITS", "LATE_SHOP", "CULLET", "BIO_KILL"]
 func load_tables(path: String = TABLES_PATH, rules_path: String = TablesLoader.RULES_TABLES_PATH) -> String:
 	flush_async_saves()
 	var res := TablesLoader.load_campaign_merged(path, rules_path, REQUIRED_TABLES)
@@ -4151,12 +4151,14 @@ func ACT_repairAll() -> void:
 	if not _apply_preview_op("repairAll").is_empty(): shipyardScreen(yard_node)
 func _mk_up3(sh) -> void:
 	if float(sh["mk"]) < 3: sh["mk"] = float(sh["mk"]) + 1
+func mk_traits(ship: Dictionary) -> Array: return Derive.mk_traits(ship, HULLS, FACTIONS, TB)
 func ACT_upgradeMk(uid: String) -> void:
 	var p := _apply_preview_op("upgradeMk", uid)
 	if p.is_empty(): return
 	var s: Dictionary = p["ship"]
 	tel("shop", {"k": "mk", "id": s["tpl"], "cost": p["price"]})
-	toast(str(s["name"]) + " refitted to Mk " + roman(s["mk"]) + "."); shipyardScreen(yard_node)
+	var won := mk_traits(s)
+	toast(str(s["name"]) + " refitted to Mk " + roman(s["mk"]) + ("." if won.is_empty() else ": " + str(won.back()["n"]) + ".")); shipyardScreen(yard_node)
 func ACT_sellShip(uid: String) -> void:
 	if RUN["fleet"].size() <= 1: return
 	var s = _ship(uid)

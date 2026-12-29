@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const net = require('net');
-const { spawn, spawnSync } = require('child_process');
+const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
 const { killTestChild, killTestPid, onTestChildError, testPidExists } = require('./test_teardown');
 const pc = path.resolve(__dirname, '../../../tools/pc');
@@ -360,27 +360,51 @@ async function main() {
   const skyArgs = skyStep.split('"%JW_GODOT%" ')[1].split(' > ')[0]
     .replace('%OJ_REPO%\\godot', () => game).replaceAll('%O%', () => root);
   const timingArgs = skyArgs.replace('stop_sky_shots.gd', 'stop_sky_timing.gd').replace('--part map_podium', '--part timing');
-  function classify(args, requested = '', why = '') {
-    const result = spawnSync(process.execPath, [helper, 'classify'], {
-      input: JSON.stringify({ exe: gd, args, cwd: root, requested }), encoding: 'utf8',
-      env: { ...process.env, PC_GPU_MODE: requested, PC_GPU_SHARED_WHY: why }
+  function classifyAsync(args, requested = '', why = '') {
+    return new Promise((resolve, reject) => {
+      const p = spawn(process.execPath, [helper, 'classify'], {
+        windowsHide: true,
+        env: { ...process.env, PC_GPU_MODE: requested, PC_GPU_SHARED_WHY: why }
+      });
+      let out = '', err = '';
+      p.stdout.on('data', b => { out += b; });
+      p.stderr.on('data', b => { err += b; });
+      p.on('error', reject);
+      p.on('close', code => code === 0 ? resolve(JSON.parse(out)) : reject(new Error(err || `classify exit ${code}`)));
+      p.stdin.end(JSON.stringify({ exe: gd, args, cwd: root, requested }));
     });
-    assert.equal(result.status, 0, result.error?.message || result.stderr);
-    return JSON.parse(result.stdout);
   }
-  assert.equal(classify(skyArgs).mode, 'shared');
-  assert.equal(classify(timingArgs).mode, 'solo');
-  assert.equal(classify(timingArgs, 'shared').mode, 'solo');
-  assert.equal(classify(timingArgs, 'shared', '  ').mode, 'solo');
-  assert.equal(classify(timingArgs, '', 'reason alone does not override').mode, 'solo');
-  assert.equal(classify(timingArgs, 'solo', 'explicit solo still wins').mode, 'solo');
-  assert.equal(classify('--headless ' + timingArgs, 'shared', 'headless has no GPU claim').mode, '');
+  async function classifyAll(items) {
+    const out = new Array(items.length);
+    let next = 0;
+    const worker = async () => { while (next < items.length) { const i = next++; out[i] = await classifyAsync(...items[i]); } };
+    await Promise.all(Array.from({ length: Math.min(6, items.length) }, worker));
+    return out;
+  }
   const reason = 'picture probe shares a script with timing';
-  const override = classify(timingArgs, 'shared', reason);
+  const benches = [timingArgs + ' --measure', timingArgs + ' --bench', '--script res://scene_gate.gd -- --measure', 'res://bench/scene_gate.tscn'];
+  const cli3242 = await classifyAll([
+    [skyArgs],
+    [timingArgs],
+    [timingArgs, 'shared'],
+    [timingArgs, 'shared', '  '],
+    [timingArgs, '', 'reason alone does not override'],
+    [timingArgs, 'solo', 'explicit solo still wins'],
+    ['--headless ' + timingArgs, 'shared', 'headless has no GPU claim'],
+    [timingArgs, 'shared', reason],
+    ...benches.map(bench => [bench, 'shared', reason]),
+  ]);
+  assert.equal(cli3242[0].mode, 'shared');
+  assert.equal(cli3242[1].mode, 'solo');
+  assert.equal(cli3242[2].mode, 'solo');
+  assert.equal(cli3242[3].mode, 'solo');
+  assert.equal(cli3242[4].mode, 'solo');
+  assert.equal(cli3242[5].mode, 'solo');
+  assert.equal(cli3242[6].mode, '');
+  const override = cli3242[7];
   assert.equal(override.mode, 'shared');
   // Artoo on PR 3252: a reason never shares an explicit bench flag or known bench entry point.
-  for (const bench of [timingArgs + ' --measure', timingArgs + ' --bench', '--script res://scene_gate.gd -- --measure', 'res://bench/scene_gate.tscn'])
-    assert.equal(classify(bench, 'shared', reason).mode, 'solo', bench);
+  benches.forEach((bench, i) => assert.equal(cli3242[8 + i].mode, 'solo', bench));
   const overrideRoot = path.join(root, 'shared-override');
   put(path.join(overrideRoot, 'gpu_go.txt'), 'GPU cleared');
   const acquire = ['acquire', overrideRoot, override.label, String(process.pid)];
@@ -412,17 +436,29 @@ async function main() {
     ['control beats solo', `${slice} -- --part beats --out "${root}/control/beats_solo" --commit 4787fc08`, ''],
     ['head shots', `--path "${project}" ${fixed} --script "${copiedShots}" -- --part shots --out "${root}/head/shots" --commit fbafe1c3 --seed 1206 --no-tips`, 'solo']
   ];
-  for (const [step, args, requested] of steps) assert.equal(classify(args, requested).mode, 'shared', `step ${step} start gpu=shared (watchdog)`);
-  assert.equal(classify(steps[0][1]).mode, 'shared', 'DECALS stays shared even after its stale mode mark is removed');
-  assert.equal(classify(`${slice} -- --part beats --crowd`).mode, 'shared');
-  assert.equal(classify(`${slice} -- --part silhouette`).mode, 'shared');
-  assert.equal(classify(`${slice} -- --part timing --res 1080`).mode, 'solo');
-  assert.equal(classify(`${slice} -- --part timing --res 2160`, 'shared', 'not a picture').mode, 'solo');
-  assert.equal(classify(`${postfx} -- --out "${root}" --timing`).mode, 'solo');
   const lookScene = `--path "${game}" ${windowed} res://bench/look_bench.tscn`;
-  assert.equal(classify(`${lookScene} -- --part moments`).mode, 'shared');
-  assert.equal(classify(`${lookScene} -- --part moments --measure`).mode, 'solo', 'an explicit bench flag wins over the picture shortcut');
-  assert.equal(classify(`${postfx} -- --out "${root}" --benchmark`).mode, 'solo');
+  const cli3280 = await classifyAll([
+    ...steps.map(([, args, requested]) => [args, requested]),
+    [steps[0][1]],
+    [`${slice} -- --part beats --crowd`],
+    [`${slice} -- --part silhouette`],
+    [`${slice} -- --part timing --res 1080`],
+    [`${slice} -- --part timing --res 2160`, 'shared', 'not a picture'],
+    [`${postfx} -- --out "${root}" --timing`],
+    [`${lookScene} -- --part moments`],
+    [`${lookScene} -- --part moments --measure`],
+    [`${postfx} -- --out "${root}" --benchmark`],
+  ]);
+  steps.forEach(([step], i) => assert.equal(cli3280[i].mode, 'shared', `step ${step} start gpu=shared (watchdog)`));
+  assert.equal(cli3280[3].mode, 'shared', 'DECALS stays shared even after its stale mode mark is removed');
+  assert.equal(cli3280[4].mode, 'shared');
+  assert.equal(cli3280[5].mode, 'shared');
+  assert.equal(cli3280[6].mode, 'solo');
+  assert.equal(cli3280[7].mode, 'solo');
+  assert.equal(cli3280[8].mode, 'solo');
+  assert.equal(cli3280[9].mode, 'shared');
+  assert.equal(cli3280[10].mode, 'solo', 'an explicit bench flag wins over the picture shortcut');
+  assert.equal(cli3280[11].mode, 'solo');
   pass('3280: the three reported watchdog steps are shared, but the actual slice and postfx timing modes are solo');
 
   const raceRoot = path.join(root, 'race');

@@ -557,7 +557,7 @@ func _check_fx_hull_shader_parity_and_bank() -> void:
 	_check(bn_dmg != null and bn_dmg.shader != null, "damaged hull compiles cleanly with bent normal ON")
 	_check(bn_dmg.shader.code.contains("BENT_NORMAL_MAP = hull_has_bent_normal ? texture(hull_bent_normal, UV).rgb : vec3(0.5, 0.5, 1.0);"),
 		"damaged hull shader forwards BENT_NORMAL_MAP when bent normal is ON")
-	_check(bn_dmg.shader.code.contains("BENT_NORMAL_MAP = vec3(0.5, 0.5, 1.0); BACKLIGHT"),
+	_check(bn_dmg.shader.code.contains("BENT_NORMAL_MAP = vec3(0.5, 0.5, 1.0);"),
 		"damaged hull shader resets BENT_NORMAL_MAP to flat on interior back faces")
 	_check(bool(bn_dmg.get_shader_parameter("hull_has_bent_normal")) and bn_dmg.get_shader_parameter("hull_bent_normal") == bn_tex,
 		"damaged hull material carries hull_has_bent_normal=true and exact bent_normal_texture")

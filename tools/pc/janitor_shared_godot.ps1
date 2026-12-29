@@ -89,15 +89,24 @@ function Get-RetainedSharedDonors($pool, $compat) {
   # The answer also names every donor that cannot be read right now, wherever it stands: it stays for this sweep, takes
   # neither place, and nothing older goes on its account.
   $retained = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-  $donors = @([IO.DirectoryInfo]::new($pool).GetDirectories("import-*-$compat") | Where-Object {
-    $_.Name -cmatch '\Aimport-[0-9a-f]{40}-[0-9a-f]{64}\z' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+  # Scan both name lengths together, but count the two warm places separately for each full key.
+  $prefix = $compat.Substring(0,16)
+  $donors = @([IO.DirectoryInfo]::new($pool).GetDirectories("import-*-$prefix*") | Where-Object {
+    $_.Name -cmatch $script:sharedDonorPattern -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
   } | Sort-Object @{ Expression = 'LastWriteTimeUtc'; Descending = $true }, Name)
-  $usable = 0
+  $usable = @{}
   foreach ($donor in $donors) {
     try {
+      try { $index = Read-SharedDonorIndex $donor.FullName } catch {
+        if (Test-SharedReadError $_.Exception) { throw }
+        # A broken index cannot tell us which pair came before it. Still protect held outputs behind a full pair.
+        if ($usable.ContainsValue(2)) { Assert-SharedDonorReadable $donor }
+        Log "shared Godot donor $($donor.Name) is not kept warm: unusable manifest: $($_.Exception.Message)"
+        continue
+      }
       # Both places are taken. This one may go, unless somebody is using it.
-      if ($usable -eq 2) { Assert-SharedDonorReadable $donor; continue }
-      $problem = Get-SharedDonorProblem $donor.FullName -StructureOnly:($donors.Count -le 2)
+      if ($usable[$index.Compat] -eq 2) { Assert-SharedDonorReadable $donor; continue }
+      $problem = Get-SharedDonorProblem $donor.FullName -StructureOnly:($donors.Count -le 2) -Index $index
     } catch {
       Log "shared Godot donor $($donor.Name) stays for this sweep, it could not be read: $($_.Exception.Message)"
       $null = $retained.Add($donor.Name)
@@ -105,7 +114,7 @@ function Get-RetainedSharedDonors($pool, $compat) {
     }
     if ($problem) { Log "shared Godot donor $($donor.Name) is not kept warm: $problem"; continue }
     $null = $retained.Add($donor.Name)
-    $usable++
+    $usable[$index.Compat]++
   }
   return ,$retained
 }
@@ -141,7 +150,8 @@ function Clear-SharedGodotCache($root, $mirror, $now, $dryRun) {
         } catch { Log "kept interrupted shared Godot delete $($dir.Name): $($_.Exception.Message)" }
         continue
       }
-      if ($dir.Name -cnotmatch '\A(?:(?:import|render|stage)-([0-9a-f]{40})-[0-9a-f]{32,64}|fleet-(?:[0-9a-f]{64}|stage-[0-9a-f]{32}))\z') { continue }
+      if ($dir.Name -cnotmatch $script:sharedDonorPattern -and
+          $dir.Name -cnotmatch '\A(?:(?:import|render|stage)-([0-9a-f]{40})-[0-9a-f]{32,64}|fleet-(?:[0-9a-f]{64}|stage-[0-9a-f]{32}))\z') { continue }
       $pin = $Matches[1]
       if ($dir.LastWriteTimeUtc -gt $now.AddDays(-1)) { continue }
       if ($fleet -and $dir.Name -ceq "fleet-$fleet") { continue }
@@ -149,10 +159,11 @@ function Clear-SharedGodotCache($root, $mirror, $now, $dryRun) {
       try {
         if (Get-BoardKeepReason $dir.FullName) { continue }
         if (Cleanup-Paused $root) { return }
-        if ($dir.Name -cmatch '\Aimport-[0-9a-f]{40}-([0-9a-f]{64})\z') {
-          $compat = $Matches[1]
-          if (-not $retained.ContainsKey($compat)) { $retained[$compat] = Get-RetainedSharedDonors $pool $compat }
-          if ($retained[$compat].Contains($dir.Name)) { continue }
+        if ($dir.Name -cmatch $script:sharedDonorPattern) {
+          $compat = $Matches[2]
+          $prefix = $compat.Substring(0,16)
+          if (-not $retained.ContainsKey($prefix)) { $retained[$prefix] = Get-RetainedSharedDonors $pool $compat }
+          if ($retained[$prefix].Contains($dir.Name)) { continue }
         }
         $stats = Measure-CleanupDirectory $dir -Snapshot:(-not $dryRun)
         if ($stats.Latest -gt $now.AddDays(-1)) { continue }

@@ -43,6 +43,7 @@ const MIX_RELEASE := 0.25
 const ENGINE_ATTACK_S := 0.25
 const ENGINE_RELEASE_S := 0.35
 const STEAL_FADE_S := 0.06
+const DEATH_BED_STEAL_FADE_S := 0.35
 # Issue 4641 (B16A): a ship's own damage cues (dmg_*) asked for below this gain are the light ones: a penetrating hit's small
 # vent, a dead generator's sputter. The failure itself is asked for at full gain.
 const LIGHT_DAMAGE_GAIN := 0.5
@@ -75,7 +76,7 @@ var on := true
 # 1.0 is the mix as it was before the sliders existed.
 var effects_vol := 1.0
 var tactical_vol := 1.0
-var max_voices := 34
+var max_voices := 64
 var _amb: AudioStreamPlayer
 var _terrain_beds := {}
 var _late_beds := {}   # one opening request per bed while its clip is still being prefetched
@@ -120,6 +121,7 @@ static var _dips := {}          # not GPU: plain numbers and bus names
 const DIP_KEEP := 16            # dips one channel remembers at most (the shallowest ending soonest goes first)
 static var _clock_lost := 0.0   # seconds the tree has spent paused
 static var _clock_held := -1.0  # wall time the current pause began, -1 while running
+static var _tree_pause_held := false   # issue 4988: tree pause owns the hold, distinct from manual _hold_clock()
 static var _focus_muted := false
 static var _setting_muted := {}   # not GPU: the buses a volume setting muted, so it opens only those again (issue 4641)
 # Cues changed in issue 771, so the bake's legacy pass can render the old (main) sound:
@@ -150,7 +152,7 @@ func _notification(what: int) -> void:
 	match what:
 		# Ask the tree: switching one node off (a parked stage) sends PAUSED too, and must not stop everyone's clock.
 		NOTIFICATION_ENTER_TREE, NOTIFICATION_PAUSED, NOTIFICATION_UNPAUSED:
-			_hold_clock(get_tree().paused)
+			_sync_tree_pause(get_tree().paused)
 		NOTIFICATION_APPLICATION_FOCUS_OUT:
 			if not silent:
 				_focus_mute(true)
@@ -181,6 +183,9 @@ func _ready() -> void:
 	if silent:
 		set_process(false)
 		return
+	# Issue 4988: the front-end UI sound bank keeps processing while the tree is paused; combat SFX stays pausable (issue 4153).
+	if only == "ui_" and process_mode == Node.PROCESS_MODE_INHERIT:
+		process_mode = Node.PROCESS_MODE_ALWAYS
 	_buses()
 	if only.is_empty():
 		add_to_group("battle_mixers")
@@ -758,10 +763,30 @@ static func _now() -> float:
 	return (wall if _clock_held < 0.0 else _clock_held) - _clock_lost
 
 
+# Issue 4988: only the UI sound bank processes while paused (Main/UiSound); combat SFX stays frozen (issue 4153).
+func _processes_while_paused() -> bool:
+	if silent or only.is_empty():
+		return false
+	var n: Node = self
+	while n != null and n.process_mode == Node.PROCESS_MODE_INHERIT:
+		n = n.get_parent()
+	return n != null and (n.process_mode == Node.PROCESS_MODE_ALWAYS or n.process_mode == Node.PROCESS_MODE_WHEN_PAUSED)
+
+
 # Issue 4212: the menus' own sound node (only != "") keeps playing under an F9 note, so its voices start, end and are freed
 # on wall time; on the held clock a click made during the note was never freed until the note closed.
 func _vnow() -> float:
-	return Time.get_ticks_usec() / 1000000.0 if not only.is_empty() else _now()
+	return Time.get_ticks_usec() / 1000000.0 if _processes_while_paused() else _now()
+
+
+static func _sync_tree_pause(paused: bool) -> void:
+	if paused:
+		if not _tree_pause_held:
+			_tree_pause_held = true
+			_hold_clock(true)
+	elif _tree_pause_held:
+		_tree_pause_held = false
+		_hold_clock(false)
 
 
 static func _hold_clock(paused: bool) -> void:
@@ -930,7 +955,7 @@ func play(name: String, o := {}) -> void:
 	if start <= 0.01:
 		_start(name, o, [], slot)
 	else:
-		get_tree().create_timer(start, false, false, true).timeout.connect(_start_pending.bind(generation, name, o, slot))
+		get_tree().create_timer(start, _processes_while_paused(), false, true).timeout.connect(_start_pending.bind(generation, name, o, slot))
 
 
 func _light_damage(name: String, o: Dictionary) -> bool:
@@ -1208,7 +1233,7 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 		else:
 			# Voice caps can free a player before its stagger expires. A weak reference
 			# avoids a freed lambda capture, which errors before its body can guard it.
-			get_tree().create_timer(start, false, false, true).timeout.connect(_play_pending.bind(weakref(p), v))
+			get_tree().create_timer(start, _processes_while_paused(), false, true).timeout.connect(_play_pending.bind(weakref(p), v))
 		v.players.append(p)
 		v.base.append(gain * float(L.g))
 		v.layer_fade_at.append(layer_fade_at)
@@ -1255,6 +1280,8 @@ func _process(delta: float) -> void:
 		for p in v.players:
 			if is_instance_valid(p):
 				p.global_position = v.pos
+	if _processes_while_paused():
+		_sync_tree_pause(get_tree().paused)
 	var now := _now()
 	_reap(_vnow())
 	if not only.is_empty():
@@ -1310,7 +1337,8 @@ func _stop_voice(v: Dictionary) -> void:
 
 func _steal(v: Dictionary) -> void:
 	_drop(v)
-	var fade_s := ENGINE_RELEASE_S if v.name == "engine" and not str(v.get("tag", "")).is_empty() else STEAL_FADE_S
+	var fade_s := ENGINE_RELEASE_S if v.name == "engine" and not str(v.get("tag", "")).is_empty() else (
+		DEATH_BED_STEAL_FADE_S if v.name == "death_bed" else STEAL_FADE_S)
 	for p in v.players:
 		if is_instance_valid(p):
 			if p.has_meta("_fade_tw"):

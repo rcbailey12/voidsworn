@@ -86,6 +86,15 @@ static func boon_fx(id: Variant, m: float, on_unknown: Callable = Callable()) ->
 		"d_burnswarm": return {"sqIgnite": 0.3}
 		"d_hunter": return {"momCrit": 25.0}
 		"d_inferno": return {"broadIgnite": 0.4, "fireLong": 1.0, "fireDmg": 4.0}
+		"d_ironbrood": return {"lineGuard": 0.15, "hullRegenPct": 0.05}
+		"d_deadlock": return {"stillCrit": 25.0, "longAim": 2.0}
+		"d_arcswarm": return {"sqIon": 0.75, "arcShort": 12.0}
+		"d_arcram": return {"ramArc": 20.0, "burnEv": 15.0}
+		"d_arcflash": return {"breakBoom": 15.0, "fireDmg": 6.0}
+		"d_predator": return {"sqCrit": 25.0, "feast": 0.06}
+		"d_apexrush": return {"ramHeal": 0.12, "speed": 1.0}
+		"d_solarlance": return {"lanceIgnite": 1.0, "huntPct": 0.25}
+		"d_burnrun": return {"momIgnite": 0.5, "momPct": 0.05}
 		"i_wall": return {"wallBrace": 1.0, "wallPlus": 0.1 * (m - 1.0)}
 		"s_chain": return {"chainSh": m / 3.0}
 		"h_brood": return {"broodTithe": 1.0, "broodRepair": 0.1 * (m - 1.0)}
@@ -176,6 +185,24 @@ static func core_eat_fx(run: Variant, ship: Dictionary, hulls: Dictionary, facti
 	var eat_table: Dictionary = tb["CORE_EAT_FX"]
 	var row: Variant = eat_table.get(rdict["eatenCore"])
 	return [(row as Dictionary)["fx"]] if row is Dictionary else [{"hpPct": float(tb["CORE_EAT_HULL"])}]
+
+
+# Issue 4940 (PT10 P3.2): Mk II unlocks the hull class milestone and Mk III adds the faction masterwork, oldest first. A Carrier
+# with no hangar (the Gun-hulk) takes the Cruiser row. Wings and boss hulls have no class row, so they get neither.
+static func mk_traits(ship: Dictionary, hulls: Dictionary, factions: Dictionary, tb: Dictionary) -> Array:
+	var mk: float = float(z0(ship.get("mk")))
+	if mk < 2.0:
+		return []
+	var table: Dictionary = tb["MK_TRAITS"]
+	var h: Dictionary = hulls[ship["tpl"]]
+	var cls: String = str(h.get("cls"))
+	if cls == "Carrier" and not jt(h.get("hangar")):
+		cls = "Cruiser"
+	var by_cls: Dictionary = table["cls"]
+	if not by_cls.has(cls):
+		return []
+	var by_fac: Dictionary = table["fac"]
+	return [by_cls[cls]] if mk < 3.0 else [by_cls[cls], by_fac[faction_of_tpl(ship["tpl"], hulls, factions)]]
 
 
 static func w_name(fac: Variant, id: Variant, fac_wnames: Dictionary, wpn: Dictionary) -> Variant:
@@ -302,6 +329,8 @@ static func derive(
 			lst.append((perks[p] as Dictionary)["fx"])
 	lst += asp
 	lst += core_eat_fx(run, ship, hulls, factions, tb)
+	for row: Dictionary in mk_traits(ship, hulls, factions, tb):
+		lst.append(row["fx"])
 	var fx := sum_fx(lst, tb["FX_CAPS"])
 	var mk_val: float = float(ship["mk"]) if jt(ship.get("mk")) else 1.0
 	var mm: float = 1.0 + MK_STEP * (mk_val - 1.0)

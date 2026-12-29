@@ -1,5 +1,5 @@
 extends SceneTree
-## Issues 4525 and 4595 (Refs 4366): the 78 rows of REWARD_FACE (47 protocols, 14 captain perks, 17 refits), read through
+## Issues 4525 and 4595 (Refs 4366): the 87 rows of REWARD_FACE (56 protocols, 14 captain perks, 17 refits), read through
 ## reward_face.gd, the one reader. For each row at each rarity:
 ##   1. The rows are the live protocols, perks and refits, none missing and none extra.
 ##   2. Every mark and corner mark is a real KEEL mark, and no two rewards of a family wear the same pair.
@@ -21,7 +21,7 @@ const Dialog := preload("res://ui/campaign/t3_dialog.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
 
-const ROWS := {"boon": 47, "perk": 14, "refit": 17}
+const ROWS := {"boon": 56, "perk": 14, "refit": 17}
 const GENERIC := ["salvage", "perk", "refit"]   # the kit's crate, chevrons and plate say what kind of card it is, not what it does
 const FORMATS := ["pct+", "pct-", "pct", "pts+", "add", "sub", "flat"]
 const DASHES := [0x2014, 0x2013, 0x2212]   # em dash, en dash, true minus
@@ -63,7 +63,7 @@ func _run() -> void:
 		R = api.R
 		_play_typed()
 		var bad := _faults(C.REWARD_FACE)
-		check(C.REWARD_FACE.size() == 78 and bad.is_empty(), "all 78 rows are whole, true and short enough (%d rows; faults: %s)" % [C.REWARD_FACE.size(), bad])
+		check(C.REWARD_FACE.size() == 87 and bad.is_empty(), "all 87 rows are whole, true and short enough (%d rows; faults: %s)" % [C.REWARD_FACE.size(), bad])
 		_reader()
 		_property()
 		_planted()

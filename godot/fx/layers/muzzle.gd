@@ -87,7 +87,7 @@ static func blast(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float, 
 # Issue 3130: layered light-weapon muzzle coverage (las, auto, prism, plasma, plasma_cannon, bio) sized by weapon_weight.gd (R493).
 # Spends zero flash budget (book=false); dry factions skip flame and embers.
 static func light_muzzle(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float, px: float,
-		profile: int, src = null, w := 1, mn := Vector3.ZERO) -> void:
+		profile: int, src = null, w := 1, mn := Vector3.ZERO, lit := true) -> void:
 	var W = _w()
 	var u: float = fx.unit
 	var faction: String = W._spark_faction(src)
@@ -122,7 +122,7 @@ static func light_muzzle(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: 
 		if w >= 2 and not ballistic and not organic and not fx.reduce_flashing:
 			W.spawn_w2_muzzle_petals(fx, p + dir * 0.04 * k * u, dir, t, col, sz * (0.68 if w >= 3 else 0.52), 0.20, w >= 3)
 			fx.dst(p + dir * 0.32 * k * u, t + 0.02, 0.28, 0.50 * k, 1.35 * k, 1, 0.15 if w >= 3 else 0.10, dir)
-	if not ballistic:
+	if lit and not ballistic:
 		var bounce_dir: Vector3 = (mn + dir * 0.4).normalized() if mn.length_squared() > 0.01 else dir
 		var lp: Vector3 = p + bounce_dir * 1.0 * k * u if mn.length_squared() > 0.01 else p + offset
 		fx.light(lp, t, maxf(lifetime, 0.28), 4.0 if organic else 5.5, col, 1, 20.0)
@@ -254,7 +254,8 @@ static func hatch(fx, lk: String, from: Vector3, mn: Vector3, ed: Vector3, tl: f
 		fx.record_spawn(src, from, true)
 	if fx.quality == "low":
 		return
-	# the hatch light spill on the hull round the tube mouth
+	# The hatch runs once per rack. Its spill ends as the round clears the tube.
+	fx.light(from, tl, W.LAUNCH_EJECT[lk], W.ORDNANCE_LIGHT.hatch, cold, 1, 14.0)
 	BOOK.draw(fx, "lw_muzzle_heat", from + mn * 0.15 * k * fx.unit, mn, tl, 0.8 * sz, 0.32, cold, 1.3 * _calm(fx),
 		Vector3.ZERO, 1.0, 0.0)
 
@@ -271,6 +272,8 @@ static func ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 	var t0 := float(p["t0"])
 	var nozzle: Vector3 = (p["a"] as Vector3) - d * 1.2 * k * u * (0.55 if lk == "rockets" else 1.0)
 	var hot := fac_engine.lerp(Color.WHITE, 0.4)
+	if fx.quality != "low" and p.has("lead_round"):
+		fx.light(nozzle, t0, 0.35, W.ORDNANCE_LIGHT.ignite * W.ORDNANCE_RUNGS[lk], fac_engine, 1, 22.0)
 	if lk == "star" and BOOK.has("lw_muzzle_release_star"):
 		var extent: float = BOOK.size(fx, {}, float(p["force"]))
 		BOOK.draw_flash(fx, "lw_muzzle_release_star", nozzle, d, t0, extent, 0.16, hot, 2.4, 13)

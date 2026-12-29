@@ -321,7 +321,7 @@ def build(work, run, pin, mirror, issue, comment):
         require(review.digest(run / "station" / (code + ".glb")) == expected, f"Bad {code} SHA-256")
     approved = approval(issue, comment, bake)
     report(f"Bake {bake}\nRuntime {pin}\nApproval {approved}")
-    archive(git, root, pin, "godot", KIT)
+    archive(git, root, pin, "godot", KIT, "tools/recipe/gltf_frame_clean.py", "tools/recipe/destruct_v2.py")
     fleet = root / "godot"
     kit = root / KIT
     review.digest(fleet / "assets/ships/a4_props.gd")
@@ -371,6 +371,7 @@ def build(work, run, pin, mirror, issue, comment):
     require(manifest["generator_sha256"] == generator_hash == review.digest(generator)
             and manifest["material_source_sha256"] == hashes["station_T2"] == review.digest(t2),
             "Debris manifest hash mismatch")
+    require(manifest.get("frame_clean") is True, "Debris was not frame cleaned")
     glb = debris / "station_T2_debris.glb"
     glb_hash = review.digest(glb)
     sys.path.insert(0, str(root / "tools/colab"))

@@ -25,7 +25,8 @@ const FLAGS := ["authored_look", "rim_soft"]
 # fixture hulls: code -> [faction, extras on the hull and parts materials]
 const FIXTURES := {
 	"ZZ3057A": ["voidsworn", {"authored_look": 1, "rim_soft": 1, "rim": 0.03, "rim_tint": 0.2, "ao_light": 0.93}],
-	"ZZ3057B": ["ithar", {"authored_look": 1, "rim": 0.04, "rim_tint": 0.1, "ao_light": 0.93}],
+	# issue 4977: under the faction's 0.55 floor, so it passes only when LOOK.hull lets an authored value stand
+	"ZZ3057B": ["ithar", {"authored_look": 1, "rim": 0.04, "rim_tint": 0.1, "ao_light": 0.25}],
 	# Artoo on PR 3060: the negative case. The key survives but its value is not 1, so look.gd's authored branch is off;
 	# consumer_problems() must name it, so a real hull in that state can never pass.
 	"ZZ3057C": ["voidsworn", {"authored_look": 0, "rim_soft": 1, "rim": 0.03, "rim_tint": 0.2, "ao_light": 0.93}],
@@ -172,9 +173,7 @@ static func consumer_problems(want: Dictionary, ex: Dictionary, look: BaseMateri
 	if not is_equal_approx(look.rim, rim):
 		out.append("LOOK.hull rim %.4f, authored %.4f" % [look.rim, rim])
 	if LOOK.fleet_lighting_enabled() and want.has("ao_light"):
-		var ao := float(want["ao_light"])
-		if not resp.is_empty():
-			ao = maxf(ao, float(resp[3]))
+		var ao := float(want["ao_light"])   # issue 4977: no faction floor over an authored value
 		if not is_equal_approx(look.ao_light_affect, ao):
 			out.append("LOOK.hull ao_light %.3f, authored %.3f" % [look.ao_light_affect, ao])
 	return out

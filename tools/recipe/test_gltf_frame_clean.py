@@ -6,6 +6,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent; SHARED = HERE.parent / 'blender/kits/shared'; sys.path[:0] = [str(HERE), str(SHARED)]
 import check_export as CE, contract_selftest as CS, destruct_v2 as D2, destruct_v2_selftest as D2T, gltf_frame_clean as GFC
+from test_nonship_export_clean import NonShipExport  # noqa: F401  look_warnings_selftest.py loads this module, so CI runs those cases too (issue 4964)
 SHIP = str(HERE / 'ships/C15s_23.json')
 
 def _check(shipj, d):

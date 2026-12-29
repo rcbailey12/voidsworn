@@ -259,7 +259,11 @@ func _tile(label: String, value: String, col := BONE) -> Control:
 
 
 func _safe_int(x) -> int:
-	return int(x) if (x is int or x is float) else 0
+	return int(x) if (x is int or x is float) and is_finite(x) else 0
+
+
+func _titles_of(entry: Variant) -> Dictionary:
+	return entry["titles"] if entry is Dictionary and entry.get("titles") is Dictionary else {}
 
 
 func _n(x) -> String:
@@ -421,7 +425,7 @@ func _admiral_card(id: String, a: Dictionary) -> Control:
 	v.set_meta("admiral", id)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	v.add_theme_constant_override("separation", px(6))
-	var fl: Array = a.get("flagships", [])
+	var fl: Array = a["flagships"].filter(func(x): return x is String) if a.get("flagships") is Array else []
 	var picture := PanelContainer.new()
 	picture.name = "PictureBand"
 	picture.custom_minimum_size.y = px(132)
@@ -451,7 +455,7 @@ func _admiral_card(id: String, a: Dictionary) -> Control:
 	v.add_child(lbl(str(parts[0]).to_upper(), 34, BONE, goth))
 	var fac: String = story.admiral_fac(id)
 	v.add_child(lbl((str(parts[1]) + " · " if parts[1] != "" else "") + str(story.FAC.get(fac, {}).get("n", fac)), 17, BONE2))
-	var best := int(a.get("best", 0))
+	var best := _safe_int(a.get("best"))
 	var available := _layout_size.x / k - 144.0
 	var hero_cols := mini(3, maxi(1, int(available / 355.0)))
 	var card_w := (available - 40.0 * float(hero_cols - 1)) / float(hero_cols)
@@ -471,9 +475,10 @@ func _admiral_card(id: String, a: Dictionary) -> Control:
 		stats.add_child(group)
 	v.add_child(stats)
 	var detail := Kit.disclosure(v, "Full record", "Career", k)
-	var tl: Dictionary = a.get("titles", {})
+	var tl := _titles_of(a)
 	for t in tl:
-		detail.add_child(Kit.role_label("%s (%d)" % [story.career.title_name(str(t), fac), int(tl[t])], "Career", "alias", k))
+		if _safe_int(tl[t]) > 0:
+			detail.add_child(Kit.role_label("%s (%d)" % [story.career.title_name(str(t), fac), _safe_int(tl[t])], "Career", "alias", k))
 	var arc: String = story.career.arc_title(fac, id)
 	if not arc.is_empty(): Kit.append_text(detail, arc, "Career", "rule", k)
 	detail.add_child(Kit.role_label("Flagships", "Career", "heading", k, BONE, semi, "label"))
@@ -545,14 +550,15 @@ func _medals() -> void:
 func _titles() -> void:
 	var TD: Dictionary = story.career.titles_data
 	body.add_child(Kit.role_label("The strongest fighting style earns a title after %d or more battles." % int(TD.get("min_battles", 3)), "Career", "lead", k, BONE2))
-	var history: Array = _P().get("history", [])
+	var history := _valid_history()
 	var faction := str(history.back().get("fac", "sunward")) if not history.is_empty() else "sunward"
 	if story.C != null and story.C.RUN is Dictionary: faction = str(story.C.RUN.get("fac", faction))
 	var earned := {}
-	for id in _P().get("admirals", {}):
-		var tl: Dictionary = _P()["admirals"][id].get("titles", {})
+	var admirals: Variant = _P().get("admirals")
+	for entry in (admirals.values() if admirals is Dictionary else []):
+		var tl := _titles_of(entry)
 		for t in tl:
-			earned[t] = int(earned.get(t, 0)) + int(tl[t])
+			earned[t] = int(earned.get(t, 0)) + maxi(0, _safe_int(tl[t]))
 	var rows: Array = TD.get("titles", []).duplicate()
 	rows.append(TD.get("fallback", {}))
 	for t in rows:
@@ -574,9 +580,13 @@ func _titles() -> void:
 		body.add_child(p)
 
 
-func _history() -> void:
+func _valid_history() -> Array:
 	var raw: Variant = _P().get("history")
-	var h: Array = raw.filter(preload("res://story/career.gd").valid_history_row) if raw is Array else []
+	return raw.filter(preload("res://story/career.gd").valid_history_row) if raw is Array else []
+
+
+func _history() -> void:
+	var h := _valid_history()
 	if h.is_empty():
 		body.add_child(lbl("No runs recorded yet.", 17, BONE3))
 		return
@@ -610,7 +620,7 @@ func _history() -> void:
 
 
 func _chronicle() -> void:
-	var ch: Array = _P().get("chronicle", [])
+	var ch: Array = _P()["chronicle"] if _P().get("chronicle") is Array else []
 	body.add_child(lbl("Each faction tells its own story across a run's three sectors, settled against your Hunter.", 17, BONE2))
 	var g := _grid(3, 10)
 	g.add_theme_constant_override("h_separation", px(10))
@@ -630,27 +640,29 @@ func _chronicle() -> void:
 		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		v.add_child(lbl(str(story.FAC.get(fac, {}).get("n", fac)), 18, BONE if not done.is_empty() else BONE3, semi))
 		var A: Dictionary = story.career.arcs().get(fac, {})
-		var rw: Dictionary = _P().get("arc_rewards", {}).get(fac, {})
+		var rw: Dictionary = story.career.arc_reward(fac)
 		v.add_child(lbl(str(A.get("arc", "")), 17, GILT if not rw.is_empty() else BONE3))
 		if done.is_empty():
 			v.add_child(lbl("Not yet told.", 17, BONE3))
 		else:
 			var last: Dictionary = done[done.size() - 1]
-			v.add_child(lbl("%s. Rival: %s." % ["Finished" if bool(last.get("won", false)) else "Fell at the Hollow Sun", str(last.get("rival", "")) + ((" of " + str(last["rival_fac"])) if str(last.get("rival_fac", "")) != "" else "")], 17, BONE2))
+			var rival: String = last["rival"] if last.get("rival") is String else ""
+			if last.get("rival_fac") is String and last["rival_fac"] != "": rival += " of " + last["rival_fac"]
+			v.add_child(lbl("%s. Rival: %s." % ["Finished" if last.get("won") == true else "Fell at the Hollow Sun", rival], 17, BONE2))
 			var said: Dictionary = last.get("said", {}) if last.get("said") is Dictionary else {}
 			if not said.is_empty():
 				var ks: Array = said.keys()
 				ks.sort()
 				var parts: Array = []
 				for k in ks:
-					parts.append(str(said[k]).trim_suffix("."))
-				v.add_child(lbl(". ".join(PackedStringArray(parts)) + ".", 17, BONE3))
-			if str(last.get("first_lost", "")) != "":
+					if said[k] is String: parts.append(str(said[k]).trim_suffix("."))
+				if not parts.is_empty(): v.add_child(lbl(". ".join(PackedStringArray(parts)) + ".", 17, BONE3))
+			if last.get("first_lost") is String and last["first_lost"] != "":
 				v.add_child(lbl("First ship lost: the " + str(last["first_lost"]) + ".", 17, BONE3))
 		if not rw.is_empty():
-			v.add_child(lbl("Title: " + str(rw.get("title", "")), 17, GILT))
-			if str(rw.get("unlock", "")) != "":
-				v.add_child(lbl("Hull unlocked: " + str(A.get("unlock_name", rw["unlock"])), 17, BONE3))
+			if rw.get("title") is String: v.add_child(lbl("Title: " + str(rw["title"]), 17, GILT))
+			if rw.get("unlock") is String and not rw["unlock"].is_empty():
+				v.add_child(lbl("Hull unlocked: " + str(A.get("unlock_name", rw.get("unlock"))), 17, BONE3))
 		h.add_child(v)
 		p.add_child(h)
 		g.add_child(p)

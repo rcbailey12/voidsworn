@@ -46,6 +46,8 @@ for p in (HERE, SHARED, R209):
 
 import paint_stack as PS  # noqa: E402
 import parts as BAY_PARTS  # noqa: E402
+sys.path.append(str(REPO / 'tools' / 'recipe'))
+from gltf_frame_clean import clean_glb  # noqa: E402
 
 ALBEDO_RES = 1024
 DATA_RES = 512   # lossless PNG resolution for seamless normal and packed ORM tiles (~410 texels/bay-unit)
@@ -792,7 +794,7 @@ def verify_glb_image_formats(out_path: Path):
     print(f'[bay_kit] GLB format audit PASS: {png_count} lossless PNG (100% normal/ORM/emission), {jpg_count} JPEG albedo', flush=True)
 
 
-def export_glb(root, objs, out_path: Path):
+def export_glb(root, objs, out_path: Path, stats: dict):
     out_path.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.object.select_all(action='DESELECT')
     root.select_set(True)
@@ -816,6 +818,8 @@ def export_glb(root, objs, out_path: Path):
         export_image_add_webp=False,
         export_image_webp_fallback=False,
     )
+    for name, dropped in clean_glb(out_path).items():
+        stats[name]['tris'] -= dropped
     size_kb = out_path.stat().st_size / 1024.0
     print(f'[bay_kit] exported {out_path} ({size_kb:.1f} KiB)', flush=True)
     verify_glb_image_formats(out_path)
@@ -1072,7 +1076,7 @@ def main():
         bake_tiles(tiles_dir, samples=args.samples, use_cpu=args.cpu)
 
     root, objs, stats = build_kit_scene(tiles_dir)
-    export_glb(root, objs, out_path)
+    export_glb(root, objs, out_path, stats)
 
     report_path = tiles_dir / 'kit_manifest.json'
     report_path.write_text(json.dumps(dict(

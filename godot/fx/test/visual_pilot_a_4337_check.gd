@@ -560,14 +560,14 @@ func _check_steady_ssr_and_zero_rebake_clearcoat() -> void:
 	OS.unset_environment("VS_BATTLE_SSR")
 	var env := Environment.new()
 	LOOK.battle_ssr(env, "max", [{"fac": "glasswrights"}], false, false, windowed, forward_plus)
-	_check(env.ssr_enabled and env.ssr_max_steps == 32, "Max SSR enables at 32 steps with live Glasswright hull")
+	_check(env.ssr_enabled and env.ssr_max_steps == 64, "Max SSR enables at 64 steps with live Glasswright hull")
 	LOOK.battle_ssr(env, "max", [{"fac": "glasswrights", "dead": true}], false, false, windowed, forward_plus)
-	_check(env.ssr_enabled and env.ssr_max_steps == 32,
+	_check(env.ssr_enabled and env.ssr_max_steps == 64,
 		"Max SSR stays steady when the last Glasswright hull dies (no mid-battle look flip)")
 	LOOK.battle_ssr(env, "max", [{"fac": "eclipse", "fled": true}], false, false, windowed, forward_plus)
 	_check(env.ssr_enabled, "Max SSR stays steady when the last Eclipse hull flees")
 	LOOK.battle_ssr(env, "max", [{"fac": "meridian"}], true, false, windowed, forward_plus)
-	_check(not env.ssr_enabled, "Cinema overview keeps Meridian-only SSR off")
+	_check(env.ssr_enabled, "Cinema overview gives a Meridian fleet SSR too (issue 4977)")
 	LOOK.battle_ssr(env, "max", [{"fac": "meridian"}], true, true, windowed, forward_plus)
 	_check(env.ssr_enabled, "Cinema close-focus retains Meridian SSR exception")
 	LOOK.battle_ssr(env, "high", [{"fac": "eclipse"}], false, false, windowed, forward_plus)

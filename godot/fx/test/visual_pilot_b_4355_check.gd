@@ -390,7 +390,8 @@ func _fragment(mat: ShaderMaterial, texels := {}, slot := 7.0) -> Dictionary:
 	probe.maps.merge(texels, true)
 	var out := probe.run({"UV": Vector2.ZERO, "hull_tp_w": Vector3(0, 0, 1), "hull_tp_pos": Vector3.ZERO, "hull_color_v": Vector4(1, 1, 1, 1),
 		"hull_slot": slot, "hull_tp_n": Vector3.BACK, "hull_tp_t": Vector3.RIGHT, "hull_tp_b": Vector3.UP,
-		"MODEL_MATRIX": Projection.IDENTITY, "NORMAL": Vector3.BACK, "NORMAL_MAP": Vector3(0.5, 0.5, 1), "CLEARCOAT": 0.0, "ROUGHNESS": 1.0})
+		"MODEL_MATRIX": Projection.IDENTITY, "NORMAL": Vector3.BACK, "NORMAL_MAP": Vector3(0.5, 0.5, 1),
+		"CLEARCOAT": 0.0, "ROUGHNESS": 1.0, "RIM": 0.0, "BACKLIGHT": Vector3.ZERO})
 	if not probe.trouble.is_empty(): _check(false, "the fragment runs on the CPU (%s)" % probe.trouble)
 	return out
 

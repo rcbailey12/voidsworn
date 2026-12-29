@@ -33,6 +33,7 @@ run = root / "station_run"
 shared = pc / "build/godot"
 bat = repo / "tools/pc/jobs/colab_review_bench.bat"
 kit = Path("tools/blender/kits/hegemony_station")
+cleaner = ("tools/recipe/gltf_frame_clean.py", "tools/recipe/destruct_v2.py")
 scene = Path("gen/ships/station_T2_debris.scn")
 manifests = ("gen/manifest.json", "assets/ships/manifest.json")
 archived = ("assets/ships/a4_props.gd", "assets/ships/detail/grain.png", "gen/ships/manifest.json")
@@ -66,8 +67,10 @@ def watchdog():
                            str(generator), "--", "--station", str(t2), "--out", str(out)]
         assert generator.read_text() == "runtime" and bake.digest(t2) == bake.digest(run / "station/station_T2.glb")
         assert (fleet / scene).read_text() == "old"
+        assert all((fleet.parent / name).read_text() == "runtime" for name in cleaner)
         put(glb, "generated")
-        manifest = dict(material_source_sha256=bake.digest(t2), generator_sha256=bake.digest(generator), palette="neutral")
+        manifest = dict(material_source_sha256=bake.digest(t2), generator_sha256=bake.digest(generator), palette="neutral",
+                        frame_clean=True)
         if os.environ.get("BAD_HASH"):
             manifest[os.environ["BAD_HASH"]] = "0" * 64
         bake.atomic_json(out / "debris_manifest.json", manifest)
@@ -190,7 +193,7 @@ assert not (base / "godot").exists()
     git("commit", "-qm", "bake")
     pin = git("rev-parse", "HEAD")
     git("checkout", "-qb", "pr")
-    for name in (recipe, sheet, verifier, "godot/project.godot"):
+    for name in (recipe, sheet, verifier, "godot/project.godot", *cleaner):
         put(source / name, "runtime")
     for name in (*manifests, *archived):
         put(source / "godot" / name, "runtime")
@@ -227,10 +230,11 @@ assert not (base / "godot").exists()
     put(pc / "blender_path.txt", str(blender))
     bench(words, "Missing Blender executable")
     put(blender, "fixture")
+    bench(words, "Debris was not frame cleaned", BAD_HASH="frame_clean")
     for key in ("material_source_sha256", "generator_sha256"):
         bench(words, f"Debris {key} differs", BAD_HASH=key)
         assert not (root / "checked").exists()
-    print("PASS invalid and absent runtime commits, ship debris flag, missing Blender and both hash mismatches rejected")
+    print("PASS invalid and absent runtime commits, ship debris flag, missing Blender, both hash mismatches and uncleaned debris rejected")
     bench(words, "exited 23", FAIL_RELAY="1")
     print("PASS station kept archived runtime files, excluded shared scripts and tests, and loaded both fleet manifests")
     home, = (p for p in (pc / "_ephemeral/colab_review").glob("bench-*") if p.is_dir())
