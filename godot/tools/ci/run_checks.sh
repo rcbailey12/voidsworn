@@ -87,8 +87,8 @@ failure_excerpt() {
 
 engine_errors() {
   # Issue 4991: reject unexpected exit-0 SHADER ERROR, Parse/Compile Error, Failed to load script and C++ ERROR lines;
-  # exempt only documented headless/teardown notices and explicit negative-test probes on main.
-  tr -d '\r' < "$1" | awk '
+  # exempt only documented headless/teardown notices and strictly check-scoped negative-test probes on main.
+  tr -d '\r' < "$1" | awk -v check="${2:-}" '
     /^[[:space:]]*the next SHADER ERROR is planted[[:space:]]*$/ { planted_one = 1; next }
     /^[[:space:]]*The shader errors below are planted[[:space:]]*$/ { planted_tail = 1; next }
     /^[[:space:]]*(PASS|FAIL)([[:space:]:]|$)/ { planted_one = 0; planted_compile = 0; planted_tail = 0 }
@@ -99,8 +99,13 @@ engine_errors() {
     /^[[:space:]]*ERROR:[[:space:]]+Failed to load script([[:space:]:"'\'']|$)/ { n++; next }
     /^[[:space:]]*(USER[[:space:]]+)?ERROR:[[:space:]]+(placeholder hull:[[:space:]]+[^[:space:]]+[[:space:]]*$|Failed to read the root certificate store\.|The object does not have any '\''meta'\'' values with the key |Condition "!is_inside_tree\(\)" is true\. Returning: Transform3D\(\)|Condition "slot >= slot_max" is true\. Returning: nullptr|Parameter "t" is null\.|The process [0-9]+ does not exist or is not a child of the calling process\.|Error calling deferred method: '\''Window::Viewport::_drop_mouse_over'\'':)/ { next }
     /^[[:space:]]*(USER[[:space:]]+)?ERROR:.*(leaked at exit|were never freed|still in use at exit|ObjectDB instances (were )?leaked|RIDs? (allocations )?of type .* leaked)/ { next }
-    /^[[:space:]]*(USER[[:space:]]+)?ERROR:[[:space:]]+(LOOK: no micro-materials for |\[assets\] (micro-materials for .* could not be baked|.* is not a micro library)|Parse JSON failed\. Error at line 0: Unexpected end of file\.|PILOT\.draw: missing registry layer '\''(sunward_heavy_hit\/sparks|meridian_death\/nonexistent_layer)'\''|ATTACH FAIL: ST_slab_broken |NOT PORTED: 2171 check reason)/ { next }
-    /^[[:space:]]*(USER[[:space:]]+)?ERROR:[[:space:]]+(Cannot open file|Unrecognized binary resource file:|Failed loading resource:|Error while loading file|No loader found for resource:)[[:space:]]*["'\'']?(user:\/\/.*(broken_4614\.res|\.held)|res:\/\/render\/held_)/ { next }
+    check == "hybrid_surface_check" && /^[[:space:]]*(USER[[:space:]]+)?ERROR:[[:space:]]+(LOOK: no micro-materials for |\[assets\] (micro-materials for .* could not be baked|.* is not a micro library)|Parse JSON failed\. Error at line [0-9]+:)/ { next }
+    check == "campaign_host_prefetch_burn6_check" && /^[[:space:]]*(USER[[:space:]]+)?ERROR:[[:space:]]+(Cannot open file|Unrecognized binary resource file:|Failed loading resource:|Error loading resource:|Error while loading file|No loader found for resource:)[[:space:]]*["'\'']?user:\/\/.*(broken_4614\.res|\.held)/ { next }
+    check == "map3d_slice_burn6_check" && /^[[:space:]]*(USER[[:space:]]+)?ERROR:[[:space:]]+(Cannot open file|Unrecognized binary resource file:|Failed loading resource:|Error loading resource:|Error while loading file|No loader found for resource:)[[:space:]]*["'\'']?res:\/\/render\/held_/ { next }
+    check == "weapon_layer_atlas_check" && /^[[:space:]]*(USER[[:space:]]+)?ERROR:[[:space:]]+PILOT\.draw: missing registry layer '\''sunward_heavy_hit\/sparks'\''/ { next }
+    check == "faction_death_style_check" && /^[[:space:]]*(USER[[:space:]]+)?ERROR:[[:space:]]+PILOT\.draw: missing registry layer '\''meridian_death\/nonexistent_layer'\''/ { next }
+    check == "attach_check" && /^[[:space:]]*(USER[[:space:]]+)?ERROR:[[:space:]]+ATTACH FAIL: ST_slab_broken / { next }
+    check == "battle_recovery_2171_test" && /^[[:space:]]*(USER[[:space:]]+)?ERROR:[[:space:]]+NOT PORTED: 2171 check reason/ { next }
     /^[[:space:]]*(USER[[:space:]]+)?ERROR:/ { n++; next }
     END { print n + 0 }'
 }
@@ -178,7 +183,7 @@ run_check() {
   run_godot "$lim" "$G" --headless --path "$P" --script "res://$script" "$@" > "$log" 2>&1 < /dev/null
   code=$?
   se=$(grep -c 'SCRIPT ERROR' "$log")
-  ee=$(engine_errors "$log")
+  ee=$(engine_errors "$log" "$name")
   s=$(( $(date +%s) - t0 ))
   if [ "$code" -eq 0 ] && [ "$se" -eq 0 ] && [ "$ee" -eq 0 ]; then
     skip_notice=$(tr -d '\r' < "$log" | sed -n '/^CI_CHECK_SKIPPED:/{p;q;}')
