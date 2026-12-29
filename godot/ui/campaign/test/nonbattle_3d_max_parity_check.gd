@@ -14,6 +14,7 @@ const CAMPAIGN := preload("res://campaign/campaign.gd")
 const CAMPAIGN_UI := preload("res://ui/campaign/campaign_ui.gd")
 const SHIP := preload("res://render/ship_view.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
+const UI_SCALE := preload("res://ui/ui_scale.gd")
 
 const HULL_FIXTURE := "res://ui/campaign/test/fixtures/nonbattle_parity_hull.tscn"
 const SHOWCASE_FAC := "hullbreakers"
@@ -39,7 +40,8 @@ class StubTitle extends CanvasLayer:
 class MockCampaignHost extends Node:
 	var ui: Node
 	var C
-	func ai_level() -> String: return "standard"
+	var ai_name := "standard"
+	func ai_level() -> String: return ai_name
 
 
 class MockPauseMenu extends CanvasLayer:
@@ -782,6 +784,103 @@ func _check_campaign_settings_refresh() -> void:
 		and chart.env.sky.radiance_size == want_rad
 		and chart.env.ssao_enabled == (not _compat) and chart._mini_key.shadow_enabled == (not _compat),
 		"campaign opened on inherited Low upgrades Map3D live to Max when Graphics switches to Max")
+
+	# R3/R4 invariant (Codex #8175762112 & Claude #8175789816): changing Graphics then Enemy AI, UI Scale,
+	# or Full Screen / viewport resize before closing Settings never spawns a layer-100 cover over PauseMenu,
+	# and runs exactly one sector rebuild on pause_menu.closed.
+	var prev_scale: float = UI_SCALE.player
+	var prev_root_sz: Vector2i = root.size
+	var pm_combo := MockPauseMenu.new()
+	tm.add_child(pm_combo)
+	tm.pause_menu = pm_combo
+	var gen_combo: int = chart._load_gen
+	tm.settings["quality"] = "high"
+	tm._campaign_setting_changed("quality")
+	host.ai_name = "veteran"
+	tm._campaign_setting_changed("ai")
+	await process_frame
+	await process_frame
+	var no_cover_after_ai := not chart.loading and not is_instance_valid(chart._cover) and chart._load_gen == gen_combo
+	UI_SCALE.set_player(1.2)
+	await process_frame
+	await process_frame
+	var no_cover_after_scale := not chart.loading and not is_instance_valid(chart._cover) and chart._load_gen == gen_combo
+	root.size = Vector2i(1600, 900)
+	await process_frame
+	await process_frame
+	var no_cover_after_fs := not chart.loading and not is_instance_valid(chart._cover) and chart._load_gen == gen_combo
+	_check(no_cover_after_ai and no_cover_after_scale and no_cover_after_fs,
+		"Graphics followed by Enemy AI, UI Scale and Full Screen resize under PauseMenu raises zero loading cover (ai=%s scale=%s fs=%s)" % [
+			str(no_cover_after_ai), str(no_cover_after_scale), str(no_cover_after_fs)])
+	pm_combo.close()
+	tm.pause_menu = null
+	await process_frame
+	await process_frame
+	var combo_ok := await _wait_map(chart)
+	var want_combo_gen: int = gen_combo if _compat else gen_combo + 1
+	var want_hi_rad: int = Sky.RADIANCE_SIZE_128 if _compat else Sky.RADIANCE_SIZE_256
+	_check(combo_ok and chart._load_gen == want_combo_gen and chart.env.sky.radiance_size == want_hi_rad
+		and not chart.env.ssao_enabled and not chart._mini_key.shadow_enabled,
+		"closing PauseMenu after multi-setting sequence triggers exactly one rebuild to High (gen=%d==%d rad=%d)" % [
+			chart._load_gen, want_combo_gen, chart.env.sky.radiance_size])
+
+	# Separate pair sweep: each follow-up trigger (Enemy AI, UI Scale, Full Screen) paired individually with Graphics.
+	var pair_steps: Array = [
+		["ai", "max"],
+		["ui_scale", "high"],
+		["fullscreen", "max"],
+	]
+	var pairs_ok := true
+	var pair_note := ""
+	for step in pair_steps:
+		var trig := str(step[0])
+		var next_q := str(step[1])
+		var pm_pair := MockPauseMenu.new()
+		tm.add_child(pm_pair)
+		tm.pause_menu = pm_pair
+		var g0: int = chart._load_gen
+		tm.settings["quality"] = next_q
+		tm._campaign_setting_changed("quality")
+		if trig == "ai":
+			host.ai_name = "standard" if host.ai_name == "veteran" else "veteran"
+			tm._campaign_setting_changed("ai")
+		elif trig == "ui_scale":
+			UI_SCALE.set_player(1.0 if not is_equal_approx(UI_SCALE.player, 1.0) else 1.2)
+		else:
+			root.size = prev_root_sz if root.size != prev_root_sz else Vector2i(1600, 900)
+		await process_frame
+		await process_frame
+		var open_clean := not chart.loading and not is_instance_valid(chart._cover) and chart._load_gen == g0
+		pm_pair.close()
+		tm.pause_menu = null
+		await process_frame
+		await process_frame
+		var done_ok := await _wait_map(chart)
+		var want_g: int = g0 if _compat else g0 + 1
+		if not open_clean or not done_ok or chart._load_gen != want_g:
+			pairs_ok = false
+			pair_note += "%s(open=%s done=%s gen=%d/%d) " % [trig, str(open_clean), str(done_ok), chart._load_gen, want_g]
+	_check(pairs_ok, "Graphics + individual follow-up setting pairs keep PauseMenu uncovered and rebuild once on close (%s)" % (
+		"all ok" if pair_note == "" else pair_note.strip_edges()))
+
+	# Enemy AI alone (no Graphics change) under open PauseMenu still refreshes danger bands immediately with zero rebuild.
+	var pm_ai := MockPauseMenu.new()
+	tm.add_child(pm_ai)
+	tm.pause_menu = pm_ai
+	var g_ai: int = chart._load_gen
+	var next_ai := "veteran" if host.ai_name != "veteran" else "standard"
+	host.ai_name = next_ai
+	tm._campaign_setting_changed("ai")
+	await process_frame
+	await process_frame
+	_check(not chart.loading and not is_instance_valid(chart._cover) and chart._load_gen == g_ai
+		and chart.intel != null and chart.intel.ai_level == next_ai,
+		"Enemy AI alone under open PauseMenu refreshes danger bands immediately with zero sector rebuild")
+	pm_ai.close()
+	tm.pause_menu = null
+	UI_SCALE.set_player(prev_scale)
+	root.size = prev_root_sz
+	await process_frame
 
 	ui.remove_meta(&"_shipyard_podium_hold")
 	CAMPAIGN_UI.prefs_path = prev_prefs

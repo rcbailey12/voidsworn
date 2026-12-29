@@ -1341,12 +1341,17 @@ func _campaign_save_quit() -> void:
 		campaign.C.act("saveQuit")
 
 
+func _defer_campaign_map_sync() -> void:
+	if _pause_open() and pause_menu.has_signal("closed") and not pause_menu.closed.is_connected(_sync_campaign_map_after_pause):
+		pause_menu.closed.connect(_sync_campaign_map_after_pause, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
+
 func _sync_campaign_map_after_pause() -> void:
 	if _pause_open() or not is_instance_valid(campaign) or not is_instance_valid(campaign.ui): return
 	var ui: Node = campaign.ui
-	if "_dirty" in ui: ui.set("_dirty", true)
 	var map_node: Variant = ui.get("map3d")
-	if is_instance_valid(map_node) and map_node is CanvasItem and (map_node as CanvasItem).visible and map_node.has_method("sync"): map_node.sync()
+	if is_instance_valid(map_node) and map_node is CanvasItem and (map_node as CanvasItem).visible and map_node.has_method("sync"):
+		if "_dirty" in ui: ui.set("_dirty", true)
+		map_node.sync()
 
 # The map's danger bands follow Enemy AI (issue 1336); graphics and comfort changes refresh mounted 3D campaign views.
 func _campaign_setting_changed(key: String) -> void:
@@ -1370,9 +1375,7 @@ func _campaign_setting_changed(key: String) -> void:
 				if map_node.has_method("_apply_quality") and (not map_node.has_method("released_for_battle") or not bool(map_node.released_for_battle())):
 					map_node._apply_quality()
 				if map_node is CanvasItem and (map_node as CanvasItem).visible and map_node.has_method("sync"):
-					if _pause_open() and pause_menu.has_signal("closed"):
-						if not pause_menu.closed.is_connected(_sync_campaign_map_after_pause):
-							pause_menu.closed.connect(_sync_campaign_map_after_pause, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
+					if _pause_open() and pause_menu.has_signal("closed"): _defer_campaign_map_sync()
 					else:
 						if mq_changed and "_dirty" in ui: ui.set("_dirty", true)
 						map_node.sync()
