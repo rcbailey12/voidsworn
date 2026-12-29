@@ -7,6 +7,12 @@ const ModalFocus = preload("res://ui/theme/modal_focus.gd")
 const Portraits = preload("res://portraits/portraits.gd")
 const Report = preload("res://ui/campaign/after_action_report.gd")
 const UiScale = preload("res://ui/ui_scale.gd")
+const REPORT_OUTER_W := 1096.0   # centered victory/defeat report outer width (1040 content + 56 frame/lane, design px)
+const CARD_MIN_W := 420.0        # 396 scroll + tooltip frame horizontal padding (design px)
+const CLEAR_GAP := 20.0          # clearance between report modal, card, and viewport edge (design px)
+
+var _beside_report := false
+var _center: CenterContainer = null; var _card: PanelContainer = null; var _k := 1.0
 
 
 static func open(parent: Control, record: Dictionary, k: float, class_label: Callable, beside_report := false) -> void:
@@ -19,6 +25,8 @@ static func open(parent: Control, record: Dictionary, k: float, class_label: Cal
 
 
 func _build(record: Dictionary, k: float, class_label: Callable, beside_report: bool) -> void:
+	_beside_report = beside_report
+	_k = k
 	var shade := ColorRect.new()
 	shade.color = Color(GS.INK, 0.64)
 	shade.mouse_force_pass_scroll_events = false
@@ -29,11 +37,9 @@ func _build(record: Dictionary, k: float, class_label: Callable, beside_report: 
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	if beside_report and size.x >= UiScale.px(1100, k):
-		center.anchor_left = 0.34
-		center.anchor_top = 0.12
 	var card := PanelContainer.new()
 	card.name = "KillmailCard"
+	_center = center; _card = card
 	card.mouse_filter = Control.MOUSE_FILTER_STOP
 	card.mouse_force_pass_scroll_events = false
 	card.add_theme_stylebox_override("panel", GS.tip(k))
@@ -94,7 +100,33 @@ func _build(record: Dictionary, k: float, class_label: Callable, beside_report: 
 		sc.custom_minimum_size.y = clampf(body.get_combined_minimum_size().y + UiScale.px(2, k), UiScale.px(237, k), maxf(UiScale.px(237, k), body_limit))
 	body.minimum_size_changed.connect(fit)
 	fit.call()
+	_on_resized()
+	if not resized.is_connected(_on_resized): resized.connect(_on_resized)
 	ModalFocus.attach(self, close)
+
+func _on_resized() -> void: _place_beside(); _place_beside.call_deferred()
+
+func _place_beside() -> void:
+	if _center == null or not is_instance_valid(_center): return
+	_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if not _beside_report: return
+	var frame: Vector2 = get_viewport_rect().size if is_inside_tree() else size
+	var vw: float = size.x if size.x > 0.0 else frame.x
+	var report_right: float = (vw + float(UiScale.px(REPORT_OUTER_W, _k))) * 0.5
+	var parent_node := get_parent()
+	if parent_node != null:
+		var dlg := parent_node.find_child("CampaignDialog", true, false) as Control
+		if dlg != null and dlg.is_visible_in_tree() and dlg.size.x > 0.0:
+			var dr := dlg.get_global_rect()
+			if absf(dr.get_center().x - global_position.x - vw * 0.5) <= 4.0: report_right = dr.end.x - global_position.x
+	var gap := float(UiScale.px(CLEAR_GAP, _k))
+	var card_w: float = maxf(float(UiScale.px(CARD_MIN_W, _k)), _card.get_combined_minimum_size().x if is_instance_valid(_card) else 0.0)
+	var clear_left := report_right + gap
+	if clear_left + card_w + gap <= vw:
+		_center.anchor_right = 0.0; _center.offset_left = clear_left
+		_center.offset_right = minf(vw - gap, clear_left + card_w + float(UiScale.px(32.0, _k)))
+	elif vw >= float(UiScale.px(1100, _k)):
+		_center.anchor_left = 0.34; _center.anchor_top = 0.12
 
 
 # The lost captain's face as the loss record shows it, at any design size (issue 4015: the debrief's named loss

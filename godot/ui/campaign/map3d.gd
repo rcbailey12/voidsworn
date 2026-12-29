@@ -42,12 +42,14 @@ const CAM_DIR := Vector3(0.0, 0.79, 0.62)
 const TOKEN_OFF := Vector3(0.0, 1.8, 3.0)   # where the fleet holds over a stop (above it, toward the camera)
 
 const GS = preload("res://ui/theme/glass_shell.gd")
+const UiScale := preload("res://ui/ui_scale.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")   # issue 1448: the map's clicks use the same ui cues as the buttons   # Lime Tactical pieces for the map words (issue #344)
 const ModalFocus = preload("res://ui/theme/modal_focus.gd")
 const Frames = preload("res://ui/campaign/map_frames.gd")   # issue 3809: ivory markers and the Hunter's diamond
 const View = preload("res://campaign/campaign_view.gd")   # the stop's words and the Hunter, read only
 const StopCard = preload("res://ui/campaign/stop_card.gd")   # issue 4781: what the one hover card shows
 const COL_W := 540.0          # the briefing column over the left of the chart (campaign_ui.gd)
+const VEIL_W := COL_W + 286.0 # design px: matches 1920 * 0.43 on 16:9 without over-darkening 21:9 ultrawide
 const NO_REPAIR := "No repair before boss"   # issue 4012: the hurt-fleet warning's words, with the kit's warning shape
 const BACKDROP_K := 0.7       # the backdrop's strength (issue 4030: lifted from 0.5 so the nebula and stars read; the core stays black)
 const LAYER_AHEAD := 2        # render layer of the stops further on (lit by the Hollow Sun at TIER_LIGHT[1])
@@ -234,7 +236,9 @@ func _ready() -> void:
 	_rim.light_color = Color(0.86, 0.9, 1.0); _rim.light_energy = MINI_RIM; _rim.light_cull_mask = MINI_MASK; vp.add_child(_rim)
 	cam = Camera3D.new(); cam.fov = 36.0; cam.near = 0.5; cam.far = 4000.0; vp.add_child(cam)
 	sheet_veil = TextureRect.new(); sheet_veil.texture = GS.sheet_veil(); sheet_veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	sheet_veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); sheet_veil.anchor_right = 0.43; sheet_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(sheet_veil)
+	sheet_veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); sheet_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(sheet_veil)
+	if not resized.is_connected(_sync_sheet_veil): resized.connect(_sync_sheet_veil)
+	_sync_sheet_veil()
 	overlay = Control.new(); overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE; overlay.draw.connect(_draw_overlay); add_child(overlay)
 	card = PanelContainer.new(); card.visible = false; card.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(card)
 	card_box = VBoxContainer.new(); card_box.add_theme_constant_override("separation", 0); card_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -357,9 +361,21 @@ func _entry_pos() -> Vector3:
 	var next = _pos({"col": 1, "y": 0.5})
 	return first - (next - first).normalized() * 16.0
 
+func _sync_sheet_veil() -> void:
+	if not is_instance_valid(sheet_veil): return
+	var vs: Vector2 = get_viewport().get_visible_rect().size if is_inside_tree() else size
+	if vs.x <= 0.0: vs = size if size.x > 0.0 else Vector2(1920.0, 1080.0)
+	var vw: float = size.x if size.x > 0.0 else vs.x
+	var cap: float = minf(vw, float(UiScale.px(VEIL_W, UiScale.k_for(vs))))
+	if vw * 0.43 > cap:
+		sheet_veil.anchor_right = 0.0; sheet_veil.offset_right = cap
+	else:
+		sheet_veil.anchor_right = 0.43; sheet_veil.offset_right = 0.0
+
 # ---------------- building the sector ----------------
 func sync() -> void:
 	sheet_veil.visible = not backdrop
+	_sync_sheet_veil()
 	if _controls_covered(): _drag = false
 	var C = _C()
 	if C == null or C.RUN == null: return
@@ -2178,7 +2194,7 @@ func _live_frame(delta: float) -> void:   # everything the map animates, only wh
 	var fr = _free_rect(); var fk0 = str(size) + "|" + _sig + "|" + str(fr.position.round()) + str(fr.size.round()); var fk = fk0 + "|" + str(_C().RUN.get("pos") == null)
 	if fk != _fit_key:
 		var snap = not _fit_key.begins_with(fk0)   # a new sector or window: no easing
-		_fit_key = fk; _fit(fr)
+		_fit_key = fk; _fit(fr); _sync_sheet_veil()
 		if snap or _fit_dist_now <= 0.0: _fit_target_now = _fit_target; _fit_dist_now = _fit_dist
 	var fe = 1.0 if rm else 1.0 - exp(-delta * 2.5)
 	_fit_target_now = _fit_target_now.lerp(_fit_target, fe); _fit_dist_now = lerpf(_fit_dist_now, _fit_dist, fe)
