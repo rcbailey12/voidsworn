@@ -9,8 +9,9 @@ extends RefCounted
 #     line and quits with exit code 1.
 # Plain errors and warnings (push_error, ERR_FAIL lines from the engine) are not SCRIPT ERRORs: a check that counts its
 # own failures with push_error keeps doing so and quits with its own code unless it opts into arm_strict(). The CI
-# runner (godot/tools/ci/run_checks.sh) fails a check on any SCRIPT ERROR or unexpected ERROR/SHADER ERROR line in its
-# log and still has its own time limit; this guard makes the check end by itself, on GitHub and on Ryan's PC alike.
+# runner (godot/tools/ci/run_checks.sh) fails a check on any SCRIPT ERROR, unplanted SHADER ERROR, Parse/Compile Error
+# or Failed to load script line in its log and still has its own time limit; this guard makes the check end by itself,
+# on GitHub and on Ryan's PC alike.
 
 const DEFAULT_LIMIT := 240.0
 

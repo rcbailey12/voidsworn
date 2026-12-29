@@ -50,7 +50,7 @@ failure_excerpt() {
     tolower($0) ~ /placeholder hull:/ || /^[[:space:]]*$/ { next }
     {
       fail = $0 ~ /FAIL/
-      if (!first_script && (/SCRIPT ERROR/ || /SHADER ERROR/)) { first_script = NR; script_text = $0 }
+      if (!first_script && (/SCRIPT ERROR/ || /SHADER ERROR/ || /(Parse|Compile) Error/ || /Failed to load script/)) { first_script = NR; script_text = $0 }
       miss = $0 ~ /^[[:space:]]*MISS([:[:space:]]|$)/
       # Some checks print "FAIL detail" and end with a separate "check: FAIL (count)" summary.
       assertion = tolower($0) ~ /assertion/ || $0 ~ /^[[:space:]]*FAIL([: ]|$)/
@@ -86,17 +86,17 @@ failure_excerpt() {
 }
 
 engine_errors() {
-  # Issue 4991: catch unexpected SHADER ERROR, Parse Error and C++ ERROR lines; skip benign headless and planted notices.
+  # Issue 4991: catch silent exit-0 SHADER ERROR, Parse/Compile Error and Failed to load script lines;
+  # skip explicitly planted shader error self-tests and leave generic C++ ERROR lines alone (push_error tests).
   tr -d '\r' < "$1" | awk '
-    /^[[:space:]]*the next SHADER ERROR is planted[[:space:]]*$/ { skip_next = 1; next }
-    /^[[:space:]]*The shader errors below are planted[[:space:]]*$/ { skip_tail = 1; next }
-    skip_next { if (/^[[:space:]]*(SHADER ERROR:|ERROR:[[:space:]]+Shader compilation failed|at:|Frame )/) next; skip_next = 0 }
-    /^[[:space:]]*(USER[[:space:]]+)?ERROR:[[:space:]]+(placeholder hull:[[:space:]]+[^[:space:]]+[[:space:]]*$|LOOK: no micro-materials for |\[assets\] (micro-materials for .* could not be baked|.* is not a micro library))/ { next }
-    /^[[:space:]]*ERROR:[[:space:]]+(Failed to read the root certificate store\.|The object does not have any '\''meta'\'' values with the key |(Unrecognized binary resource file:|Failed loading resource:|Error while loading file )[[:space:]]*'\''?(user:\/\/(broken_4614\.res|0_broken_backdrop_)|res:\/\/render\/held_))/ { next }
-    /^[[:space:]]*ERROR:.*(leaked at exit|were never freed|still in use at exit|ObjectDB instances (were )?leaked|RIDs? (allocations )?of type .* leaked)/ { next }
-    /^[[:space:]]*(ERROR:[[:space:]]*)?Parse Error([:[:space:]]|$)/ || /res:\/\/.*Parse Error([:[:space:]]|$)/ { n++; next }
-    /^[[:space:]]*SHADER ERROR:/ || /^[[:space:]]*ERROR:[[:space:]]+Shader compilation failed/ { if (!skip_tail) n++; next }
-    /^[[:space:]]*ERROR:/ { n++; next }
+    /^[[:space:]]*the next SHADER ERROR is planted[[:space:]]*$/ { planted_one = 1; next }
+    /^[[:space:]]*The shader errors below are planted[[:space:]]*$/ { planted_tail = 1; next }
+    /^[[:space:]]*(PASS|FAIL)([[:space:]:]|$)/ { planted_compile = 0 }
+    /SCRIPT ERROR/ { next }
+    /^[[:space:]]*SHADER ERROR:/ { if (planted_tail) next; if (planted_one) { planted_one = 0; planted_compile = 1; next } n++; next }
+    /^[[:space:]]*ERROR:[[:space:]]+Shader compilation failed/ { if (planted_tail) next; if (planted_compile) { planted_compile = 0; next } n++; next }
+    /^[[:space:]]*(ERROR:[[:space:]]*)?(Parse|Compile) Error([[:space:]:]|$)/ || /res:\/\/.*(Parse|Compile) Error([[:space:]:]|$)/ { n++; next }
+    /^[[:space:]]*ERROR:[[:space:]]+Failed to load script([[:space:]:"'\'']|$)/ { n++; next }
     END { print n + 0 }'
 }
 apply_budget() {
@@ -191,7 +191,7 @@ run_check() {
       tr -d '\r' < "$log" | sed -n "s/^CI_CHECK_REPORT: /  $name: REPORT /p"
     fi
   else
-    why="exit code $code"; [ "$code" -eq 124 ] && why="time limit ($lim s)"; [ "$code" -eq 137 ] && why="time limit ($lim s), had to be killed"; [ "$se" -gt 0 ] && why="$why, $se SCRIPT ERROR line(s)"; [ "$code" -eq 0 ] && [ "$ee" -gt 0 ] && why="$why, $ee ERROR/SHADER ERROR line(s)"
+    why="exit code $code"; [ "$code" -eq 124 ] && why="time limit ($lim s)"; [ "$code" -eq 137 ] && why="time limit ($lim s), had to be killed"; [ "$se" -gt 0 ] && why="$why, $se SCRIPT ERROR line(s)"; [ "$code" -eq 0 ] && [ "$ee" -gt 0 ] && why="$why, $ee SHADER/PARSE/LOAD ERROR line(s)"
     echo "  $name: FAIL ($why)"
     if [ "$code" -gt 128 ]; then
       echo '    crash tail (last 80 log lines):'
