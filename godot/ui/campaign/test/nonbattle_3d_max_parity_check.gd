@@ -552,6 +552,7 @@ func _check_map3d(settings_host: SettingsHost) -> void:
 	root.add_child(ui)
 	ui.map_quality = "high"
 	ui.bind(c)
+	if ui.teaching != null: ui.teaching.disabled = true
 	var chart: MAP3D = ui.map3d
 	chart.set_quality("high")
 	await process_frame
@@ -657,10 +658,12 @@ func _check_campaign_settings_refresh() -> void:
 	CAMPAIGN_UI.prefs_path = map_prefs_tmp
 	c.persist_on = false; c.fixed_clock = true; c.seed_rng(5009); c.newRun("vex", "sunward")
 	c.mapScreen()
+	root.size = Vector2i(1920, 1080)
 	var ui := CAMPAIGN_UI.new()
 	root.add_child(ui)
 	ui.map_quality = "high"
 	ui.bind(c)
+	if ui.teaching != null: ui.teaching.disabled = true
 	var chart: MAP3D = ui.map3d
 	await process_frame
 	chart.sync()
@@ -792,7 +795,8 @@ func _check_campaign_settings_refresh() -> void:
 	# runs CampaignUI redraws through map3d.sync() without spawning a layer-100 cover over PauseMenu,
 	# and runs exactly one sector rebuild on pause_menu.closed.
 	var prev_scale: float = UI_SCALE.player
-	var prev_root_sz: Vector2i = root.size
+	var prev_root_sz: Vector2i = Vector2i(1920, 1080)
+	root.size = prev_root_sz
 	var pm_combo := MockPauseMenu.new()
 	tm.add_child(pm_combo)
 	tm.pause_menu = pm_combo
@@ -894,6 +898,8 @@ func _check_campaign_settings_refresh() -> void:
 
 func _run() -> void:
 	OS.add_logger(_spy)
+	root.content_scale_size = Vector2i.ZERO
+	root.size = Vector2i(1920, 1080)
 	var saved_manifest := _install_hull_fixture()
 	var settings_host := SettingsHost.new()
 	settings_host.name = "Main"
