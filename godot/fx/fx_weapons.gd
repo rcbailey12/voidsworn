@@ -2314,32 +2314,40 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 	return fx.dstate["weapon_flipbook_shader"]
 
 
-# The star's baked facets need their own glass shading. The gas shader's hot pulse clips the dark faces and seams
-# alike. Reframe the baked nucleus into a point-first crystal and let the atlas, not a white glow, carry the detail.
+# Only the solid prism reaches full alpha. Its depth hides the back facets and the root of the attached braid.
 static func _weapon_body_shader(fx) -> Shader:
 	if not fx.dstate.has("weapon_body_shader"):
 		_weapon_shader(fx)
 		var code: String = fx.dstate["weapon_flipbook_code"]
+		code = SH.patch(code, "depth_draw_never", "depth_prepass_alpha")
 		code = SH.patch(code, "varying float elapsed;", """
-uniform float star_piece = 0.0; // etched core, glints, attached wake
+uniform float star_piece = 1.0; // 0 etched prism, 1 glints, 2 attached wake
 uniform vec3 seam_glass = vec3(0.0);
 varying float elapsed;""")
 		code = SH.patch(code, "vec2 up = mix(vec2(sin(spin), cos(spin)), axis, directional);", """
-	vec2 forward = (VIEW_MATRIX * vec4(normalize(MODEL_MATRIX[0].xyz), 0.0)).xy;
-	vec2 up = length(forward) > 0.01 ? normalize(forward) : vec2(0.0, 1.0);""")
-		code = SH.patch(code, "vec2 offset = ", """
-	if (star_piece > 1.5) { local.y -= 0.18; } // tuck the baked wake's tip into the back of the core
-	vec2 offset = """)
+	vec3 forward = (VIEW_MATRIX * vec4(normalize(MODEL_MATRIX[0].xyz), 0.0)).xyz;
+	vec2 up = length(forward.xy) > 0.01 ? normalize(forward.xy) : vec2(0.0, 1.0);""")
+		code = SH.patch(code, "card_spot = offset;", """
+	vec3 reach = vec3(offset, 0.0);
+	if (star_piece < 0.5) {
+		// Preserve the mesh in all three axes, including when the shared pixel floor enlarges it.
+		reach = (VIEW_MATRIX * (MODEL_MATRIX * vec4(VERTEX, 0.0))).xyz * (size / max(1.45 * extent, 0.0001));
+	} else if (star_piece > 1.5) {
+		// The root stays inside the aft bevel at every throttle and camera angle.
+		reach = (vec3(right * local.x, 0.0) + forward * (local.y - 0.17)) * size;
+	}
+	offset = reach.xy;
+	view_c.z += reach.z;
+	particle_depth = -view_c.z;
+	card_spot = offset;""")
 		code = SH.patch(code, "float a = floor(frame); float b = min(a + 1.0, 15.0);", """
 	float phase = elapsed * mix(1.4, 0.5, fx_calm);
 	frame = star_piece > 1.5 ? 2.5 - 2.5 * cos(phase * 6.2831853) : fract(phase) * 16.0;
 	float a = floor(frame); float b = mod(a + 1.0, 16.0);""")
 		code = SH.patch(code, "vec2 fa = (texture(motion", """
 	if (star_piece < 0.5) {
-		// Warp the baked round contour into a diamond, keeping the etched faces and motion maps aligned.
-		float y = clamp(abs(uv.y - 0.5) / 0.16, 0.0, 1.0);
-		float taper = max(0.25, sqrt((1.0 - y) / (1.0 + y)));
-		uv.x = 0.5 + (uv.x - 0.5) / taper;
+		// Fold the etched centre of each atlas cell around both sides of the prism.
+		uv = vec2(0.5) + vec2(abs(UV.y - 0.5) - 0.25, 0.5 - UV.x) * vec2(0.42, 0.22);
 	}
 	vec2 fa = (texture(motion""")
 		code = SH.patch(code, "float fade = mix(1.0 - smoothstep(0.70, 1.0, age), pow(clamp(UV.y, 0.0, 1.0), 0.7), looping);",
@@ -2350,8 +2358,10 @@ varying float elapsed;""")
 	vec3 prism = mix(seam_glass * vec3(2.0, 5.0, 4.5), weapon_tint, smoothstep(0.43, 0.57, UV.x));
 	vec3 glass = mix(seam_glass * 0.65, prism, smoothstep(0.04, 0.56, etch));
 	if (star_piece < 0.5) {
-		glass *= mix(0.62, 1.2, smoothstep(0.48, 0.53, UV.x)) * mix(0.85, 1.08, lit);
-		ALPHA = smoothstep(0.22, 0.85, gas.a) * soft;
+		vec3 facet = dot(NORMAL, VIEW) < 0.0 ? -NORMAL : NORMAL;
+		glass *= 0.74 + 0.52 * dot(facet, sun);
+		glass += weapon_tint * (0.32 * (1.0 - max(dot(facet, VIEW), 0.0)));
+		ALPHA = 1.0;
 	} else {
 		glass = prism * (0.45 + 0.65 * etch);
 		ALPHA = gas.a * soft * opacity;
@@ -2945,6 +2955,12 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 				p["baked_wake"] = wake
 			if node.has_meta("baked_body"):
 				LAYERS.mod("body").arm_star(fx, p, node)
+				var core: MeshInstance3D = node.get_meta("baked_body")[0]
+				var extent: float = (core.material_override as ShaderMaterial).get_shader_parameter("extent")
+				# Match the etched core's footprint and use the same physical nose for contact on every pool reuse.
+				var width := 0.30 if core.mesh is SphereMesh else 0.78
+				core.scale = Vector3(0.45, width, width) * (extent / maxf(node.scale.x, 0.0001))
+				node.set_meta("solid_bounds", core.transform * core.get_aabb())
 			if node.has_meta("baked_star_tail"):
 				trail_layer.arm_star(fx, p, node)
 		if contact:
@@ -3139,10 +3155,20 @@ static func _drive_end(p: Dictionary) -> float:
 	return minf(float(p["t1"]), float(p.get("dead_at", INF)))
 
 
+static func _set_throttle(node: Node3D, power: float, plane := Vector4.ZERO) -> void:
+	(node.get_meta("motor", null) as ShaderMaterial).set_shader_parameter("throttle", power)
+	if node.has_meta("baked_star_tail"):
+		var tail: MeshInstance3D = node.get_meta("baked_star_tail")
+		var mat := tail.material_override as ShaderMaterial
+		mat.set_shader_parameter("flight_plane", plane)
+		mat.set_shader_parameter("pic_shape", Vector2(lerpf(0.32, 0.85, power), 0.85 * power))
+		mat.set_shader_parameter("opacity", 0.80 * power)
+
+
 static func _drive_off(node: Node3D) -> void:
 	if not node.has_meta("motor"):
 		return
-	(node.get_meta("motor") as ShaderMaterial).set_shader_parameter("throttle", 0.0)
+	_set_throttle(node, 0.0)
 	_kit_nozzle_dark(node, true)
 	_ordnance_layers(node, false)
 
@@ -3159,11 +3185,9 @@ static func _flight_plane(p: Dictionary, node: Node3D) -> Vector4:
 static func _drive_step(fx, p: Dictionary, node: Node3D, dir: Vector3) -> void:
 	var age: float = fx.now - float(p["t0"])
 	var power := smoothstep(0.0, 0.06, age) * smoothstep(0.0, 0.08, _drive_end(p) - fx.now)
-	(node.get_meta("motor", null) as ShaderMaterial).set_shader_parameter("throttle", power)
 	var plane := _flight_plane(p, node)
+	_set_throttle(node, power, plane)
 	if node.has_meta("baked_star_tail"):
-		var tail: MeshInstance3D = node.get_meta("baked_star_tail")
-		(tail.material_override as ShaderMaterial).set_shader_parameter("flight_plane", plane)
 		return
 	var plume: MeshInstance3D = node.get_meta("drive_plume", null)
 	var mat := plume.material_override as ShaderMaterial
@@ -3492,7 +3516,12 @@ static func _make_projectile_body(fx, lk: String, faction: String, key: String) 
 		node.add_child(body)
 	if lk == "star" and not _old_launch:
 		var body_layer = LAYERS.mod("body")
-		if body_layer != null and body_layer.build_star(fx, node):
+		if body_layer != null:
+			body_layer.build_star(fx, node)
+		if node.has_meta("baked_body"):
+			var core: MeshInstance3D = node.get_meta("baked_body")[0]
+			var prism := _w2_glb_mesh(fx, w2_round_file("prism", faction))
+			core.mesh = prism if prism != null else body.mesh
 			body.hide()
 		var trail_layer = LAYERS.mod("trail")
 		if trail_layer != null:
@@ -3547,6 +3576,9 @@ static func _make_projectile_body(fx, lk: String, faction: String, key: String) 
 	plume.name = "exhaust"
 	plume.mesh = quad
 	plume.position.x = -2.0 if lk == "star" else nozzle
+	if kit != null and lk == "torp" and faction == "sunward":
+		# The lip is at -1.187 and the glowing throat spans -1.084 to -0.945 in the Sunward kit.
+		plume.position.x = bounds.position.x + 0.14
 	var exhaust: ShaderMaterial = _fresh(fx, "proj_exhaust_mat", func() -> ShaderMaterial:
 		var m: ShaderMaterial = DEATH.flipbook_material(fx, "vent", "small")
 		m.shader = _weapon_shader(fx)

@@ -42,7 +42,7 @@ static func build_star(fx, node: Node3D) -> void:
 	var kind := kind_for("star")
 	if kind.is_empty():
 		return
-	var tail := BODY.card(fx, node, kind, 2, Vector2(0.85, 0.85), 0.80)
+	var tail := BODY.card(fx, node, kind, 2, Vector2.ZERO, 0.0) # the live throttle sets size and opacity
 	tail.hide()
 	node.set_meta("baked_star_tail", tail)
 

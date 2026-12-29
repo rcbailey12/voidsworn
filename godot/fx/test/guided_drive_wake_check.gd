@@ -37,6 +37,51 @@ func _nozzle(body: Node3D, lit: bool) -> void:
 		_check(row[0].get_surface_override_material(row[1]) == row[2 if lit else 3], "nozzle lit=%s" % lit)
 
 
+func _sunward_seat(body: Node3D, plume: MeshInstance3D) -> void:
+	var casing: AABB = body.get_meta("solid_bounds", AABB())
+	var inside := false
+	for row: Array in body.get_node("kit_body").get_meta("nozzles", []):
+		var port := row[0] as MeshInstance3D
+		var throat: AABB = port.transform * port.get_aabb()
+		inside = inside or throat.has_point(plume.position)
+	_check(inside and plume.position.x > casing.position.x + 0.08, "plume starts inside the glowing throat, past the lip")
+
+
+func _star_geometry(body: Node3D) -> void:
+	var pieces: Array = body.get_meta("baked_body", [])
+	if pieces.is_empty():
+		_check(false, "missing star body")
+		return
+	var core: MeshInstance3D = pieces[0]
+	var bounds: AABB = body.get_meta("solid_bounds", AABB())
+	_check(core.is_visible_in_tree() and core.mesh is ArrayMesh and bounds.is_equal_approx(core.transform * core.get_aabb())
+		and minf(bounds.size.y, bounds.size.z) > 0.38 * bounds.size.x, "solid prism sets contact bounds")
+	# A non-flat mesh still looks flat if its shader billboards the vertices. Check both sides in an oblique view.
+	var near_side := Vector3.ZERO
+	var far_side := Vector3.ZERO
+	for v: Vector3 in core.mesh.get_faces():
+		if v.z > near_side.z: near_side = v
+		if v.z < far_side.z: far_side = v
+	_check(near_side.z > 0.0 and far_side.z < 0.0, "crystal faces straddle the flight axis")
+	var view := Transform3D(Basis.from_euler(Vector3(0.35, 0.62, 0.1)), Vector3(0, 0, -20))
+	var probe := PROBE.new(core.material_override as ShaderMaterial, {"scene_t": 1.0, "fx_px": 0.0,
+		"VIEW_MATRIX": Projection(view), "MODEL_MATRIX": Projection(core.transform), "PROJECTION_MATRIX": Projection(Transform3D.IDENTITY)})
+	for v: Vector3 in [near_side, far_side]:
+		var got: Vector4 = probe.run({"VERTEX": v, "flight_plane": Vector4.ZERO}).get("POSITION", Vector4.ZERO)
+		_check(probe.trouble.is_empty() and Vector3(got.x, got.y, got.z).distance_to(view * (core.transform * v)) < 0.0001,
+			"drawn crystal retains its depth " + probe.trouble)
+
+
+# Project the actual braid at battle range. The minimum pixel size must not hold the tail open.
+func _braid(mat: ShaderMaterial, time: float) -> Vector3:
+	var probe := PROBE.new(mat, {"scene_t": time, "fx_px": 1.0, "VIEW_MATRIX": Projection(Transform3D(Basis.IDENTITY, Vector3(0, 0, -170))),
+		"MODEL_MATRIX": Projection(Transform3D.IDENTITY), "PROJECTION_MATRIX": Projection.create_perspective(45.0, 16.0 / 9.0, 1.0, 2000.0)})
+	var seat: Vector4 = probe.run({"VERTEX": Vector3.ZERO, "flight_plane": Vector4.ZERO}).get("POSITION", Vector4.ZERO)
+	var end: Vector4 = probe.run({"VERTEX": Vector3(0, -0.5, 0)}).get("POSITION", Vector4.ZERO)
+	_check(probe.trouble.is_empty(), "braid projection " + probe.trouble)
+	return Vector3(seat.x, seat.x - end.x, float(mat.get_shader_parameter("opacity")))
+
+
 func _wake(fx: FX, p: Dictionary, low: bool) -> void:
 	var rocket: bool = p.lk == "rockets"
 	var first: float = p.t0 + (0.21 if rocket else 0.23)
@@ -143,17 +188,33 @@ func _case(faction: String, low: bool, pd: bool) -> void:
 	var state: int = fx.rng.state
 	_check(piece.is_visible_in_tree() and plume.visible != star and p.has("baked_wake") and not p.has("trail"), "one drive")
 	if star:
+		_star_geometry(body)
+		var cold := _braid(mat, fx.now)
+		_at(fx, t + 0.03)
+		var rising := _braid(mat, fx.now)
+		_at(fx, t + 0.06)
+		var full := _braid(mat, fx.now)
+		_check(full.x < 0.0 and full.y > 0.0 and full.z > 0.0 and cold.is_equal_approx(Vector3(full.x, 0, 0))
+			and rising.is_equal_approx(full * Vector3(1, 0.5, 0.5)), "braid lights and extends from a fixed seat over 60 ms")
 		_at(fx, t + 0.8)
 		_check(piece.global_position.is_equal_approx(body.global_position) and not p.has("combat_wake_last"), "attached star")
 		for part: MeshInstance3D in body.get_meta("baked_body", []):
 			var part_mat := part.material_override as ShaderMaterial
 			_check(part_mat.get_shader_parameter("flight_plane") == mat.get_shader_parameter("flight_plane"), "star plane")
+		_drive_corners(mat, p, fx.now)
+		for remaining: float in [0.06263, 0.04593, 0.02933, 0.01263]:
+			_at(fx, stop - remaining)
+			var power := smoothstep(0.0, 0.08, remaining)
+			_check(piece.is_visible_in_tree() and _braid(mat, fx.now).is_equal_approx(full * Vector3(1, power, power)),
+				"braid length and glow track cutoff at %f s" % remaining)
 	else:
 		_at(fx, t + 0.03)
+		if faction == "sunward": _sunward_seat(body, plume)
 		_check(is_equal_approx(float(mat.get_shader_parameter("extent")), body.scale.x * 0.5), "60 ms rise")
 		var lengths: Array[float] = []
 		for age: float in [0.06, 0.10, 0.14]:
 			_at(fx, t + age)
+			if faction == "sunward": _sunward_seat(body, plume)
 			lengths.append(float(mat.get_shader_parameter("aspect")))
 			_check(is_equal_approx(float(mat.get_shader_parameter("extent")), body.scale.x)
 				and mat.get_shader_parameter("intensity") == 2.0, "steady full drive")
@@ -166,9 +227,9 @@ func _case(faction: String, low: bool, pd: bool) -> void:
 		fx.reduce_motion = false
 		fx.reduce_flashing = false
 		_wake(fx, p, low)
-	_at(fx, stop - 0.04)
-	_check(star or is_equal_approx(float(mat.get_shader_parameter("extent")), body.scale.x * 0.5), "80 ms fall")
-	_drive_corners(mat, p, fx.now)
+		_at(fx, stop - 0.04)
+		_check(is_equal_approx(float(mat.get_shader_parameter("extent")), body.scale.x * 0.5), "80 ms fall")
+		_drive_corners(mat, p, fx.now)
 	var plane: Vector4 = mat.get_shader_parameter("flight_plane")
 	var bounds: AABB = body.get_meta("solid_bounds", AABB())
 	for i in 8:
@@ -177,6 +238,8 @@ func _case(faction: String, low: bool, pd: bool) -> void:
 	_check(fx.rng.state == state, "flight RNG")
 	_at(fx, stop)
 	_nozzle(body, false)
+	if star:
+		_check((mat.get_shader_parameter("pic_shape") as Vector2).y == 0.0 and mat.get_shader_parameter("opacity") == 0.0, "braid off at cutoff")
 	_check(not p.lit and not piece.visible and not plume.visible and body.get_meta("motor", null).get_shader_parameter("throttle") == 0.0
 		and p.has("down") == pd and body.visible == pd, "cold at cutoff")
 	p.erase("combat_wake_last")
