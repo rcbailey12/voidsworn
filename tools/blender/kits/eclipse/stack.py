@@ -306,6 +306,35 @@ def legacy_panel_colour(c, colour):
     return mixc(nt, colour, lin_raw((27, 20, 34)), math_(nt, 'MULTIPLY', weight, .66))
 
 
+def for_ship(code):
+    """Apply the resolved finish to the seven Wave 4 combat outputs, including their fitted variants."""
+    from pathlib import Path
+    from types import SimpleNamespace
+    stem = Path(os.environ.get('R209_SHIP', '')).stem
+    if (stem, code) not in (('deathless_E11', 'D22_23'), ('deathless_E12', 'D21_23'),
+                            ('deathless_E12_turreted', 'd_harvester_t'), ('deathless_E13', 'D9_23'),
+                            ('deathless_E13_sentinel', 'd_scythe_s'), ('deathless_E14', 'D20_23'),
+                            ('deathless_E14_guard', 'd_jackal_h')):
+        return None
+    # Apply after Gatehouse, leaving the explicit corona controls and frame lattice intact.
+    layers = dict(LAYERS, rough_floor=102 / 255, bare_roughness=158 / 255, rough_grain=.018,
+                  coat_roughness=.028, cavity_roughness=.060, scuff=.045, wear=.20)
+    zones = {name: dict(z) for name, z in ZONES.items()}
+    for name, (rough, metal) in {
+        'shade': (.64, .29), 'shade2': (.66, .29), 'violet': (.62, .29), 'mauve': (.64, .29),
+        'lilac': (.66, .29), 'eobs': (.68, .29), 'gunv': (.70, .24), 'bell': (.74, .22),
+        'dark': (.72, .05), 'steel': (.68, .92), 'iron': (.68, .86), 'etrim': (.68, .90),
+        'sglass': (.42, .0), 'esmoke': (.42, .04),
+    }.items():
+        z = zones[name]
+        z.update(rough=rough, metal=metal, wear=min(z.get('wear', .20), .20))
+        if 'scuff' in z:
+            z['scuff'] = min(z['scuff'], .045)
+    extras = dict(rim=.018, rim_tint=.86, ao_light=.74, coat=0.)
+    return SimpleNamespace(**{**globals(), 'LAYERS': layers, 'ZONES': zones, 'AO_FLOOR': 87 / 255,
+                              'AUTHORED_EXTRAS': extras})
+
+
 def frame_finish(c, col, amount, finish):
     """Issue 1423 run 11 (E15): the finish follows each part's own frame, not world X. The skin carries
     ps_frame = (distance along the part, distance around it, 1) in ship lengths. A fine brushed grain runs
