@@ -137,7 +137,7 @@ const NODE_ONLY_JSON = ['ui_voice_lint_baseline.json', 'big_files_allowlist.json
 const NODE_ONLY = ['audio_lint.js', 'audio_lint_tests.js', 'ceilings_guard.js', 'ceilings_guard_tests.js', 'date_near.js', 'pre_push_lint.js',
   'rules_data_audit.js', 'rules_data_audit_tests.js', 'ui_font_lint.js', 'ui_font_lint_tests.js', 'ui_static_laws_lint.js',
   'ui_static_laws_lint_tests.js', 'ui_unused_symbols.js', 'ui_unused_symbols_tests.js', 'ui_voice_lint.js', 'ui_voice_lint_tests.js']
-  .map(name => 'tools/ci/' + name).concat(NODE_ONLY_JSON);
+  .map(name => 'tools/ci/' + name);
 const CI_CORE = ['plan.js', 'select_checks.js', 'docs_only.js', 'pr_preflight.js', 'godot_registry.js', 'import_shadow.js', 'import_shadow.sh',
   'prepare_godot.sh', 'prepare_tree.sh', 'campaign_checks.sh', 'late_pr_retry.js', 'select_local_checks.js', 'standing_seconds.json',
   'big_files.js', 'requirements.txt'].map(name => 'tools/ci/' + name);
@@ -164,6 +164,29 @@ const laws = {
       assert(fs.existsSync(path.join(root, file)), 'missing tool: ' + file);
       const plan = s.select([file], true, index);
       assert(!plan.runGame && !plan.rules, file + ' starts a Godot job');
+    }
+    // Issue 5012: exact Node-only lint allowlist JSONs stay inside RUN_EVERYTHING and waive Godot only on pure doc/tool/allowlist diffs.
+    for (const file of NODE_ONLY_JSON) {
+      assert(fs.existsSync(path.join(root, file)), 'missing allowlist: ' + file);
+      assert(s.covers(s.RUN_EVERYTHING, file), file + ' must stay in RUN_EVERYTHING');
+      for (const pure of [[file], NODE_ONLY_JSON, [file, 'docs/a.md'], [file, NODE_ONLY[0]],
+        [file, 'tools/pc/runner.ps1'], [file, '.claude/rules/ships.md']]) {
+        const plan = s.select(pure, true, index);
+        assert(!plan.runGame && !plan.rules, pure.join(' + ') + ' starts a Godot job');
+      }
+      for (const other of ['godot/audio/cues.json', 'godot/ui/battle/hud.gd', 'godot/campaign/data/campaign_tables.json',
+        'godot/fx/fx_shaders.gd', 'godot/fx/fx_damage_plume.gd', 'godot/rules/data/tables.json', 'godot/bench/look_moments.json',
+        ARC, TEST, 'tools/ci/plan.js', 'contrib/opus/tools/run_all_checks.js', 'tools/pc/godot_check_profile.js',
+        'contrib/opus/tools/authored_fx_allow.json']) {
+        assert(runsAll(s.select([file, other], true, index)), file + ' + ' + other + ' must run everything');
+        assert(runsAll(s.select([other, file], true, index)), other + ' + ' + file + ' must run everything');
+      }
+      for (const spoof of [' ' + file, '\t' + file]) {
+        assert(isFull(s.select([spoof], true, index)), JSON.stringify(spoof) + ' must not waive Godot');
+      }
+      for (const spoof of [file + ' ', file + '\t', file + '\r']) {
+        assert(runsAll(s.select([spoof], true, index)), JSON.stringify(spoof) + ' must run everything');
+      }
     }
     const core = [...CI_CORE, ...under('.github/'), 'contrib/opus/tools/run_all_checks.js', 'tools/ci/new_core.js', 'tools/ci/lib/x_lint.js',
       'tools/ci/x_lint.sh', 'tools/ci/x_lint.json', 'tools/ci/unknown_allowlist.json', 'tools/ci/ui_voice_lint_baseline.json.bak',
@@ -293,7 +316,7 @@ const laws = {
   production(s) {
     assert(inLane(s.select([ARC], true, index)) && inLane(s.select([TEST], true, index)), 'the two samples must use a lane');
     const plain = file => /(?:^|\/)test\/(?:.*\/)?[\w-]+_(?:check|test)\.gd$/.test(file);
-    const others = ['data.js', 'bin/x.bat', 'package.json', 'tools/ci/plan.js', 'tools/ci/x_lint.json', 'contrib/opus/tools/run_all_checks.js',
+    const others = ['data.js', 'bin/x.bat', 'package.json', 'tools/ci/plan.js', 'tools/ci/x_lint.json', ...NODE_ONLY_JSON, 'contrib/opus/tools/run_all_checks.js',
       '.github/workflows/checks.yml', '.claude/settings.json', 'tools/pc/godot_check_profile.js', 'contrib/opus/tools/authored_fx_allow.json',
       'tools/blender/kits/hegemony_station/debris.py', 'tools/blender/vfx/weapon_layers/a.json', 'godot/story/data/arcs/deep/a.json',
       'godot/story/data/arcs/a.json.import', 'godot/story/data/arcs/a.gd', 'godot/fx/check.gd', 'godot/new/a_check.gd', 'godot/a_test.gd',
@@ -431,10 +454,12 @@ function staticFacts() {
 const faults = [
   ['ciTools', 'the planner counted as a linter', '|date_near|(?:', '|date_near|plan|(?:'],
   ['ciTools', 'a linter in a new folder', `'(?:[^/]*_lint[^/]*|`, `'(?:.*_lint[^/]*|`],
-  ['ciTools', 'ui_voice_lint_baseline falls back to full', String.raw`|(?:ui_voice_lint_baseline|big_files_allowlist)\\.json`, String.raw`|big_files_allowlist\\.json`],
-  ['ciTools', 'big_files_allowlist falls back to full', String.raw`|(?:ui_voice_lint_baseline|big_files_allowlist)\\.json`, String.raw`|ui_voice_lint_baseline\\.json`],
-  ['ciTools', 'any tools/ci JSON counts as an allowlist', String.raw`(?:ui_voice_lint_baseline|big_files_allowlist)\\.json`, String.raw`[^/]+\\.json`],
-  ['ciTools', 'unanchored RUN_EVERYTHING drops suffix guard', "NODE_TOOL_NAMES + ')$)')", "NODE_TOOL_NAMES + '))')"],
+  ['ciTools', 'ui_voice_lint_baseline falls back to full', `NODE_ALLOWLIST_JSONS = ['tools/ci/ui_voice_lint_baseline.json', 'tools/ci/big_files_allowlist.json'];`, `NODE_ALLOWLIST_JSONS = ['tools/ci/big_files_allowlist.json'];`],
+  ['ciTools', 'big_files_allowlist falls back to full', `NODE_ALLOWLIST_JSONS = ['tools/ci/ui_voice_lint_baseline.json', 'tools/ci/big_files_allowlist.json'];`, `NODE_ALLOWLIST_JSONS = ['tools/ci/ui_voice_lint_baseline.json'];`],
+  ['ciTools', 'allowlist waiver leaks to mixed diffs', 'list.every(p => NODE_ALLOWLIST_JSONS.includes(p) ||', 'list.some(p => NODE_ALLOWLIST_JSONS.includes(p) ||'],
+  ['ciTools', 'allowlist waiver leaks to run_all_checks', '!covers(RUN_EVERYTHING, p) && ', ''],
+  ['ciTools', 'allowlist JSON excluded from RUN_EVERYTHING', `const RUN_EVERYTHING = ['.github/', new RegExp('^tools/ci/(?!' + NODE_TOOL_NAMES + ')')`, `const RUN_EVERYTHING = ['.github/', new RegExp('^tools/ci/(?!ui_voice_lint_baseline\\\\.json$|' + NODE_TOOL_NAMES + ')')`],
+  ['ciTools', 'trimmed paths spoof the allowlist waiver', 'const list = paths.filter(Boolean);', 'const list = paths.map(p => p.trim()).filter(Boolean);'],
   ['ciTools', 'workflows no longer run everything', `['.github/', new RegExp`, '[new RegExp'],
   ['ciTools', 'the standing runner no longer runs everything', `, 'contrib/opus/tools/run_all_checks.js'];\n\n// Keep`, '];\n\n// Keep'],
   ['toolReaders', 'a row that loads the pre-push lint is skipped', 'board_events_review_tests: LINT_READER, ', ''],
@@ -514,21 +539,21 @@ for (const file of [NODE_ONLY[0], ...NODE_ONLY_JSON, '.claude/rules/ships.md']) 
   assert(plan.run_standing && !plan.run_game && !plan.run_godot_prepare && !plan.run_parity && !plan.run_rules_safety && !plan.run_a16,
     file + ' needs the standing rows only');
 }
-// Issue 5012: Node-only JSON allowlists route standing-only on PR and main pushes, while game/rules/fx/audio/bench JSONs,
-// unknown tools/ci/*.json files, and mixed diffs keep full Godot, rules and A16 coverage.
+// Issue 5012: pure Node-only JSON allowlist diffs route standing-only on PRs, while game/rules/fx/audio/bench JSONs,
+// unknown tools/ci/*.json files, spoofed paths, mixed diffs (both orders) and main pushes keep full RUN_EVERYTHING parity.
 {
-  const both = pr(NODE_ONLY_JSON);
-  assert(both.run_standing && both.run_prepare && !both.run_game && !both.run_godot_prepare && !both.run_parity && !both.run_rules_safety && !both.run_a16);
-  assert.equal(both.game_mode, 'none');
-  assert.equal(both.game_shards, '[]');
-  const skipped = new Set(both.skip_rows.split(',').filter(Boolean));
-  for (const row of ['ui_voice_lint', 'ui_voice_lint_tests', 'big_files', 'big_files_4085_tests', 'ceilings_guard_tests', 'pre_push_lint_tests']) {
-    assert(!skipped.has(row), row + ' must run when allowlist JSONs change');
-  }
-  for (const file of NODE_ONLY_JSON) {
-    const mainOnly = hostedPlan({ main: true, paths: [file], prepare: true }).outputs;
-    assert(mainOnly.run_standing && !mainOnly.run_game && !mainOnly.run_godot_prepare && !mainOnly.run_parity && !mainOnly.run_a16,
-      file + ' on main needs standing rows only');
+  const mainPush = paths => hostedPlan({ main: true, paths,
+    forceFull: !paths.length || paths.some(p => real.covers(real.RUN_EVERYTHING, p)), prepare: true }).outputs;
+  for (const pure of [NODE_ONLY_JSON, [NODE_ONLY_JSON[0], 'docs/a.md'], [NODE_ONLY_JSON[1], 'tools/ci/ui_voice_lint.js']]) {
+    const plan = pr(pure);
+    assert(plan.run_standing && plan.run_prepare && !plan.run_game && !plan.run_godot_prepare && !plan.run_parity && !plan.run_rules_safety && !plan.run_a16,
+      pure.join(' + ') + ' needs standing rows only');
+    assert.equal(plan.game_mode, 'none');
+    assert.equal(plan.game_shards, '[]');
+    const skipped = new Set(plan.skip_rows.split(',').filter(Boolean));
+    for (const row of ['ui_voice_lint', 'ui_voice_lint_tests', 'big_files', 'big_files_4085_tests', 'ceilings_guard_tests', 'pre_push_lint_tests']) {
+      assert(!skipped.has(row), row + ' must run when allowlist JSONs change');
+    }
   }
   for (const [file, mode, parity, a16] of [
     ['godot/rules/data/tables.json', 'full', true, true],
@@ -543,22 +568,50 @@ for (const file of [NODE_ONLY[0], ...NODE_ONLY_JSON, '.claude/rules/ships.md']) 
     ['tools/ci/big_files.js', 'full', true, false],
     ['contrib/opus/tools/authored_fx_allow.json', 'full', false, false],
   ]) {
-    for (const paths of [[file], [...NODE_ONLY_JSON, file]]) {
-      const plan = pr(paths);
-      assert(plan.run_game && plan.run_godot_prepare && plan.game_mode === mode &&
-        plan.run_parity === parity && plan.run_rules_safety === parity && plan.run_a16 === a16,
-      paths.join(' + ') + ' gave mode=' + plan.game_mode + ' parity=' + plan.run_parity + ' a16=' + plan.run_a16);
-      if (file.startsWith('tools/ci/')) {
-        assert(plan.skip_rows.split(',').filter(Boolean).every(row => real.BROWSER_ROWS.includes(row)),
-          paths.join(' + ') + ' must skip no live standing row');
-      }
+    const solo = pr([file]);
+    assert(solo.run_game && solo.run_godot_prepare && solo.game_mode === mode &&
+      solo.run_parity === parity && solo.run_rules_safety === parity && solo.run_a16 === a16,
+    file + ' gave mode=' + solo.game_mode + ' parity=' + solo.run_parity + ' a16=' + solo.run_a16);
+    if (file.startsWith('tools/ci/')) {
+      assert(solo.skip_rows.split(',').filter(Boolean).every(row => real.BROWSER_ROWS.includes(row)),
+        file + ' must skip no live standing row');
     }
   }
-  for (const fx of ['godot/fx/fx_shaders.gd', 'godot/fx/fx_damage_plume.gd']) {
-    const mixed = pr([...NODE_ONLY_JSON, fx]);
-    assert(mixed.run_game && mixed.game_mode === 'full' && mixed.run_a16, fx + ' with allowlists must keep full Godot and A16');
+  for (const json of NODE_ONLY_JSON) {
+    const mainSolo = mainPush([json]);
+    assert(mainSolo.run_game && mainSolo.run_godot_prepare && mainSolo.game_mode === 'full' && mainSolo.game_shards === `[${FULL}]` &&
+      mainSolo.run_parity && mainSolo.run_rules_safety && mainSolo.run_a16, json + ' on main stays full');
+    for (const [game, prA16] of [
+      ['godot/audio/cues.json', false],
+      ['godot/ui/battle/hud.gd', false],
+      ['godot/campaign/data/campaign_tables.json', false],
+      ['godot/fx/fx_shaders.gd', true],
+      ['godot/fx/fx_damage_plume.gd', true],
+      ['godot/rules/data/tables.json', true],
+      ['godot/bench/look_moments.json', false],
+      ['tools/ci/unknown_lint.json', false],
+    ]) {
+      for (const paths of [[json, game], [game, json]]) {
+        const mixedPr = pr(paths);
+        assert(mixedPr.run_game && mixedPr.run_godot_prepare && mixedPr.game_mode === 'full' && mixedPr.game_shards === `[${FULL}]` &&
+          mixedPr.game_core_shard === 1 && mixedPr.run_parity && mixedPr.run_rules_safety && mixedPr.run_a16 === prA16,
+        'PR ' + paths.join(' + ') + ' gave mode=' + mixedPr.game_mode + ' parity=' + mixedPr.run_parity + ' a16=' + mixedPr.run_a16);
+        assert(mixedPr.skip_rows.split(',').filter(Boolean).every(row => real.BROWSER_ROWS.includes(row)),
+          'PR ' + paths.join(' + ') + ' must skip no live standing row');
+        const mixedMain = mainPush(paths);
+        assert(mixedMain.run_game && mixedMain.run_godot_prepare && mixedMain.game_mode === 'full' && mixedMain.game_shards === `[${FULL}]` &&
+          mixedMain.game_core_shard === 1 && mixedMain.run_parity && mixedMain.run_rules_safety && mixedMain.run_a16,
+        'main ' + paths.join(' + ') + ' must run full shards, both rules jobs and A16');
+      }
+    }
+    const leadSpoof = pr([' ' + json]);
+    assert(leadSpoof.run_game && leadSpoof.run_godot_prepare && leadSpoof.game_mode === 'full' && leadSpoof.game_shards === `[${FULL}]`,
+      'leading-space spoof for ' + json + ' must not waive Godot');
+    const trailSpoof = pr([json + ' ']);
+    assert(trailSpoof.run_game && trailSpoof.run_godot_prepare && trailSpoof.game_mode === 'full' && trailSpoof.game_shards === `[${FULL}]` &&
+      trailSpoof.run_parity && trailSpoof.run_rules_safety, 'trailing-space spoof for ' + json + ' must run full Godot and rules');
   }
-  console.log('PASS issue 5012: Node-only JSON allowlists select standing-only; game/rules/fx/audio/unknown CI JSONs and mixed diffs keep full gates');
+  console.log('PASS issue 5012: pure allowlist diffs select standing-only; mixed diffs (both orders), main pushes and spoofed paths keep full RUN_EVERYTHING parity');
 }
 for (const paths of [[], [ARC], ['.claude/rules/ships.md'], [NODE_ONLY[0]], ...NODE_ONLY_JSON.map(f => [f]), ['godot/' + distributed[0]]]) {
   for (const main of [true, false]) {
@@ -569,7 +622,7 @@ for (const paths of [[], [ARC], ['.claude/rules/ships.md'], [NODE_ONLY[0]], ...N
   }
 }
 // The rule plan.js uses for a main push, with the live list: a CI input beside an arc or a test asks for the full run.
-for (const file of [...CI_CORE, '.github/workflows/checks.yml', 'contrib/opus/tools/run_all_checks.js']) {
+for (const file of [...CI_CORE, ...NODE_ONLY_JSON, '.github/workflows/checks.yml', 'contrib/opus/tools/run_all_checks.js']) {
   assert(real.covers(real.RUN_EVERYTHING, file), file + ' on main must ask for a full run');
 }
 console.log('PASS issue 4735: hosted plans, with nightly, hand and unproved runs always full');
