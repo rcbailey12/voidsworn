@@ -431,6 +431,7 @@ func _check_broken_crown() -> void:
 
 
 func _run() -> void:
+	root.size = Vector2i(1920, 1080)
 	var orig_manifest_path: String = ShipView.manifest_path
 	var fx := _create_authored_fixture()
 	_check(not fx.is_empty(), "authored Blender .glb hull PackedScene manifest fixture built cleanly")
@@ -540,19 +541,25 @@ func _run() -> void:
 		var boss_id := str((last_col[0] as Dictionary)["id"])
 		var boss_pos: Vector3 = (chart._nodes[boss_id] as Dictionary)["pos"]
 		var disc_r: float = float(chart.sys.sun_core_radius(Map3D.SUN_R)) * float(chart.sys.approach["disc_outer"])
+		var crown_r: float = float(chart.sys.sun_core_radius(Map3D.SUN_R)) * 1.62
 		var sc_c: Vector2 = chart._screen(chart.sys.sun_pos)
 		var sc_r := Vector2(absf(chart._screen(chart.sys.sun_pos + Vector3(disc_r, 0.0, 0.0)).x - sc_c.x), absf(chart._screen(chart.sys.sun_pos + Vector3(0.0, 0.0, disc_r)).y - sc_c.y))
+		var cr_r := Vector2(absf(chart._screen(chart.sys.sun_pos + Vector3(crown_r, 0.0, 0.0)).x - sc_c.x), absf(chart._screen(chart.sys.sun_pos + Vector3(0.0, 0.0, crown_r)).y - sc_c.y))
 		var sun_rect: Rect2 = chart._sun_rect()
+		var crown_rect := Rect2(sc_c - cr_r, cr_r * 2.0).grow(ui.px(12))
 		var scale_k: float = ui.k
 		var boss_rect: Rect2 = chart._body_rect(boss_id, scale_k)
 		var boss_icon: Rect2 = chart._icon_hits.get(boss_id, Rect2())
+		var hit_c: String = chart._node_at(boss_rect.get_center())
+		var hit_e: String = chart._node_at(Vector2(boss_rect.end.x - 3.0 * scale_k, boss_rect.get_center().y))
+		var hit_i: String = chart._node_at(boss_icon.get_center()) if boss_icon.has_area() else ""
 		_check(sun_rect.is_equal_approx(Rect2(sc_c - sc_r, sc_r * 2.0).grow(ui.px(12))) and ui.px(12) > 0 and boss_rect.has_area() and boss_icon.has_area()
-			and not boss_icon.intersects(sun_rect) and chart._body_hits.size() == chart._nodes.size()
+			and not boss_icon.intersects(sun_rect) and not boss_icon.intersects(crown_rect) and not boss_rect.intersects(crown_rect)
+			and chart._body_hits.size() == chart._nodes.size()
 			and boss_pos.distance_to(chart.sys.sun_pos) - (33.5 if sector == 3 else disc_r) >= 6.5
-			and chart._node_at(boss_rect.get_center()) == boss_id
-			and chart._node_at(Vector2(boss_rect.end.x - 3.0 * scale_k, boss_rect.get_center().y)) == boss_id
-			and chart._node_at(boss_icon.get_center()) == boss_id,
-			"Sector %d boss crown, stop/hit area and Hollow Sun +12 scaled px exclusion box stay clear" % sector)
+			and hit_c == boss_id and hit_e == boss_id and hit_i == boss_id,
+			"Sector %d boss crown, stop/hit area and Hollow Sun +12 scaled px exclusion box stay clear (vp=%s sun=%s icon=%s hits=%s/%s/%s)" % [
+				sector, str(root.size), str(sun_rect), str(boss_icon), hit_c, hit_e, hit_i])
 		var compat := RenderingServer.get_current_rendering_method() == "gl_compatibility"
 		for qv in ["high", "low"]:
 			if qv == "low":
