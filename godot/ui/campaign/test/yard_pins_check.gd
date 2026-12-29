@@ -81,6 +81,14 @@ const MODELS := {
 	"d_jackal_h": {"0_nlance_F": [[0.958, 0.5]], "1_torp_F": [[0.826, 0.531], [0.826, 0.469]], "2_gsentry_T": [[0.215, 0.509], [0.215, 0.491]]},
 	"d_scythe_s": {"0_gauss_T": [[0.254, 0.514], [0.254, 0.486]], "1_gsentry_T": [[0.231, 0.492], [0.231, 0.508]]},
 }
+## Issue 5084 (Spec M2): shifted-slot real mounts recovered on shared variants via unclaimed same-weapon fallback.
+const RECOVERED_VARIANT_SLOTS := {
+	"h_vanguard_g": {3: ["2_ion_F"]},
+	"c_hulk_g": {2: ["0_turret_T", "1_turret_T"]},
+	"i_song_w": {1: ["2_turret_T"]},
+	"vs_penitent_l": {0: ["2_lance_F"], 2: ["0_battery_P", "1_battery_S"]},
+	"b_razor_e": {1: ["2_bioplasma_F"]},
+}
 
 var C := Campaign.new()
 var fails := 0
@@ -189,6 +197,8 @@ func _check_gun_ids(ships: Dictionary) -> void:
 	check(Yard.pins_of(hulk, Vector3.ZERO, 20.0, 0.5, plain)[0][0].is_equal_approx(Vector2(0.65, 0.5)), "the plain hull keeps its mounts")
 	var pins := Yard.pins_of(hulk, Vector3.ZERO, 20.0, 0.5, variant)
 	check(pins[0][0].y < 0.5 and pins[1][0].y > 0.5 and pins.size() == 3, "the variant's port gun is above its starboard gun (%s)" % [pins])
+	check(pins[2].size() == 2 and _same(pins[2], [Vector2(0.65, 0.5), Vector2(0.4, 0.5)]),
+		"c_hulk_g slot 2 claims both unclaimed dorsal turret mounts (%s)" % [pins[2]])
 	hulk.free()
 	world.free()
 	# The Daybreak's file has both deck turrets under slot 2, with their sockets named T1 and T2. The second is gun 4.
@@ -202,6 +212,29 @@ func _check_gun_ids(ships: Dictionary) -> void:
 	var other := Yard.pins_of(deck, Vector3.ZERO, 20.0, 0.5, five, "V18_51")
 	check(other[2].size() == 2, "another hull keeps both turrets on the slot its file names (%s)" % [other])
 	deck.free()
+	# Issue 5084 (Spec M2): shifted-slot shared variants recover unclaimed same-weapon mounts (exact arc first), never double-claiming.
+	var song_hull := _model(MODELS["I15_11"])
+	var song_pins := Yard.pins_of(song_hull, Vector3.ZERO, 20.0, 0.5, C.derive(ships["i_song_w"])["weapons"])
+	song_hull.free()
+	check(_same(song_pins[1], [Vector2(0.639, 0.5)]), "i_song_w slot 1 claims I15_11 2_turret_T (%s)" % [song_pins[1]])
+	var van_hull := _model(MODELS["H9_23"])
+	var van_pins := Yard.pins_of(van_hull, Vector3.ZERO, 20.0, 0.5, C.derive(ships["h_vanguard_g"])["weapons"])
+	van_hull.free()
+	check(_same(van_pins[3], [Vector2(0.961, 0.5)]), "h_vanguard_g slot 3 claims H9_23 2_ion_F (%s)" % [van_pins[3]])
+	var pen_hull := _model(MODELS["V16_37"])
+	var pen_pins := Yard.pins_of(pen_hull, Vector3.ZERO, 20.0, 0.5, C.derive(ships["vs_penitent_l"])["weapons"])
+	pen_hull.free()
+	var pen_bat := _vecs(MODELS["V16_37"]["0_battery_P"])
+	pen_bat.append_array(_vecs(MODELS["V16_37"]["1_battery_S"]))
+	check(_same(pen_pins[0], [Vector2(0.915, 0.5)]) and not _same(pen_pins[1], pen_pins[0]),
+		"vs_penitent_l slot 0 claims V16_37 2_lance_F without slot 1 double-claiming it (%s)" % [pen_pins])
+	check(pen_pins[2].size() == 8 and _same(pen_pins[2], pen_bat),
+		"vs_penitent_l slot 2 claims all 8 broadside battery mounts (%s)" % [pen_pins[2]])
+	var raz_hull := _model(MODELS["B21_11"])
+	var raz_pins := Yard.pins_of(raz_hull, Vector3.ZERO, 20.0, 0.5, C.derive(ships["b_razor_e"])["weapons"])
+	raz_hull.free()
+	check(_same(raz_pins[1], [Vector2(0.917, 0.668)]) and _same(raz_pins[0], [Diagram.ARC_PIN["T"]]),
+		"b_razor_e slot 1 claims exact-arc B21_11 2_bioplasma_F while slot 0 stays a disjoint outline pin (%s)" % [raz_pins])
 	done.append("ids")
 
 
@@ -310,16 +343,39 @@ func _check_bounds(ships: Dictionary) -> Dictionary:
 		var hull := _model(points)
 		var pins := Yard.pins_of(hull, Vector3.ZERO, 20.0, 0.5, guns)
 		hull.free()
+		var matched := {}
+		var claimed := {}
 		for label: String in points:
 			var slot := label.to_int()
 			if slot >= guns.size() or label != "%d_%s_%s" % [slot, guns[slot]["id"], label.right(1)]: continue
+			var want := _vecs(points[label])
+			matched[slot] = want
+			claimed[slot] = true
 			real[tpl] = pins
-			mounts += points[label].size()
-			if not _same(pins[slot], points[label].map(func(p: Array) -> Vector2: return Vector2(p[0], p[1]))): off.append("%s gun %d moved" % [tpl, slot])
+			mounts += want.size()
+			if not _same(pins.get(slot, []), want): off.append("%s gun %d moved" % [tpl, slot])
+		if RECOVERED_VARIANT_SLOTS.has(tpl):
+			var rec: Dictionary = RECOVERED_VARIANT_SLOTS[tpl]
+			for rec_slot: int in rec:
+				var rec_want: Array[Vector2] = []
+				for rec_label: String in rec[rec_slot]:
+					if not points.has(rec_label) or claimed.has(rec_label.to_int()):
+						off.append("%s recovered gun %d missing or already claimed %s" % [tpl, rec_slot, rec_label])
+						continue
+					claimed[rec_label.to_int()] = true
+					rec_want.append_array(_vecs(points[rec_label]))
+				matched[rec_slot] = rec_want
+				real[tpl] = pins
+				mounts += rec_want.size()
+				if not _same(pins.get(rec_slot, []), rec_want): off.append("%s recovered gun %d moved" % [tpl, rec_slot])
+		var expected := Diagram.fill_pins(guns, matched)
+		for gi in guns.size():
+			if not _same(pins.get(gi, []), expected.get(gi, [])):
+				off.append("%s gun %d unexpected pin %s" % [tpl, gi, pins.get(gi, [])])
 		for slot: int in pins:
 			for p: Vector2 in pins[slot]:
 				if not _inside(p): off.append("%s gun %d at %s" % [tpl, slot, p])
-	check(real.size() == 45 and mounts == 288 and off.is_empty(), "%d hulls keep all %d real mounts, inside the picture (%s)" % [real.size(), mounts, off])
+	check(real.size() == 48 and mounts == 304 and off.is_empty(), "%d hulls keep all %d real mounts, inside the picture (%s)" % [real.size(), mounts, off])
 	# The Ark's two fore pulsars stand past the bow when it is measured without its saved fit bounds.
 	var points: Dictionary = MODELS["I8_37"].duplicate(true)
 	points["0_pulsar_F"] = [[1.01, 0.32]]
@@ -363,7 +419,7 @@ func _check_layouts(ships: Dictionary, real: Dictionary) -> void:
 					ship.position += box.position
 					var fault := _fault(guns, pins, box, ship, k)
 					if not fault.is_empty(): bad["%s %s @%.2f%s" % [tpl, size, k, "" if pins.is_empty() else " real"]] = fault
-	check(n == (52 + 45) * 4 * 16 and bad.is_empty(), "%d layouts are clear (%d are not: %s)" % [n, bad.size(), str(bad).left(600)])
+	check(n == (52 + 48) * 4 * 16 and bad.is_empty(), "%d layouts are clear (%d are not: %s)" % [n, bad.size(), str(bad).left(600)])
 	# Two combs want the same space here. A leader once left out the mounts that would cross the other gun's lane.
 	for row in [["c_boss", 3, 4, 1.15], ["b_spitter_s", 0, 2, 1.2]]:
 		var guns: Array = C.derive(ships[row[0]])["weapons"]
@@ -482,6 +538,13 @@ func _is_mains(got: Dictionary, diagram: Diagram, size: Vector2, k: float) -> bo
 		and is_equal_approx(got["px_per_hex"], hex) and got["ship_draw_size"].is_equal_approx(Vector2(ship, ship * 0.5)) \
 		and rings.size() == hexes and is_equal_approx(rings[-1]["radius_px"], reach) \
 		and got["weapons"].all(func(w: Dictionary) -> bool: return is_equal_approx(w["radius_px"], float(w["max_range"]) * hex))
+
+
+func _vecs(raw: Array) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	for p: Array in raw:
+		out.append(Vector2(float(p[0]), float(p[1])))
+	return out
 
 
 func _same(got: Array, want: Array) -> bool:

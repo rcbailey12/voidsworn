@@ -324,20 +324,21 @@ static func _pins_for(key: String) -> Dictionary:
 
 ## Where each gun sits on the top-down picture (issue 4760): {weapon slot: [Vector2, ...]}, 0..1 from its top left corner.
 ## Reads the hull's hp_w<slot>_<gun>_<arc>_<n> points (docs/ship_pipeline/HARDPOINTS.md) along the camera's axes: +X (bow) is right
-## and +Z (starboard) is down. guns is derive(ship)["weapons"]. A point counts only when its name holds that slot's gun, since a
-## variant can wear its class hull, and a gun left without one gets an outline pin. With no guns: every point, as named.
-## hull_code is the model's code: the Daybreak's second deck turret is filed under the first one's slot (fx_hull.gd gun_slot).
-## A muzzle past the edge of the picture has its pin just inside that edge.
+## and +Z (starboard) is down. guns is derive(ship)["weapons"]. Exact slot+weapon matches claim their mounts first; remaining
+## unpinned guns on shared variants may claim unclaimed mounts of the same weapon id (exact arc first, then any arc), never
+## stealing another weapon's mount or double-claiming a mount (which would cross leaders). Unmatched guns get an outline pin.
+## With no guns: every point, as named. hull_code is the model's code: the Daybreak's second deck turret is filed under the
+## first one's slot (fx_hull.gd gun_slot). A muzzle past the edge of the picture has its pin just inside that edge.
 static func pins_of(root: Node3D, center: Vector3, span: float, aspect: float = 0.5, guns: Array = [], hull_code := "") -> Dictionary:
 	var out := {}
-	var pattern := RegEx.create_from_string("^hp_w(\\d+)_([A-Za-z0-9_]+)_[FTPS]_\\d+$")   # fx_hull.gd HP_RE "gun"
+	var pattern := RegEx.create_from_string("^hp_w(\\d+)_([A-Za-z0-9_]+)_([FTPS])_\\d+$")   # fx_hull.gd HP_RE "gun"
+	var mounts := {}   # mount_slot -> {"weapon": String, "arc": String, "pts": Array[Vector2]}
+	var order: Array[int] = []
 	for node: Node3D in (root.find_children("hp_w*", "Node3D", true, false) if root != null else []):
 		var found := pattern.search(String(node.name))
 		if found == null:
 			continue
 		var slot := Ship.ATTACH.gun_slot(hull_code, node.get_meta("extras", {}), found.get_string(1).to_int())
-		if not guns.is_empty() and (slot >= guns.size() or str(guns[slot]["id"]) != found.get_string(2)):
-			continue
 		# A turret's points turn with it, so place each through all its parents. This is global_transform, which Godot refuses
 		# while the page is not in the tree yet.
 		var at := node.transform
@@ -345,9 +346,49 @@ static func pins_of(root: Node3D, center: Vector3, span: float, aspect: float = 
 		while up != null:
 			at = up.transform * at
 			up = up.get_parent_node_3d()
-		if not out.has(slot):
-			out[slot] = [] as Array[Vector2]
-		out[slot].append(Vector2(0.5 + (at.origin.x - center.x) / span, 0.5 + (at.origin.z - center.z) / (span * aspect)).clampf(0.01, 0.99))
+		var uv := Vector2(0.5 + (at.origin.x - center.x) / span, 0.5 + (at.origin.z - center.z) / (span * aspect)).clampf(0.01, 0.99)
+		if guns.is_empty():
+			if not out.has(slot):
+				out[slot] = [] as Array[Vector2]
+			(out[slot] as Array[Vector2]).append(uv)
+			continue
+		if not mounts.has(slot):
+			mounts[slot] = {"weapon": found.get_string(2), "arc": found.get_string(3), "pts": [] as Array[Vector2]}
+			order.append(slot)
+		var slot_mount: Dictionary = mounts[slot]
+		(slot_mount["pts"] as Array[Vector2]).append(uv)
+	if not guns.is_empty():
+		order.sort()
+		var claimed := {}
+		# Pass 1: exact slot and weapon id.
+		for gi in guns.size():
+			var gun: Dictionary = guns[gi]
+			if mounts.has(gi):
+				var exact_mount: Dictionary = mounts[gi]
+				if str(exact_mount["weapon"]) == str(gun.get("id", "")):
+					out[gi] = (exact_mount["pts"] as Array[Vector2]).duplicate()
+					claimed[gi] = true
+		# Pass 2: unclaimed mounts of the same weapon id (exact arc first, then any arc).
+		for exact_arc: bool in [true, false]:
+			for ri in guns.size():
+				if out.has(ri):
+					continue
+				var rem_gun: Dictionary = guns[ri]
+				var wid := str(rem_gun.get("id", ""))
+				var warc := str(rem_gun.get("arc", ""))
+				var pts: Array[Vector2] = []
+				for ms: int in order:
+					if claimed.has(ms):
+						continue
+					var mount: Dictionary = mounts[ms]
+					if str(mount["weapon"]) != wid:
+						continue
+					if exact_arc and str(mount["arc"]) != warc:
+						continue
+					pts.append_array(mount["pts"] as Array[Vector2])
+					claimed[ms] = true
+				if not pts.is_empty():
+					out[ri] = pts
 	return ShipyardDiagram.fill_pins(guns, out)
 
 
