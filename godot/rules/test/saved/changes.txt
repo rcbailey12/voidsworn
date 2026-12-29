@@ -1,20 +1,31 @@
-Saved manifest before: 7ecc85163528bfdef7ba92cb1d1192ccc3ae60538f4bef7d8f83c2ba9ad30a3c
-Saved manifest after: 10582b8ce699b9c7cae3e1e3cc59199a5311299b3856762e924d2d8a11f10568
+Saved manifest before: 10582b8ce699b9c7cae3e1e3cc59199a5311299b3856762e924d2d8a11f10568
+Saved manifest after: 8ad946ed35f9d1365af35d925c5c0171a1bacfc64fc51f5936f077d81fd67c69
 
-Refs #4941. Square-board ion storms
+Refs #4940. Mk II and Mk III milestones, and SPARE-CAP-3
 
-Only s27 changed. Its 17 storm cells moved from rows 18 to 21 into rows
-10 to 15. The rest of the opening state and the combat RNG matched.
-At turn 42, Held Spectrum jumped to (13,10) instead of (15,10), which
-now lies in the storm. The player won in round 4, previously round 11.
+Three battles changed: t_ecl_nolayer, t_ecl_tenthousand and
+t_ecl_tenthousand_m3. All three fly Seveth, whose doctrine deals counter-fire
+while braced. None of them holds the Iron Discipline protocol, yet the old
+rules counted each counter-fire hit as that protocol's (boonStats i_brace).
+That wrong count is gone. It is the only field that moved in any record: dice,
+hulls, turns, record counts and results are the same.
 
-The other 379 battles and all eight auxiliary files matched byte for byte.
+The other 377 battles and all eight auxiliary files matched byte for byte.
 After the refresh, the same run matched all 380 saved battles.
+No saved battle has a Mk II ship, so none of them shows a milestone.
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
-FAIL battle s27
-  turn 0, round 1, after tick player; unit none (battle state)
-  state.b.terrain.0,20: "storm" -> <missing>
-  later changed records: 317; total records: 318 -> 172
-FAIL: saved Godot results; 380 battles checked, 1 changed, 0 other files changed, 1 failures; 12.783 s
+FAIL battle t_ecl_nolayer
+  turn 97, round 4, after fire x07; unit none (battle state)
+  state.b.boonStats: {"i_brace":1} -> <missing>
+  later changed records: 3; total records: 101 -> 101
+FAIL battle t_ecl_tenthousand
+  turn 87, round 3, after fire x011; unit none (battle state)
+  state.b.boonStats: {"i_brace":1} -> <missing>
+  later changed records: 69; total records: 157 -> 157
+FAIL battle t_ecl_tenthousand_m3
+  turn 123, round 4, after activation x010; unit none (battle state)
+  state.b.boonStats: {"i_brace":1} -> <missing>
+  later changed records: 48; total records: 172 -> 172
+FAIL: saved Godot results; 380 battles checked, 3 changed, 0 other files changed, 3 failures; 13.951 s
