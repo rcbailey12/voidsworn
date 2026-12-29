@@ -371,7 +371,7 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 	var falloff: float = float(w.get("fall", 0.0))
 	var crit_pct: int = int(round(float(w.get("crit", 0)) + float(derived.get("crit", 0))))
 	var pierce_pct: int = int(round(float(C.z0(w.get("pierce"))) * 100.0))
-	var armor_pierce_pct: int = int(round(float(C.z0(w.get("armorPierce"))) * 100.0))
+	var armor_pierce_pct: int = roundi(float(R.armorPierceOf(w, float(C.z0(C.runFx().get("prismPierce"))))) * 100.0)   # issue 4942: with the run's Prism Core
 	var ion_mult: float = float(C.z0(w.get("ion")))
 	var vs_sq: float = float(C.z0(w.get("vsSq")))
 	var vs_cap: float = float(C.z0(w.get("vsCap")))
@@ -501,6 +501,7 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 		"crit": crit_pct,
 		"pierce_pct": pierce_pct,
 		"armor_pierce_pct": armor_pierce_pct,
+		"plate": armor_pierce_pct,
 		"ion_mult": ion_mult,
 		"vs_sq": vs_sq,
 		"reload": reload_cd,

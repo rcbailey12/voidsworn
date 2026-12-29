@@ -1,7 +1,7 @@
 extends SceneTree
-## Issues 4525 and 4595 (Refs 4366): the 24 rows of RELIC_CARDS as a card shows them (reward_card.gd relic(): the mark, one or
+## Issues 4525, 4595 and 4942 (Refs 4366): the 30 rows of RELIC_CARDS as a card shows them (reward_card.gd relic(): the mark, one or
 ## two pills, the short line and the hover), as the Sunward Crusade and as the Chorus.
-##   1 to 5.   The rows are the 24 relics, each with a mark of its own that draws, no two marks draw alike, and only the
+##   1 to 5.   The rows are the 30 relics, each with a mark of its own that draws, no two marks draw alike, and only the
 ##             Scrap rig wears the crate.
 ##   6 to 9.   A short line is blank, a label of 1 to 4 words with no full stop, or one sentence, and never over 6 words.
 ##             Every number on a card stands in the rule text and is the number the game uses: most are read from the
@@ -19,7 +19,7 @@ const RewardCard := preload("res://ui/campaign/reward_card.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
-const COUNT := 24
+const COUNT := 30
 const CRATE := "salvage"
 const KIT := ["salvage", "perk"]   # drawn by t3_kit.gd with canvas calls. Nothing draws headless, so these two have no pixels to compare
 const MAX_WORDS := 6     # RULEBOOK 9.20
@@ -239,6 +239,12 @@ func _live_numbers() -> Dictionary:
 		"mirror": [run.call("mirror", "mirror", 100.0)],
 		"beacon": slip,
 		"quiet": dark,
+		"b_daybreak": [run.call("b_daybreak", "bossVolley", 100.0), run.call("b_daybreak", "bossCmd")],
+		"b_mandate": [run.call("b_mandate", "bossCp"), fx.call("b_mandate", "aim")],
+		"b_claim": [fx.call("b_claim", "speed"), run.call("b_claim", "claimSurge")],
+		"b_maw": [fx.call("b_maw", "hullRegenPct", 100.0), run.call("b_maw", "mawFeed", 100.0)],
+		"b_unfinished": [run.call("b_unfinished", "prismPierce", 100.0), fx.call("b_unfinished", "crit")],
+		"b_unsetting": [run.call("b_unsetting", "foldOpen"), fx.call("b_unsetting", "cdMod")],
 	}
 
 

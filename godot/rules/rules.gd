@@ -1461,6 +1461,7 @@ func startSideTurn(side) -> int:
 		if side == "player" and B["round"] == 1 and not jt(u.get("isSq")) and rfx("beacon") > 0:   # issue 1653 Jump-Slip Beacon
 			u["mp"] = u["mp"] + int(rfx("beacon")); u["turnsLeft"] = u["turnsLeft"] + 1; flt(u, "Jump slip", "#9fe3ff", -24)
 		if side == "player" and B["round"] == 1 and not jt(u.get("isSq")) and rfx("quiet") > 0: flt(u, "Shrouded", "#9fe3ff", -40)   # issue 1653 Cold-Hull Dampener
+		if side == "player" and B["round"] == 1 and not jt(u.get("isSq")) and rfx("foldOpen") > 0: u["fold"] = true; flt(u, "Fold ready", ECL_VIOLET, -56)   # issue 4942 Unsetting Fold Anchor
 		if pinned(u): u["mp"] = 0   # issue 1650 Pinned in the Swarm
 		if u.get("m3EvR") != null and u["m3EvR"] == B["round"]: u["evBuff"] = min(float(TB.FX_CAPS.ev), z0(u.get("evBuff")) + 10.0)   # issue 1650 Archived Evasion
 		if side == "player" and u.get("burnCarry") != null:
@@ -2166,6 +2167,7 @@ func _spendPostMp(u, cost) -> void:
 func _postFireState(u) -> Array:
 	return [u.get("postFire"), u.get("postMp"), u.get("stillMp")]
 func _restorePostFire(u, state: Array) -> void:   # free shots and interrupted shots leave the original slip intact
+	if jt(state[0]) and rfx("claimSurge") > 0: state[1] = max(z0(state[1]), z0(u.get("postMp")))   # issue 4942: movement won by a free shot's kill stays
 	u["postFire"] = state[0]; u["postMp"] = state[1]
 	if state[2] == null: u.erase("stillMp")
 	else: u["stillMp"] = state[2]
@@ -3440,6 +3442,7 @@ func dmgMult(u, w, t, rear, first_rear := true, trace = null) -> float:
 		if not jt(u.get("isSq")):
 			m += _still_relic(u)
 			if rfx("lastlight") > 0 and jt(B.get("lastlight")) and not jt(u.get("pflag")): m += rfx("lastlight")
+			if B["round"] == 1 and rfx("bossVolley") > 0: m += rfx("bossVolley")   # issue 4942 Daybreak Ignition Core
 			if rfx("spotter") > 0 and t.get("spotMark") == B["round"]: m += rfx("spotter")
 			if jt(u.get("spillReady")): m += float(z0(g(u.get("fx"), "spill")))
 			if jt(g(u.get("fx"), "chaser")) and not inArc(u, t, w["arc"]) and chaserArc(u, w, t): m -= float(g(u["fx"], "chaser"))
@@ -3493,7 +3496,16 @@ func effectiveDefenses(t: Dictionary) -> Dictionary:
 # the armour a hit meets: spines strip it (shredded), gauss ignores half of it, Voice T3a acid finds the seams below half hull
 func hitArmor(att, w, t) -> float:
 	var seams: bool = treeSkill("acidSeams") != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == "player" and att != null and att["side"] == "player" and t["side"] == "enemy" and t["hp"] < t["maxHp"] / 2.0   # Voice T3a
-	return 0.0 if seams else max(0, t["armor"] - z0(t.get("shredded")) - m3Strip(t) - riderArmor(t)) * (1.0 - z0(w.get("armorPierce")))
+	return 0.0 if seams else max(0, t["armor"] - z0(t.get("shredded")) - m3Strip(t) - riderArmor(t)) * (1.0 - gunPierce(att, w, t))
+# The share of armor a gun ignores. Issue 4942: the player's Unfinished Prism Core adds "prism", up to 85%, against enemies only: a friend
+# caught by a Spinal cannon keeps its full armor. A station's batteries are not the fleet's, a ram has no gun and flak only meets unarmored
+# wings, so none of them gains any. The battle HUD and the Shipyard name no target (t), so a card shows what a hit on an enemy does.
+func gunPierce(att, w, t = null) -> float:
+	var cored: bool = att != null and att.get("side") == "player" and w.get("id") != "station" and (t == null or t.get("side") != "player")
+	return armorPierceOf(w, rfx("prismPierce") if cored else 0.0)
+func armorPierceOf(w, prism: float) -> float:
+	var own := float(z0(w.get("armorPierce")))
+	return own if w.is_empty() or w.get("k") == "flak" else maxf(own, minf(0.85, own + prism))
 # issue 1651: Voice rider strips armour for the round (once per target); Nekhet rider adds armour to repaired ships
 func riderArmor(t) -> float:
 	if B == null: return 0.0
@@ -4926,6 +4938,16 @@ func killCauseOf(w, _t) -> String:
 	if k == "lance" or (trt == "plasma" and (w.get("id") == "turbo" or w.get("id") == "hturbo")): return "cut"   # Hegemony plasma batteries keep the cut death by weapon id, not name (issue 1213)
 	if k == "torp" or w.get("id") == "bombs": return "big"
 	return "blast"
+# Issue 4942: First Claim Trophy Prow and Ninefold Maw Brood-Heart pay the ship that made the kill, or the ship that launched the wing.
+func _trophyKill(k) -> void:
+	if k["hp"] <= 0: return   # a ram that wrecks both ships never repairs the rammer (RULEBOOK E.1)
+	if rfx("claimSurge") > 0:
+		addMp(k, int(rfx("claimSurge")), jt(k.get("postFire")))
+		if k["abCd"] > 0: k["abCd"] = k["abCd"] - 1
+		flt(k, "Claim surge", "#ff9f3a", -52)
+	if rfx("mawFeed") > 0 and k["hp"] < k["maxHp"] and not jt(k.get("pyre")):
+		var h = min(k["maxHp"] - k["hp"], treeMend(k, JSM.jsround(k["maxHp"] * rfx("mawFeed"))))
+		k["hp"] = k["hp"] + h; treeMarkRepair(k); _emit_heal(k, float(h), "maw_feed"); flt(k, "+" + ns(h) + " hull", eclCol(k), -20)
 func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft := false) -> void:
 	lastLightCheck(t, true)   # issue 1653: a flagship that falls outright also lights Sinking Standard
 	if jt(t.get("dead")): return
@@ -5023,13 +5045,15 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 				if not jt(x.get("isSq")) and x["hp"] < x["maxHp"]:
 					var h = min(x["maxHp"] - x["hp"], JSM.jsround(x["maxHp"] * av)); x["hp"] = x["hp"] + h; _emit_heal(x, float(h), "martyr"); flt(x, "+" + ns(h) + " hull", "#8ff0a0", -20)
 			logm("The fleet rallies around the loss of " + String(t["name"]) + ".", "s")
-	if by != null and by["side"] == "player" and not jt(t.get("isSq")) and jt(runFx().get("bloodied")):
+	var trophy: bool = t["side"] == "enemy" and (rfx("claimSurge") > 0 or rfx("mawFeed") > 0)
+	if by != null and by["side"] == "player" and not jt(t.get("isSq")) and (trophy or jt(runFx().get("bloodied"))):
 		var k = by
 		if jt(by.get("isSq")):
 			k = null
 			for x in B["units"]:
 				if x["id"] == by.get("parent"): k = x; break
-		if k != null and not jt(k.get("dead")):
+		if trophy and k != null and not jt(k.get("dead")): _trophyKill(k)
+		if k != null and not jt(k.get("dead")) and jt(runFx().get("bloodied")):
 			k["bloodied"] = min(3, z0(k.get("bloodied")) + 1); flt(k, "Bloodied +" + ns(JSM.jsround(15 * k["bloodied"])) + "%", "#ff9f3a", -36)
 	if not jt(t.get("isSq")) and t["size"] >= 0.7 and not legion:
 		_layDeathWreck(t)
@@ -5612,6 +5636,7 @@ func cmdTier(rounds_ahead: int = 0) -> float:
 		if u["side"] == "player" and not jt(u.get("isSq")) and not jt(u.get("transport")) and jt(u.get("dead")) and not jt(u.get("exited")): lost = 1   # issue 1560: a ship that broke through is not a loss
 	var t = max(0, min(2, B["round"] + rounds_ahead - 1 + bonus + lost - (1 if heatOn("h_cmd") else 0)))
 	if capMastery() >= 2 and not jt(B.get("cmdUsed")): t = min(2, t + 1)   # issue 1650 Mastery II: the battle's first Command is one tier stronger
+	if rfx("bossCmd") > 0 and not jt(B.get("cmdUsed")): t = min(2, t + int(rfx("bossCmd")))   # issue 4942 Daybreak Ignition Core
 	return t
 # ---------- admiral tree effects (issue #305 job 1: H0 plumbing, H1 choice, H2 counters, H3 next round) ----------
 # Issue 4567: branch A and the capstones are the Command's own skills, so with a Second Command equipped (Mastery III) the
