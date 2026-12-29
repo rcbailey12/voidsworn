@@ -16,6 +16,7 @@ const WEAP := preload("res://fx/fx_weapons.gd")
 const FLIPS := preload("res://fx/fx_flipbook_batch.gd")
 const GAS_BATCH := preload("res://fx/fx_gas_batch.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
+const SHIELD_LAYER := preload("res://fx/layers/shield.gd")
 const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
 
 
@@ -249,6 +250,107 @@ func _import_has_mipmaps(path: String) -> bool:
 	return FileAccess.get_file_as_string(path).contains("mipmaps/generate=true")
 
 
+func _frame_color(frame: int) -> Color:
+	return Color(float(frame & 3) / 3.0, float(frame >> 2) / 3.0, float(frame) / 15.0, 1.0)
+
+
+func _bilinear_4x4(atlas_uv: Vector2, atlas_mip_px: int) -> Color:
+	var fx := clampf(atlas_uv.x, 0.0, 1.0) * float(atlas_mip_px) - 0.5
+	var fy := clampf(atlas_uv.y, 0.0, 1.0) * float(atlas_mip_px) - 0.5
+	var x0 := clampi(floori(fx), 0, atlas_mip_px - 1)
+	var y0 := clampi(floori(fy), 0, atlas_mip_px - 1)
+	var x1 := clampi(x0 + 1, 0, atlas_mip_px - 1)
+	var y1 := clampi(y0 + 1, 0, atlas_mip_px - 1)
+	var wx := clampf(fx - floorf(fx), 0.0, 1.0)
+	var wy := clampf(fy - floorf(fy), 0.0, 1.0)
+	var cell_mip := float(maxi(atlas_mip_px >> 2, 1))
+	var c00 := _frame_color(floori(float(y0) / cell_mip) * 4 + floori(float(x0) / cell_mip))
+	var c10 := _frame_color(floori(float(y0) / cell_mip) * 4 + floori(float(x1) / cell_mip))
+	var c01 := _frame_color(floori(float(y1) / cell_mip) * 4 + floori(float(x0) / cell_mip))
+	var c11 := _frame_color(floori(float(y1) / cell_mip) * 4 + floori(float(x1) / cell_mip))
+	return c00.lerp(c10, wx).lerp(c01.lerp(c11, wx), wy)
+
+
+func _trilinear_4x4(atlas_uv: Vector2, dx: Vector2, dy: Vector2, tex_px: int) -> Color:
+	var tex_sz := Vector2(float(tex_px), float(tex_px))
+	var rho := maxf((dx * tex_sz).length(), (dy * tex_sz).length())
+	var max_tex_mip := roundi(log(float(tex_px)) / log(2.0))
+	var gpu_lod := clampf(log(maxf(rho, 1.0)) / log(2.0), 0.0, float(max_tex_mip))
+	var m0 := clampi(floori(gpu_lod), 0, max_tex_mip)
+	var m1 := clampi(m0 + 1, 0, max_tex_mip)
+	var frac := gpu_lod - floorf(gpu_lod)
+	var s0 := _bilinear_4x4(atlas_uv, maxi(tex_px >> m0, 1))
+	var s1 := _bilinear_4x4(atlas_uv, maxi(tex_px >> m1, 1))
+	return s0.lerp(s1, frac)
+
+
+func _sample_mip_inset(frame: int, local_uv: Vector2, raw_dx: Vector2, raw_dy: Vector2,
+		tex_px: int, via_cell_uv: bool) -> Color:
+	var tex_sz := Vector2(maxf(float(tex_px), 4.0), maxf(float(tex_px), 4.0))
+	var cell_px := Vector2(maxf(tex_sz.x * 0.25, 1.0), maxf(tex_sz.y * 0.25, 1.0))
+	var max_mip := minf(4.0, maxf(floorf(log(minf(cell_px.x, cell_px.y)) / log(2.0)) - 1.0, 0.0))
+	var max_grad := pow(2.0, max_mip)
+	var grad_px := maxf((raw_dx * tex_sz).length(), (raw_dy * tex_sz).length())
+	var scale := (max_grad * 0.999 / maxf(grad_px, 1e-6)) if grad_px > max_grad else 1.0
+	var dx := raw_dx * scale
+	var dy := raw_dy * scale
+	var lod := clampf(log(maxf(grad_px * scale, 1.0)) / log(2.0), 0.0, max_mip)
+	var coarse_mip := minf(ceilf(lod + 0.001), max_mip) if lod > 0.0 else 0.0
+	var inset := Vector2(
+		minf((0.501 * pow(2.0, coarse_mip)) / cell_px.x, 0.5),
+		minf((0.501 * pow(2.0, coarse_mip)) / cell_px.y, 0.5),
+	)
+	var cell: Vector2
+	var local: Vector2
+	if via_cell_uv:
+		var packed := (Vector2(float(frame & 3), float(frame >> 2)) + local_uv.clamp(Vector2(0.001, 0.001), Vector2(0.999, 0.999))) * 0.25
+		var scaled := packed * 4.0
+		cell = scaled.floor()
+		local = (scaled - cell).clamp(inset, Vector2.ONE - inset)
+	else:
+		cell = Vector2(float(frame & 3), float(frame >> 2))
+		local = local_uv.clamp(inset, Vector2.ONE - inset)
+	return _trilinear_4x4((cell + local) * 0.25, dx, dy, tex_px)
+
+
+func _test_mip_edge_bleed() -> void:
+	var max_err := 0.0
+	var samples := 0
+	var edge_vals := [0.0, 0.001, 0.01, 0.09, 0.5, 0.91, 0.99, 0.999, 1.0]
+	for tex_px in [4096, 2048, 1024, 512]:
+		var px_to_uv := 1.0 / float(tex_px)
+		var grads := [
+			Vector2(0.5 * px_to_uv, 0.0),      # LOD 0 close-up
+			Vector2(2.5 * px_to_uv, 0.0),      # fractional LOD ~1.32
+			Vector2(4.0001 * px_to_uv, 0.0),   # mip boundary rounding stress
+			Vector2(12.0 * px_to_uv, 0.0),     # LOD ~3.58
+			Vector2(0.04, 0.04),               # zoomed-out 5 px plume (capped to mip 4)
+			Vector2(0.25, 0.0),                # extreme distant card (capped to mip 4)
+		]
+		for frame in [0, 3, 5, 7, 12, 15]:
+			var want := _frame_color(frame)
+			for g: Vector2 in grads:
+				for v in edge_vals:
+					for uv: Vector2 in [Vector2(0.5, v), Vector2(v, 0.5), Vector2(v, v)]:
+						for via_cell in [false, true]:
+							var got := _sample_mip_inset(frame, uv, g, Vector2(g.y, g.x), tex_px, via_cell)
+							var err := maxf(maxf(absf(got.r - want.r), absf(got.g - want.g)), absf(got.b - want.b))
+							max_err = maxf(max_err, err)
+							samples += 1
+	_check(samples > 0 and max_err < 1e-6,
+		"mip-bounded half-texel inset has 0.00%% adjacent-frame bleed across %d edge samples (max_err=%.6f)" % [samples, max_err])
+
+	# Negative control: fixed 0.001 gutter + 0.04 cap without mip-aware inset bleeds at coarse mips.
+	var want3 := _frame_color(3)
+	var bad_plume := _trilinear_4x4(Vector2((3.0 + 0.5) * 0.25, (0.0 + 0.91) * 0.25), Vector2(0.04, 0.0), Vector2(0.0, 0.04), 4096)
+	var bad_plume_err := maxf(maxf(absf(bad_plume.r - want3.r), absf(bad_plume.g - want3.g)), absf(bad_plume.b - want3.b))
+	var want5 := _frame_color(5)
+	var bad_death := _trilinear_4x4(Vector2((1.0 + 0.5) * 0.25, (1.0 + 0.01) * 0.25), Vector2(0.03125, 0.0), Vector2(0.0, 0.03125), 4096)
+	var bad_death_err := maxf(maxf(absf(bad_death.r - want5.r), absf(bad_death.g - want5.g)), absf(bad_death.b - want5.b))
+	_check(bad_plume_err > 0.01 and bad_death_err > 0.10,
+		"negative control confirms un-inset 0.04 cap bleeds across frames (plume_err=%.4f, death_err=%.4f)" % [bad_plume_err, bad_death_err])
+
+
 func _test_flipbook_mipmaps(errors: ErrorLog) -> void:
 	# Verify on-disk .png.import mipmap generation flags match sampler choices.
 	_check(_import_has_mipmaps("res://fx/atlases/death/small/flash_color.png.import")
@@ -261,34 +363,48 @@ func _test_flipbook_mipmaps(errors: ErrorLog) -> void:
 		and not _import_has_mipmaps("res://fx/atlases/shields/shield_events_atlas.png.import"),
 		"flow, thickness, heat and shield_ripple/events data imports have mipmaps/generate=false")
 
-	# DEATH_FLIPBOOK sampler and cell-clamped textureGrad contract.
+	var pilot_dirs := DirAccess.get_directories_at("res://fx/atlases/layer_pilots")
+	var pilot_color_count := 0
+	var pilot_all_linear := true
+	for d in pilot_dirs:
+		var imp := "res://fx/atlases/layer_pilots/%s/%s_color.png.import" % [d, d]
+		if FileAccess.file_exists(imp):
+			pilot_color_count += 1
+			if _import_has_mipmaps(imp):
+				pilot_all_linear = false
+	_check(pilot_color_count >= 13 and pilot_all_linear,
+		"all %d layer_pilots color imports have mipmaps/generate=false" % pilot_color_count)
+
+	# DEATH_FLIPBOOK sampler, mip-inset helper, and verbatim patch anchor contracts.
 	_check(SH.DEATH_FLIPBOOK.contains("uniform sampler2D atlas : source_color, filter_linear_mipmap, repeat_disable;")
 		and SH.DEATH_FLIPBOOK.contains("uniform sampler2D motion : filter_linear, repeat_disable;")
 		and SH.DEATH_FLIPBOOK.contains("uniform sampler2D thickness : filter_linear, repeat_disable;"),
 		"DEATH_FLIPBOOK uses filter_linear_mipmap on atlas and keeps motion/thickness on filter_linear")
-	_check(SH.DEATH_FLIPBOOK.contains("clamp(pic_x * 0.25, vec2(-0.04), vec2(0.04))")
-		and SH.DEATH_FLIPBOOK.contains("clamp(pic_y * 0.25, vec2(-0.04), vec2(0.04))")
-		and SH.DEATH_FLIPBOOK.contains("textureGrad(")
+	_check(SH.DEATH_FLIPBOOK.contains("vec4 _flip_tex_atlas(vec2 coord, vec2 raw_dx, vec2 raw_dy)")
+		and SH.DEATH_FLIPBOOK.contains("vec2 inset = min((0.501 * exp2(coarse_mip)) / cell_px, vec2(0.5));")
+		and SH.DEATH_FLIPBOOK.contains("textureGrad(atlas, (cell + local) * 0.25, dx, dy)")
 		and SH.DEATH_FLIPBOOK.count("vec4 gas = mix(texture(atlas, ua), texture(atlas, ub), blend);") == 1,
-		"DEATH_FLIPBOOK clamps cell-local derivatives for textureGrad while keeping pilot/burn5 patch anchor")
+		"DEATH_FLIPBOOK insets color UVs by half a texel of coarse_mip and keeps pilot/burn5 patch anchor")
 
-	# DAMAGE_PLUME sampler and cell-clamped textureGrad contract (separate colour and heat helpers).
+	# DAMAGE_PLUME sampler and mip-inset textureGrad contract (separate colour and heat helpers).
 	_check(SH.DAMAGE_PLUME.contains("uniform sampler2D colour_atlas : filter_linear_mipmap, repeat_disable;")
 		and SH.DAMAGE_PLUME.contains("uniform sampler2D heat_atlas : filter_linear, repeat_disable;"),
 		"DAMAGE_PLUME uses filter_linear_mipmap on colour_atlas and keeps heat_atlas on filter_linear")
-	_check(SH.DAMAGE_PLUME.contains("clamp(dFdx(uv) * 0.25, vec2(-0.04), vec2(0.04))")
-		and SH.DAMAGE_PLUME.contains("clamp(dFdy(uv) * 0.25, vec2(-0.04), vec2(0.04))")
-		and SH.DAMAGE_PLUME.contains("textureGrad(sheet, (a + uv) * 0.25, dux, duy)")
+	_check(SH.DAMAGE_PLUME.contains("vec2 inset = min((0.501 * exp2(coarse_mip)) / cell_px, vec2(0.5));")
+		and SH.DAMAGE_PLUME.contains("textureGrad(sheet, (a + local) * 0.25, dux, duy)")
 		and SH.DAMAGE_PLUME.count("vec4 vent_cell(") == 1
 		and SH.DAMAGE_PLUME.contains("vec4 vent_heat_cell(sampler2D sheet, vec2 uv, float frame)")
 		and SH.DAMAGE_PLUME.contains("vent_heat_cell(heat_atlas,")
 		and not SH.DAMAGE_PLUME.contains("vent_cell(heat_atlas,"),
-		"DAMAGE_PLUME separates mipmapped vent_cell(colour_atlas) from linear vent_heat_cell(heat_atlas)")
+		"DAMAGE_PLUME separates mip-inset vent_cell(colour_atlas) from linear vent_heat_cell(heat_atlas)")
 
 	# SHIELD non-mipmapped 4x4 data atlases stay on filter_linear.
 	_check(SH.SHIELD.contains("uniform sampler2D shield_ripple : filter_linear, repeat_disable;")
 		and SH.SHIELD.contains("uniform sampler2D shield_events : filter_linear, repeat_disable;"),
 		"SHIELD keeps non-mipmapped shield_ripple and shield_events on filter_linear")
+
+	# Verify zero cross-cell mip bleed mathematically on distinct 16-frame 4x4 pyramids.
+	_test_mip_edge_bleed()
 
 	# Compile every shader variant and downstream patch with zero Godot shader errors.
 	_compiles(SH.DEATH_FLIPBOOK, "", "DEATH_FLIPBOOK forward+", errors)
@@ -296,10 +412,16 @@ func _test_flipbook_mipmaps(errors: ErrorLog) -> void:
 	_compiles(SH.DEATH_FLIPBOOK, "#define ROUTE_BAKED\n", "DEATH_FLIPBOOK routed", errors)
 	_compiles(SH.DEATH_PARTICLES, "", "DEATH_PARTICLES", errors)
 	var pilot_code := PILOT._shader()
-	_check(pilot_code.contains("sample_blend") and pilot_code.contains("textureGrad("),
-		"pilot.gd patch keeps meridian_no_flow sample_blend and cell-clamped textureGrad")
+	var pilot_add := PILOT._shader_add()
+	_check(pilot_code.contains("#define PILOT_LINEAR_ATLAS")
+		and pilot_code.contains("uniform sampler2D atlas : source_color, filter_linear, repeat_disable;")
+		and not pilot_code.contains("filter_linear_mipmap")
+		and pilot_add.contains("uniform sampler2D atlas : source_color, filter_linear, repeat_disable;")
+		and not pilot_add.contains("filter_linear_mipmap")
+		and pilot_code.contains("sample_blend"),
+		"pilot.gd keeps non-mipmapped layer_pilots atlases on filter_linear and preserves sample_blend")
 	_compiles(pilot_code, "#define ROUTE_BAKED\n", "pilot.gd shader", errors)
-	_compiles(PILOT._shader_add(), "#define ROUTE_BAKED\n", "pilot.gd additive shader", errors)
+	_compiles(pilot_add, "#define ROUTE_BAKED\n", "pilot.gd additive shader", errors)
 	_compiles(SH.DAMAGE_PLUME, "", "DAMAGE_PLUME forward+", errors)
 	_compiles(SH.DAMAGE_PLUME, "#define COMPAT\n", "DAMAGE_PLUME compat", errors)
 	var gas_batched := GAS_BATCH.batched_code(SH.DAMAGE_PLUME, false)
@@ -316,10 +438,20 @@ func _test_flipbook_mipmaps(errors: ErrorLog) -> void:
 	_check((fx.pools["plate"] as FRAGMENTS.Pool)._slots.size() == FRAGMENTS.FINISH_SLOTS,
 		"FX max plate pool allocates 16 finish slots")
 	var weapon_code := WEAP._weapon_shader_code(fx)
+	var def_pos := weapon_code.find("#define texture(tex_s, tex_uv)")
+	var end_jet_pos := weapon_code.find("vec4 here = mix(texture(atlas, at_a), texture(atlas, at_b), blend);")
+	var undef_pos := weapon_code.find("#undef texture")
+	var depth_pos := weapon_code.find("texture(death_depth, SCREEN_UV)")
+	_check(def_pos >= 0 and end_jet_pos > def_pos and undef_pos > end_jet_pos and depth_pos > undef_pos,
+		"weapon shader wraps both main gas and end-on jet atlas reads in mip-inset helper before #undef")
 	var flip_code := FLIPS.batched_code(weapon_code, false)
 	_check(not flip_code.is_empty(), "fx_flipbook_batch.batched_code(weapon_code) succeeds")
 	_compiles(weapon_code, "", "weapon flipbook shader", errors)
 	_compiles(flip_code, "", "weapon flipbook batch shader", errors)
+	var body_sh := WEAP._weapon_body_shader(fx)
+	_check(body_sh != null and not body_sh.get_shader_uniform_list().is_empty(),
+		"star torpedo weapon body shader compiles cleanly")
+	_compiles(SHIELD_LAYER.emissive_shader_code(weapon_code), "", "shield emissive flipbook shader", errors)
 	fx.release(false)
 	fx.free()
 

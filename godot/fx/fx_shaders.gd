@@ -194,6 +194,34 @@ vec2 cell_uv(vec2 uv, float frame) {
 	// Half-texel gutter prevents neighbouring cells bleeding under interpolation.
 	return (vec2(mod(frame, 4.0), floor(frame / 4.0)) + clamp(uv, vec2(0.001), vec2(0.999))) / 4.0;
 }
+const float FLIPBOOK_MAX_MIP = 4.0;
+vec4 _flip_tex_atlas(vec2 coord, vec2 raw_dx, vec2 raw_dy) {
+#ifdef PILOT_LINEAR_ATLAS
+	return texture(atlas, coord);
+#else
+	vec2 tex_sz = max(vec2(textureSize(atlas, 0)), vec2(4.0));
+	vec2 cell_px = max(tex_sz * 0.25, vec2(1.0));
+	float max_mip = min(FLIPBOOK_MAX_MIP, max(floor(log2(min(cell_px.x, cell_px.y))) - 1.0, 0.0));
+	float max_grad = exp2(max_mip);
+	float grad_px = max(length(raw_dx * tex_sz), length(raw_dy * tex_sz));
+	float scale = grad_px > max_grad ? (max_grad * 0.999 / max(grad_px, 1e-6)) : 1.0;
+	vec2 dx = raw_dx * scale;
+	vec2 dy = raw_dy * scale;
+	float lod = clamp(log2(max(grad_px * scale, 1.0)), 0.0, max_mip);
+	float coarse_mip = lod > 0.0 ? min(ceil(lod + 0.001), max_mip) : 0.0;
+	vec2 inset = min((0.501 * exp2(coarse_mip)) / cell_px, vec2(0.5));
+	vec2 scaled = coord * 4.0;
+	vec2 cell = floor(scaled);
+	vec2 local = clamp(scaled - cell, inset, vec2(1.0) - inset);
+	return textureGrad(atlas, (cell + local) * 0.25, dx, dy);
+#endif
+}
+vec4 _flip_tex_motion(vec2 coord, vec2 raw_dx, vec2 raw_dy) {
+	return texture(motion, coord);
+}
+vec4 _flip_tex_thickness(vec2 coord, vec2 raw_dx, vec2 raw_dy) {
+	return texture(thickness, coord);
+}
 vec3 prism_edge(vec3 colour, float lum, vec2 uv) {
 	vec2 c = uv - 0.5;
 	vec3 bow = 0.55 + 0.45 * cos(6.2831853 * (atan(c.y, c.x) / 6.2831853 + vec3(0.0, 0.33, 0.67)));
@@ -261,18 +289,18 @@ void fragment() {
 	vec2 fb = (texture(motion, cell_uv(uv, b)).ba - 0.5) * 0.25;
 	vec2 ua = cell_uv(uv - fa * blend, a);
 	vec2 ub = cell_uv(uv - fb * (1.0 - blend), b);
-	vec2 atlas_dx = clamp(pic_x * 0.25, vec2(-0.04), vec2(0.04));
-	vec2 atlas_dy = clamp(pic_y * 0.25, vec2(-0.04), vec2(0.04));
-	// Keep the verbatim gas line for pilot.gd's meridian_no_flow patch and feel_shaders_burn5_check.
-#define texture(tex_s, tex_uv) textureGrad(tex_s, tex_uv, atlas_dx, atlas_dy)
+	vec2 atlas_raw_dx = pic_x * 0.25;
+	vec2 atlas_raw_dy = pic_y * 0.25;
+	// Keep verbatim gas/normal lines for pilot.gd and fx_weapons.gd end-on jet patches.
+#define texture(tex_s, tex_uv) _flip_tex_##tex_s(tex_uv, atlas_raw_dx, atlas_raw_dy)
 	vec4 gas = mix(texture(atlas, ua), texture(atlas, ub), blend);
-#undef texture
 	vec3 thick = mix(texture(thickness, ua).rgb, texture(thickness, ub).rgb, blend);
 	// Thickness gradients make a coarse volume normal, shaded by the battle sun (issue 4205: the real one, SMOKE_LIGHT).
 	vec2 e = vec2(1.0 / float(textureSize(thickness, 0).x), 0.0);
 	float dx = texture(thickness, ua + e.xy).r - texture(thickness, ua - e.xy).r;
 	float dy = texture(thickness, ua + e.yx).r - texture(thickness, ua - e.yx).r;
 	vec3 normal = normalize(vec3((card_up * dy - card_right * dx) * 26.0, 0.5));
+#undef texture
 	vec3 sun = smoke_sun;
 	float lit = 0.25 + 0.55 * max(dot(normal, sun), 0.0) + thick.g * 0.2;
 	vec3 smoke_rgb = smoke_light(normal, 1.0 - thick.r);
@@ -373,9 +401,21 @@ vec4 vent_cell(sampler2D sheet, vec2 uv, float frame) {
 	float f = floor(frame);
 	vec2 a = vec2(mod(f, 4.0), floor(f / 4.0));
 	vec2 b = vec2(mod(f + 1.0, 4.0), floor((f + 1.0) / 4.0));
-	vec2 dux = clamp(dFdx(uv) * 0.25, vec2(-0.04), vec2(0.04));
-	vec2 duy = clamp(dFdy(uv) * 0.25, vec2(-0.04), vec2(0.04));
-	return mix(textureGrad(sheet, (a + uv) * 0.25, dux, duy), textureGrad(sheet, (b + uv) * 0.25, dux, duy), fract(frame));
+	vec2 tex_sz = max(vec2(textureSize(sheet, 0)), vec2(4.0));
+	vec2 cell_px = max(tex_sz * 0.25, vec2(1.0));
+	float max_mip = min(4.0, max(floor(log2(min(cell_px.x, cell_px.y))) - 1.0, 0.0));
+	float max_grad = exp2(max_mip);
+	vec2 raw_dx = dFdx(uv) * 0.25;
+	vec2 raw_dy = dFdy(uv) * 0.25;
+	float grad_px = max(length(raw_dx * tex_sz), length(raw_dy * tex_sz));
+	float scale = grad_px > max_grad ? (max_grad * 0.999 / max(grad_px, 1e-6)) : 1.0;
+	vec2 dux = raw_dx * scale;
+	vec2 duy = raw_dy * scale;
+	float lod = clamp(log2(max(grad_px * scale, 1.0)), 0.0, max_mip);
+	float coarse_mip = lod > 0.0 ? min(ceil(lod + 0.001), max_mip) : 0.0;
+	vec2 inset = min((0.501 * exp2(coarse_mip)) / cell_px, vec2(0.5));
+	vec2 local = clamp(uv, inset, vec2(1.0) - inset);
+	return mix(textureGrad(sheet, (a + local) * 0.25, dux, duy), textureGrad(sheet, (b + local) * 0.25, dux, duy), fract(frame));
 }
 
 vec4 vent_heat_cell(sampler2D sheet, vec2 uv, float frame) {
