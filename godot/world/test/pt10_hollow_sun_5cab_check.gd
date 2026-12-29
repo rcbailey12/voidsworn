@@ -174,6 +174,29 @@ func _direct_build(star: bool, stage: int, overrides: Dictionary) -> void:
 	print(label, " sky stage ", sky.get_shader_parameter("hs_stage"), " hs_enabled ", enabled, " core ", w.well_radius())
 	_check(w.has_player_sky() and sky.get_shader_parameter("hs_stage") == stage, label + " sky stage")
 	_check(enabled == (0.0 if star and stage == 3 else 1.0), label + " horizon")
+	var kind := w._rock_kind
+	var rocks := {"rock": w._mat(kind), "hero rock": w._hero_mat(kind)}
+	for role in rocks:
+		var mat: ShaderMaterial = rocks[role]
+		var rock_label := "%s %s" % [label, role]
+		var strength = mat.get_shader_parameter("rim_k")
+		# Headless builds can return null for unset uniforms. Check the shader default too.
+		if not star:
+			_check(strength in [null, 0.0] and mat.shader.code.contains("uniform float rim_k = 0.0;"),
+				rock_label + " well rim off")
+			continue
+		var pos = mat.get_shader_parameter("rim_pos")
+		_check(pos is Vector3 and pos.is_equal_approx(w.well_position()), rock_label + " rim position")
+		_check(strength is float and is_equal_approx(strength, 1.6), rock_label + " rim strength")
+		var rim = mat.get_shader_parameter("rim_col")
+		if stage == 2:
+			var blue := World.REMNANT_LIGHT
+			_check(rim is Vector3 and rim.is_equal_approx(Vector3(blue.r, blue.g, blue.b))
+				and rim == sky.get_shader_parameter("refl_well_col"), rock_label + " remnant rim matches reflection")
+		else:
+			_check(rim in [null, Vector3(1.0, 0.6, 0.3)]
+				and mat.shader.code.contains("uniform vec3 rim_col = vec3(1.0, 0.6, 0.3);"),
+				rock_label + " amber rim default")
 	if star:
 		var cool := stage == 2
 		_check(is_equal_approx(w.well_radius(), 27.0 if cool else 42.0), label + " core radius")
