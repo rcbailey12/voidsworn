@@ -23,7 +23,7 @@ class RunLog extends Logger:
 
 
 func _initialize() -> void:
-	for option in ["CAP", "BOTCMD", "BOTBRACE", "SIM_BUILD", "SEED"]:
+	for option in ["CAP", "BOTCMD", "BOTBRACE", "SIM_BUILD", "SEED", "SIM_CLASSIC", "BOT_LOCK_REACT"]:
 		OS.unset_environment(option)
 	OS.set_environment("PFACTION", "sunward")
 	OS.set_environment("AI", "standard")
@@ -53,4 +53,30 @@ func _initialize() -> void:
 	if shop_buys == 0 or boss_fights == 0:
 		_fail("Expected at least one shipyard purchase and one boss fight.")
 		return
-	print("PASS: two full campaign runs, %d shop buys, %d boss fights" % [shop_buys, boss_fights])
+	alternating = false
+	battle.campaign_alternating = false
+	battle.rng.rnd_seed(1)
+	campaign.seed_rng(1)
+	OS.set_environment("PFACTION", "sunward")
+	OS.set_environment("AI", "standard")
+	OS.set_environment("PAIRSEED", str(PAIR_SEED))
+	OS.set_environment("SIM_ARM", "classic_smoke")
+	var classic_log := RunLog.new()
+	OS.add_logger(classic_log)
+	_full_runs(1, "standard", PAIR_SEED)
+	OS.remove_logger(classic_log)
+	if failed:
+		return
+	if classic_log.records.size() != 1 or classic_log.footer != "RUNS_COMPLETE 1" or classic_log.after_footer:
+		_fail("Expected one Classic RUN record followed by RUNS_COMPLETE 1.")
+		return
+	var crow: Dictionary = classic_log.records[0]
+	var bs: Variant = crow.get("blast_stats")
+	var bs_keys: Array = SimBattle.new_blast_stats().keys()
+	var valid_bs: bool = bs is Dictionary and bs.size() == bs_keys.size() \
+		and bs_keys.all(func(k): return bs.has(k) and (bs[k] is int or bs[k] is float) and float(bs[k]) >= 0.0 and float(bs[k]) == floorf(float(bs[k])))
+	if crow.get("turn_mode") != "classic" or crow.terminal_reason == "engine_error" \
+			or SimRun.Ledger.gap(crow.economy) != 0.0 or not valid_bs:
+		_fail("Unexpected Classic campaign run record: " + str(crow))
+		return
+	print("PASS: two full campaign runs, %d shop buys, %d boss fights, plus Classic full-campaign smoke" % [shop_buys, boss_fights])

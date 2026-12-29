@@ -78,6 +78,59 @@ try {
   assert.equal(summary.pairs, 2);
   assert.equal(summary.delta.win_pp, -50);
   assert.equal(summary.delta.loss_s2_pp, 50);
+  assert.equal(summary.turn_modes, undefined);
+  assert.equal(summary.lock_react, undefined);
+  assert.equal(summary.blast, undefined);
+  assert.equal(summary.delta.blast_stats, undefined);
+
+  // Issue 5079: turn_mode / bot_lock_react arm consistency and pooled blast telemetry.
+  rejects([...runControl, runDone], [runTreatment[0], campaignRun('treatment', 2, { turn_mode: 'classic' }), runDone], /expected turn_mode/);
+  rejects([...runControl, runDone], [runTreatment[0], campaignRun('treatment', 2, { bot_lock_react: true }), runDone], /expected bot_lock_react/);
+  rejects([...runControl, runDone], [campaignRun('treatment', 1, { turn_mode: 'bogus' }), runTreatment[1], runDone], /invalid turn_mode/);
+  rejects([...runControl, runDone], [campaignRun('treatment', 1, { bot_lock_react: 'yes' }), runTreatment[1], runDone], /invalid bot_lock_react/);
+
+  const zeroBlast = {
+    locks_announced: 0, shots_fired: 0, shots_hit: 0, shots_dodged: 0,
+    first_shot_round_sum: 0, first_shot_battles: 0,
+    cancel_wing: 0, cancel_escort: 0, cancel_invalid_aim: 0, cancel_death: 0, cancel_battle_end: 0,
+    ships_acted_in_lock: 0, ships_with_exit: 0, ships_escaped_lock: 0, ships_braced_lock: 0,
+  };
+  const blastControl = [
+    campaignRun('control', 1, { blast_stats: { ...zeroBlast, first_shot_round_sum: 2, first_shot_battles: 1, shots_fired: 2, shots_hit: 2, shots_dodged: 0 } }),
+    campaignRun('control', 2, { blast_stats: { ...zeroBlast } }),
+  ];
+  const blastTreatment = [
+    campaignRun('treatment', 1, {
+      turn_mode: 'classic', bot_lock_react: true,
+      blast_stats: {
+        ...zeroBlast, first_shot_round_sum: 3, first_shot_battles: 1, locks_announced: 2,
+        shots_fired: 2, shots_hit: 1, shots_dodged: 1, cancel_escort: 0,
+        ships_acted_in_lock: 2, ships_with_exit: 2, ships_escaped_lock: 1, ships_braced_lock: 1,
+      },
+    }),
+    campaignRun('treatment', 2, { turn_mode: 'classic', bot_lock_react: true, blast_stats: { ...zeroBlast } }),
+  ];
+  const pairedBlast = run([...blastControl, runDone], [...blastTreatment, runDone]);
+  assert.equal(pairedBlast.status, 0, pairedBlast.stderr);
+  const blastOut = JSON.parse(pairedBlast.stdout.slice('PAIRED_RUN '.length));
+  assert.deepEqual(blastOut.turn_modes, { control: 'alternating', treatment: 'classic' });
+  assert.deepEqual(blastOut.lock_react, { control: false, treatment: true });
+  assert.equal(blastOut.blast.delta.first_shot_round, 1);
+  assert.equal(blastOut.blast.treatment.dodge_rate_pct, 50);
+  assert.equal(blastOut.blast.treatment.ally_cancels, 0);
+  assert.equal(blastOut.blast.treatment.escape_rate_pct, 50);
+  assert.equal(blastOut.blast.treatment.brace_lock_pct, 50);
+  assert.equal(blastOut.blast.treatment.cancel_per_lock, 0);
+
+  const econ = { currency: 'credits', start: 0, end: 0, sectors: { '1': { start: 0, end: 0, income: {}, spend: {}, ships_lost: 0, hunter: null, boss: null } }, s3_boss: null, unexplained: [] };
+  fs.writeFileSync(treatmentPath, [
+    campaignRun('cls_react', 1, { turn_mode: 'classic', bot_lock_react: true, economy: econ, blast_stats: { ...zeroBlast, first_shot_round_sum: 3, first_shot_battles: 1, shots_fired: 2, shots_hit: 1, shots_dodged: 1 } }),
+    'RUNS_COMPLETE 1',
+  ].join('\n') + '\n');
+  const summ = spawnSync(process.execPath, [comparator, '--summary', treatmentPath], { encoding: 'utf8' });
+  assert.equal(summ.status, 0, summ.stderr);
+  assert.match(summ.stdout, /\| Mode \| Blast 1st rd \| Blast dodge \| Ally cancels \|/);
+  assert.match(summ.stdout, /\| classic\+react \| 3\.0 \| 50% \| 0 \|/);
   console.log('PASS: paired trials and runs require a completion marker, planned count and matching keys');
 } finally {
   for (const file of [controlPath, treatmentPath]) {

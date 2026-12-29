@@ -22,6 +22,8 @@ var fades := {}
 # Enemy ship tactics in the current battle. They only count, so every mode keeps them.
 var enemy_abilities := {}
 var enemy_ai := new_enemy_ai()
+var campaign_alternating := true
+var blast_stats := new_blast_stats()
 var _identity := {}
 var _speed := 1.0
 var _enemy_animation := false
@@ -39,6 +41,11 @@ static func new_enemy_ai() -> Dictionary:
 	return {"ram_attempts": 0, "ram_hits": 0, "spinal_fires": 0, "heavy_fires": 0, "ship_hits": 0, "rear_hits": 0}
 
 
+static func new_blast_stats() -> Dictionary:
+	return {"locks_announced": 0, "shots_fired": 0, "shots_hit": 0, "shots_dodged": 0, "first_shot_round_sum": 0, "first_shot_battles": 0, "cancel_wing": 0,
+		"cancel_escort": 0, "cancel_invalid_aim": 0, "cancel_death": 0, "cancel_battle_end": 0, "ships_acted_in_lock": 0, "ships_with_exit": 0, "ships_escaped_lock": 0, "ships_braced_lock": 0}
+
+
 static func add_counts(total: Dictionary, counts: Dictionary) -> void:
 	for id in counts:
 		total[id] = total.get(id, 0) + counts[id]
@@ -47,6 +54,7 @@ static func add_counts(total: Dictionary, counts: Dictionary) -> void:
 func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 	enemy_abilities = {}
 	enemy_ai = new_enemy_ai()
+	blast_stats = new_blast_stats()
 	super.startBattle(cfg, pick_skills)
 
 
@@ -69,11 +77,10 @@ func start_campaign(run: Dictionary, cfg: Dictionary) -> Dictionary:
 	if jt(hunter) and hunter.fac == "meridian":
 		B.event.r = 3
 	hook("start")
-	B.alt = true
+	B.alt = campaign_alternating
 	# Muse's mcSetupBattle opens the enemy turn before mcBattleLoop opens it again.
 	_reset_activations()
-	startSideTurn("enemy")
-	flush_deferred()
+	if campaign_alternating: startSideTurn("enemy"); flush_deferred()
 	return B
 
 
@@ -131,8 +138,7 @@ func fight(bot: Bot, alternating: bool) -> void:
 			if not players.is_empty():
 				if timed:
 					tempo.player += 1
-				bot.bot_unit(players[0])
-				players[0].activated = true
+				_run_player_ship(bot, bot.pick_activation(players), false)
 				if jt(B.over):
 					break
 			# Take the reply roster after the player acts, as BattleAPI._ai_step_begin does.
@@ -192,27 +198,52 @@ func _enemy_batch(batch: Array, player_has_ships: bool) -> void:
 
 
 func _classic_fight(bot: Bot) -> void:
+	_reset_activations()
 	var saw_loss := false
 	for round_index in range(MAX_ROUNDS):
 		if jt(B.over):
 			break
+		if bot.choose_retreat(): return
 		var round_start := 0.0
 		if timed:
 			saw_loss = _begin_timed_round(saw_loss)
 			round_start = clock.real
-		var activations := bot.bot_turn()
+		swarmPhase("player"); flush_deferred()
+		var activations := 0
+		for _i in range(MAX_ACTIVATION_PAIRS):
+			var pending := [] if jt(B.over) else _pending("player")
+			if pending.is_empty(): break
+			activations += 1
+			_run_player_ship(bot, bot.pick_activation(pending), true)
 		if timed:
 			tempo.player += activations
 		if not jt(B.over):
 			B.side = "enemy"
 			turnStart("enemy")
-			_classic_enemy_turn()
+			if not jt(B.over): _classic_enemy_turn()
 		_finish_timed_round(round_start)
 		if jt(B.over):
 			break
 		B.round += 1
 		B.side = "player"
 		turnStart("player")
+
+func _locked_blast() -> Dictionary: return B.locked_blast if B is Dictionary and B.get("locked_blast") is Dictionary else {}
+func _run_player_ship(bot: Bot, ship: Dictionary, classic: bool) -> void:
+	var lock := _locked_blast(); var center: Dictionary = lock.center if lock.get("center") is Dictionary else {}
+	var in_lock := not center.is_empty() and hdist(ship, center) <= 1
+	var has_exit: bool = in_lock and computeReach(ship, true, true).states.any(func(st): return hdist(posView(ship, st.q, st.r, st.get("f")), center) > 1)
+	if in_lock: blast_stats.ships_acted_in_lock += 1
+	if classic: bot._activate_ship(ship, true)
+	else: bot.bot_unit(ship)
+	ship.activated = true
+	if in_lock and not jt(ship.get("dead")):
+		if hdist(ship, center) > 1: has_exit = true; blast_stats.ships_escaped_lock += 1
+		elif jt(ship.get("braced")): blast_stats.ships_braced_lock += 1
+	if in_lock and has_exit: blast_stats.ships_with_exit += 1
+func aiUnit(u) -> void:
+	var prev_lock := _locked_blast().duplicate(true); super.aiUnit(u); var next_lock := _locked_blast()
+	if not next_lock.is_empty() and next_lock != prev_lock: blast_stats.locks_announced += 1
 
 
 func _classic_enemy_turn() -> void:
@@ -317,6 +348,7 @@ func _death_time(unit: Dictionary) -> void:
 
 func emit(event: Dictionary) -> void:
 	# Keep the rules' battle log and observe only events the report needs.
+	if event.t == "blast_cancel" and blast_stats.has("cancel_" + str(event.get("reason", ""))): blast_stats["cancel_" + str(event.get("reason", ""))] += 1
 	if event.t == "ability" and event.ab != "launch":   # launchWing counts every launch, automatic ones included
 		var caster = _event_unit(event.unit)
 		if caster != null and caster.side == "enemy":
@@ -408,7 +440,12 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 
 
 func useAbility(u, arg = null) -> bool:
+	var boss_nova: bool = u != null and u.side == "enemy" and jt(u.get("boss")) and u.get("ab") == "nova" and arg is Dictionary and arg.get("hex") is Dictionary
+	var hit_count := alive("player").filter(func(x): return x.hp > 0 and hdist(x, arg.hex) <= 1).size() if boss_nova else 0
 	var used := super.useAbility(u, arg)
+	if used and boss_nova:
+		blast_stats.shots_fired += 1; blast_stats.shots_hit += int(hit_count > 0); blast_stats.shots_dodged += int(hit_count == 0)
+		if blast_stats.first_shot_battles == 0: blast_stats.first_shot_round_sum = int(B.round); blast_stats.first_shot_battles = 1
 	if used and matrix:
 		var key: String = u.side + ":" + str(u.ab)
 		abilities[key] = abilities.get(key, 0) + 1
