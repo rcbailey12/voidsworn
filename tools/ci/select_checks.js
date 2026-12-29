@@ -22,12 +22,13 @@ const { execFileSync } = require('child_process');
 const { isDoc } = require('./docs_only');
 const { build, listText, testScripts } = require('./godot_registry');
 
-// Issue 4735: linters and helpers in tools/ci/ that only Node code loads. The planner, the Godot jobs and the Godot checks
-// never do (select_checks_4083_tests proves it), so a change needs the standing rows and no Godot job.
-const NODE_TOOL_NAMES = '(?:[^/]*_lint[^/]*|date_near|(?:ceilings_guard|check_em_dashes|rules_data_audit|ui_unused_symbols)[^/]*)\\.js$';
-const NODE_TOOLS = new RegExp('^tools/ci/' + NODE_TOOL_NAMES);
+// Issue 4735: linters and helpers in tools/ci/ that only Node code loads. Issue 5012: exact Node-only CI lint
+// allowlist JSONs (ui_voice_lint_baseline.json, big_files_allowlist.json). The planner, the Godot jobs and the
+// Godot checks never read them (select_checks_4083_tests proves it), so a change needs the standing rows and no Godot job.
+const NODE_TOOL_NAMES = '(?:[^/]*_lint[^/]*|date_near|(?:ceilings_guard|check_em_dashes|rules_data_audit|ui_unused_symbols)[^/]*)\\.js|(?:ui_voice_lint_baseline|big_files_allowlist)\\.json';
+const NODE_TOOLS = new RegExp('^tools/ci/(?:' + NODE_TOOL_NAMES + ')$');
 // Any of these runs every check, whatever else changed. The rest of tools/ci/ stays here, so a new file there does too.
-const RUN_EVERYTHING = ['.github/', new RegExp('^tools/ci/(?!' + NODE_TOOL_NAMES + ')'), 'contrib/opus/tools/run_all_checks.js'];
+const RUN_EVERYTHING = ['.github/', new RegExp('^tools/ci/(?!(?:' + NODE_TOOL_NAMES + ')$)'), 'contrib/opus/tools/run_all_checks.js'];
 
 // Keep the hashed paths in sync with sheet_fixture_hash.py --files. The planner's trusted sparse
 // checkout has only tools/ci, so it cannot read Python or the fixture record when planning a run.
@@ -646,7 +647,11 @@ function selfTest() {
     [['docs/a.md', '.github/workflows/checks.yml'], true],
     [['.github/actions/setup-godot/action.yml'], true],
     [['tools/ci/select_checks.js'], true],
-    [['tools/ci/ui_voice_lint_baseline.json'], true],
+    [['tools/ci/standing_seconds.json'], true],
+    [['tools/ci/ui_voice_lint_baseline.json'], false, []],
+    [['tools/ci/big_files_allowlist.json'], false, []],
+    [['tools/ci/ui_voice_lint_baseline.json', 'tools/ci/big_files_allowlist.json'], false, []],
+    [['tools/ci/ui_voice_lint_baseline.json', 'tools/ci/plan.js'], true],
     [['tools/ci/ui_voice_lint.js', 'tools/ci/plan.js'], true],
     [['tools/ci/ui_voice_lint.js', 'tools/ci/ceilings_guard_tests.js'], false, []],
     [['tools/ci/date_near.js'], false, [seat, 'where_ryan_plays_tests']],
@@ -690,6 +695,7 @@ function selfTest() {
     [['godot/portraits/a.webp'], [1], [5]],
     [['godot/ui/battle/hud.gd'], [1, 2, 3, 4, 5], [2, 6]],
     [['godot/ui/battle/hud.gd', 'tools/recipe/kit.py', 'tools/ci/ui_voice_lint.js'], [1, 2, 3, 4, 5], [2, 6]],
+    [['godot/ui/battle/hud.gd', 'tools/ci/ui_voice_lint_baseline.json', 'tools/ci/big_files_allowlist.json'], [1, 2, 3, 4, 5], [2, 6]],
     [['godot/ui/battle/hud.gd', 'tools/pc/godot_check_profile.js'], FULL_GAME_SHARDS],
     [['godot/ui/battle/hud.gd', 'contrib/opus/tools/run_all_checks.js'], FULL_GAME_SHARDS],
     [['godot/ui/battle/hud.gd', 'godot/scenes/battle/test/hud_test.gd'], FULL_GAME_SHARDS],
