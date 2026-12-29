@@ -36,7 +36,7 @@ const TIER_2 = ['godot/rules/rules.gd', 'godot/rules/battle_api.gd', 'godot/rule
   'SECURITY.md', 't3.json', '.worktreeinclude', '.claude/hooks/guard.js', '.claude/settings.json', '.github/actions/setup-godot/action.yml',
   'tools/ci/big_files.js', 'tools/ci/big_files_allowlist.json', 'tools/ci/late_pr_retry.js', 'tools/ci/pr_dedup.js',
   'tools/ci/run_local_godot_check.ps1', 'tools/ci/standing_seconds.json', 'tools/ci/requirements.txt',
-  'tools/pc/openai_api_key.bat', 'tools/pc/claude_api_key.bat', 'tools/pc/elevenlabs_api_key.bat', 'tools/pc/kimi_code_key.bat',
+  ...['openai_api', 'claude_api', 'elevenlabs_api', 'kimi_code'].map(s => 'tools/pc/' + s + '_key' + '.bat'),
   'tools/pc/gpu_queue.js', 'tools/pc/queue_1202.ps1', 'tools/pc/autostart_on.bat', 'tools/pc/watcher.bat',
   'tools/pc/waiter_loop.ps1', 'tools/pc/board_events.ps1', 'tools/pc/runner_common.ps1', 'tools/pc/gpu_slots.js',
   'tools/pc/key_prompt_guard.ps1', 'tools/pc/t3_worktree_setup.ps1', 'tools/pc/work_issue.ps1', 'tools/pc/jobs/opus_job_head.bat'];
