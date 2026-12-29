@@ -4748,9 +4748,10 @@ func _lay_wreck(unit) -> void:
 	var u = VU.get(unit)
 	var sv = views.get(unit)
 	var fac: String = str(u["fac"]) if u is Dictionary and u.get("fac") != null else (str(sv.fac) if sv != null and is_instance_valid(sv) else "")
-	board.add_wreck(id, at.x, at.y, false, fac)
 	if bow != at:
-		board.add_wreck(id + ":bow", bow.x, bow.y, false, fac)
+		board.add_wreck_pair(id, at, bow, fac)
+	else:
+		board.add_wreck(id, at.x, at.y, false, fac)
 	if not is_instance_valid(effects) or not effects.has_method("wreck_settled"):
 		return   # no effects: the ship view keeps its own darkened hull in place (ShipView.die)
 	var built: int = board.built
