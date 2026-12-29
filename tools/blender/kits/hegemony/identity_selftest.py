@@ -321,9 +321,7 @@ ORIGIN_MAIN_PARITY = {
                 {'name': 'E3', 'pos': [-0.49575, -0.05855, -0.017], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.03311, 'aperture': [0.05194, 0.06846], 'shape': 'rect', 'width': 0.05194, 'height': 0.06846, 'recess': 0.01996, 'inner_r': 0.01428, 'aspect': 0.75862},
                 {'name': 'E4', 'pos': [-0.49575, -0.12559, -0.017], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.03311, 'aperture': [0.05194, 0.06846], 'shape': 'rect', 'width': 0.05194, 'height': 0.06846, 'recess': 0.01996, 'inner_r': 0.01428, 'aspect': 0.75862},
             ],
-            'bays': [
-                {'name': 'hp_bay_0', 'pos': [-0.11568, 0.0, 0.02738], 'dir': [0, 0, 1], 'hangar': 0},
-            ],
+            'bays': [],
         },
         "r209_points": [
             {'kind': 'core', 'name': 'hp_core', 'pos': [0.08499, 0.0, -0.03305], 'side': '', 'section': ''},
