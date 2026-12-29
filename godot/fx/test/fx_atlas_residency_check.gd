@@ -692,6 +692,183 @@ func _test_stage_reuse_eviction_releases_textures(world: Node3D, cam: Camera3D) 
 	_check(reloaded, "returning to Chorus on kept stage re-detects missing bucket and reloads cleanly")
 	fx.reset_encounter()
 	h5.free()
+	await process_frame
+	var dv_b5_post: Dictionary = fx.dstate.get("death_vfx_atlases", {})
+	var survived_reset := true
+	for p in chorus_paths:
+		if not ATLAS_STOCK.has_cached(p) or not dv_b5_post.has(p):
+			survived_reset = false
+	_check(survived_reset, "reloaded Chorus sheets survive subsequent reset_encounter()")
+	fx.release(false)
+	fx.free()
+	STATIC_CACHES.clear_all()
+
+
+func _collect_evicted_from_mat(mat: Variant, label: String, evicted_set: Dictionary, hits: Array[String]) -> void:
+	var sm := mat as ShaderMaterial
+	if sm == null or sm.shader == null:
+		return
+	for u in sm.shader.get_shader_uniform_list():
+		if (u as Dictionary).get("type") is int and int((u as Dictionary).get("type")) == TYPE_OBJECT:
+			var uname := str((u as Dictionary).get("name", ""))
+			var v: Variant = sm.get_shader_parameter(uname)
+			if v is Texture2D:
+				var np := ATLAS_STOCK.normalize_path((v as Resource).resource_path)
+				if evicted_set.has(np):
+					hits.append("%s.%s=%s" % [label, uname, np])
+
+
+func _collect_evicted_from_val(val: Variant, label: String, evicted_set: Dictionary, hits: Array[String], seen: Dictionary) -> void:
+	if val == null:
+		return
+	if val is Texture2D:
+		var np := ATLAS_STOCK.normalize_path((val as Resource).resource_path)
+		if evicted_set.has(np):
+			hits.append("%s=%s" % [label, np])
+		return
+	if val is ShaderMaterial:
+		var oid := (val as Object).get_instance_id()
+		if seen.has(oid):
+			return
+		seen[oid] = true
+		_collect_evicted_from_mat(val, label, evicted_set, hits)
+		return
+	if val is Node:
+		var n := val as Node
+		var nid := n.get_instance_id()
+		if seen.has(nid) or n.is_queued_for_deletion():
+			return
+		seen[nid] = true
+		if n is GeometryInstance3D:
+			var gi := n as GeometryInstance3D
+			_collect_evicted_from_mat(gi.material_override, label + ".override", evicted_set, hits)
+			if gi is MeshInstance3D:
+				var mi := gi as MeshInstance3D
+				for si in mi.get_surface_override_material_count():
+					_collect_evicted_from_mat(mi.get_surface_override_material(si), "%s.surf_over[%d]" % [label, si], evicted_set, hits)
+				for si in (mi.mesh.get_surface_count() if mi.mesh != null else 0):
+					_collect_evicted_from_mat(mi.mesh.surface_get_material(si), "%s.surf[%d]" % [label, si], evicted_set, hits)
+		for mk in n.get_meta_list():
+			_collect_evicted_from_val(n.get_meta(mk, null), "%s.meta(%s)" % [label, str(mk)], evicted_set, hits, seen)
+		for child in n.get_children():
+			_collect_evicted_from_val(child, "%s/%s" % [label, str(child.name)], evicted_set, hits, seen)
+		return
+	if val is Dictionary:
+		var d := val as Dictionary
+		for k in d:
+			var ks := ATLAS_STOCK.normalize_path(str(k))
+			if evicted_set.has(ks):
+				hits.append("%s[%s]" % [label, ks])
+			_collect_evicted_from_val(d[k], "%s[%s]" % [label, str(k)], evicted_set, hits, seen)
+		return
+	if val is Array:
+		var a := val as Array
+		for i in a.size():
+			_collect_evicted_from_val(a[i], "%s[%d]" % [label, i], evicted_set, hits, seen)
+		return
+	if val is Object and is_instance_valid(val):
+		var obj := val as Object
+		var oid := obj.get_instance_id()
+		if seen.has(oid):
+			return
+		seen[oid] = true
+		if obj.get("free_by_key") is Dictionary:
+			_collect_evicted_from_val(obj.get("free_by_key"), label + ".free_by_key", evicted_set, hits, seen)
+		if obj.get("node") is Node:
+			_collect_evicted_from_val(obj.get("node"), label + ".node", evicted_set, hits, seen)
+
+
+func _find_evicted_refs_in_fx(fx: Node, evicted_paths: Dictionary) -> Array[String]:
+	var hits: Array[String] = []
+	var seen := {}
+	_collect_evicted_from_val(fx, "fx", evicted_paths, hits, seen)
+	_collect_evicted_from_val(fx.get("dstate"), "fx.dstate", evicted_paths, hits, seen)
+	_collect_evicted_from_val(fx.get("_pilot_stock"), "fx._pilot_stock", evicted_paths, hits, seen)
+	_collect_evicted_from_val(fx.get("flip_batches"), "fx.flip_batches", evicted_paths, hits, seen)
+	_collect_evicted_from_val(fx.get("_shield_textures"), "fx._shield_textures", evicted_paths, hits, seen)
+	return hits
+
+
+func _has_star_pool_entry(fx: Node) -> bool:
+	var pp: Variant = (fx.get("dstate") as Dictionary).get("projectile_pool")
+	if not (pp is Dictionary):
+		return false
+	for k in (pp as Dictionary):
+		if str(k).begins_with("star|glasswrights") and (pp as Dictionary)[k] is Array and not ((pp as Dictionary)[k] as Array).is_empty():
+			return true
+	return false
+
+
+func _test_glasswright_star_eviction_and_stage_invariant(world: Node3D, cam: Camera3D) -> void:
+	STATIC_CACHES.clear_all()
+	var fx = _new_fx(world, cam, 0)
+	ATLAS_STOCK.register_fx(fx)
+	var star_paths: Array[String] = []
+	var star_set := {}
+	for kind: String in ["lw_body_core_star", "lw_body_glints_star", "lw_trail_wake_star"]:
+		for ch: String in ["color", "flow", "thickness"]:
+			var p := ATLAS_STOCK.normalize_path(LW_BOOK.DIR + "%s/%s_%s.png" % [kind, kind, ch])
+			star_paths.append(p)
+			star_set[p] = true
+	# Battle 1: Sunward vs Glasswrights builds pooled Glasswrights star projectile (9 _star/ sheets).
+	var h1 := Node3D.new()
+	world.add_child(h1)
+	_add_box_ship(h1, fx, "gs_sun1", "sunward", Vector3(-20.0, 0.0, 0.0), [["battery", "battery"]], true)
+	_add_box_ship(h1, fx, "gs_gla1", "glasswrights", Vector3(20.0, 0.0, 0.0), [["torp", "startorp"]], true)
+	await fx.warmup(cam, 0)
+	fx.reset_encounter()
+	h1.free()
+	await process_frame
+	var weaks: Array[WeakRef] = _weak_stock_refs(star_paths)
+	var all_star_cached := _has_star_pool_entry(fx) and star_paths.size() == 9
+	for i in star_paths.size():
+		if not ATLAS_STOCK.has_cached(star_paths[i]) or weaks[i] == null or weaks[i].get_ref() == null:
+			all_star_cached = false
+	_check(all_star_cached, "Sunward vs Glasswrights caches all 9 _star/ sheets and pooled star projectile")
+	# Battles 2-3: Sunward vs Meridian, then Sunward vs Eclipse evicts Glasswrights under 3-bucket cap.
+	for row: Array in [
+		["gs_sun2", "gs_mer2", "meridian", [["lance", "lance"]]],
+		["gs_sun3", "gs_ecl3", "eclipse", [["gauss", "gauss"]]],
+	]:
+		var hk := Node3D.new()
+		world.add_child(hk)
+		_add_box_ship(hk, fx, str(row[0]), "sunward", Vector3(-20.0, 0.0, 0.0), [["battery", "battery"]], true)
+		_add_box_ship(hk, fx, str(row[1]), str(row[2]), Vector3(20.0, 0.0, 0.0), row[3] as Array, false)
+		var plan: Dictionary = fx.stage_warm_plan()
+		await fx.warmup_delta(cam, plan, 0)
+		fx.stage_warm.note(plan)
+		fx.reset_encounter()
+		hk.free()
+		await process_frame
+	var still_stock := 0
+	var still_weak := 0
+	for i in star_paths.size():
+		if ATLAS_STOCK.has_cached(star_paths[i]):
+			still_stock += 1
+		if weaks[i] != null and weaks[i].get_ref() != null:
+			still_weak += 1
+	var leaked_refs := _find_evicted_refs_in_fx(fx, star_set)
+	_check(ATLAS_STOCK.bucket_vram_bytes("glasswrights") == 0 and still_stock == 0
+		and still_weak == 0 and not _has_star_pool_entry(fx) and leaked_refs.is_empty(),
+		"Glasswrights eviction drops pooled star body, releases all 9 _star/ WeakRefs, and leaves zero stage refs (stock=%d weak=%d refs=%s)" % [
+			still_stock, still_weak, str(leaked_refs.slice(0, 4))])
+	# Battle 4: Glasswrights returns -> star projectile + 9 _star/ sheets rebuild and survive subsequent reset_encounter().
+	var h4 := Node3D.new()
+	world.add_child(h4)
+	_add_box_ship(h4, fx, "gs_sun4", "sunward", Vector3(-20.0, 0.0, 0.0), [["battery", "battery"]], true)
+	_add_box_ship(h4, fx, "gs_gla4", "glasswrights", Vector3(20.0, 0.0, 0.0), [["torp", "startorp"]], true)
+	var plan4: Dictionary = fx.stage_warm_plan()
+	var gla_in_plan4: bool = "glasswrights" in (plan4.get("factions", []) as Array)
+	await fx.warmup_delta(cam, plan4, 0)
+	fx.stage_warm.note(plan4)
+	fx.reset_encounter()
+	h4.free()
+	await process_frame
+	var rebuilt_survived := gla_in_plan4 and int(fx.late_shader_count()) == 0 and _has_star_pool_entry(fx)
+	for p in star_paths:
+		if not ATLAS_STOCK.has_cached(p):
+			rebuilt_survived = false
+	_check(rebuilt_survived, "returning to Glasswrights rebuilds pooled star projectile + 9 _star/ sheets and survives subsequent reset_encounter()")
 	fx.release(false)
 	fx.free()
 	STATIC_CACHES.clear_all()
@@ -872,6 +1049,7 @@ func _run() -> void:
 	_test_vram_format_accounting_and_defaults()
 	await _test_stage_reuse_eviction_releases_textures(world, cam)
 	await _test_park_while_live_releases_on_reset(world, cam)
+	await _test_glasswright_star_eviction_and_stage_invariant(world, cam)
 	_test_eviction_seeded_differential()
 	_test_dictionary_ship_entries(world, cam)
 	_test_encounter_state_reset_and_shutdown(world, cam)

@@ -2592,8 +2592,6 @@ static func _drop_oldest_session_cut() -> void:
 		_session_cuts.erase(at_bucket)
 	_session_cut_count = maxi(0, _session_cut_count - 1)
 	_session_cut_bytes = 0 if _session_cut_count == 0 else maxi(0, _session_cut_bytes - dropped_bytes)
-
-
 static func prune_session_cuts(keep_factions: Array, max_bytes := -1, max_count := -1) -> int:
 	var keep := {}; var dropped := 0
 	for raw_f in keep_factions:
