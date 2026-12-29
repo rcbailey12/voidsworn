@@ -2658,7 +2658,7 @@ func _node_at(sp: Vector2) -> String:
 var _card_key := ""
 var _card_layout_dirty := true
 var _hot_by_key := false
-var _key_pick_lock := false
+var _key_pick_until: int = 0
 var _words: Array = []        # where the map's words were drawn last frame: the tip card keeps off them when it can
 var _caption_hits := {}
 var _icon_hits := {}
@@ -2730,7 +2730,10 @@ func preview_route(id: String) -> void:
 	if id == "":
 		if _hot_by_row: _set_hot("")
 		return
-	if _hot_by_key and _key_pick_lock and has_focus(): return
+	if _hot_by_key and has_focus() and Engine.get_process_frames() <= _key_pick_until:
+		var vp_now := get_viewport()
+		if vp_now != null and vp_now.gui_get_hovered_control() is BaseButton:
+			return
 	if not _nodes.has(id): return
 	_hot_by_key = false
 	_set_hot(id)
@@ -2746,7 +2749,7 @@ func _ghost_ids() -> Dictionary:
 	return out
 
 func clear_keyboard_preview() -> void:
-	_key_pick_lock = false
+	_key_pick_until = 0
 	if not _hot_by_key: return
 	_hot_by_key = false
 	_set_hot("")
@@ -2809,13 +2812,17 @@ func _handle_map_key(e: InputEventKey) -> bool:
 				_kb = maxi(0, cur)
 			else:
 				_kb = (cur + (1 if code in [KEY_RIGHT, KEY_DOWN] else -1) + _kb_order.size()) % _kb_order.size()
-			_hot_by_key = true; _hot_by_row = false; _key_pick_lock = true
+			_hot_by_key = true; _hot_by_row = false
 			if is_visible_in_tree() and not has_focus(): grab_focus()
 			if ui != null:
 				var row_tips: Variant = ui.get("_row_tips")
 				if is_instance_valid(row_tips): row_tips.dismiss()   # a route row's open card goes: only one box may show
 			_set_hot(str(_kb_order[_kb]))
-			if _avail().has(_hot) and ui != null and ui.has_method("pick_route"): ui.pick_route(_hot)
+			if _avail().has(_hot) and ui != null and ui.has_method("pick_route"):
+				var prev_pick: Variant = ui.get("picked")
+				if str(prev_pick) != _hot:
+					_key_pick_until = Engine.get_process_frames() + 3
+				ui.pick_route(_hot)
 			return true
 	return false
 
@@ -2857,7 +2864,7 @@ func _gui_input(e: InputEvent) -> void:
 			if not e.echo: ui._confirm_map_jump()
 func _input(e: InputEvent) -> void:
 	if e is InputEventMouseMotion:
-		_key_pick_lock = false
+		_key_pick_until = 0
 	if e is InputEventMouseButton and not (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 		_drag = false
 	if not is_visible_in_tree() or _controls_covered(): return
