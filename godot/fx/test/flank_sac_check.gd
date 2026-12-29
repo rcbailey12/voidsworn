@@ -193,6 +193,24 @@ func _run() -> void:
 				"%s centreline shot holds the nearest flex limit" % end)
 	var no_mount: Array = h.guns(-1, "unfitted", Vector3(40, 0, 40), 1)
 	_check(no_mount == [{}] and int(h.attach_counts["gun"]["ray"]) == 0, "no plating fallback for a flank-skin gun")
+	# Issue 5080: shared variants widen slot 1 tendril onto flank sacs and let fixed bioplasma fall back to plating.
+	var aft_stbd: Vector3 = h.core + Vector3(-40.0, 0.0, 25.0)
+	var s1_shots: Array = h.guns(1, "tendril", aft_stbd, 1)
+	_check(s1_shots.size() == 1 and s1_shots[0].get("src") == "hp"
+		and int(s1_shots[0].get("tur", -1)) in h.flank_sacs and ((s1_shots[0]["p"] as Vector3).z - h.core.z) > 0.0,
+		"b_razor_s slot 1 tendril resolves aft shot to near-side flank sac")
+	var skips_bio0: int = int(h.attach_counts.get("gun", {}).get("skip", 0))
+	var bio_shots: Array = h.guns(0, "bioplasma", aft_stbd, 1)
+	_check(bio_shots.size() == 1 and bio_shots[0].get("src") == "ray"
+		and int(h.attach_counts.get("gun", {}).get("skip", 0)) == skips_bio0,
+		"b_razor_e slot 0 bioplasma resolves aft shot to hull plating ray with 0 skips")
+	for sac_k in h.flank_sacs:
+		h.jam_turret(sac_k, 0.0, 0.0, t)
+	var jammed_tendril: Array = h.guns(0, "tendril", aft_stbd, 1)
+	_check(jammed_tendril == [{}], "jamming all flank sacs keeps slot 0 tendril skipped (no plating fallback)")
+	for sac_k in h.flank_sacs:
+		h.unjam_turret(sac_k, t)
+	h.turret_step(t)
 	_check_rupture_fallback(fx, s, t)
 	print("%s flank sac check (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	fx.release()

@@ -1709,6 +1709,68 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 		_check(false, "Real A16 GLB fixture failed to import via GLTFDocument (err=%d)" % a16_err)
 
 
+func _check_bore_raycast_recess_guard(world: Node3D) -> void:
+	const SCALE := 20.0
+	for hcode in ["H10_23", "C14s_23"]:
+		# Case A: modern/Stage-2 open-bell nozzle with authored extras.recess stays at exit plane (-0.50 * SCALE),
+		# not shoved into the throat back wall at -0.47 * SCALE.
+		var body_mod := Node3D.new()
+		world.add_child(body_mod)
+		var root_mod := Node3D.new()
+		root_mod.scale = Vector3.ONE * SCALE
+		body_mod.add_child(root_mod)
+		var mi_mod := MeshInstance3D.new()
+		mi_mod.mesh = _box_mesh(Vector3(0.97, 0.24, 0.34))
+		mi_mod.position = Vector3(0.015, 0.0, 0.0)
+		root_mod.add_child(mi_mod)
+		var core_mod := Node3D.new()
+		core_mod.name = "hp_core"
+		root_mod.add_child(core_mod)
+		var hp_mod := Node3D.new()
+		hp_mod.name = "hp_eng_0"
+		hp_mod.position = Vector3(-0.50, 0.0, 0.0)
+		hp_mod.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+		hp_mod.set_meta("extras", {"kind": "engine", "radius": 0.045, "shape": "circle", "recess": 0.02, "inner_r": 0.022})
+		root_mod.add_child(hp_mod)
+		var h_mod := HULL.new()
+		h_mod.code = hcode
+		h_mod.analyse(body_mod, [mi_mod], 0)
+		var nz_mod: Dictionary = h_mod.nozzles[0] if not h_mod.nozzles.is_empty() else {}
+		_check(not nz_mod.is_empty() and bool(nz_mod.get("recess_authored", false))
+			and is_equal_approx((nz_mod["p"] as Vector3).x, -0.50 * SCALE),
+			"%s modern open-bell nozzle with authored recess keeps exit plane x=%.2f (got %.2f)"
+			% [hcode, -0.50 * SCALE, (nz_mod.get("p", Vector3.ZERO) as Vector3).x])
+		body_mod.free()
+
+		# Case B: legacy pre-3140 nozzle without extras.recess behind stern (-0.52) still seats onto stern wall (-0.50).
+		var body_leg := Node3D.new()
+		world.add_child(body_leg)
+		var root_leg := Node3D.new()
+		root_leg.scale = Vector3.ONE * SCALE
+		body_leg.add_child(root_leg)
+		var mi_leg := MeshInstance3D.new()
+		mi_leg.mesh = _box_mesh(Vector3(1.0, 0.24, 0.34))
+		root_leg.add_child(mi_leg)
+		var core_leg := Node3D.new()
+		core_leg.name = "hp_core"
+		root_leg.add_child(core_leg)
+		var hp_leg := Node3D.new()
+		hp_leg.name = "hp_eng_0"
+		hp_leg.position = Vector3(-0.52, 0.0, 0.0)
+		hp_leg.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+		hp_leg.set_meta("extras", {"kind": "engine", "radius": 0.045})
+		root_leg.add_child(hp_leg)
+		var h_leg := HULL.new()
+		h_leg.code = hcode
+		h_leg.analyse(body_leg, [mi_leg], 0)
+		var nz_leg: Dictionary = h_leg.nozzles[0] if not h_leg.nozzles.is_empty() else {}
+		_check(not nz_leg.is_empty() and not bool(nz_leg.get("recess_authored", true))
+			and is_equal_approx((nz_leg["p"] as Vector3).x, -0.50 * SCALE),
+			"%s legacy nozzle without recess seats onto stern wall x=%.2f (got %.2f)"
+			% [hcode, -0.50 * SCALE, (nz_leg.get("p", Vector3.ZERO) as Vector3).x])
+		body_leg.free()
+
+
 func _run() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -1718,6 +1780,7 @@ func _run() -> void:
 	fx.setup({"quality": "high", "shake": 0.0})
 
 	_check_nozzle_metadata_contract(world, fx)
+	_check_bore_raycast_recess_guard(world)
 	_check_sunward_parked_and_cruise(world, fx)
 	_check_podium_and_non_sunward(world, fx)
 	_check_six_faction_rollout(world, fx)
