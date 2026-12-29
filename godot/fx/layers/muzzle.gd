@@ -191,9 +191,14 @@ static func beam_charge(fx, from: Vector3, dir: Vector3, fire: float, charge: fl
 		return
 	var needle := look == "needle"
 	var sz: float = k * BOOK.size(fx) * (0.55 if needle else 1.0)
-	var size := minf(1.40 * sz, float(beam.get("aperture", INF)))
+	var aperture := float(beam.get("aperture", INF))
+	var size := minf(1.40 * sz, aperture)
+	if needle:
+		# The closing pin spans about a sixth of the tile. Fit the pin to the bore,
+		# leaving room for the opening hoops even on the smallest ceramic mounts.
+		size = clampf(minf(1.40 * sz, 6.0 * aperture), 0.55, 0.90)
 	BOOK.draw(fx, "lw_muzzle_gather_lance", from, dir, fire - charge, size, charge,
-		col, (2.0 if needle else 3.0) * _calm(fx), Vector3.ZERO, 1.0, 1.0, GATHER_PX, null, -1.0, beam)
+		col, (2.5 if needle else 3.0) * _calm(fx), Vector3.ZERO, 1.0, 1.0, 14.0 if needle else GATHER_PX, null, -1.0, beam)
 
 
 # Replaces the emitter flash burst of the lance, ion, pulsar, needle, nlance and doom beams in fx_weapons._shot.

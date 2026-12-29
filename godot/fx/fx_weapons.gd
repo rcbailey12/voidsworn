@@ -1477,6 +1477,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 					_spawn_w2_round(fx, lk, faction, shot[0], shot[3], shot[1], shot[2], ti if contact else 0.0, bk * 0.80, A, muzzle_r)
 					_round_light(fx, lk, shot[0], shot[3], shot[1], shot[2], ti if contact else 0.0, col)
 		"needle":
+			beam["needle_gather"] = true
 			tf = T0 + 0.1 + beat * 0.25
 			_beam_charge(fx, from, dir, tf, minf(0.10, tf - T0), col, ka, lk, beam)
 			var LYM_N = LAYERS.mod("muzzle")
@@ -2205,7 +2206,7 @@ static func _beam_target_end(fx, target, contact: Dictionary, t: float, life: fl
 static func _weapon_shader(fx, routed := false) -> Shader:
 	if not fx.dstate.has("weapon_flipbook_shader"):
 		var code: String = SH.patch(SH.DEATH_FLIPBOOK, "uniform float intensity = 1.0;",
-			"uniform bool beam_gather = false;\n" +
+			"uniform bool beam_gather = false;\nuniform bool needle_gather = false;\n" +
 			"uniform float intensity = 1.0;\nuniform vec3 weapon_tint = vec3(0.9, 0.6, 0.3);\nuniform float opacity = 1.0;\nuniform float aspect = 1.0;\nuniform float stretch_seat = 0.0;\nuniform float flame = 0.0;   // 1 for a burning tick's flame (fx_death.gd flipbook)\nuniform float spin = 0.0;\nuniform float vent = 0.0;\nuniform float vent_cone = 1.0;\nuniform float hot = 0.0;\nuniform float looping = 0.0;\nuniform float ignite = 0.0;\nuniform vec2 ignite_band = vec2(0.35, 0.80);\nuniform vec2 ignite_reach = vec2(0.03, 0.20);\nvarying flat vec2 v_end_mix;   // x: 1 draws the picture along its jet, 0 draws it square to the screen (a gun vent or a flame seen from its end). y: the card's size\nvarying flat float v_tall;   // how much of the picture a flame's card spans, 1 for the whole of it")
 		code = SH.patch(code, "vec2 up = mix(vec2(0.0, 1.0), axis, directional);",
 			"vec2 up = mix(vec2(sin(spin), cos(spin)), axis, directional);")
@@ -2308,9 +2309,15 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 		# and thins) instead of the death flash's skip-the-first-three-frames ramp.
 		code = SH.patch(code, "float frame = mix(age * 15.0, 3.0 + sqrt(age) * 12.0, plasma);",
 			"float frame = hot > 0.5 ? age * 15.0 : mix(age * 15.0, 3.0 + sqrt(age) * 12.0, plasma);")
-		# Once the atlas has been sampled, reverse only the light envelope for a distant pin.
+		# Raise the Needle card along the view ray so the ceramic lip cannot bury it.
+		# The projected centre stays on the muzzle and the normal depth test still applies.
+		code = SH.patch(code, "float root_lift = max(root_slide",
+			"float root_lift = needle_gather ? 0.30 * extent : max(root_slide")
+		# Keep the Needle hoops lit as they close. Change only the light after sampling the bake.
 		code = SH.patch(code, "vec3 core = mix(vec3(0.65, 0.76, 0.93), vec3(0.9, 0.83, 0.68), age);",
-			"""if (beam_gather) {
+			"""if (needle_gather) {
+		age = 0.35 * (1.0 - age);
+	} else if (beam_gather) {
 		float enlargement = v_end_mix.y / max(1.45 * extent, 0.0001);
 		age = mix(age, 1.0 - age, smoothstep(1.0, 2.0, enlargement));
 	}
@@ -2617,6 +2624,7 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 		m.set_shader_parameter("min_pixels", px)
 		if kind == "lw_muzzle_gather_lance":
 			m.set_shader_parameter("beam_gather", not beam.is_empty())
+			m.set_shader_parameter("needle_gather", beam.get("needle_gather", false))
 		m.set_shader_parameter("weapon_tint", Vector3(col.r, col.g, col.b))
 		m.set_shader_parameter("opacity", opacity)
 		m.set_shader_parameter("spin", seed * TAU)
