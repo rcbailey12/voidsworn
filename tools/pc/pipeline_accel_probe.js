@@ -30,8 +30,8 @@ const LIMITS = {
   debtStopTier2: 16, debtStopAll: 20, debtResume: 10,
 };
 const OWNER = 'rcbailey12';
-// How often a list that does not match its count is read, how many rows of a list that moves may be missing, and where GitHub cuts a list.
-const READS = 3, DRIFT = 5, CUT = 1000;
+// How often a list that moves is read.
+const READS = 5;
 const LINE = 320;
 
 const time = iso => Date.parse(iso ?? '');
@@ -208,7 +208,7 @@ function evaluate(data) {
     alert('FRICTION_SPIKE', `${spikes.slice(0, 3).map(({ type, times, lost }) => `${type} ${times}x ${Math.round(lost / 100)}m`).join(', ')} in ${LIMITS.frictionHours}h. Propose one fix.`);
   }
 
-  const summary = (data.missed ? `PARTIAL, new rows that joined while it read and are not in this: ${data.missed} | ` : '') + `main ${main.red ? 'red' : 'green'} at ${main.latest.head_sha.slice(0, 9)}, ${pulls.length} open PRs, ${ready.length} ready, review_debt=${debt}${debt > LIMITS.debtResume ? ` (a running brake holds until ${LIMITS.debtResume})` : ''}, ` +
+  const summary = `main ${main.red ? 'red' : 'green'} at ${main.latest.head_sha.slice(0, 9)}, ${pulls.length} open PRs, ${ready.length} ready, review_debt=${debt}${debt > LIMITS.debtResume ? ` (a running brake holds until ${LIMITS.debtResume})` : ''}, ` +
     `runner wait p90 ${waits.length ? `${Math.round(slow)}s` : 'none'} over ${waits.length} jobs, ${friction.rows.length} friction entries in ${LIMITS.frictionHours}h` +
     (friction.broken ? `, ${friction.broken} broken lines` : '');
   return { alerts, summary, debt };
@@ -257,26 +257,17 @@ function reader(get) {
 
 async function live(get = ghGet, now = Date.now()) {
   const read = reader(get);
-  // Every row of a list that GitHub counts, over all its pages. A list with as many rows as the largest count of its pages is whole. Any other is
-  // read again, and the rows of all reads are put together by id. A row that joins while the pages are read lifts the count, repeats a row on the
-  // next page and is missed itself (issue 4984). That is the one gap that passes, after the last read: every page is as long as its own count says,
-  // none is missing, the count only rose, and it rose by at least as many rows as are missing. So those joined seconds ago, and the digest names
-  // them. Anything else is an error, because a slow job in the gap would look like a quiet queue: a row that left hides an older one, a page is
-  // short or not there, the list has more rows than its count, or it is at the cut, where GitHub can count 0.
-  let missed = 0;
+  // Every row of a list that GitHub counts, over all its pages. One page is one answer. Several are not: a row that joins, leaves or goes back into the
+  // list between two of them can push an old one over the seam, and the numbers can still fit (issue 4984). So such a list needs two reads in a row
+  // with the same rows, each with one count on all pages and as many rows, none of them twice. A list that moves is read again, and after READS times
+  // it is an error, like one that is cut: a slow job in the gap would look like a quiet queue. Past 1,000 rows GitHub can count 0.
   const every = async (route, key) => {
-    const seen = new Map();
-    for (let tries = 1; ; tries++) {
-      const pages = await read(route, true), rows = new Map(pages.flatMap(page => page[key]).map(row => [row.id, row]));
-      const counts = pages.map(page => page.total_count), count = Math.max(...counts);
-      if (rows.size === count) return [...rows.values()];
-      for (const [id, row] of rows) seen.set(id, row);
-      if (tries < READS) continue;
-      const size = pages[0]?.[key].length, gap = count - rows.size, full = counts.at(-1) <= pages.length * size &&
-        pages.every((page, i) => page[key].length === Math.min(size, counts[i] - i * size) && !(counts[i] < counts[i - 1]));
-      if (!(full && gap <= Math.min(count - counts[0], DRIFT) && count < CUT)) throw new Error(`GitHub counts ${count} ${key} and lists ${rows.size}`);
-      missed += gap;
-      return [...seen.values()];
+    for (let tries = 1, last; ; tries++) {
+      const pages = await read(route, true), rows = pages.flatMap(page => page[key]), counts = pages.map(page => page.total_count);
+      const ids = [...new Set(rows.map(row => row.id))].sort(), whole = pages.length > 0 && ids.length === rows.length && counts.every(count => count === ids.length);
+      if (whole && (pages.length === 1 || ids.join() === last)) return rows;
+      if (tries === READS) throw new Error(whole ? `the list of ${key} changed on every read` : `GitHub counts ${Math.max(...counts)} ${key} and lists ${ids.length}`);
+      last = whole ? ids.join() : undefined;
     }
   };
   // R603: a job of the last two hours is in a run made since, or in one that still goes. Three short lists find both, where there were 31 for each
@@ -305,7 +296,7 @@ async function live(get = ghGet, now = Date.now()) {
       return { number, draft, base: { ref: base.ref }, head: { ref: head.ref, sha: head.sha }, labels: names(labels), changed_files, mergeable, files,
         checks: checks.check_runs, comments, reviews };
     }))]);
-  return { now: new Date(now).toISOString(), main_runs: [...newest, ...nightly, ...manual], jobs: jobs.flat(), pulls, missed,
+  return { now: new Date(now).toISOString(), main_runs: [...newest, ...nightly, ...manual], jobs: jobs.flat(), pulls,
     issues: issues.filter(issue => !issue.pull_request).map(({ number, labels }) => ({ number, labels: names(labels) })) };
 }
 
