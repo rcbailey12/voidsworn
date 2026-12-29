@@ -731,6 +731,18 @@ func _test_map3d_stationary_pointer_walk() -> void:
 					_check(not chart._hot_by_key and chart._hot == second_route and not chart.card.visible and row_open_m and _map_boxes(ui, chart) == 1,
 						"seed %d real pointer move to Route2 takes over with single row card (card=%s, row=%s, boxes=%d)" % [
 							seed_value, chart.card.visible, row_open_m, _map_boxes(ui, chart)])
+					var r1_back: Button = ui._rail_host.find_child("Route1", true, false) as Button
+					if r1_back != null:
+						_map_hover(r1_back.get_global_rect().get_center())
+						await _frames(4)
+						if is_instance_valid(ui._row_tips):
+							ui._row_tips.advance(1.0)
+						await _frames(4)
+						var row_card_r1: Control = ui.find_child("RowHoverCard", true, false) as Control
+						var row_open_r1: bool = row_card_r1 != null and row_card_r1.is_visible_in_tree()
+						_check(not chart._hot_by_key and chart._hot == first_route and not chart.card.visible and row_open_r1 and _map_boxes(ui, chart) == 1,
+							"seed %d moving pointer back to Route1 opens Route1 row card cleanly (hot=%s, card=%s, row=%s)" % [
+								seed_value, chart._hot, chart.card.visible, row_open_r1])
 				# Programmatic show_now with pointer off rail still opens row card and hides map card (stop_card_check parity).
 				_map_hover(Vector2(1200.0, 540.0))
 				await _frames(2)
