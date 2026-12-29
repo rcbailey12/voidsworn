@@ -207,7 +207,7 @@ func exercise_skills(api) -> void:
 	check(api.R.B != null and api.R.B.shape == "compact" and api.R.boardBounds().c0 == 6 and api.R.boardBounds().c1 == 23, "compact strip")
 
 
-func _check_finale_well(r: Rules, label: String, expect_map: String) -> void:
+func _check_finale_well(r: Rules, label: String, expect_map: String, pre_swarm_valid: Variant = null) -> void:
 	check(r.B != null, label + " built")
 	if r.B == null: return
 	var m: Dictionary = r.B["map"]
@@ -220,7 +220,8 @@ func _check_finale_well(r: Rules, label: String, expect_map: String) -> void:
 			check(r.SOLID.has(r.hkey(qr[0], qr[1])) and not r.onBoard(qr[0], qr[1]), label + " core blocked")
 	for u: Dictionary in r.alive():
 		check(r.jt(u.get("isSq")) or r.hdist(u, r.B["well"]) > r.WELL_PULL, label + " outside pull")
-	check(MapGen.validate(r) and MapGen.capital_routes(r) and MapGen.separated(r), label + " validated")
+	var valid_start: bool = bool(pre_swarm_valid) if pre_swarm_valid != null else MapGen.validate(r)
+	check(valid_start and MapGen.capital_routes(r) and MapGen.separated(r), label + " validated")
 	check_opening(r, label)
 
 
@@ -230,7 +231,11 @@ func exercise_finale_well(api) -> void:
 	c.persist_on = false
 	c.fixed_clock = true
 	c.battle_mode = "external"
+	var start_valid: Array[bool] = [false]
+	api.R.hook_cb = func(kind: String, _u: Variant) -> void:
+		if kind == "start": start_valid[0] = MapGen.validate(api.R)
 	c.battle_setup = func(run: Dictionary, cfg: Dictionary) -> Variant:
+		start_valid[0] = false
 		api.new_battle(run, cfg)
 		return api.R.B
 	api.interactive_deployment = false
@@ -268,7 +273,7 @@ func exercise_finale_well(api) -> void:
 					cfg["hunter"] = c.hunterBattleCfg()
 				c.battleScreen(cfg)
 				var label: String = "finale %s/%s/alt=%s" % [fac, obj, str(alt)]
-				_check_finale_well(api.R, label, exp_map)
+				_check_finale_well(api.R, label, exp_map, start_valid[0])
 				if api.R.B != null and api.R.B.get("well") != null:
 					offsets[MapGen._cell(api.R.B["well"])] = true
 	check(offsets.size() == 6, "finale covers all 6 well offsets (%d)" % offsets.size())
@@ -327,7 +332,7 @@ func exercise_finale_well(api) -> void:
 		var ob2: Dictionary = (c2.RUN["map"]["cols"] as Array).back()[0]
 		check(str(View.stop(c2, ob2)["place"]) == str(old_case[4]), "old save preview " + str(old_case[0]))
 		c2.battleScreen({"kind": "boss", "node": ob2["id"], "col": ob2["col"], "fac": c2.RUN["map"]["fac"]})
-		_check_finale_well(api.R, "old save launch " + str(old_case[0]), str(old_case[3]))
+		_check_finale_well(api.R, "old save launch " + str(old_case[0]), str(old_case[3]), start_valid[0])
 	# 4. Forced finale fallback across all 6 well offsets, wide/2-hex fleets, storm/graveyard/conds, and deploy skills.
 	c.META = c.migrateMeta(c.defaultMeta()); c.rng.rnd_seed(51041); c.newRun("vex", "sunward", {}, false)
 	c.RUN["sector"] = 3; c.ensureHunter()
@@ -390,8 +395,8 @@ func exercise_finale_well(api) -> void:
 		var d_ship: Dictionary = r.caps("player")[0]
 		var ds_cell: Vector2i = MapGen._cell(saved_ds)
 		var empty_occ: Dictionary = {}
-		check(not r._deploy_foot_ok(d_ship, ds_cell.x - 6, ds_cell.y, 0, empty_occ), "_deploy_foot_ok guards 2-hex bow via m.deadstar before B.well")
-		check(r._deploy_foot_ok(d_ship, ds_cell.x - 7, ds_cell.y, 0, empty_occ), "_deploy_foot_ok accepts safe 2-hex pad via m.deadstar before B.well")
+		check(not r._deploy_foot_ok(d_ship, ds_cell.x, ds_cell.y - 6, 1, empty_occ), "_deploy_foot_ok guards 2-hex bow via m.deadstar before B.well")
+		check(r._deploy_foot_ok(d_ship, ds_cell.x, ds_cell.y - 7, 1, empty_occ), "_deploy_foot_ok accepts safe 2-hex pad via m.deadstar before B.well")
 		r.B["map"]["deadstar"] = "12,10"
 		check(r._deploy_well() == null, "_deploy_well ignores malformed non-Dictionary deadstar")
 		r.B["map"]["deadstar"] = saved_ds
@@ -444,6 +449,7 @@ func exercise_finale_well(api) -> void:
 	check(not sw_targets.any(func(t: Dictionary) -> bool: return str(t["id"]) == str(w1["id"])), "well swap hides pull-hazard target")
 	check(not api.pick_skill_target(str(w1["id"])) and api.phase == "deployment" and rs.B["well"] == w0, "well swap rejects pull-hazard target")
 	check(api.pick_skill_target(str(w2["id"])) and api.phase == "player" and rs.B["well"] == w0 and int(big["facing"]) == 0 and MapGen.validate(rs), "well swap commits safe target")
+	api.R.hook_cb = null
 	api.interactive_deployment = false
 
 

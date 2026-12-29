@@ -26,9 +26,21 @@ func _make_api(use_cache: bool = true) -> API:
 	_check(err == "", "load_rules ok (cache=%s, err=%s)" % [str(use_cache), err]); return inst
 func _drain_enemy(inst: API) -> Array:
 	var out: Array = []; var guard: int = 0
-	while inst.phase == "enemy" and guard < 24: guard += 1; out.append_array(inst.step())
+	while inst.phase == "enemy" and guard < 64: guard += 1; out.append_array(inst.step())
 	return out
-func _eq(a: Variant, b: Variant) -> bool: return JSM.canon(a, "", {}, true) == JSM.canon(b, "", {}, true)
+func _norm_keys(v: Variant) -> Variant:
+	if v is Dictionary:
+		var out: Dictionary = {}
+		for k: Variant in (v as Dictionary).keys():
+			var sk: String = String(k) if (k is String or k is StringName) else ("#" + str(typeof(k)) + ":" + str(k))
+			out[sk] = _norm_keys((v as Dictionary)[k])
+		return out
+	if v is Array:
+		var arr: Array = []
+		for item: Variant in (v as Array): arr.append(_norm_keys(item))
+		return arr
+	return v
+func _eq(a: Variant, b: Variant) -> bool: return JSM.canon(_norm_keys(a), "", {}, true) == JSM.canon(_norm_keys(b), "", {}, true)
 func _cancel_reason(inst: API) -> String:
 	var arr: Array = inst.R.B.get("blast_cancellations", [])
 	return "" if arr.is_empty() else str((arr.back() as Dictionary).get("reason", ""))
@@ -283,12 +295,13 @@ func _test_hollow_sun_finale() -> void:
 		if r.B == null: continue
 		if inst.can_command(): inst.command()
 		_step_twin(inst); _drain_enemy(inst)
+		_check(inst.phase == "player", "T4A %s: reached player phase before capture" % tag)
 		inst._round_capture(); var snap: Dictionary = inst.take_round_snapshot()
 		if snap.is_empty(): _check(false, "T4A %s: snapshot failed: %s" % [tag, inst.round_snap_error]); continue
 		var res: Dictionary = _restore_b64(snap, false); var back: API = res["api"]
 		_check(str(res["err"]) == "" and _battle_hash(inst) == _battle_hash(back) and _eq(back.R.B["well"], r.B["well"]), "T4A %s: uncached cold reload matches" % tag)
 		inst.take_events(); back.take_events(); var parity: bool = true; var steps: int = 0
-		while parity and steps < 20 and inst.phase in ["player", "enemy"] and int(r.B["round"]) < 3:
+		while parity and steps < 20 and inst.phase in ["player", "enemy"] and int(r.B["round"]) < 4:
 			steps += 1
 			if not _eq(_step_twin(inst), _step_twin(back)) or _battle_hash(inst) != _battle_hash(back): parity = false
 		_check(parity and steps >= 2 and inst.halted == "" and back.halted == "", "T4A %s: finale reload twins bit-identical (%d steps)" % [tag, steps])
