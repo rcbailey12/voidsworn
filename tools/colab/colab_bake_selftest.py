@@ -70,11 +70,9 @@ class Tests(unittest.TestCase):
         setup = "".join(nb["cells"][1]["source"])
         ci = (bake.ROOT / ".github/actions/setup-blender/action.yml").read_text(encoding="utf-8")
         self.assertIn(re.search("[a-f0-9]{64}", ci).group(), setup)
-        for tok in ("blender-4.5.14-linux-x64.tar.xz", 'Path("/content/blender-4.5.14")', '(home / "blender").is_file()',
-                    'home / "4.5/python/bin/python3.11"', '"Pillow==13.0.0", "scipy==1.17.1"'):
-            self.assertIn(tok, setup)
-        self.assertFalse("mkdtemp" in setup or '.glob("python3.*")' in setup
-                         or any("numpy" in ln for ln in setup.splitlines() if "pip" in ln and "install" in ln))
+        self.assertTrue(all(t in setup for t in ("blender-4.5.14-linux-x64.tar.xz", 'Path("/content/blender-4.5.14")',
+                        '(home / "blender").is_file()', 'home / "4.5/python/bin/python3.11"', '"Pillow==13.0.0", "scipy==1.17.1"')))
+        self.assertFalse("mkdtemp" in setup or '.glob("python3.*")' in setup or any("numpy" in ln for ln in setup.splitlines() if "pip" in ln and "install" in ln))
         checkout = "".join(nb["cells"][2]["source"])
         self.assertIn('userdata.get("GITHUB_TOKEN")', checkout)
         # The repository is public: a missing or blocked secret clones anonymously instead of stopping the run.
@@ -91,9 +89,8 @@ class Tests(unittest.TestCase):
         self.assertIn('BAKE_RES = "" #@param', checkout)
         self.assertIn('if BAKE_RES.strip() and STRICT:', checkout)
         self.assertIn('cmd += ["--bake-res", BAKE_RES.strip()]', checkout)
-        verify_cell = "".join(nb["cells"][5]["source"])
-        self.assertTrue(all(t in checkout for t in ("requests.HTTPError", "status_code != 403"))
-                        and all(t in verify_cell for t in ('PARTIAL = False #@param {type:"boolean"}', '"--partial"', "~30 s")))
+        vcell = "".join(nb["cells"][5]["source"])
+        self.assertTrue(all(t in checkout for t in ("requests.HTTPError", "status_code != 403", "--is-ancestor")) and all(t in vcell for t in ('PARTIAL = False #@param {type:"boolean"}', '"--partial"', "~30 s")))
 
     def cli(self, *args):
         return subprocess.run([sys.executable, "-B", str(HERE / "colab_bake_runner.py"),
@@ -917,37 +914,36 @@ class Tests(unittest.TestCase):
 
     def test_notebook_cell3_403_and_cell6_partial(self):
         from types import SimpleNamespace as NS
-        nb = bake.read(HERE / "voidsworn_a100_bulk_bake.ipynb")
-        fn = next(n for n in ast.parse("".join(nb["cells"][2]["source"])).body if getattr(n, "name", "") == "checkout")
+        nb, orig = bake.read(HERE / "voidsworn_a100_bulk_bake.ipynb"), self.root / "origin_repo"; orig.mkdir()
+        git = lambda *a: subprocess.check_output(["git", "-C", str(orig), *a], text=True).strip()
+        for c in (("init", "-q", "-b", "main"), ("config", "user.email", "t@t"), ("config", "user.name", "t"), ("config", "uploadpack.allowFilter", "true"), ("config", "uploadpack.allowReachableSHA1InWant", "true")): git(*c)
+        (orig / "a").write_text("1"); git("add", "."); git("commit", "-q", "-m", "c1"); on_main = git("rev-parse", "HEAD")
+        git("checkout", "-q", "-b", "side"); (orig / "b").write_text("2"); git("add", "."); git("commit", "-q", "-m", "s"); off_main = git("rev-parse", "HEAD")
+        git("checkout", "-q", "main"); (orig / "c").write_text("3"); git("add", "."); git("commit", "-q", "-m", "c2")
+        fn = next(n for n in ast.parse("".join(nb["cells"][2]["source"]).replace("https://github.com/rcbailey12/voidsworn.git", orig.as_uri())).body if getattr(n, "name", "") == "checkout")
         err_cls = type("FakeHTTPError", (Exception,), {"__init__": lambda s, c: setattr(s, "response", NS(status_code=c))})
-        def run_checkout(code, merge_base=PIN):
-            sub = NS(check_output=lambda argv, **k: "b" * 40 + "\trefs/heads/main\n" if "ls-remote" in argv else PIN,
-                     run=lambda *a, **k: NS(returncode=0), DEVNULL=subprocess.DEVNULL)
-            ns = dict(os=os, re=re, base64=None, Path=lambda _: self.root, subprocess=sub, github_token=lambda: "", run=lambda *a, **k: None)
+        def run_checkout(pin, code, merge_base=on_main, fail_fetch=False):
+            sub = NS(check_output=subprocess.check_output, DEVNULL=subprocess.DEVNULL, run=lambda argv, **k: subprocess.CompletedProcess(argv, 128) if fail_fetch and "fetch" in argv else subprocess.run(argv, **k))
+            ns = dict(os=os, re=re, base64=None, subprocess=sub, github_token=lambda: "", Path=lambda p: self.root if p == "/content" else Path(p), run=lambda *a, **k: subprocess.run(list(map(str, a)), check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **k))
             exec(compile(ast.Module([fn], []), "cell3", "exec"), ns)
-            resp = NS(raise_for_status=(lambda: (_ for _ in ()).throw(err_cls(code))) if code >= 400 else (lambda: None),
-                      json=lambda: {"merge_base_commit": {"sha": merge_base}})
-            with patch.dict(sys.modules, {"requests": NS(get=lambda *a, **k: resp, HTTPError=err_cls)}): return ns["checkout"](PIN)
-        self.assertEqual(run_checkout(403)[1], PIN)
-        self.assertIn("GITHUB_TOKEN", self.output.getvalue())
-        self.assertRaises(err_cls, run_checkout, 404)
-        self.assertRaisesRegex(ValueError, "not on main", run_checkout, 200, "c" * 40)
+            resp = NS(raise_for_status=(lambda: (_ for _ in ()).throw(err_cls(code))) if code >= 400 else (lambda: None), json=lambda: {"merge_base_commit": {"sha": merge_base}})
+            with patch.dict(sys.modules, {"requests": NS(get=lambda *a, **k: resp, HTTPError=err_cls)}): return ns["checkout"](pin)
+        self.assertEqual(run_checkout(on_main, 403)[1], on_main); self.assertIn("GITHUB_TOKEN", self.output.getvalue())
+        self.assertRaisesRegex(ValueError, "not on main", run_checkout, off_main, 403); self.assertFalse((self.root / ("voidsworn-" + off_main)).exists())
+        self.assertRaisesRegex(RuntimeError, "GITHUB_TOKEN", run_checkout, on_main, 403, fail_fetch=True)
+        self.assertRaises(err_cls, run_checkout, on_main, 404); self.assertRaisesRegex(ValueError, "not on main", run_checkout, on_main, 200, off_main)
         (self.root / "run_manifest.json").write_text("{}", encoding="utf-8")
-        cell6 = "".join(nb["cells"][5]["source"])
         for partial in (False, True):
-            seen = []
-            exec(compile(cell6.replace("PARTIAL = False", f"PARTIAL = {partial}"), "cell6", "exec"),
-                 dict(os=os, OUT=self.root, MY_DRIVE=self.root, cmd=["runner"], run=lambda *a: seen.append(list(a))))
+            seen = []; exec(compile("".join(nb["cells"][5]["source"]).replace("PARTIAL = False", f"PARTIAL = {partial}"), "cell6", "exec"), dict(os=os, OUT=self.root, MY_DRIVE=self.root, cmd=["runner"], run=lambda *a: seen.append(list(a))))
             self.assertEqual("--partial" in seen[0], partial)
 
     def test_publish_drivefs_errno_fallback(self):
         import errno
-        fake_libc = type("LibC", (), {"renameat2": staticmethod(lambda *a: -1)})()
+        libc = type("LibC", (), {"renameat2": staticmethod(lambda *a: -1)})()
         for err, ok in ((errno.EXDEV, True), (errno.EPERM, True), (errno.EACCES, False)):
-            folder, stage = self.root / f"t_{err}", self.root / f"s_{err}"
-            folder.mkdir(); stage.mkdir()
+            folder, stage = self.root / f"t_{err}", self.root / f"s_{err}"; folder.mkdir(); stage.mkdir()
             (folder / "old.txt").write_text("old", encoding="utf-8"); (stage / "new.txt").write_text("new", encoding="utf-8")
-            with patch.object(sys, "platform", "linux"), patch("ctypes.CDLL", return_value=fake_libc), patch("ctypes.get_errno", return_value=err):
+            with patch.object(sys, "platform", "linux"), patch("ctypes.CDLL", return_value=libc), patch("ctypes.get_errno", return_value=err):
                 if ok: bake.publish(stage, folder); self.assertEqual([p.name for p in folder.iterdir()], ["new.txt"])
                 else:
                     with self.assertRaises(OSError) as ctx: bake.publish(stage, folder)
@@ -955,46 +951,39 @@ class Tests(unittest.TestCase):
 
     def test_cuda_fallback_warning(self):
         warn = "WARNING: Cycles fell back to CUDA (expected OPTIX)"
+        def run_hw(rc, text):
+            with patch.object(sys, "platform", "linux"), patch.object(Path, "is_dir", return_value=True), patch.object(subprocess, "check_output", side_effect=["Blender 4.5.14 LTS\n", "A100\n"]), patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(["blender"], rc, stdout=text)):
+                return bake.hardware()
         for text, expect in (("Cycles device: OPTIX (A100)\n", False), ("Cycles device: CUDA (L4)\n", True)):
-            self.output.seek(0); self.output.truncate(0)
-            with patch.object(subprocess, "run", side_effect=lambda *a, stdout, **k: (stdout.write(text.encode()), subprocess.CompletedProcess([], 0))[1]):
+            self.output.seek(0); self.output.truncate(0); seen_env = {}
+            with patch.object(subprocess, "run", side_effect=lambda *a, stdout, env, **k: (seen_env.update(env), stdout.write(text.encode()), subprocess.CompletedProcess([], 0))[2]):
                 bake.run_steps([bake.Step(5, "bake", ["stub"], gpu=True)], self.root, NAME)
-            self.assertEqual(warn in self.output.getvalue(), expect)
-            self.output.seek(0); self.output.truncate(0)
-            with patch.object(sys, "platform", "linux"), patch.object(Path, "is_dir", return_value=True), \
-                    patch.object(subprocess, "check_output", side_effect=["Blender 4.5.14 LTS\n", "A100\n"]), \
-                    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=text)):
-                self.assertEqual(bake.hardware(), "A100")
-            self.assertEqual(warn in self.output.getvalue(), expect)
+            self.assertEqual((warn in self.output.getvalue(), seen_env.get("VOIDSWORN_CLEAN_NORMAL_TMP")), (expect, "1"))
+            self.output.seek(0); self.output.truncate(0); self.assertEqual((run_hw(0, text), warn in self.output.getvalue()), ("A100", expect))
+        self.assertRaises(subprocess.CalledProcessError, run_hw, 1, "Cycles device: CPU\n")
 
     def test_paint_stack_normal_height_cleanup(self):
         import shutil
         Box = type("Box", (), {"__init__": lambda s, **kw: s.__dict__.update(kw)})
-        tree = ast.parse((bake.BL / "kits/shared/paint_stack.py").read_text(encoding="utf-8"))
-        self.assertIn("shutil", {a.name for n in tree.body if isinstance(n, ast.Import) for a in n.names})
-        fn = next(n for n in tree.body if getattr(n, "name", "") == "bake")
-        for boom in (False, True):
+        fn = next(n for n in ast.parse((bake.BL / "kits/shared/paint_stack.py").read_text(encoding="utf-8")).body if getattr(n, "name", "") == "bake")
+        for clean_env, boom, gone in ((None, False, False), (None, True, True), ("1", False, True), ("1", True, True)):
             created, mk = [], lambda k: Box(type=k, label="", inputs={"Normal": Box(links=[]), "Color": Box(links=[]), "Vector": Box(links=[])}, outputs={0: "o", "Color": "c"})
             chain = [Box(type="MATH", label="", inputs=[]) for _ in range(805)]
             for a, b in zip(chain, chain[1:]): a.inputs = [Box(links=[Box(from_node=b)])]
-            nodes = type("Nodes", (list,), {"active": Box(image=Box(size=(4, 4))), "new": lambda s, k: mk(k), "remove": lambda s, n: None})([
-                Box(type="BSDF_PRINCIPLED", label="", inputs={"Normal": Box(links=[Box(from_socket=Box(node=chain[0]))])}),
-                Box(type="OUTPUT_MATERIAL", label="", inputs={"Surface": Box(links=[])}),
-                Box(type="MATH", label="NORMAL_PATCHWORK_HEIGHT", outputs=[Box(links=[Box(to_socket="dst")])])])
+            nodes = type("Nodes", (list,), {"active": Box(image=Box(size=(4, 4))), "new": lambda s, k: mk(k), "remove": lambda s, n: None})([Box(type="BSDF_PRINCIPLED", label="", inputs={"Normal": Box(links=[Box(from_socket=Box(node=chain[0]))])}), Box(type="OUTPUT_MATERIAL", label="", inputs={"Surface": Box(links=[])}), Box(type="MATH", label="NORMAL_PATCHWORK_HEIGHT", outputs=[Box(links=[Box(to_socket="dst")])])])
             mat = Box(name="hull", node_tree=Box(nodes=nodes, links=Box(new=lambda a, b: None, remove=lambda l: None)), get=lambda k, d=False: True)
-            save = lambda p, scene=None: Path(p).write_bytes(b"\0" * 24 + b"\x10")
-            load = lambda p, check_existing=False: (created.append(Path(p).parent), Box(colorspace_settings=Box(name="")))[1]
-            do_bake = lambda type=None, **k: (_ for _ in ()).throw(RuntimeError("normal fail")) if boom and type == "NORMAL" else None
-            fake_bpy = Box(context=Box(scene=Box(render=Box(bake=Box(use_clear=False))), view_layer=Box(objects=Box(active=None))),
-                           ops=Box(object=Box(select_all=lambda **k: None, bake=do_bake)),
-                           data=Box(images=Box(new=lambda *a, **k: Box(colorspace_settings=Box(name=""), save_render=save), load=load, remove=lambda i: None),
-                                    scenes=Box(new=lambda n: Box(view_settings=Box(), render=Box(image_settings=Box())), remove=lambda s: None)))
-            ns = dict(bpy=fake_bpy, time=bake.time, shutil=shutil, INFO={})
+            save, load = (lambda p, scene=None: Path(p).write_bytes(b"\0" * 24 + b"\x10")), (lambda p, check_existing=False: (created.append(Path(p).parent), Box(colorspace_settings=Box(name="")))[1])
+            fake_bpy = Box(context=Box(scene=Box(render=Box(bake=Box(use_clear=False))), view_layer=Box(objects=Box(active=None))), ops=Box(object=Box(select_all=lambda **k: None, bake=lambda type=None, **k: (_ for _ in ()).throw(RuntimeError("normal fail")) if boom and type == "NORMAL" else None)),
+                           data=Box(images=Box(new=lambda *a, **k: Box(colorspace_settings=Box(name=""), save_render=save), load=load, remove=lambda i: None), scenes=Box(new=lambda n: Box(view_settings=Box(), render=Box(image_settings=Box())), remove=lambda s: None)))
+            ns = dict(bpy=fake_bpy, time=bake.time, INFO={}, np=None)  # normal_bake_diagnostic.py minimal globals
             exec(compile(ast.Module([fn], []), "paint_stack.py", "exec"), ns)
-            obj = Box(select_set=lambda v: None, material_slots=[Box(material=mat)])
-            if boom: self.assertRaisesRegex(RuntimeError, "normal fail", ns["bake"], obj, "NORMAL", 4)
-            else: ns["bake"](obj, "NORMAL", 4)
-            self.assertTrue(len(created) == 1 and created[0].name.startswith("voidsworn_normal_height_") and not created[0].exists())
+            obj, env = Box(select_set=lambda v: None, material_slots=[Box(material=mat)]), {k: v for k, v in os.environ.items() if k != "VOIDSWORN_CLEAN_NORMAL_TMP"}
+            if clean_env is not None: env["VOIDSWORN_CLEAN_NORMAL_TMP"] = clean_env
+            with patch.dict(os.environ, env, clear=True):
+                if boom: self.assertRaisesRegex(RuntimeError, "normal fail", ns["bake"], obj, "NORMAL", 4)
+                else: ns["bake"](obj, "NORMAL", 4)
+            self.addCleanup(shutil.rmtree, created[0], True); row = ns["INFO"]["normal_height_maps"][0]
+            self.assertTrue(len(created) == 1 and created[0].name.startswith("voidsworn_normal_height_") and (not created[0].exists()) == gone and ("path" in row and Path(row["path"]).is_file()) == (not gone))
 
 
 if __name__ == "__main__":

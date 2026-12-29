@@ -322,7 +322,7 @@ def station_steps(job):
 
 def run_steps(steps, job, name, expected=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PC_GPU_", "R209_", "RECIPE_"))}
-    env.update(RECIPE_SKIP_LOD_BENCH="1", PYTHONDONTWRITEBYTECODE="1", PYTHONHASHSEED="0", PYTHONOPTIMIZE="0")
+    env.update(RECIPE_SKIP_LOD_BENCH="1", PYTHONDONTWRITEBYTECODE="1", PYTHONHASHSEED="0", PYTHONOPTIMIZE="0", VOIDSWORN_CLEAN_NORMAL_TMP="1")
     if name != "station":
         env.update(R209_SHIP=str(RC / "ships" / (name + ".json")), R209_HULL="sheet_hull")
     timings = {}
@@ -754,12 +754,10 @@ def hardware():
              "from cycles_devices import configure_cycles_device; "
              "backend=configure_cycles_device(bpy.context.scene); "
              "sys.exit(0 if backend in ('OPTIX','CUDA') else 1)")
-    proc = subprocess.run([exe, "-b", "--factory-startup", "--python-exit-code", "1", "--python-expr", probe],
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-    if proc.stdout:
-        print(proc.stdout, end="", flush=True)
+    proc = subprocess.run([exe, "-b", "--factory-startup", "--python-exit-code", "1", "--python-expr", probe], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    if proc.stdout: print(proc.stdout, end="", flush=True)
     proc.check_returncode()
-    if "Cycles device: CUDA " in (proc.stdout or ""):
+    if "Cycles device: CUDA " in proc.stdout:
         print("WARNING: Cycles fell back to CUDA (expected OPTIX)", flush=True)
     return gpu
 
