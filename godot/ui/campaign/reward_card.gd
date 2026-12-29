@@ -156,6 +156,15 @@ class FullText extends PanelContainer:
 	var _keys := true   # the last press was a key, not a click
 	var _pointer := false   # the pointer has moved since
 	var _found := []   # what the last place was found among
+	var _hover_host: Node
+	var _hover_cards: Array[Control] = []
+	var _hover_dirty := true
+	var _hover_scans := 0
+	var _buttons_page: Control
+	var _page_buttons: Array[BaseButton] = []
+	var _buttons_dirty := true
+	var _button_scans := 0
+	var _tree: SceneTree
 
 	func _init(on: Control, words: String, k: float, scope := "") -> void:
 		_on = on
@@ -193,10 +202,15 @@ class FullText extends PanelContainer:
 			_keys = false
 			_refresh()
 
+	func _exit_tree() -> void:
+		_clear_caches()
+
 	func _refresh() -> void:
 		set_process(_keys and is_instance_valid(_on) and _on.has_focus())
 		if is_processing(): _process(0.0)
-		else: hide()
+		else:
+			_clear_caches()
+			hide()
 
 	func _process(_delta: float) -> void:
 		var card := _in_sight(_on) if is_instance_valid(_on) else Rect2()
@@ -219,10 +233,101 @@ class FullText extends PanelContainer:
 			c = null if c.top_level or c.mouse_filter == MOUSE_FILTER_STOP else c.get_parent_control()
 		if c != null and (_pointer or c.get_children().any(func(n): return n is PopupPanel and n.visible)): return true
 		# A rail's own hover card, which the yard hangs beside its page.
-		return _page().get_parent().find_children("RowHoverCard", "Control", true, false).any(func(n): return n.is_visible_in_tree())
+		return _has_visible_row_hover()
+
+	func _bind_tree() -> void:
+		var tree := get_tree()
+		if tree != null and not tree.node_added.is_connected(_on_tree_node_added):
+			tree.node_added.connect(_on_tree_node_added)
+			_tree = tree
+
+	func _clear_caches() -> void:
+		if is_instance_valid(_tree) and _tree.node_added.is_connected(_on_tree_node_added):
+			_tree.node_added.disconnect(_on_tree_node_added)
+		_tree = null
+		_hover_host = null
+		_hover_cards.clear()
+		_hover_dirty = true
+		_buttons_page = null
+		_page_buttons.clear()
+		_buttons_dirty = true
+
+	func _on_tree_node_added(node: Node) -> void:
+		if node.name == &"RowHoverCard":
+			_hover_dirty = true
+		if node is BaseButton:
+			_buttons_dirty = true
+
+	func _refresh_hover_cards(host: Node) -> void:
+		_hover_cards.clear()
+		_hover_host = host
+		_hover_dirty = false
+		_hover_scans += 1
+		if host == null:
+			return
+		for node: Node in host.find_children("RowHoverCard", "Control", true, false):
+			if node is Control:
+				_hover_cards.append(node as Control)
+
+	func _refresh_page_buttons(page: Control) -> void:
+		_page_buttons.clear()
+		_buttons_page = page
+		_buttons_dirty = false
+		_button_scans += 1
+		if page == null:
+			return
+		for node: Node in page.find_children("*", "BaseButton", true, false):
+			if node is BaseButton and node != _on:
+				_page_buttons.append(node as BaseButton)
+
+	func _get_page_buttons(page: Control) -> Array[BaseButton]:
+		_bind_tree()
+		if _buttons_dirty or page != _buttons_page:
+			_refresh_page_buttons(page)
+		for i in _page_buttons.size():
+			var item: Variant = _page_buttons[i]
+			if not is_instance_valid(item):
+				_refresh_page_buttons(page)
+				break
+			var b: BaseButton = item as BaseButton
+			if b == null or not b.is_inside_tree() or not page.is_ancestor_of(b):
+				_refresh_page_buttons(page)
+				break
+		return _page_buttons
+
+	func _has_visible_row_hover() -> bool:
+		var page := _page()
+		var host: Node = page.get_parent() if page != null else null
+		if host == null:
+			_hover_host = null
+			_hover_cards.clear()
+			_hover_dirty = true
+			return false
+		_bind_tree()
+		if _hover_dirty or host != _hover_host:
+			_refresh_hover_cards(host)
+		var stale := false
+		for i in _hover_cards.size():
+			var item: Variant = _hover_cards[i]
+			if not is_instance_valid(item):
+				stale = true
+				break
+			var card: Control = item as Control
+			if card == null or not card.is_inside_tree() or not host.is_ancestor_of(card) or card.name != &"RowHoverCard":
+				stale = true
+				break
+			if card.is_visible_in_tree():
+				return true
+		if stale:
+			_refresh_hover_cards(host)
+			for card: Control in _hover_cards:
+				if is_instance_valid(card) and card.is_visible_in_tree():
+					return true
+		return false
 
 	# The dialog or the page the control is on.
 	func _page() -> Control:
+		if not is_instance_valid(_on): return null
 		var page := _on
 		while page.get_parent_control() != null and not page.get_global_rect().encloses(get_viewport_rect()): page = page.get_parent_control()
 		return page
@@ -230,14 +335,16 @@ class FullText extends PanelContainer:
 	# Finds its place again only when something moved. A panel with no clear place tries a wider, shorter shape, up to the
 	# whole window's width.
 	func _place(card: Rect2) -> void:
+		var page := _page()
+		if page == null: return
 		var bounds := get_viewport_rect().grow(-10.0 * _k)
 		var taken := [card]
-		for b: Control in _page().find_children("*", "BaseButton", true, false):
+		for b: BaseButton in _get_page_buttons(page):
 			var part := _in_sight(b)
-			if b != _on and part.has_area(): taken.append(part)
+			if part.has_area(): taken.append(part)
 		if _found == [bounds, taken]: return
 		_found = [bounds, taken]
-		var edge := (_scroll.get_global_rect() if _scroll != null else card).end.x + 20.0 * _k
+		var edge := (_scroll.get_global_rect() if is_instance_valid(_scroll) and _scroll.is_inside_tree() else card).end.x + 20.0 * _k
 		var pad := get_theme_stylebox("panel").get_minimum_size().x
 		var room := floorf(bounds.end.x - edge - pad) - 1.0
 		for wide: float in [minf(room, 280.0 * _k) if room >= 240.0 * _k else 280.0 * _k, 420.0 * _k, 560.0 * _k, floorf(bounds.size.x - pad) - 1.0]:
