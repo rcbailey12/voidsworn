@@ -1095,10 +1095,10 @@ func _check_live_battle() -> void:
 	check(announced.get("blast") == "DIRECT" and announced.arcs.is_empty() and not announced.tag.contains("Safe"), "live: only the public lock drives the warning")
 	var mesh := b._blast_rim.mesh as ArrayMesh
 	var outside := 0
-	for cell: Vector2i in b._rim_hexes:
-		if cell != b._rim_hexes[0]:
+	for rim_hex: Vector2i in b._rim_hexes:
+		if rim_hex != b._rim_hexes[0]:
 			for d: Vector2i in Battle._HEX_DIRS:
-				if cell + d not in b._rim_hexes: outside += 1
+				if rim_hex + d not in b._rim_hexes: outside += 1
 	check(mesh.surface_get_array_len(0) == 6 * (6 + 4 + outside * 2), "live: inner hex, four ticks and paired dashes on exposed edges only")
 	var motion: bool = b.reduce_motion
 	var flashing: bool = b.reduce_flashing

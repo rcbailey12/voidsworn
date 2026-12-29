@@ -2651,8 +2651,8 @@ func _draw_wave_marks() -> void:
 			Kit.draw_warn(ci, Vector2(x + float(s(Kit.MARK_SIZE)) * 0.5, r.get_center().y), k)
 			x += float(s(Kit.MARK_SIZE)) + float(s(8))
 		if zone != "":
-			var mid := Vector2(x + s(BLAST_ICON) * 0.5, r.get_center().y)
-			_draw_blast_icon(ci, mid, zone, danger if warn else Kit.colour(&"warn"))
+			var icon_center := Vector2(x + s(BLAST_ICON) * 0.5, r.get_center().y)
+			_draw_blast_icon(ci, icon_center, zone, danger if warn else Kit.colour(&"warn"))
 			x += s(BLAST_ICON) + s(6)
 		ci.draw_string(font_semi, Vector2(x, base), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, S_TEXT)
 
