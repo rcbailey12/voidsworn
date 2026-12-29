@@ -235,6 +235,16 @@ func _check_empty_delta_and_revert() -> int:
 	var full_paths := BOOK.warm_paths()
 	var full_count := full_paths.size()
 	_check(full_count == 111, "empty null-fx gallery warm_paths returns all 111 lw_* atlases (got %d)" % full_count)
+	# An isolated refit cannot borrow another faction's glints from the roster.
+	for fac: String in FACTION_WEAPONS:
+		for row: Array in FACTION_WEAPONS[fac]:
+			if row[0] != "flak":
+				continue
+			var paths := BOOK.warm_paths(null, [], [[fac, row[0], row[1]]])
+			for ch: String in ["color", "flow", "thickness"]:
+				var path: String = BOOK.DIR + "lw_impact_glints/lw_impact_glints_%s.png" % ch
+				_check(path in paths and BOOK._bucket_for_path(path) == BOOK.ATLAS_STOCK.COMMON_BUCKET,
+					"%s %s warms shared glints (%s)" % [fac, row[1], ch])
 
 	var world := Node3D.new()
 	root.add_child(world)
@@ -272,7 +282,8 @@ func _check_empty_delta_and_revert() -> int:
 	HULL.reset_late()
 	await fx.warmup(cam, 0)
 	var b1_lw := _lw_cached_paths(fx)
-	_check(b1_lw.size() >= 45 and b1_lw.size() <= 48 and not _has_kind_cached(fx, "lw_body_core_star")
+	_check(b1_lw.size() >= 48 and b1_lw.size() <= 51 and _has_kind_cached(fx, "lw_impact_glints")
+		and not _has_kind_cached(fx, "lw_body_core_star")
 		and not _has_kind_cached(fx, "lw_muzzle_release_star") and not _has_kind_cached(fx, "lw_muzzle_coil_gauss"),
 		"Battle 1 voidsworn+corsair skips ithar star and deathless gauss atlases (%d/%d)" % [b1_lw.size(), full_count])
 
@@ -560,7 +571,7 @@ func _run() -> void:
 	OS.unset_environment(SWITCH)
 	_check_recipe_coverage()
 	var full_count := await _check_empty_delta_and_revert()
-	for pair in [["sunward", "hullbreakers", 48], ["meridian", "chorus", 45], ["glasswrights", "eclipse", 75]]:
+	for pair in [["sunward", "hullbreakers", 51], ["meridian", "chorus", 48], ["glasswrights", "eclipse", 75]]:
 		await _check_two_faction_pair(pair, full_count)
 	_check_dense_hull_hits()
 	_check_debris_band_y()

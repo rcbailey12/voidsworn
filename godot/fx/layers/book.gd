@@ -146,6 +146,12 @@ static func _wanted_kinds(factions: Dictionary, looks: Dictionary, has_shield: b
 	var has_rockets := has_corsair or looks.has("rockets")
 	var has_torp := looks.has("torp")
 	var has_prism := has_ithar or looks.has("prism") or looks.has("pulsar") or looks.has("needle") or looks.has("star")
+	# Spore hits are bio, but their misses use the same airburst as the flak guns.
+	var has_flak := looks.has("spores")
+	for lk: String in looks:
+		if FXW.family_of(lk) == "flak":
+			has_flak = true
+			break
 
 	if has_non_chorus:
 		want["lw_impact_wound"] = true
@@ -179,7 +185,7 @@ static func _wanted_kinds(factions: Dictionary, looks: Dictionary, has_shield: b
 		want["lw_muzzle_release_star"] = true
 		want["lw_impact_fracture_star"] = true
 		want["lw_shield_arc_star"] = true
-	if has_prism:
+	if has_prism or has_flak:
 		want["lw_impact_glints"] = true
 
 	if has_shield:
@@ -248,7 +254,7 @@ static var _pending: Array = []   # threaded atlas loads requested, cleared in c
 
 
 static func _bucket_for_path(path: String) -> String:
-	if path.contains("_star/") or path.contains("lw_impact_glints/"):
+	if path.contains("_star/"):
 		return "glasswrights"
 	if path.contains("lw_muzzle_coil_gauss/") or path.contains("lw_muzzle_flash_gauss/") or path.contains("lw_impact_gauss_jet/"):
 		return "eclipse"
