@@ -11,6 +11,7 @@ const Campaign := preload("res://campaign/campaign.gd")
 const Provenance := preload("res://tools/picture_provenance.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
+const GS := preload("res://ui/theme/glass_shell.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
 var fails := 0
@@ -679,6 +680,22 @@ func _check_save_png_json_markdown_and_second_note() -> void:
 	var sub_lbl := notes.get_card().find_child("ContextSubtitle", true, false) as Label
 	check(sub_lbl != null and sub_lbl.text == "Battle | Turn 3 | sunward vs meridian | seed 1001",
 		"battle subtitle formats live context cleanly (%s)" % (sub_lbl.text if sub_lbl != null else "null"))
+	var k_now := UiScale.k_for(Vector2(1920.0, 1080.0))
+	var title_lbl := notes.get_card().find_child("TitleLabel", true, false) as Label
+	var err_lbl := notes.get_error_label()
+	var note_edit := notes.get_text_edit()
+	check(title_lbl != null and title_lbl.get_theme_font("font") == GS.sheet_medium()
+		and title_lbl.get_theme_font_size("font_size") == UiScale.px(24.0, k_now),
+		"TitleLabel keeps GS.sheet_medium at 24 px via OrdersKit")
+	check(sub_lbl != null and sub_lbl.get_theme_font("font") == GS.num()
+		and sub_lbl.get_theme_font_size("font_size") == UiScale.px(17.0, k_now),
+		"ContextSubtitle keeps GS.num at 17 px via OrdersKit")
+	check(note_edit != null and note_edit.get_theme_font("font") == GS.sheet_body()
+		and note_edit.get_theme_font_size("font_size") == UiScale.px(18.0, k_now),
+		"NoteInput inherits GS.sheet_body from UI-F2 theme and holds 18 px via OrdersKit")
+	check(err_lbl != null and err_lbl.get_theme_font("font") == GS.sheet_body()
+		and err_lbl.get_theme_font_size("font_size") == UiScale.px(17.0, k_now),
+		"ErrorLabel keeps GS.sheet_body at 17 px via OrdersKit")
 
 	notes.get_tag_button("Bug").button_pressed = true
 	notes.get_tag_button("Visual").button_pressed = true
@@ -693,6 +710,14 @@ func _check_save_png_json_markdown_and_second_note() -> void:
 	var toast_panel := notes.find_child("PlaytestToastPanel", true, false) as Control
 	check(toast_panel != null and toast_panel.mouse_filter == Control.MOUSE_FILTER_IGNORE,
 		"Saved toast uses MOUSE_FILTER_IGNORE (non-blocking)")
+	var toast_title := notes.find_child("ToastTitle", true, false) as Label
+	var toast_hint := notes.find_child("ToastHint", true, false) as Label
+	check(toast_title != null and toast_title.get_theme_font("font") == GS.sheet_medium()
+		and toast_title.get_theme_font_size("font_size") == UiScale.px(18.0, k_now),
+		"ToastTitle keeps GS.sheet_medium at 18 px via OrdersKit")
+	check(toast_hint != null and toast_hint.get_theme_font("font") == GS.num()
+		and toast_hint.get_theme_font_size("font_size") == UiScale.px(17.0, k_now),
+		"ToastHint keeps GS.num at 17 px via OrdersKit")
 
 	var session_dir := notes.get_session_dir()
 	check(not session_dir.is_empty() and DirAccess.dir_exists_absolute(session_dir), "session folder created lazily on first save")
@@ -761,6 +786,9 @@ func _check_save_png_json_markdown_and_second_note() -> void:
 	var md1 := FileAccess.get_file_as_string(md_path)
 	check(md1.contains("note_001") and md1.contains("![note_001](note_001.png)") and md1.contains("Bug, Visual") and md1.contains("Shield bar clips on narrow width"),
 		"notes.md contains note_001 header, screenshot link, tags and body")
+	var ts_local1 := str((parsed1 as Dictionary).get("timestamp_local", "")) if parsed1 is Dictionary else ""
+	check(not ts_local1.is_empty() and md1.contains("## note_001 (%s)" % ts_local1) and not md1.contains("## note_001 | "),
+		"notes.md formats note_001 timestamp heading in parentheses without field pipe joiner")
 	check(not md1.contains("\u2014") and not md1.contains("\u2013"), "notes.md contains zero em dashes or en dashes")
 
 	# Rapid repeat F9 within 2s while Saved toast is still visible must hide toast BEFORE capture.
@@ -1244,6 +1272,8 @@ func _check_context_collectors() -> void:
 	var tmenu := notes.collect_context(tm)
 	check(tmenu.get("screen") == "menu" and tmenu.get("context", {}).get("subscreen") == "settings",
 		"title with settings panel reports screen=menu and subscreen=settings")
+	check(PlaytestNotes.format_subtitle(str(tmenu["screen"]), tmenu["context"]) == "Menu | settings",
+		"title settings menu subtitle preserves Menu | settings format")
 	tm.queue_free()
 
 	# 4. Opus F4: freed Object instances in battle/campaign/title member slots must NOT error on is_instance_valid/is checks.

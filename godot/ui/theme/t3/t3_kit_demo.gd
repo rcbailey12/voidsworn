@@ -5,6 +5,7 @@ extends SceneTree
 ## k 1 renders 1920x1080; k 2 renders 3840x2160 for full-size close crops.
 
 const Kit := preload("res://ui/theme/t3_kit.gd")
+const Orders := preload("res://ui/theme/orders_kit.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 
@@ -31,12 +32,7 @@ func P(v: float) -> int:
 
 
 func _label(text: String, size: float, col: Color, f: Font = null) -> Label:
-	var l := Label.new()
-	l.text = text
-	l.add_theme_font_override("font", f if f != null else GS.sheet_body())
-	l.add_theme_font_size_override("font_size", P(size))
-	l.add_theme_color_override("font_color", col)
-	return l
+	return Orders.label(text, size, k, col, f, false)
 
 
 func _panel(parent: Control, style: StringName, at: Vector2, w: float, h := 0.0) -> VBoxContainer:
@@ -116,7 +112,6 @@ func _build(vs: Vector2) -> void:
 		col.add_theme_constant_override("separation", 0)
 		col.add_child(_label(pair[0], 17, Kit.colour(&"text_dim"), GS.sheet_medium()))
 		var r := _label("0", 34, Kit.colour(&"text"))
-		r.add_theme_font_size_override("font_size", P(34))
 		col.add_child(r)
 		nums.add_child(col)
 		readouts.append([r, pair[1], pair[2]])

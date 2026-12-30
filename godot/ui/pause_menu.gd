@@ -768,10 +768,6 @@ func _rich(bbcode: String) -> RichTextLabel:
 	t.fit_content = true
 	t.scroll_active = false
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	t.add_theme_font_override("normal_font", Kit.body_font())
-	t.add_theme_font_override("bold_font", Kit.medium_font())
-	t.add_theme_font_size_override("normal_font_size", s(18))
-	t.add_theme_font_size_override("bold_font_size", s(18))
 	t.add_theme_constant_override("line_separation", s(4))
 	t.add_theme_color_override("default_color", GS.TEXT2)
 	t.text = bbcode
