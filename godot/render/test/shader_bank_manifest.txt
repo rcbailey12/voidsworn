@@ -276,6 +276,7 @@ fx_hull:exterior_rc
 fx_hull:exterior_rcb
 fx_hull:interior_live
 fx_hull:interior_wreck
+fx_layers:burn_state
 fx_layers:core
 fx_layers:core_compat
 fx_layers:debris_plate
