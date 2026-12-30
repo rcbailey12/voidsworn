@@ -181,8 +181,17 @@ static func build(fx, parent: Node3D, p: Vector3, axis: Vector3, length: float, 
 	m.set_shader_parameter("life_s", life)
 	var plume := MeshInstance3D.new()
 	plume.name = name
-	var quad := QuadMesh.new()
-	quad.size = Vector2.ONE
+	# Issue 5133: share the picture pool unit quad geometry; each card keeps its own node and material_override.
+	var quad: QuadMesh = null
+	if fx != null and is_instance_valid(fx) and fx.has_method("pictures"):
+		var pics = fx.pictures()
+		if is_instance_valid(pics) or pics is Dictionary:
+			var shared = pics.get("quad")
+			if is_instance_valid(shared) and shared is QuadMesh:
+				quad = shared as QuadMesh
+	if quad == null:
+		quad = QuadMesh.new()
+		quad.size = Vector2.ONE
 	plume.mesh = quad
 	plume.material_override = m
 	plume.position = p

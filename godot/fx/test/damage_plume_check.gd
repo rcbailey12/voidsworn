@@ -59,11 +59,20 @@ func _ship(faction: String):
 	return s
 
 
+func _check_shared_quad(node: MeshInstance3D, label: String) -> void:
+	var shared: QuadMesh = fx.pictures().quad
+	var quad := node.mesh as QuadMesh
+	_check(quad != null and quad == shared and quad.size == Vector2.ONE,
+		label + " shares fx.pictures().quad at unit size")
+
+
 func _material(e: Dictionary) -> ShaderMaterial:
 	var m: ShaderMaterial = e.mat
 	_check(m.get_shader_parameter("colour_atlas") is Texture2D, "live emitter samples the baked vent colour atlas")
 	_check(m.get_shader_parameter("heat_atlas") is Texture2D, "live emitter samples baked vent heat separately")
 	_check(e.node is MeshInstance3D and e.node.mesh is QuadMesh and e.particles == 1, "one plume card, no loose sprite batch")
+	if e.node is MeshInstance3D:
+		_check_shared_quad(e.node as MeshInstance3D, "damage emitter")
 	return m
 
 
@@ -174,6 +183,8 @@ func _check_wing() -> void:
 	var exhaust: Dictionary = view.hull.damage_exhaust()
 	_check(is_instance_valid(plume) and plume.get_parent() == exhaust.parent and plume.position == exhaust.p,
 		"damaged wing ribbon follows a real moving craft exhaust")
+	if is_instance_valid(plume):
+		_check_shared_quad(plume, "wing smoke")
 	fx.step(0.2)
 	_check(wing._wing_smoke == plume and fx.pools.smk.emitted == emitted, "wing does not emit the old pooled smoke dots")
 	wing.sync(fx, {"hp": 50, "maxHp": 100})
@@ -208,6 +219,7 @@ func _check_hulk(faction: String) -> void:
 		return
 	var m := vent.material_override as ShaderMaterial
 	_check(vent.mesh is QuadMesh and m.get_shader_parameter("colour_atlas") is Texture2D, "hulk owns one baked vent")
+	_check_shared_quad(vent, faction + " hulk vent")
 	_check(m.get_shader_parameter("core_power") == 0.0 and wreck.lights.is_empty() and fx.flash_log.is_empty(), "hulk is cold and unlit")
 	var start: float = m.get_shader_parameter("density")
 	_check(is_equal_approx(start, PLUME.HULK_DENSITY * smoke_share), "hulk starts at full density")
@@ -338,6 +350,62 @@ func _check_damage_plume_uv_span() -> void:
 	_check(src.find("wisp_x * 0.61") >= 0, "DAMAGE_PLUME split_stream wisp UV sampler intact (0.61)")
 
 
+func _check_shared_quad_isolation() -> void:
+	_setup()
+	var shared: QuadMesh = fx.pictures().quad
+	var sun_fac: Dictionary = fx.faction_info("sunward")
+	var glass_fac: Dictionary = fx.faction_info("glasswrights")
+	var retiring := PLUME.build(fx, world, Vector3(-2.0, 0.0, 0.0), Vector3.UP, 3.0,
+		PLUME.Form.SCORCH, sun_fac, 0.15, "fx_quad_retire")
+	var survivor := PLUME.build(fx, world, Vector3(2.0, 0.0, 0.0), Vector3.RIGHT, 5.0,
+		PLUME.Form.WOUND, glass_fac, 0.65, "fx_quad_survive")
+	_check_shared_quad(retiring, "retiring plume")
+	_check_shared_quad(survivor, "surviving plume")
+	var rm := retiring.material_override as ShaderMaterial
+	var sm := survivor.material_override as ShaderMaterial
+	var orig_core: Vector3 = sm.get_shader_parameter("colour_core")
+	var orig_sheath: Vector3 = sm.get_shader_parameter("colour_sheath")
+	var orig_density: float = float(sm.get_shader_parameter("density"))
+	var orig_dims: Vector2 = sm.get_shader_parameter("dimensions")
+	var orig_prism: float = float(sm.get_shader_parameter("sheath_prism"))
+	var orig_axis: Vector3 = sm.get_shader_parameter("axis_local")
+	var orig_phase: float = float(sm.get_shader_parameter("phase"))
+	rm.set_shader_parameter("density", 0.91)
+	_check(retiring != survivor and retiring.mesh == survivor.mesh and rm != null and sm != null and rm != sm,
+		"simultaneous plumes share one quad mesh with distinct ShaderMaterials")
+	_check(rm.get_shader_parameter("colour_sheath") != orig_sheath
+		and rm.get_shader_parameter("dimensions") != orig_dims
+		and is_equal_approx(float(sm.get_shader_parameter("density")), orig_density),
+		"simultaneous plumes keep independent material_override shader parameters")
+	fx.step(PLUME.SCORCH_LIFE + 0.05)
+	await process_frame
+	_check(not is_instance_valid(retiring) and is_instance_valid(survivor),
+		"retiring one shared-quad plume leaves the other alive")
+	if is_instance_valid(survivor):
+		_check_shared_quad(survivor, "surviving plume after retirement")
+		var post_m := survivor.material_override as ShaderMaterial
+		_check(survivor.visible and survivor.position == Vector3(2.0, 0.0, 0.0)
+			and is_equal_approx(survivor.extra_cull_margin, 10.0)
+			and post_m == sm
+			and post_m.get_shader_parameter("colour_core") == orig_core
+			and post_m.get_shader_parameter("colour_sheath") == orig_sheath
+			and is_equal_approx(float(post_m.get_shader_parameter("density")), orig_density)
+			and post_m.get_shader_parameter("dimensions") == orig_dims
+			and is_equal_approx(float(post_m.get_shader_parameter("sheath_prism")), orig_prism)
+			and post_m.get_shader_parameter("axis_local") == orig_axis
+			and is_equal_approx(float(post_m.get_shader_parameter("phase")), orig_phase),
+			"surviving plume retains exact shared mesh, transform, culling, material, and appearance parameters after peer retires")
+	var pics = fx.pictures()
+	pics.quad = null
+	var fallback := PLUME.build(fx, world, Vector3.ZERO, Vector3.UP, 2.0,
+		PLUME.Form.DENT, sun_fac, 0.25, "fx_quad_fallback")
+	var fb_quad := fallback.mesh as QuadMesh
+	_check(fb_quad != null and fb_quad != shared and fb_quad.size == Vector2.ONE,
+		"build() falls back to a local unit QuadMesh when pictures().quad is unavailable")
+	pics.quad = shared
+	await _end()
+
+
 func _run() -> void:
 	OS.set_environment("VS_WOUNDS_V2", "1")
 	_check_damage_plume_uv_span()
@@ -345,6 +413,7 @@ func _run() -> void:
 		await _check_wounds(faction)
 	await _check_wing()
 	await _check_pool_reuse()
+	await _check_shared_quad_isolation()
 	# Issue 4579 Neon R1: include a venting faction (Sunward) so the positive hulk-vent lifecycle assertions
 	# (baked atlas, HULK_DENSITY * smoke_share, 30 s thinning, 60 s settle, 120 s persistence, clear_wreck)
 	# stay live now that Meridian warship dsmoke is zero.
