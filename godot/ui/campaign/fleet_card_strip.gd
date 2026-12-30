@@ -431,8 +431,13 @@ func _card(ship: Dictionary, active: bool, is_flag: bool) -> Control:
 	well.custom_minimum_size.y = Kit.px(_art_bounds().x, k)
 	well.size_flags_vertical = SIZE_EXPAND_FILL
 	_wells.append(well)
-	var hull_bar := _bar(hull_word, float(ship["hp"]) / maxf(full, 1.0), GS.hull_tint(float(ship["hp"]), full, SYTheme.HULL_BONE))
-	var shield_bar := _bar("Shield", 1.0 if float(d["shMax"]) > 0.0 else 0.0, SYTheme.GLACIER)
+	var has_shield := float(d["shMax"]) > 0.0
+	var bar_label_w := 78.0 if hull_word == "Carapace" else 54.0
+	var hull_bar := _bar(hull_word, float(ship["hp"]) / maxf(full, 1.0), GS.hull_tint(float(ship["hp"]), full, SYTheme.HULL_BONE), bar_label_w)
+	hull_bar.name = "HullBar"
+	var shield_bar: HBoxContainer = _bar("Shield", 1.0, SYTheme.GLACIER, bar_label_w) if has_shield else HBoxContainer.new()
+	shield_bar.name = "ShieldBar"
+	shield_bar.visible = has_shield
 	var slots_row := slot_row(C, ship, k, SYTheme.TEXT2)
 
 	var layout_entry := {
@@ -524,8 +529,9 @@ static func _header(l: Label) -> Label:
 
 # The summary line for one ship: [with the first sentence of its ability's rule, with the ability's name alone].
 func _lines(ship: Dictionary, d: Dictionary, hull: Dictionary, hull_word: String) -> Array:
-	var facts := "%s · %s Mk %s · %s %s/%s · Shield %s" % [ship["name"], hull["n"], C.roman(ship["mk"]), hull_word,
-		C.hull_text(ship["hp"]), C.hull_text(d["maxHp"]), C.numstr(d["shMax"])]
+	var shield_part: String = " · Shield %s" % C.numstr(d["shMax"]) if float(d["shMax"]) > 0.0 else ""
+	var facts := "%s · %s Mk %s · %s %s/%s%s" % [ship["name"], hull["n"], C.roman(ship["mk"]), hull_word,
+		C.hull_text(ship["hp"]), C.hull_text(d["maxHp"]), shield_part]
 	var ability: Dictionary = C.ABILITIES.get(hull.get("ab"), {})
 	var short := facts
 	if not ability.is_empty():
@@ -560,11 +566,11 @@ static func slot_row(campaign, ship: Dictionary, scale_k: float, ink: Color) -> 
 	return line
 
 
-func _bar(caption: String, share: float, tint: Color) -> HBoxContainer:
+func _bar(caption: String, share: float, tint: Color, label_w := 54.0) -> HBoxContainer:
 	var line := HBoxContainer.new()
 	line.add_theme_constant_override("separation", Kit.px(8, k))
 	var words := Kit.label(caption, 17, k, SYTheme.TEXT2, null, true)
-	words.custom_minimum_size.x = Kit.px(78 if caption == "Carapace" else 54, k)
+	words.custom_minimum_size.x = Kit.px(label_w, k)
 	line.add_child(words)
 	var bar := Control.new()
 	bar.custom_minimum_size.y = Kit.px(7, k)

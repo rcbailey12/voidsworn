@@ -441,7 +441,7 @@ func _states() -> void:
 		await _hover(id)
 		if not chart.card.visible: continue
 		var rows: int = _on_card(Control).filter(func(x): return x.get_meta("mark", &"") == &"warn").size()
-		_check(rows == _words().count(Map3D.NO_REPAIR) and rows == _words().filter(func(w): return w.contains(" way on: ")).size(), "hurt: %s warns under each way on that has no repair (%d)" % [id, rows])
+		_check(rows == _words().count(Map3D.NO_REPAIR) and rows == int(_words().any(func(w): return w.contains(" way on: "))), "hurt: %s warns once when ways on have no repair (%d)" % [id, rows])
 		warned += rows
 	_check(warned > 0, "hurt: some stop warns")
 	for i in hulls.size(): c.RUN["fleet"][i]["hp"] = hulls[i]

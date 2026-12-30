@@ -907,6 +907,19 @@ func _hurt() -> void:
 		_texts(chart.card_box, words)
 		_check(row != null and row.find_child("Mark", true, false).get_meta("mark") == &"warn" and words.has(Map3D.NO_REPAIR) and not words.has(UI.REPAIR_MORE),
 			"W the stop's tip card says No repair before boss with the warning shape, not the old sentence")
+		var two_ways: Array = [
+			{"name": "Safest", "st": {"fights": 2, "elites": 0, "repairs": 0, "shops": 0, "boons": 0, "refits": 0, "relics": 0, "worst_name": "Hard", "repair_before_boss": false}},
+			{"name": "Richest", "st": {"fights": 3, "elites": 1, "repairs": 0, "shops": 0, "boons": 1, "refits": 1, "relics": 1, "worst_name": "Deadly", "repair_before_boss": false}},
+		]
+		Map3D.StopCard.fill(chart.card_box, ui, c.findNode(deeper), {"danger": {}, "ships": [], "next": false, "cut_off": false, "routes": two_ways, "no_repair": Map3D.NO_REPAIR})
+		await _frames(1)
+		var dedup_rows: Array = chart.card_box.find_children("NoRepair", "", true, false)
+		var dedup_words: Array = []
+		_texts(chart.card_box, dedup_words)
+		_check(dedup_rows.size() == 1 and dedup_words.count(Map3D.NO_REPAIR) == 1
+			and dedup_words.filter(func(w: String) -> bool: return w.contains(" way on: ")).size() == 2,
+			"W two routes lacking repair before boss render exactly one NoRepair row (%d)" % dedup_rows.size())
+		chart._card_key = ""
 		chart._set_hot("")
 
 

@@ -108,13 +108,13 @@ func _card(ship: Dictionary, picked: bool, flag: bool, tall: bool) -> Button:
 	var value := Kit.label("%s/%s" % [c.hull_text(hp), c.hull_text(full)], 18, k, T3.colour(&"text"), GS.num(), false)
 	value.name = "HullLeft"
 	value.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_place(card, value, Rect2(16, height - 45, 96, 36))
+	_place(card, value, Rect2(14, height - 45, 116, 36))
 	var slots := Control.new()
 	slots.name = "RefitSlots"
 	slots.set_meta("slots_used", used)
 	slots.set_meta("slots_total", total)
 	slots.draw.connect(_draw_slots.bind(slots, used, total))
-	_place(card, slots, Rect2(114, height - 37, 76, 20))
+	_place(card, slots, Rect2(132, height - 37, 56, 20))
 	if hp < full:
 		_repair(card, str(ship.uid), height)
 	return card
@@ -147,6 +147,7 @@ func _shield(card: Button, words: String, box: Rect2) -> void:
 	card.add_child(arc)
 	var label := Kit.label(words, 18, k, arc.default_color, GS.num(), false)
 	label.name = "ShieldPool"
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_place(card, label, Rect2(254, box.get_center().y - 12, 50, 24))
 
@@ -160,11 +161,13 @@ func _draw_slots(slots: Control, used: int, total: int) -> void:
 
 func _repair(card: Button, uid: String, height: int) -> void:
 	var quote: Array = yard.C.preview_op("repair", uid)
-	var button: Button = yard._campaign_button(yard.C.numstr(quote[0].cost), "repair", uid)
+	var unit := "bio" if str(quote[0].get("currency", "")) == "bio" else "cr"
+	var button: Button = yard._campaign_button("%s %s" % [yard.C.numstr(quote[0].cost), unit], "repair", uid)
 	button.name = "CardRepair"
+	button.autowrap_mode = TextServer.AUTOWRAP_OFF
 	button.icon = Icons.glyph("repair")
 	button.expand_icon = true
-	button.add_theme_constant_override("icon_max_width", Kit.px(24, k))
+	button.add_theme_constant_override("icon_max_width", Kit.px(20, k))
 	for state in ["normal", "hover", "pressed", "focus", "hover_pressed"]:
 		button.add_theme_color_override("icon_" + state + "_color", T3.colour(&"good"))
 	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -173,7 +176,7 @@ func _repair(card: Button, uid: String, height: int) -> void:
 		button.tooltip_text += "\n" + str(quote[0].disabled_reason)
 		T3.wire_refuse(button)
 	guard_double_click(button)
-	_place(card, button, Rect2(196, height - 46, 106, 38))
+	_place(card, button, Rect2(190, height - 46, 114, 38))
 
 
 func _place(card: Button, part: Control, rect: Rect2) -> void:

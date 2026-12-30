@@ -61,14 +61,17 @@ static func fill(box: Container, ui, n: Dictionary, facts: Dictionary) -> void:
 	if facts["cut_off"]:
 		add.call("Cut off: no route leads here now", GS.TEXT2)
 		return
+	var shown_no_repair := false
 	for way: Dictionary in facts["routes"]:
 		add.call(way_line(ui, way), GS.TEXT2)
-		if facts["no_repair"] != "" and not way["st"]["repair_before_boss"]:   # issue 4012 (R177): the warning shape and a few words
-			var warn := _spaced(HBoxContainer.new(), ui.k, 8)
-			warn.name = "NoRepair"
-			warn.add_child(Frames.mark(ui.k, &"warn"))
-			warn.add_child(ui.tl(facts["no_repair"], 17, 24, GS.TEXT))
-			card.add_child(warn)
+		if facts["no_repair"] != "" and not way["st"]["repair_before_boss"]:
+			shown_no_repair = true
+	if shown_no_repair:   # issue 4012 (R177): the warning shape and a few words, once per card
+		var warn := _spaced(HBoxContainer.new(), ui.k, 8)
+		warn.name = "NoRepair"
+		warn.add_child(Frames.mark(ui.k, &"warn"))
+		warn.add_child(ui.tl(facts["no_repair"], 17, 24, GS.TEXT))
+		card.add_child(warn)
 
 
 ## What the stop pays, as [mark, word]: the facts that View.stop puts in words. The word is a core's name, which no mark can say.

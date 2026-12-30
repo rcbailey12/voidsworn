@@ -58,6 +58,7 @@ func _run() -> void:
 		await _keyboard()
 		await _narrow_leave()
 		await _matrix()
+		await _wide_hull_and_units()
 	UiScale.set_player(1.0)
 	ui.queue_free()
 	await _frames()
@@ -247,12 +248,14 @@ func _card(card: Button, ship: Dictionary, count: int, tag: String) -> void:
 		tag + " flagship and hull fill")
 	var arc := card.get_node_or_null("ShieldArc") as Line2D
 	if stats.shMax > 0:
+		var pool := card.get_node("ShieldPool") as Label
 		check(arc != null and arc.is_visible_in_tree() and arc.points.size() > 2 and arc.default_color.is_equal_approx(GLACIER)
-			and card.get_node("ShieldPool").text == C.numstr(stats.shMax), tag + " Glacier shield arc and pool")
+			and pool.text == C.numstr(stats.shMax) and pool.horizontal_alignment == HORIZONTAL_ALIGNMENT_RIGHT, tag + " Glacier shield arc and right-aligned pool")
 	else:
 		check(arc == null and not card.has_node("ShieldPool"), tag + " unshielded")
 	var repair := card.get_node("CardRepair") as Button
-	check(repair.text == C.numstr(C.preview_op("repair", ship.uid)[0].cost) and repair.icon != null
+	var unit := "bio" if C._is_chorus() else "cr"
+	check(repair.text == "%s %s" % [C.numstr(C.preview_op("repair", ship.uid)[0].cost), unit] and repair.icon != null
 		and repair.get_theme_color("icon_normal_color").g > repair.get_theme_color("icon_normal_color").r, tag + " green cross and price")
 	check(repair.disabled == (C.hullFunds() == 0), tag + " repair availability")
 	var occupied := []
@@ -263,6 +266,40 @@ func _card(card: Button, ship: Dictionary, count: int, tag: String) -> void:
 			for other: Control in occupied:
 				check(not other.get_global_rect().grow(-1).intersects(rect.grow(-1)), tag + " separate " + part.name + " and " + other.name)
 			occupied.append(part)
+
+
+func _wide_hull_and_units() -> void:
+	_start(2, false, false)
+	var dread: Dictionary = C.newShip("ascendant")
+	dread["mk"] = 3; dread["mods"] = ["prow", "prow"]
+	C.RUN.fleet[0] = dread; C.RUN.flagUid = dread["uid"]; C.RUN.aspect = "bulwark"; C.RUN.cpCap = 40
+	var full: float = float(C.derive(dread)["maxHp"])
+	dread["hp"] = 1000.0
+	C.shipyardScreen(C.yard_node)
+	check(full >= 1000.0, "4-digit dreadnought hull fixture (%.0f)" % full)
+	for combo: Array in [[HD, 1.0], [Vector2i(2560, 1440), 1.0], [Vector2i(3440, 1440), 1.3], [Vector2i(3440, 1440), 1.4], [Vector2i(5120, 2160), 1.3]]:
+		await _render(combo[0], combo[1])
+		var tag := "4-digit %s x%s" % [combo[0], combo[1]]
+		check(yard._fleet_scroll is Yard.YardFleetColumn, tag + " uses YardFleetColumn")
+		if not (yard._fleet_scroll is Yard.YardFleetColumn): continue
+		var card: Button = yard._fleet_scroll.card_for(str(dread["uid"]))
+		var hull_lbl := card.get_node("HullLeft") as Label
+		var slots := card.get_node("RefitSlots") as Control
+		var shield_lbl := card.get_node("ShieldPool") as Label
+		var repair := card.get_node("CardRepair") as Button
+		check(hull_lbl.text == "1000/%s" % C.hull_text(full) and not hull_lbl.get_global_rect().intersects(slots.get_global_rect())
+			and not slots.get_global_rect().intersects(repair.get_global_rect()) and card.get_global_rect().grow(1).encloses(repair.get_global_rect()),
+			tag + " 4-digit hull clears RefitSlots and CardRepair fits")
+		check(shield_lbl.horizontal_alignment == HORIZONTAL_ALIGNMENT_RIGHT and repair.text.ends_with(" cr"),
+			tag + " ShieldPool right-aligned and cr unit: " + repair.text)
+	_start(2, true, false)
+	C.RUN.fleet[0] = C.newShip("b_brood"); C.RUN.flagUid = C.RUN.fleet[0]["uid"]; C.RUN.fleet[0]["hp"] = 100.0; C.RUN.cpCap = 40
+	C.shipyardScreen(C.yard_node)
+	await _render(HD, 1.0)
+	var bio_card: Button = yard._fleet_scroll.card_for(str(C.RUN.fleet[0]["uid"]))
+	var bio_repair := bio_card.get_node("CardRepair") as Button
+	check(bio_repair.text.ends_with(" bio") and bio_card.get_global_rect().grow(1).encloses(bio_repair.get_global_rect()),
+		"Chorus CardRepair shows bio unit inside card: " + bio_repair.text)
 
 
 func _proof(dir: String) -> void:
