@@ -3,6 +3,7 @@ extends Control
 signal close_requested
 
 const ThreatWatch := preload("res://ui/battle/threat_watch.gd")
+const BossReadout := preload("res://ui/battle/boss_readout.gd")
 const DeckParts := preload("res://ui/battle/deck_parts.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const Hulls := preload("res://render/hull_table.gd")
@@ -33,7 +34,10 @@ static func spec_for(R, picked_id: String) -> Dictionary:
 	var p := ThreatWatch.plan(R, picked_id)
 	if not p.is_empty():
 		p.player = _code(ThreatWatch._ship(R, picked_id))
-		p.enemy = _code(R._unitById(p.unit))
+		var foe: Variant = R._unitById(p.unit)
+		p.enemy = _code(foe)
+		var kit := BossReadout.read(R, foe, p)
+		if not kit.is_empty(): p["kit"] = kit
 	return p
 
 func setup_spec(p: Dictionary, scale_k := 1.0) -> void:
