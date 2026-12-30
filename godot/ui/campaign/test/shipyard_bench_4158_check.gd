@@ -640,7 +640,7 @@ func _check_hull_offers() -> void:
 			check(is_equal_approx(float(hbar.get_meta("override", -1.0)), float(was["max_hull"])) and hbar.has_meta("next") == hull_moved
 				and (not hull_moved or is_equal_approx(float(hbar.get_meta("next", -1.0)), float(now["max_hull"]))),
 				"%s hull bar anchors on max_hull (%s vs %s)" % [card.title.text, hbar.get_meta("override", -1.0), hbar.get_meta("next", -1.0)])
-			check(not Array(yard._delta_stats.tooltip_text.split("\n")).any(func(l): return str(l).begins_with("Hull ")),
+			check(not _has_hp_tip(yard._delta_stats.tooltip_text),
 				"%s incoming compare tooltip drops current-hp noise (%s)" % [card.title.text, yard._delta_stats.tooltip_text])
 			card.mouse_exited.emit()
 			check(not card.inspected and yard._tracks["hull"]["now"].text == rest_hull and not hbar.has_meta("override") and not hbar.has_meta("next")
@@ -684,7 +684,7 @@ func _check_hull_offers() -> void:
 		and is_equal_approx(float(hull_t["bar"].get_meta("override", -1.0)), flag_max)
 		and is_equal_approx(float(hull_t["bar"].get_meta("next", -1.0)), 85.0)
 		and yard._delta_stats.tooltip_text.split("\n").has("Hull capacity 135 to 85 (-50)")
-		and not Array(yard._delta_stats.tooltip_text.split("\n")).any(func(l): return str(l).begins_with("Hull ")),
+		and not _has_hp_tip(yard._delta_stats.tooltip_text),
 		"lower max_hull despite higher current hp reads as loss on track, bar and tooltip")
 	harrow_card.mouse_exited.emit()
 	check(hull_t["now"].text == "40 / 135" and hull_t["now"].get_theme_color("font_color").is_equal_approx(SYTheme.HULL_LOW_BENCH)
@@ -693,7 +693,8 @@ func _check_hull_offers() -> void:
 	core_card.mouse_entered.emit()
 	check(hull_t["col"].get_meta("track_state", "") == "loss" and hull_t["now"].text == "50" and hull_t["mark"].text == "\u221285"
 		and is_equal_approx(float(hull_t["bar"].get_meta("override", -1.0)), flag_max)
-		and not Array(yard._delta_stats.tooltip_text.split("\n")).any(func(l): return str(l).begins_with("Hull ")),
+		and yard._delta_stats.tooltip_text.split("\n").has("Hull capacity 135 to 50 (-85)")
+		and not _has_hp_tip(yard._delta_stats.tooltip_text),
 		"restoreCore with lower max_hull despite higher current hp reads as loss")
 	core_card.mouse_exited.emit()
 	penitent_card.mouse_entered.emit()
@@ -706,7 +707,8 @@ func _check_hull_offers() -> void:
 	yard._preview("t5145_rep", "repair", flag["uid"], -1, "Repair", true)
 	check(hull_t["col"].get_meta("track_state", "") == "gain" and hull_t["mark"].text == "+95"
 		and not hull_t["bar"].has_meta("override") and is_equal_approx(float(hull_t["bar"].get_meta("next", -1.0)), flag_max)
-		and yard._delta_stats.tooltip_text.split("\n").has("Hull 40 to 135 (+95)"),
+		and yard._delta_stats.tooltip_text.split("\n").has("Hull 40 to 135 (+95)")
+		and _has_hp_tip(yard._delta_stats.tooltip_text),
 		"repair preview still uses actual damaged hp without overriding the base fill")
 	yard._clear_preview("t5145_rep")
 	# Interrupted rolling count: partial mend rolls 40 to 94, and equal max_hull must settle it and hold "135".
@@ -949,6 +951,10 @@ func _resize(size: Vector2i, scale: float) -> void:
 func _frames() -> void:
 	for i in 4:
 		await process_frame
+
+
+func _has_hp_tip(tooltip: String) -> bool:
+	return Array(tooltip.split("\n")).any(func(l): return str(l).begins_with("Hull ") and not str(l).begins_with("Hull capacity ") and not str(l).begins_with("Hull repair "))
 
 
 func _snapshot() -> String:
