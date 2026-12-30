@@ -23,6 +23,7 @@ if str(d := Path(__file__).resolve().parent) not in sys.path:
 import colab_bake_runner as bake  # noqa: E402
 
 _ORIG_ATOMIC_JSON = bake.atomic_json
+_EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 
 QUEUE_DIR = "voidsworn_queue"
 BAKES_DIR = "voidsworn_bakes"
@@ -576,6 +577,43 @@ def _read_marker_retry(marker, fail_closed=False, fail_on_decode=False, fail_on_
             return None
 
 
+def _checkpoint_read_probe(ship_dir, doc):
+    """Distinguish transient empty/I/O reads ('uncertain') from confirmed missing/0-byte ('missing') or readable ('all_nonempty')."""
+    if doc is None:
+        try:
+            doc = _read_marker_retry(ship_dir / ".done.json", fail_closed=True, fail_on_empty=True)
+        except OSError:
+            return "uncertain"
+    if not isinstance(doc, dict) or not isinstance(doc.get("sha256"), dict):
+        return "missing"
+    try:
+        entries = set(_list_dir_retry(ship_dir, fail_closed=True))
+    except OSError:
+        return "uncertain"
+    for fname in doc["sha256"]:
+        if fname not in entries:
+            return "missing"
+        fpath = ship_dir / fname
+        try:
+            st = _io_retry(os.lstat, fpath, retry_not_found=True)
+        except FileNotFoundError:
+            return "missing"
+        except OSError:
+            return "uncertain"
+        if st.st_size <= 0:
+            return "missing"
+        try:
+            with fpath.open("rb") as fh:
+                chunk = fh.read(1)
+            if not chunk or bake.digest(fpath) == _EMPTY_SHA256:
+                return "uncertain"
+            if fname.endswith((".txt", ".json")) and not fpath.read_text(encoding="utf-8", errors="replace"):
+                return "uncertain"
+        except OSError:
+            return "uncertain"
+    return "all_nonempty"
+
+
 def _check_ship(
     src, name, code, tab_pin, fail_closed=False, fail_on_decode=False,
     fail_on_empty=False, fail_on_stat_miss=None, skip_exists=False, doc=None,
@@ -589,7 +627,7 @@ def _check_ship(
     if not fail_closed and not skip_exists and not (src / name / ".done.json").exists():
         return None
     try:
-        return _verify_retry(bake.checkpoint, src, name, code, tab_pin, retry_decode=True)
+        return _verify_retry(bake.checkpoint, src, name, code, tab_pin, retry_all_errors=True)
     except Exception as exc:
         if (
             _is_io_error(exc, include_not_found=fail_closed)
@@ -598,6 +636,21 @@ def _check_ship(
             or (fail_on_empty and _is_empty_decode(exc))
         ):
             raise OSError(f"Uncertain checkpoint for {name}: {exc}") from exc
+        if fail_on_empty:
+            probe = _checkpoint_read_probe(src / name, doc)
+            if probe == "uncertain":
+                raise OSError(f"Uncertain checkpoint read for {name}: {exc}") from exc
+            if probe == "all_nonempty":
+                try:
+                    return bake.checkpoint(src, name, code, tab_pin)
+                except Exception as exc2:
+                    if (
+                        _is_io_error(exc2, include_not_found=fail_closed)
+                        or (fail_on_stat_miss and _is_missing_stat_error(exc2, src / name, doc))
+                        or (fail_on_decode and isinstance(exc2, json.JSONDecodeError))
+                        or _is_empty_decode(exc2)
+                    ):
+                        raise OSError(f"Uncertain checkpoint for {name}: {exc2}") from exc2
         return None
 
 
@@ -777,6 +830,20 @@ def _copy_ship_dir(sd, target_dir):
             shutil.copyfile(src_path, dst_path)
 
 
+def _source_definitely_vanished(src, name):
+    """Return True only when a temporary attempt source is definitively absent from parent listings."""
+    if not src.name.endswith(".tmp"):
+        return False
+    try:
+        parent_entries = _list_dir_retry(src.parent, fail_closed=True)
+        if src.name not in parent_entries:
+            return True
+        src_entries = _list_dir_retry(src, fail_closed=True)
+        return name not in src_entries
+    except OSError:
+        return False
+
+
 def _stage_verified(found, manifest, dst, spec, targets, tab_pin, inp, allow_vanished=False):
     """Write matching run_manifest.json first, then copy checkpoint-verified ships safely into dst."""
     if not found:
@@ -804,19 +871,19 @@ def _stage_verified(found, manifest, dst, spec, targets, tab_pin, inp, allow_van
         try:
             _io_retry(_copy_ship_dir, sd, target_dir, retry_not_found=True)
         except (FileNotFoundError, shutil.Error) as exc:
-            if not allow_vanished:
-                raise
             if target_dir.exists() and not target_dir.is_symlink():
                 shutil.rmtree(target_dir, ignore_errors=True)
+            if not allow_vanished or not _source_definitely_vanished(src, name):
+                raise OSError(f"Uncertain seed copy for {name}: {exc}") from exc
             print(f"WARN seed {name}: source vanished during copy ({exc}), will rebake", flush=True)
             continue
         try:
-            _io_retry(bake.checkpoint, dst, name, targets[name], tab_pin, retry_not_found=True)
+            _verify_retry(bake.checkpoint, dst, name, targets[name], tab_pin, retry_all_errors=True)
         except (FileNotFoundError, ValueError) as exc:
-            if not allow_vanished or (sd.is_dir() and _check_ship(src, name, targets[name], tab_pin) is not None):
-                raise
             if target_dir.exists() and not target_dir.is_symlink():
                 shutil.rmtree(target_dir, ignore_errors=True)
+            if not allow_vanished or not _source_definitely_vanished(src, name):
+                raise OSError(f"Uncertain staged checkpoint for {name}: {exc}") from exc
             print(f"WARN seed {name}: source disappeared mid-copy ({exc}), will rebake", flush=True)
             continue
         done[name] = rec

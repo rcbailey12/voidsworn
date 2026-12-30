@@ -1884,6 +1884,63 @@ class QueueTests(unittest.TestCase):
                 self.assertEqual((r_next["done"], r_next["failed"]), (["pe_j"], []))
                 bake.verify(drv / q.BAKES_DIR / "pe_j", PIN_A, {S1: C1}, inp)
 
+    def test_seed_copy_enoent_and_checkpoint_empty_data_reads_preserve_saved_ship(self):
+        # Astra R10 #1 & #2: Save S1, fail S2, change S1 ref, requeue at PIN_A.
+        # (a) 4 ENOENTs opening saved S1/.done.json during copy must defer (never skip & rebake S1).
+        # (b) 1 or persistent empty binary read of manifest_entry.json during hashing must preserve S1 (never rebake).
+        # (c) 1 or persistent empty text read of log_reference.txt during checkpoint must preserve S1 (never rebake).
+        orig_copyfile = shutil.copyfile
+        orig_open = Path.open
+        orig_read_text = Path.read_text
+
+        for mode in ("copy_done_4_enoent", "bin_manifest_1", "bin_manifest_pers", "txt_ref_1", "txt_ref_pers"):
+            drv, inp = self._drive(f"r10_{mode}")
+            dirs = self._put(drv, "r10_j", f"{S1},{S2}", PIN_A)
+            r0 = self._run(drv, runner_fn=lambda c, s, o: self.fake_bake(c, s, o, inp, fail_on=S2))
+            self.assertEqual((r0["failed"], bake.read(dirs["failed"] / "r10_j.json")["partial_ships"]), (["r10_j"], [S1]))
+            out_dir = drv / q.BAKES_DIR / "r10_j"
+            s1_before = bake.checkpoint(out_dir, S1, C1, PIN_A)
+            (dirs["failed"] / "r10_j.json").unlink()
+            self._put(drv, "r10_j", f"{S1},{S2}", PIN_A)
+            (inp / f"{S1}_b0.npz").write_bytes(b"changed-s1-ref")
+            cp = dirs["active"] / "r10_j.claim.json"
+            done_p = out_dir / S1 / ".done.json"
+            me_p = out_dir / S1 / "manifest_entry.json"
+            ref_p = out_dir / S1 / "log_reference.txt"
+            hits = [0]
+
+            def flaky_copyfile(src, dst, *a, **kw):
+                if mode == "copy_done_4_enoent" and Path(src) == done_p and hits[0] < 4:
+                    hits[0] += 1
+                    raise FileNotFoundError(src)
+                return orig_copyfile(src, dst, *a, **kw)
+
+            def flaky_open(path, *a, **kw):
+                if cp.is_file() and path == me_p and ((mode == "bin_manifest_1" and hits[0] < 1) or mode == "bin_manifest_pers"):
+                    if "b" in (a[0] if a else kw.get("mode", "r")):
+                        hits[0] += 1
+                        return io.BytesIO(b"")
+                return orig_open(path, *a, **kw)
+
+            def flaky_read_text(path, *a, **kw):
+                if cp.is_file() and path == ref_p and ((mode == "txt_ref_1" and hits[0] < 1) or mode == "txt_ref_pers"):
+                    hits[0] += 1
+                    return ""
+                return orig_read_text(path, *a, **kw)
+
+            self.baked.clear()
+            with patch.object(shutil, "copyfile", side_effect=flaky_copyfile), \
+                 patch.object(Path, "open", autospec=True, side_effect=flaky_open), \
+                 patch.object(Path, "read_text", autospec=True, side_effect=flaky_read_text):
+                res = self._run(drv, worker_id=f"w-{mode}")
+            self.assertGreaterEqual(hits[0], 4 if mode == "copy_done_4_enoent" else 1, f"mode={mode}")
+            self.assertEqual(res["done"], [], f"mode={mode} falsely completed over changed S1")
+            self.assertEqual(self.baked, [], f"mode={mode} rebaked S1 instead of preserving it")
+            self.assertEqual(bake.checkpoint(out_dir, S1, C1, PIN_A), s1_before, f"mode={mode} altered saved S1")
+            if mode in ("copy_done_4_enoent", "bin_manifest_pers", "txt_ref_pers"):
+                self.assertEqual(res["failed"], [], f"mode={mode} should defer, not fail")
+                self.assertIn("r10_j", res["skipped"], f"mode={mode}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
