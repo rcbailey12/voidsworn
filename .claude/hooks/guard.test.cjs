@@ -324,8 +324,12 @@ try {
   deny(shell('gh api repos/team/game/git/refs -f ref=refs/heads/main -f sha=abc', main), /Direct writes to main/);
   deny(shell('gh api -X PUT repos/team/game/pulls/1660/merge', main), /review_verdict\.js/);
   deny(shell('gh api repos/team/game/pulls/1660/merge -f merge_method=squash', main), /review_verdict\.js/);
+  deny(shell('gh api -X PUT repos/team/game/pulls/$n/merge', main), /review_verdict\.js/);
+  deny(shell('gh api -X PUT "repos/team/game/pulls/${pr}/merge"', main), /review_verdict\.js/);
+  deny(shell('for n in 1660 1661; do gh api -X PUT repos/team/game/pulls/$n/merge; done', main), /review_verdict\.js/);
   permit(shell('gh api -X PUT repos/team/game/pulls/1660/merge', { env: cloudMergeEnv }));
   permit(shell('gh api -X GET repos/team/game/pulls/1660/merge', main));
+  permit(shell('gh api -X GET repos/team/game/pulls/$n/merge', main));
   permit(shell('gh api repos/team/game/pulls/1660/merge', main));
   console.log('PASS main guard: force, delete, mirror, unverifiable and direct API writes to main blocked; branch writes allowed');
 

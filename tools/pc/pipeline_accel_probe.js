@@ -151,8 +151,10 @@ function readFriction(text, now) {
 // ---- read-only merge_bypass check (issue 5114, 4A-NOW)
 
 const DOC_LANDING = /^(?:docs|\.claude\/rules|\.agents\/skills|\.claude\/skills)\/.+\.md$/i;
-const MERGE_RECEIPT = /^(?:Neon|Board|Codex) \(review\): (?:MERGE|APPROVE) at [a-f0-9]{40}\b/i;
+const SHA40 = /^[a-f0-9]{40}$/i;
+const MERGE_RECEIPT = /^(?:Neon|Board|Codex) \(review\): (?:MERGE|APPROVE) at ([a-f0-9]{40})\b/i;
 const VERDICT_RUN = /^<!-- review_verdict run [a-f0-9-]{8,} -->$/i;
+const RECEIPT_STATES = new Set(['APPROVED', 'COMMENTED']);
 
 const commitFiles = files => (files || []).flatMap(f => typeof f === 'string' ? [f] : [f?.filename, f?.previous_filename].filter(Boolean));
 const isBookkeeping = files => files.length > 0 && files.every(file => isBoardLog(file) || file === 'HANDOFF.md' || file === 'contrib/opus/FINDINGS.md' || DOC_LANDING.test(file));
@@ -161,11 +163,17 @@ const prNumberOf = message => {
   const match = /\(#([1-9]\d*)\)$/.exec(first) || /^Merge pull request #([1-9]\d*)\b/.exec(first);
   return match ? Number(match[1]) : null;
 };
-function hasVerdictReceipt(posts) {
-  return (posts || []).some(post => {
-    if (post?.user?.login !== OWNER || post?.state === 'DISMISSED') return false;
-    const body = String(post.body || '').trim();
-    return Boolean(body) && (MERGE_RECEIPT.test(body) || VERDICT_RUN.test(body.split(/\r?\n/).at(-1).trim()));
+function hasVerdictReceipt(reviews, headSha, mergedAt) {
+  if (!SHA40.test(String(headSha || ''))) return false;
+  const want = String(headSha).toLowerCase(), mergedMs = mergedAt ? time(mergedAt) : NaN;
+  return (reviews || []).some(review => {
+    if (review?.user?.login !== OWNER || !RECEIPT_STATES.has(review?.state)) return false;
+    if (String(review.commit_id || '').toLowerCase() !== want) return false;
+    const body = String(review.body || '').trim(), header = MERGE_RECEIPT.exec(body);
+    if (!header || header[1].toLowerCase() !== want) return false;
+    if (!VERDICT_RUN.test(body.split(/\r?\n/).at(-1).trim())) return false;
+    const at = time(review.submitted_at ?? review.created_at);
+    return !Number.isFinite(mergedMs) || !Number.isFinite(at) || at <= mergedMs;
   });
 }
 function mergeBypasses(commits) {
@@ -178,7 +186,7 @@ function mergeBypasses(commits) {
     const parents = Array.isArray(commit.parents) ? commit.parents.length : Number(commit.parents || 0);
     const pr = Number.isInteger(commit.pr) ? commit.pr : prNumberOf(commit.message ?? commit.commit?.message);
     if (parents > 1) hits.push(`${pr ? `#${pr}@` : ''}${sha} (${parents} parents)`);
-    else if (pr && Array.isArray(commit.comments) && Array.isArray(commit.reviews) && !hasVerdictReceipt([...commit.comments, ...commit.reviews])) {
+    else if (pr && SHA40.test(String(commit.pr_head_sha || '')) && Array.isArray(commit.reviews) && !hasVerdictReceipt(commit.reviews, commit.pr_head_sha, commit.merged_at)) {
       hits.push(`#${pr}@${sha} missing review_verdict.js receipt`);
     }
   }
@@ -308,12 +316,12 @@ async function readMainCommits(get, read) {
     const pr = prNumberOf(message);
     const rawFiles = Array.isArray(c.files) ? c.files : await read(`commits/${sha}`).then(d => d?.files || []).catch(() => []);
     const files = commitFiles(rawFiles);
-    if (isBookkeeping(files) || parents.length > 1 || !pr) return { sha, parents, message, pr, files, comments: [], reviews: [] };
-    const [comments, reviews] = await Promise.all([
-      read(`issues/${pr}/comments?per_page=100`, true).catch(() => null),
+    if (isBookkeeping(files) || parents.length > 1 || !pr) return { sha, parents, message, pr, files, pr_head_sha: null, merged_at: null, reviews: [] };
+    const [info, reviews] = await Promise.all([
+      read(`pulls/${pr}`).catch(() => null),
       read(`pulls/${pr}/reviews?per_page=100`, true).catch(() => null),
     ]);
-    return { sha, parents, message, pr, files, comments, reviews };
+    return { sha, parents, message, pr, files, pr_head_sha: info?.head?.sha ?? null, merged_at: info?.merged_at ?? null, reviews };
   }));
 }
 
