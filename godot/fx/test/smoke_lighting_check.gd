@@ -16,6 +16,7 @@ extends SceneTree
 #              held updates drain oldest first under the cap however long they waited (round 2)
 #   drift      lights are looked up at a moving card's drawn centre; a light on the card itself is uploaded and guarded
 #   teardown   a kept stage, a release and a freed scene leave no listed card, orphan or engine error
+#   detached   detached or queued-for-deletion light sources never hit get_global_transform, keep or prune cleanly (issue 5140)
 #   random     the smoke work draws nothing from fx.rng; shader labels match the reviewed manifest
 # Run: godot --headless --path godot --script res://fx/test/smoke_lighting_check.gd
 
@@ -795,6 +796,65 @@ func _random() -> void:
 	_check(errors.is_empty(), "shader bank matches the reviewed manifest " + ", ".join(errors))
 
 
+# ---------------------------------------------------------------- detached light sources (issue 5140)
+
+func _detached_light_sources() -> void:
+	var errors := ErrorLog.new()
+	OS.add_logger(errors)
+	var freed_refs: Array[WeakRef] = []
+	for use_perf6: bool in [true, false]:
+		var label := "perf6" if use_perf6 else "plain"
+		var fx := _fx()
+		fx.perf6 = use_perf6
+		var nd := Node3D.new()
+		world.add_child(nd)
+		nd.position = Vector3(2, 2, 0)
+		fx.light_source(nd, Vector3.ZERO, Color.ORANGE, 4.0, 0.0, 30.0, 1.0)
+		fx._update_lights()
+		_check(errors.rows.is_empty() and fx.active_lights() == 1 and fx._lsrc.size() == 1,
+			"detached light check (%s): attached visible Node3D lights cleanly" % label)
+		# Hidden while in-tree skips cleanly and keeps its registration.
+		nd.visible = false
+		fx._update_lights()
+		var hidden_ok := errors.rows.is_empty() and fx.active_lights() == 0 and fx._lsrc.size() == 1
+		nd.visible = true
+		fx._update_lights()
+		_check(hidden_ok and errors.rows.is_empty() and fx.active_lights() == 1 and fx._lsrc.size() == 1,
+			"detached light check (%s): hidden in-tree Node3D skips and relights cleanly" % label)
+		# Detached without queue_free: zero errors, dark while out of tree, kept in _lsrc, relights on re-attach.
+		world.remove_child(nd)
+		var still_visible := nd.visible and not nd.is_inside_tree() and not nd.is_queued_for_deletion()
+		fx._update_lights()
+		var detached_once := errors.rows.is_empty() and fx.active_lights() == 0 and fx._lsrc.size() == 1
+		fx._update_lights()
+		var detached_twice := errors.rows.is_empty() and fx.active_lights() == 0 and fx._lsrc.size() == 1
+		world.add_child(nd)
+		fx._update_lights()
+		_check(still_visible and detached_once and detached_twice and errors.rows.is_empty()
+			and fx.active_lights() >= 1 and fx._lsrc.size() == 1,
+			"detached light check (%s): detached visible Node3D logs 0 errors, stays in _lsrc, and relights on re-attach" % label)
+		# Detached and queue_free on the same frame: zero errors, dark, pruned immediately, calm step resumes.
+		freed_refs.append(weakref(nd))
+		world.remove_child(nd)
+		nd.queue_free()
+		var queued_same_frame := is_instance_valid(nd) and nd.is_queued_for_deletion()
+		fx._update_lights()
+		var pruned_ok := errors.rows.is_empty() and fx.active_lights() == 0 and fx._lsrc.is_empty()
+		var idle_before := fx.idle_light_steps
+		fx._update_lights()
+		var rested_ok := errors.rows.is_empty() and fx.active_lights() == 0 and fx.idle_light_steps == idle_before + 1
+		_check(queued_same_frame and pruned_ok and rested_ok,
+			"detached light check (%s): detached queue_free Node3D logs 0 errors, prunes _lsrc same frame, and rests" % label)
+		_drop(fx)
+	await process_frame
+	await process_frame
+	OS.remove_logger(errors)
+	_check(freed_refs.all(func(w: WeakRef) -> bool: return w.get_ref() == null),
+		"detached light check: queued test Node3D anchors free cleanly with zero leaks")
+	_check(errors.rows.is_empty(),
+		"detached light check: zero engine errors (%d: %s)" % [errors.rows.size(), errors.rows.slice(0, 3)])
+
+
 func _run() -> void:
 	world = Node3D.new()
 	root.add_child(world)
@@ -813,6 +873,7 @@ func _run() -> void:
 	_drift()
 	_breach_cap()
 	_random()
+	await _detached_light_sources()
 	await _teardown()
 	world.queue_free()
 	await process_frame

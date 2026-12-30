@@ -1659,7 +1659,7 @@ func has_hot_fracture() -> bool:
 
 func _remember_displayed_contacts() -> void:
 	for ship: SHIP in ships.values():
-		if not WEAP._surface_hull_present(ship) or not ship.root.is_visible_in_tree():
+		if not WEAP._surface_hull_present(ship) or not ship.root.is_inside_tree() or not ship.root.is_visible_in_tree():
 			continue
 		var pose := WEAP._contact_frame(ship)
 		if pose.is_finite() and not is_zero_approx(pose.basis.determinant()):
@@ -3119,12 +3119,13 @@ func _update_lights() -> void:
 	w = 0
 	for i in _lsrc.size():
 		var s: Dictionary = _lsrc[i]
-		if not bool(s["on"]) or not is_instance_valid(s["node"]):
+		if not bool(s["on"]) or not is_instance_valid(s["node"]) or (s["node"] as Node).is_queued_for_deletion():
 			continue
 		_lsrc[w] = s
 		w += 1
 		var nd: Node3D = s["node"]
-		if not nd.is_visible_in_tree():
+		# Issue 5140: Node3D.is_visible_in_tree() can return true on a detached node, so guard is_inside_tree() first.
+		if not nd.is_inside_tree() or not nd.is_visible_in_tree():
 			continue
 		var fl = 1.0 - float(s["flick"]) * (0.5 + 0.5 * sin(now * 23.0 + float(s["seed"])) * sin(now * 7.1 + float(s["seed"]) * 2.0))
 		if reduce_flashing:
