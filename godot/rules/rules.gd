@@ -520,6 +520,12 @@ func _refill_shield(u, amount) -> float:
 # Issue 4589: Shield surge and the ward Command refill the whole pool, but never on a burning boss (rule E.1, escortsBreak) and
 # never on a ship whose shield generator is burnt out (its mid section is broken, damageSection). A generator knocked out for a turn still refills.
 func _takes_refill(u) -> bool: return not jt(u.get("burning")) and z0(g(u.get("st"), "shieldOff")) < 99
+func _apply_bastion(u) -> void:
+	if not jt(g(u.get("fx"), "bastion")) or not (float(z0(u.get("shMax"))) > 0.0) or not _takes_refill(u): return
+	var gained := _refill_shield(u, u["shMax"])
+	if gained > 0.0:
+		boonFx(u, "d_bastion", "shields full", -44)
+		_emit_shield_regen(u, gained, "bastion")
 func cubeRound(x: float, z: float) -> Dictionary:
 	var y = -x - z; var rx = JSM.jsround(x); var rz = JSM.jsround(z); var ry = JSM.jsround(y)
 	var dx = absf(rx - x); var dy = absf(ry - y); var dz = absf(rz - z)
@@ -630,6 +636,9 @@ func hasBoon(id) -> bool:
 	return false
 # issue 1653 (build variety Part B+C): the new salvage (relics) and refits. rfx reads one relic value from the run.
 func rfx(k) -> float: return float(z0(runFx().get(k))) if RUN != null else 0.0
+func _daybreak_r1_bonus(u) -> float:
+	if u == null or u.get("side") != "player" or jt(u.get("isSq")) or B == null or int(z0(B.get("round"))) != 1: return 0.0
+	return maxf(0.0, rfx("bossVolley"))
 # Cold-Hull Dampener: in round 1 enemies cannot target your ships from 6 or more hexes away (area blasts still hit)
 func quietBlocks(u, t) -> bool: return B != null and u != null and t != null and B["round"] == 1 and u["side"] == "enemy" and t["side"] == "player" and rfx("quiet") > 0 and hdist(u, t) >= rfx("quiet")
 # Swivel Arc Mounts: fixed fore weapons widen by 30 degrees each side. Flanks widen toward the bow only,
@@ -2170,14 +2179,17 @@ func _spendPostMp(u, cost) -> void:
 	u["postMp"] = max(0, z0(u.get("postMp")) - cost)
 	if u.get("stillMp") != null: u["stillMp"] = max(0, u["stillMp"] - cost)
 func _postFireState(u) -> Array:
-	return [u.get("postFire"), u.get("postMp"), u.get("stillMp")]
+	return [u.get("postFire"), u.get("postMp"), u.get("stillMp"), z0(u.get("claimMp"))]
 func _restorePostFire(u, state: Array) -> void:   # free shots and interrupted shots leave the original slip intact
+	var post_mp = state[1]; var still_mp = state[2]
 	if jt(state[0]) and rfx("claimSurge") > 0:   # issue 4942: movement won by a free shot's kill stays
-		state[1] = max(z0(state[1]), z0(u.get("postMp")))
-		if state[2] != null: state[2] = max(state[2], z0(u.get("stillMp")))
-	u["postFire"] = state[0]; u["postMp"] = state[1]
-	if state[2] == null: u.erase("stillMp")
-	else: u["stillMp"] = state[2]
+		var won := maxf(0.0, float(z0(u.get("claimMp"))) - float(state[3] if state.size() > 3 else 0.0))
+		if won > 0.0:
+			post_mp = z0(post_mp) + won
+			if still_mp != null: still_mp = z0(still_mp) + won
+	u["postFire"] = state[0]; u["postMp"] = post_mp
+	if still_mp == null: u.erase("stillMp")
+	else: u["stillMp"] = still_mp
 func _grantSlip(u, n) -> void:
 	u["postMp"] = _limitPostMp(u, z0(u.get("postMp")) + n)
 	u["mp"] = z0(u.get("mp")) + n
@@ -3453,7 +3465,7 @@ func dmgMult(u, w, t, rear, first_rear := true, trace = null) -> float:
 		if not jt(u.get("isSq")):
 			m += _still_relic(u)
 			if rfx("lastlight") > 0 and jt(B.get("lastlight")) and not jt(u.get("pflag")): m += rfx("lastlight")
-			if B["round"] == 1 and rfx("bossVolley") > 0: m += rfx("bossVolley")   # issue 4942 Daybreak Ignition Core
+			m += _daybreak_r1_bonus(u)   # issue 4942 Daybreak Ignition Core
 			if rfx("spotter") > 0 and t.get("spotMark") == B["round"]: m += rfx("spotter")
 			if jt(u.get("spillReady")): m += float(z0(g(u.get("fx"), "spill")))
 			if jt(g(u.get("fx"), "chaser")) and not inArc(u, t, w["arc"]) and chaserArc(u, w, t): m -= float(g(u["fx"], "chaser"))
@@ -4698,10 +4710,10 @@ func _on_shield_break(att, t, before: float, kills: Array, origin: Dictionary, q
 		t["chainCut"] = max(float(z0(t.get("chainCut"))), float(z0(of_b.get("chainSh"))))   # R246 pool: the broken shield's next recharge is cut
 		boonFx(t, "s_chain", "chain lightning", -62)
 	var ar = of_b.get("arcShort")
-	if jt(ar):
+	if whole and jt(ar):
 		var short_loss := _hull_loss(t, ar)
 		var arc_hit := _take_hull(t, short_loss, origin, true)
-		if whole and t["hp"] <= 0: out.fatal = arc_hit
+		if t["hp"] <= 0: out.fatal = arc_hit
 		# The electrical short is a hull contact after the blow, not one of its shots.
 		if float(arc_hit["hull_applied"]) > 0.0:
 			emit({"t": "hit", "unit": _uid(att), "target": t["id"], "quad": quad, "shield": 0,
@@ -4767,7 +4779,7 @@ func ramEstimate(u, t, run = null) -> Dictionary:
 	var maw = treeSkill("mawOpens")
 	var mawAdd = treeAddVal(u, "ramPct", maw["n"]) if (maw != null and u["side"] == "player" and cmdActive(u["side"], "surge") and not jt(u.get("treeMawUsed"))) else 0.0   # Grax T3b
 	var rch = rfx("ramCharter") if u["side"] == "player" else 0.0   # issue 1653 Iron Ram Charter: +50% damage, cap 50% of the target, no recoil
-	var raw = base * (1.0 + z0(f.get("ramPct")) + mawAdd + rch) * (u["ramBoost"] if jt(u.get("ramBoost")) else 1.0) * (1.0 if quad == 0 else 1.2) * (1.0 - hitArmor(u, {}, t) * 0.5)
+	var raw = base * (1.0 + z0(f.get("ramPct")) + mawAdd + rch + _daybreak_r1_bonus(u)) * (u["ramBoost"] if jt(u.get("ramBoost")) else 1.0) * (1.0 if quad == 0 else 1.2) * (1.0 - hitArmor(u, {}, t) * 0.5)
 	if u["side"] == "player" and u.get("burnCarry") != null and capM3("burnCarry"): raw *= 1.25   # issue 1650 Steel on the Second Burn
 	var soak: float = min(raw * 0.5, float(z0(t["sh"][quad])) if t.get("sh") != null else 0.0)
 	var base_soak: float = float(JSM.jsround(soak))
@@ -4932,10 +4944,7 @@ func ramUnit(u) -> bool:
 				u["hp"] += h_ram; treeMarkRepair(u)
 				_emit_heal(u, h_ram, "ram_heal"); boonFx(u, "d_apexrush", "+" + ns(h_ram) + " hull", -40)
 		if jt(g(u.get("fx"), "juggBrace")) and not jt(u.get("braced")) and not jt(TB.FAC_GATES.get(u["fac"], {}).get("noBrace")):
-			u["braced"] = true; braceCover(u); relayCover(u)
-			if jt(g(u.get("fx"), "bastion")) and u["shMax"] > 0 and not (z0(u["st"].get("shieldOff")) > 0):
-				var shJ = float(z0(u.get("shp"))); var addJ = maxf(0.0, float(u["shMax"]) - shJ)
-				if addJ > 0.0: u["shp"] = u["shMax"]; syncShields(u); _emit_shield_regen(u, addJ, "bastion")
+			u["braced"] = true; braceCover(u); relayCover(u); _apply_bastion(u)
 			boonFx(u, "d_jugg", "braced", -40)
 		objAfterMove(u)
 	checkEnd(); return true
@@ -5004,10 +5013,10 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 		if is_unb:
 			if not jt(TB.FAC_GATES.get(t["fac"], {}).get("noBrace")) and not jt(t.get("isSq")):
 				if not jt(t.get("braced")):
-					t["braced"] = true; braceCover(t); relayCover(t)
-			elif t["shMax"] > 0 and not (z0(t["st"].get("shieldOff")) > 0):
-				var shU = float(z0(t.get("shp"))); var addU = min(t["shMax"] - shU, JSM.jsround(t["shMax"] * 0.25))
-				if addU > 0: t["shp"] = shU + addU; syncShields(t); _emit_shield_regen(t, float(addU), "unbreakable")
+					t["braced"] = true; braceCover(t); relayCover(t); _apply_bastion(t)
+			elif float(z0(t.get("shMax"))) > 0.0 and _takes_refill(t):
+				var addU := _refill_shield(t, JSM.jsround(t["shMax"] * 0.25))
+				if addU > 0.0: _emit_shield_regen(t, addU, "unbreakable")
 		emit_structured({"t": "death_save", "unit": t["id"], "kind": "last_stand", "hp": t["hp"]})
 		flt(t, "Unbreakable" if is_unb else "Last stand", "#f0b35a", -30)
 		logm(String(t["name"]) + " refuses to die! (" + ("Unbreakable" if is_unb else "Last stand") + ")", "s")
@@ -5648,9 +5657,7 @@ func _giveOrder_raw(u, o) -> void:
 		fstat(u["fac"], "braces"); u["braced"] = true; u["mp"] = 0; flt(u, "Braced", "#7fd6c8", -24)
 		for w in u["weapons"]: w["fired"] = true
 		braceCover(u); relayCover(u)   # issue 1653 Brace Shield Relay
-		if jt(u["fx"].get("bastion")) and u["shMax"] > 0:
-			var gained := _refill_shield(u, u["shMax"]); boonFx(u, "d_bastion", "shields full", -44)
-			if gained > 0: _emit_shield_regen(u, gained, "bastion")
+		_apply_bastion(u)
 	logm(String(u["name"]) + ": " + String(ORDERS[o]["n"]) + ".", pp(u))
 func abilityCd(u) -> float: return max(1, ABILITIES[u["ab"]]["cd"] - z0(u["fx"].get("cdMod")) - (1 if (u.get("side") == "player" and u["ab"] != "launch" and rfx("coolant") > 0) else 0))   # issue 1653 Cracked Coolant Manifold
 func liveFrom(u) -> Callable:
@@ -6383,13 +6390,13 @@ func treeRoundStart() -> void:
 				treeFx(_treeFlag(), "holdCounted", "the wall holds one more round")
 			if p["k"] == "oathStillness":
 				for u in alive("player"):
-					if not jt(u.get("isSq")) and jt(u.get("shMax")) and z0(u.get("hexMoved")) == 0:
+					if not jt(u.get("isSq")) and jt(u.get("shMax")) and z0(u.get("hexMoved")) == 0 and _takes_refill(u):
 						_refill_shield(u, JSM.jsround(u["shMax"] * 0.5))
 				treeFx(_treeFlag(), "oathStillness", "the stillness recharges the wall")
 			if p["k"] == "ironTestament":
 				B["treeIronExtra"] = {"r": B["round"], "pow": z0(p.get("pow"))}
 				for u in alive("player"):
-					if not jt(u.get("isSq")) and jt(u.get("shMax")):
+					if not jt(u.get("isSq")) and jt(u.get("shMax")) and _takes_refill(u):
 						_refill_shield(u, JSM.jsround(u["shMax"] * 0.5))
 				treeFx(_treeFlag(), "ironTestament", "the wall stands a second round")
 				if capM3("ironTestament"): keep.append({"k": "m3IronThird", "r": B["round"], "pow": z0(p.get("pow")) * 0.5})   # issue 1650 Third Watch Standing
@@ -8361,7 +8368,7 @@ func canAbility(u) -> bool:
 # issue 1444: the nova shell's raw damage to one ship in the blast (before shields and armour); the hit and the battle
 # screen's forecast both use it (battle.js novaDamage)
 func novaDamage(u, x, c) -> float:
-	return (40.0 if hdist(x, c) == 0 else 20.0) * u["dmg"] * (1.5 if jt(x.get("isSq")) else 1.0) * storyDamageMult(u)
+	return (40.0 if hdist(x, c) == 0 else 20.0) * (float(u["dmg"]) + _daybreak_r1_bonus(u)) * (1.5 if jt(x.get("isSq")) else 1.0) * storyDamageMult(u)
 func novaTargets(u) -> Array: return _nova_targets(u, _board_list())
 func _nova_targets(u, hexes: Array) -> Array:
 	var o = []
