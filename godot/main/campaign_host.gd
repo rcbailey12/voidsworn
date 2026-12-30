@@ -78,6 +78,7 @@ func _process(delta: float) -> void:
 # hidden map keeps its fleets' hulls with their own rim override copies (map3d.gd _map_ship_rim), and freeing the host
 # let those copies go before their instances (Godot #85817). Unbind them first, as the battle does with its own tree.
 func _exit_tree() -> void:
+	_rank_chime_gen += 1
 	if C is Campaign: C.flush_async_saves()
 	MESH_RETIRE.detach_tree(self)
 
@@ -212,6 +213,7 @@ static func has_save(path: String = Campaign.SAVE_PATH) -> bool:
 
 var _music_page := ""   # the music key last played (music_key); "" after a battle, so the page plays again
 var _music_rewards := false   # issue 4534: that music was asked for by the rewards of a won battle
+var _rank_chime_gen := 0   # issue 5152: invalidates pending delayed rank chimes on screen, battle or teardown transitions
 
 
 # Issue 1482 / 3525: which music a campaign page asks for. "title", "map:<sector>", "yard:<sector>" (shipyard page or
@@ -248,6 +250,8 @@ func _on_changed() -> void:
 	C.set_teaching_tips(not bot and not Teaching.is_off() and not main.args.has("no-tips"))
 	# the map, shipyard/drydock, title and run-end music (the music helper's player)
 	var kind := str(C.page.get("kind", ""))
+	if not on_rewards(kind, C.RUN):
+		_rank_chime_gen += 1
 	var key := music_key(kind, C.RUN, C.modal_d)
 	if main.music != null and key != _music_page:
 		# The battle carries its sting over one track change, and the rewards' map bed used it. Carry what is left of the
@@ -279,16 +283,30 @@ func _on_changed() -> void:
 
 
 func _on_fleet_results(lost: bool, ranked_up: bool) -> void:
+	_rank_chime_gen += 1
 	if lost:
 		Kit.play("ui_ship_lost")
 	if ranked_up:
 		if lost:
-			get_tree().create_timer(1.8).timeout.connect(_play_rank_up)
+			if is_inside_tree() and not is_queued_for_deletion():
+				var tree := get_tree()
+				if tree != null:
+					tree.create_timer(1.8, false).timeout.connect(_play_rank_up.bind(_rank_chime_gen))
 		else:
 			_play_rank_up()
 
 
-func _play_rank_up() -> void:
+# Issue 5152: delayed rank chimes (gen >= 0) only fire while this host stays inside the tree on the same rewards page.
+# Immediate rank-up (gen < 0) runs from campaign.gd right before rewardFlow() populates C.RUN["reward"].
+func _play_rank_up(gen := -1) -> void:
+	if not is_inside_tree() or is_queued_for_deletion() or C == null:
+		return
+	if gen >= 0:
+		var tree := get_tree()
+		if tree == null or tree.paused or gen != _rank_chime_gen:
+			return
+		if not (C.page is Dictionary) or not on_rewards(str(C.page.get("kind", "")), C.RUN):
+			return
 	Kit.play("ui_rank_up")
 
 
@@ -424,6 +442,7 @@ func _save_round() -> bool:
 func _on_battle() -> void:
 	if in_battle or _launch_failed:
 		return
+	_rank_chime_gen += 1
 	in_battle = true
 	if not bot and is_boss_fight(C.pending_battle):
 		Kit.play("ui_boss")
