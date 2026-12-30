@@ -5,6 +5,8 @@ const MapGen := preload("res://rules/map_gen.gd")
 const Battle := preload("res://scenes/battle/battle.tscn")
 const Rig := preload("res://render/camera_rig.gd")
 const World := preload("res://world/world.gd")
+const WS := preload("res://world/world_shaders.gd")
+const HS := preload("res://world/sky/hollow_sun_shader.gd")
 const Living := preload("res://world/world_living.gd")
 const Board := preload("res://render/board.gd")
 const LS := preload("res://render/line_style.gd")
@@ -187,9 +189,25 @@ func _battle(sector: int, star: bool) -> float:
 			_check(mat.get_shader_parameter("remnant") == local, "sector %d plasma palette" % sector)
 		if mats.lens != null:
 			_check(mats.lens.get_shader_parameter("hull_floor") == -10.0, "lens excludes pixels at hull height")
+			_check(bool(mats.lens.get_shader_parameter("crown_arch")) == (not local)
+				and int(mats.lens.get_shader_parameter("map_stage")) == 0, "S%d lens crown_arch" % sector)
 			if local:
 				var ring = mats.lens.get_shader_parameter("ring_col")
 				_check(ring is Vector3 and ring.z > ring.x, "blue photon ring")
+		var compat := RenderingServer.get_current_rendering_method() == "gl_compatibility"
+		var exp_rc := Vector4.ZERO if local else World._finale_rim_caps(42.0, false, compat)[0]
+		var has_dt := float(mats.disc.get_shader_parameter("has_disc_tex"))
+		var d_tex: Variant = mats.disc.get_shader_parameter("disc_tex")
+		var disc_phase_ok := is_equal_approx(float(mats.disc.get_shader_parameter("spin_phase")),
+			float(mats.disc_soft.get_shader_parameter("spin_phase")))
+		_check((mats.disc.get_shader_parameter("rim_cap") as Vector4).is_equal_approx(exp_rc)
+			and (mats.disc_soft.get_shader_parameter("rim_cap") as Vector4).is_equal_approx(exp_rc)
+			and (is_zero_approx(has_dt) if (local or compat) else (d_tex is Texture2D
+				and d_tex == mats.disc_soft.get_shader_parameter("disc_tex")
+				and is_equal_approx(has_dt, 1.0)
+				and is_equal_approx(float(mats.disc_soft.get_shader_parameter("has_disc_tex")), 1.0)
+				and disc_phase_ok)),
+			"S%d finale detail texture phase alignment and rim_cap" % sector)
 		var expected := 27.0 if local else 42.0
 		_check(is_equal_approx(radius, expected) and is_equal_approx(body.core.mesh.radius, expected), "sector size versus legacy")
 		_check(is_equal_approx(w._well.y, -40.35 if local else -56.1), "fixed well depth")
@@ -352,8 +370,112 @@ func _direct_build(star: bool, stage: int, overrides: Dictionary) -> void:
 	await process_frame
 
 
+func _rim_cap_eval(col: Vector3, r: float, dop: float, cap: Vector4) -> Vector3:
+	if cap.z <= 0.0 or cap.y <= cap.x: return col
+	var east := smoothstep(0.15, 0.75, dop)
+	var t := smoothstep(cap.x, cap.y, r + east * (cap.y - cap.x) * 0.35)
+	var lim := maxf(lerpf(cap.z, cap.w, t), 1e-4)
+	var c := col * lerpf(1.0, lerpf(0.62, 0.30, east), t)
+	var pk := maxf(c.x, maxf(c.y, c.z))
+	var knee := lim * 0.55
+	var span := maxf(lim - knee, 1e-4)
+	return c if pk <= knee else c * ((knee + span * ((pk - knee) / (pk - knee + span))) / pk)
+
+
+func _finale_crown_checks() -> void:
+	var desc_rx := RegEx.create_from_string("smoothstep\\(\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)\\s*,")
+	var bad_ss := 0
+	var u_ok := true
+	var shs := [
+		[HS.shared_disc_shader(WS.DISC), WS.DISC, ["rim_cap", "disc_tex", "has_disc_tex"]],
+		[HS.shared_disc_shader(WS.disc_soft()), WS.disc_soft(), ["rim_cap", "disc_tex", "has_disc_tex"]],
+		[HS.shared_haze_shader(WS.DISC_HAZE), WS.DISC_HAZE, ["rim_cap"]],
+		[HS.shared_lens_shader(WS.LENS), WS.LENS, ["crown_arch", "crown_caps", "map_stage", "calm"]],
+	]
+	for it in shs:
+		var code_s := str(it[0])
+		u_ok = u_ok and code_s != str(it[1]) and not code_s.contains("hs_crown")
+		for src: String in [code_s, str(it[1])]:
+			for m in desc_rx.search_all(src):
+				if float(m.get_string(1)) >= float(m.get_string(2)): bad_ss += 1
+		var sc := Shader.new()
+		sc.code = code_s
+		var names := sc.get_shader_uniform_list().map(func(u: Dictionary) -> String: return str(u.get("name", "")))
+		for req in it[2]: u_ok = u_ok and names.has(str(req))
+	var sd := str(shs[0][0])
+	var sl := str(shs[3][0])
+	_check(u_ok and bad_ss == 0
+		and sl.contains("vec2 arch_up = map_stage > 0 ? vec2(ax2.y, -ax2.x) : up2;")
+		and sl.contains("vec2 crown_up = crown_arch ? vec2(ax2.y, -ax2.x) : arch_up;")
+		and sl.contains("smoothstep(1.5, 2.2, 0.011 / px_ts)")
+		and sd.contains("tex_w = smoothstep(0.95, 2.8, fp);") and sd.contains("apply_rim_cap("),
+		"P1-04 finale shaders rewrite uniquely, compile, zero descending smoothstep (%d), and keep map anchors" % bad_ss)
+	var holder := Node3D.new()
+	root.add_child(holder)
+	var compat := RenderingServer.get_current_rendering_method() == "gl_compatibility"
+	var mp := func(b: Dictionary, k: String, p: String) -> Variant:
+		return (b["materials"][k] as ShaderMaterial).get_shader_parameter(p)
+	var mk := func(r: float, o: Dictionary) -> Dictionary:
+		return World.build_hollow_sun_body(holder, Vector3.ZERO, r, o)
+	var iso_ok := true
+	for cfg in [[30.0, {"quality": "high"}, 0], [11.0, {"quality": "high", "map_stage": 3, "finale_crown": true}, 3]]:
+		var b: Dictionary = mk.call(float(cfg[0]), cfg[1] as Dictionary)
+		iso_ok = iso_ok and is_zero_approx(float(mp.call(b, "disc", "has_disc_tex"))) \
+			and (mp.call(b, "disc", "rim_cap") as Vector4).is_equal_approx(Vector4.ZERO)
+		if not compat:
+			iso_ok = iso_ok and not bool(mp.call(b, "lens", "crown_arch")) \
+				and int(mp.call(b, "lens", "map_stage")) == int(cfg[2])
+	var lo: Dictionary = mk.call(42.0, {"quality": "low", "finale_crown": true})
+	var miss: Dictionary = mk.call(42.0, {"quality": "high", "finale_crown": true, "disc_detail_tex": null})
+	_check(iso_ok and lo["lens"] == null
+		and is_zero_approx(float(mp.call(lo, "disc", "has_disc_tex"))) and mp.call(lo, "disc", "disc_tex") == null
+		and (mp.call(lo, "disc", "rim_cap") as Vector4).is_equal_approx(World._finale_rim_caps(42.0, false, true)[0])
+		and is_zero_approx(float(mp.call(miss, "disc", "has_disc_tex"))) and mp.call(miss, "disc", "disc_tex") == null,
+		"Podium/Map stay isolated and Low/Compatibility/missing-art fall back cleanly to procedural disc")
+	var fin: Dictionary = mk.call(42.0, {"quality": "high", "finale_crown": true})
+	var live_ok := true
+	for i in 5:
+		var rm := i in [1, 3]
+		var rf := i in [2, 3]
+		World.set_hollow_sun_accessibility(fin, rm, rf, float(i + 1) * 2.0, 1.7)
+		var ec := World._finale_rim_caps(42.0, rf, compat)
+		live_ok = live_ok and (mp.call(fin, "disc", "rim_cap") as Vector4).is_equal_approx(ec[0]) \
+			and (mp.call(fin, "disc_soft", "rim_cap") as Vector4).is_equal_approx(ec[0]) \
+			and is_equal_approx(float(mp.call(fin, "disc", "spin_phase")), float(mp.call(fin, "disc_soft", "spin_phase")))
+		if not compat:
+			for hm: ShaderMaterial in fin["materials"]["haze"]:
+				live_ok = live_ok and (hm.get_shader_parameter("rim_cap") as Vector4).is_equal_approx(ec[1])
+			live_ok = live_ok and is_equal_approx(float(mp.call(fin, "lens", "calm")), 1.0 if (rm or rf) else 0.0) \
+				and (mp.call(fin, "lens", "crown_caps") as Vector2).is_equal_approx(Vector2(1.05, 1.35) if rf else Vector2(1.65, 2.15))
+	_check(live_ok, "Live set_hollow_sun_accessibility updates finale calm, crown_caps, rim_cap, haze, and disc phase")
+	var cn := World._finale_rim_caps(42.0, false, false)
+	var cr := World._finale_rim_caps(42.0, true, false)
+	var comp := func(d: Vector3, h: Vector3, r: float, caps: Array[Vector4]) -> float:
+		return (_rim_cap_eval(d, r, 0.92, caps[0]) + 2.0 * _rim_cap_eval(h, r, 0.92, caps[1])).x
+	var east_n := float(comp.call(Vector3(7.27, 6.2, 5.1), Vector3(0.61, 0.45, 0.30), 84.42, cn))
+	var east_r := float(comp.call(Vector3(7.27, 6.2, 5.1), Vector3(0.61, 0.45, 0.30), 84.42, cr))
+	var core_n := float(comp.call(Vector3(8.25, 7.6, 6.8), Vector3(0.55, 0.40, 0.25), 54.18, cn))
+	var eye := Vector3(80.0, 170.0 * cos(0.98), 170.0 * sin(0.98))
+	var vxf := Transform3D(Basis.IDENTITY, eye).looking_at(Vector3(80.0, 0.0, 0.0), Vector3.UP).affine_inverse()
+	var hp := eye + 1.7 * (Vector3(34.64, 0.0, 0.0) - eye)
+	var vd := (hp - eye).normalized()
+	var nd := Basis.from_euler(Vector3(deg_to_rad(-12.0), 0.0, deg_to_rad(6.0))).y.normalized()
+	var da := vxf * (hp + nd.cross(vd).normalized() * 92.4) - vxf * hp
+	var du := vxf * (hp + (vd - nd * vd.dot(nd)).normalized() * 92.4) - vxf * hp
+	var ax2 := Vector2(da.x, da.y).normalized()
+	var cup := Vector2(ax2.y, -ax2.x)
+	_check(east_n < 0.65 and east_r < 0.53 and core_n > 1.20 and core_n <= 1.65
+		and _rim_cap_eval(Vector3(4.0, 2.5, 1.2), 84.42, 0.92, cn[0]).x > _rim_cap_eval(Vector3(1.2, 0.7, 0.3), 84.42, 0.92, cn[0]).x * 1.25
+		and is_zero_approx(smoothstep(1.5, 2.2, 0.011 * 126.0)) and smoothstep(1.5, 2.2, 0.011 * 210.0) > 0.95
+		and absf(rad_to_deg(atan2(cup.x, cup.y))) < 15.0 and absf(rad_to_deg(atan2(du.x, du.y))) > 35.0
+		and is_zero_approx(ax2.dot(cup)),
+		"Block 1E East rim clamp (%.3f/%.3f), fiery core (%.3f), hairline, and upright crown" % [east_n, east_r, core_n])
+	holder.queue_free()
+
+
 func _run() -> void:
 	root.size = Vector2i(1920, 1080)
+	_finale_crown_checks()
 	await _direct_build(true, 3, {})
 	await _direct_build(true, 2, {"sky_stage": 2})
 	await _direct_build(false, 1, {})
