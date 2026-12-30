@@ -906,7 +906,7 @@ def _brood_layers(c, zone, tiles):
 def for_ship(code):
     """Keep the installed controls and private comparisons separate from named Wave 4 bakes."""
     import os
-    if not os.environ.get('R209_LOOK_VARIANT') and (_ship_stem(), code) in (
+    if not (os.environ.get('R209_LOOK_VARIANT') or os.environ.get('R209_PAINT_VARIANT')) and (_ship_stem(), code) in (
             ('chorus_C10', 'B16_23'), ('chorus_C11', 'B21_11'),
             ('chorus_C12', 'B19_11'), ('chorus_C13', 'B20_11')):
         from types import SimpleNamespace

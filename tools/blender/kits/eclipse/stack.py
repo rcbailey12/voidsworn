@@ -310,6 +310,8 @@ def for_ship(code):
     """Apply the resolved finish to the seven Wave 4 combat outputs, including their fitted variants."""
     from pathlib import Path
     from types import SimpleNamespace
+    if os.environ.get('R209_LOOK_VARIANT') or os.environ.get('R209_PAINT_VARIANT'):
+        return None
     stem = Path(os.environ.get('R209_SHIP', '')).stem
     if (stem, code) not in (('deathless_E11', 'D22_23'), ('deathless_E12', 'D21_23'),
                             ('deathless_E12_turreted', 'd_harvester_t'), ('deathless_E13', 'D9_23'),
