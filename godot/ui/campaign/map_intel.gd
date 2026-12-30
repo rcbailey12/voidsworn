@@ -23,7 +23,9 @@ func _meeting(n: Dictionary) -> bool:
 	return not C.jt(n.get("done")) and View.hunter_node_certainty(C, n) != ""
 
 func danger(n: Dictionary) -> Dictionary:
-	return _danger(n, _meeting(n))
+	var hunter: bool = _meeting(n)
+	var kind: String = ("elite" if _ambush_can_hit(n) else "battle") if (str(n.get("type", "")) == "battle" and not hunter and bool(C.jt(C.RUN.get("ambush")))) else ""
+	return _danger(n, hunter, kind)
 
 func _danger(n: Dictionary, hunter: bool, projected_kind: String = "") -> Dictionary:
 	var t = n["type"]
@@ -112,36 +114,53 @@ func _walk(p: Array, out: Array) -> void:
 	for x in nx:
 		p.append(x); _walk(p, out); p.pop_back()
 func is_repair(n: Dictionary) -> bool: return n["type"] in ["shipyard", "drydock"] or (n.get("rw") is Dictionary and n["rw"].get("k") == "repair")
+func _hunter_init() -> Dictionary:
+	var N = View.hunter_read(C)
+	var live: bool = bool(C.jt(N)) and not bool(C.jt(N.get("dead"))) and float(N.get("met", 0)) < float(C.RUN["sector"]) and not bool(C.hunterBossOnly(N))
+	return {"met": not live, "clock": float(C.hunterClockGet()) if live else 0.0, "strike": bool(C.jt(C.RUN.get("hunterStrike"))) if live else false, "mult": float(C.or_(View.hunter_beh(C, N).get("clock"), 1)) if live else 1.0, "c4": float(C.RUN["map"]["cols"].size() - 3)}
+func _hunter_step(n: Dictionary, met: bool, clock: float, strike: bool, h: Dictionary) -> Array:
+	var t: String = str(n.get("type", "")); var done: bool = bool(C.jt(n.get("done"))); var meeting: bool = false
+	if not met and not done and t != "boss":
+		var c4: float = float(h["c4"]); var col: float = float(n["col"])
+		meeting = (col == c4) if (t != "battle" and t != "elite") else (strike or col >= c4)
+	if t != "boss" and (meeting or t in ["battle", "elite"]):
+		if meeting: return [true, true, 0.0, false]
+		if not met and not done:
+			clock = float(C.clampv(C.jsround((clock + float(h["mult"])) * 2.0) / 2.0, 0, C.HUNTER_CLOCK))
+			if clock >= float(C.HUNTER_CLOCK): strike = true
+	return [meeting, met, clock, strike]
+func _ambush_can_hit(n: Dictionary) -> bool:
+	if not bool(C.jt(C.RUN.get("ambush"))) or str(n.get("type", "")) != "battle" or bool(C.jt(n.get("done"))): return false
+	var target_id: String = str(n.get("id", "")); var by: Dictionary = _by_id()
+	if target_id == "" or not by.has(target_id): return false
+	var h: Dictionary = _hunter_init(); var visited: Dictionary = {}; var queue: Array = []; var head: int = 0
+	var start_key: String = "|%d|%d|%d" % [1 if bool(h["met"]) else 0, int(round(float(h["clock"]) * 2.0)), 1 if bool(h["strike"]) else 0]
+	for sid in C.availableNodes():
+		var s: String = str(sid); var sk: String = s + start_key
+		if by.has(s) and not visited.has(sk): visited[sk] = true; queue.append([s, bool(h["met"]), float(h["clock"]), bool(h["strike"])])
+	while head < queue.size():
+		var cur: Array = queue[head]; head += 1
+		var cid: String = str(cur[0]); var cn: Dictionary = by[cid]; var ct: String = str(cn.get("type", ""))
+		var step: Array = _hunter_step(cn, bool(cur[1]), float(cur[2]), bool(cur[3]), h)
+		var consumes: bool = not bool(step[0]) and not bool(C.jt(cn.get("done"))) and ct == "battle"
+		if cid == target_id and consumes: return true
+		if consumes or ct == "boss": continue
+		var tail: String = "|%d|%d|%d" % [1 if bool(step[1]) else 0, int(round(float(step[2]) * 2.0)), 1 if bool(step[3]) else 0]
+		for nxt in _next(cid):
+			var nx: String = str(nxt); var nk: String = nx + tail
+			if by.has(nx) and not visited.has(nk): visited[nk] = true; queue.append([nx, bool(step[1]), float(step[2]), bool(step[3])])
+	return false
 func path_stats(p: Array) -> Dictionary:
 	var by = _by_id()
-	var N = View.hunter_read(C)
-	var sector := float(C.RUN["sector"])
-	var hunter_live: bool = bool(C.jt(N)) and not bool(C.jt(N.get("dead"))) and float(N["met"]) < sector and not bool(C.hunterBossOnly(N))
-	var hunter_met: bool = not hunter_live
-	var clock: float = float(C.hunterClockGet())
-	var strike: bool = bool(C.jt(C.RUN.get("hunterStrike")))
+	var h: Dictionary = _hunter_init(); var hunter_met: bool = bool(h["met"]); var clock: float = float(h["clock"]); var strike: bool = bool(h["strike"])
 	var pending_ambush: bool = bool(C.jt(C.RUN.get("ambush")))
-	var clock_mult := float(C.or_(View.hunter_beh(C, N).get("clock"), 1)) if hunter_live else 1.0
-	var c4 := float(C.RUN["map"]["cols"].size() - 3)
 	var st = {"fights": 0, "elites": 0, "repairs": 0, "shops": 0, "events": 0, "boons": 0, "refits": 0, "credits": 0, "relics": 0, "danger": 0.0, "worst": 0, "worst_name": "None", "running": [], "repair_before_boss": false}
 	for id in p:
 		var n = by[id]; var t = n["type"]
 		# Project the hunter clock and pending strike along this route (campaign.gd hunterNodeIs / hunterClockProjection).
-		var meeting := false
-		if not hunter_met and not C.jt(n.get("done")) and t != "boss":
-			var col := float(n["col"])
-			if t != "battle" and t != "elite":
-				meeting = col == c4
-			else:
-				meeting = strike or col >= c4
+		var step: Array = _hunter_step(n, hunter_met, clock, strike, h)
+		var meeting: bool = bool(step[0]); hunter_met = bool(step[1]); clock = float(step[2]); strike = bool(step[3])
 		if t != "boss" and (meeting or t in ["battle", "elite"]):
-			if meeting:
-				hunter_met = true
-				strike = false
-			elif not hunter_met and not C.jt(n.get("done")):
-				clock = float(C.clampv(C.jsround((clock + clock_mult) * 2.0) / 2.0, 0, C.HUNTER_CLOCK))
-				if clock >= float(C.HUNTER_CLOCK):
-					strike = true
 			# Issue 5153: one armed ambush promotes only the first unfinished non-Hunter ordinary patrol.
 			var promoted: bool = pending_ambush and not meeting and not C.jt(n.get("done")) and t == "battle"
 			if promoted:
