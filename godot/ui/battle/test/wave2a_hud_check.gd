@@ -1249,6 +1249,7 @@ func _check_live_battle() -> void:
 	await _check_marked_ship(b, sid, foe_id)
 	_check_focused_edges(b)
 	await _check_entry_edges(b, pick)
+	await _check_hover_mini_card(b, sid, foe_id, pick)
 	await _check_switches(b, foe_id)
 	await _check_cinematic(b, pick)
 	_check_float_modes(b, foe_id)
@@ -1354,6 +1355,37 @@ func _check_entry_edges(b, pick: String) -> void:
 	check(_legend_row(b, "Allied reinforcements").is_empty() and _legend_row(b, "Pursuit entry").is_empty() and b._arrival_keys.is_empty(),
 		"entry: the rows go when the ships have come")
 	await _wait_threat(b, 30000)
+func _check_hover_mini_card(b, sid: String, foe_id: String, pick: String) -> void:
+	var rules = b.api.R; var sh: Dictionary = b.api.unit(sid); var misread: int = int(b.r_audit["violations"]); var wt := ""; var mk := pick; var was_up := false
+	var kept := [rules.B["terrain"].duplicate(true), rules.B["map"].duplicate(true), str(rules.RUN.get("fac", "sunward")), str(sh["fac"]), str(sh.get("cls", "")), int(sh["facing"]), float(sh["mp"]), int(sh.get("turnsLeft", 0)), sh.get("postFire", false), sh.get("activated", false)]
+	var txt := func() -> String: return " ".join(PackedStringArray(b.hud.tip_card.find_children("*", "Label", true, false).map(func(l: Node) -> String: return (l as Label).text)))
+	var pills := func() -> int: return b.hud.tip_card.find_children("*", "PanelContainer", true, false).filter(func(p: Node) -> bool: return bool(p.get_meta("t3_e3_pill", false))).size()
+	for k: Variant in b.reach_map:
+		var st0: Dictionary = b.reach_map[k]
+		if (b.reach_alt.get(k, []) as Array).size() > 1 and b._unit_at(int(st0["q"]), int(st0["r"])).is_empty(): mk = str(k); break
+	var mst: Dictionary = b.reach_map[mk]; var wh := InputEventMouseButton.new(); wh.button_index = MOUSE_BUTTON_WHEEL_DOWN; wh.pressed = true; wh.position = Vector2(600, 400); b._hover_uid = ""; b.hover_pick.clear()
+	mst["guns"] = 0; mst["gunsOf"] = 4; b.hover = Vector2i(int(mst["q"]), int(mst["r"])); b._ptr_pos = Vector2(600, 400); b.hud.show_tip("Long\n".repeat(80), Vector2(600, 400)); b.hud.tip_text.get_v_scroll_bar().value = 40.0; b._sync_ship_hover("", Vector2(600, 400)); b.hud._input(wh)
+	var mt: String = txt.call(); var raw: String = b._tip()
+	check(b.hud.tip.visible and b.hud.tip_card.visible and not b.hud.tip_text.visible and not b.hud.tip_text.scroll_active and b.hud.tip_text.get_v_scroll_bar().value == 0.0 and b.hud.tip_card.mouse_filter == Control.MOUSE_FILTER_IGNORE and b.hud.tip_card.focus_mode == Control.FOCUS_NONE and mt.contains("Move here") and mt.count("0/4 Can hit") == 1 and mt.contains("Plan") and raw.contains("movement") and raw.contains("0 of 4"), "hover card: move 0/4 Can hit once, passive, no wheel, String fallback (%s)" % mt)
+	b._rotate(1); check(b.hud.tip_card.visible and not txt.call().contains("Can hit") and not txt.call().contains("0/4"), "hover card: Q/E alt hides stale 0/4"); b._rotate(-1); check(txt.call().count("0/4 Can hit") == 1, "hover card: rotating back restores 0/4 Can hit")
+	b._enter_targeting_mode("ram"); check(not b.hud.tip.visible, "hover card: mode clears card"); b._sync_ship_hover("", Vector2(600, 400)); check(b.hud.tip_card.visible and not txt.call().contains("Plan") and not txt.call().contains("Face"), "hover card: targeting hides Plan/Face")
+	b._exit_targeting_mode(); b.plan = mst; b.plan_k = mk; Battle.KeyBindings.set_binding(&"vs_turn_left", KEY_J); Battle.KeyBindings.set_binding(&"vs_turn_right", KEY_K); Battle.KeyBindings.set_binding(&"vs_confirm", KEY_P); b._sync_ship_hover("", Vector2(600, 400)); wt = txt.call(); Battle.KeyBindings.reset_all(); b.plan = null; b.plan_k = ""
+	check(wt.contains("Planned move") and wt.contains("P or Space") and wt.contains("Confirm") and wt.contains("J/K") and wt.contains("Clear"), "hover card: planned rebound keys (%s)" % wt)
+	var d0 := Vector2i(int(rules.DIRS[int(sh["facing"])][0]), int(rules.DIRS[int(sh["facing"])][1]))
+	for fi: int in 6:
+		var dv := Vector2i(int(rules.DIRS[fi][0]), int(rules.DIRS[fi][1])); var p1 := Vector2i(int(sh["q"]), int(sh["r"])) + dv; var p2 := p1 + dv
+		if rules.onBoard(p1.x, p1.y) and rules.onBoard(p2.x, p2.y) and b._unit_at(p1.x, p1.y).is_empty() and b._unit_at(p2.x, p2.y).is_empty(): sh["facing"] = fi; d0 = dv; break
+	var w1 := Vector2i(int(sh["q"]), int(sh["r"])) + d0; var w2 := w1 + d0; var wk: String = b.board.key(w1.x, w1.y); b.hover = w1
+	var sync_w := func() -> String: b.api.version += 1; b.V = b.api.view(); b._index_view(); b._update_reach(); b._sync_ship_hover("", Vector2(600, 400)); return txt.call()
+	rules.B["terrain"] = {wk: "hulk"}; sh["mp"] = 6.0; sh["fac"] = "sunward"; rules.RUN["fac"] = "eclipse"; wt = sync_w.call(); check(pills.call() == 1 and wt.contains("+1") and wt.contains("to cross") and wt.contains("End move") and wt.contains("Line of fire") and not wt.to_lower().contains("free to cross"), "hover card: ordinary loose Wreck +1 (%s)" % wt)
+	sh["fac"] = "eclipse"; rules.RUN["fac"] = "sunward"; wt = sync_w.call(); check(pills.call() == 0 and not wt.contains("+1") and not wt.to_lower().contains("free to cross") and wt.contains("End move") and wt.contains("Line of fire"), "hover card: Eclipse Fold zero Free to cross (%s)" % wt)
+	sh["fac"] = "sunward"; sh["postFire"] = true; wt = sync_w.call(); check(pills.call() == 0 and not wt.contains("+1") and (wt.contains("firing") or wt.contains("movement")), "hover card: post-fire refusal"); sh["postFire"] = false; sh["activated"] = true; wt = sync_w.call(); check(pills.call() == 0 and wt.contains("already acted"), "hover card: spent refusal")
+	sh["activated"] = false; sh["cls"] = str(rules.TWO_HEX_CLS.keys()[0]); sh["turnsLeft"] = 0; sh["mp"] = 3.0; rules.B["terrain"][b.board.key(w2.x, w2.y)] = "station"; wt = sync_w.call(); check(pills.call() == 0 and not wt.contains("+1") and wt.contains("Blocked"), "hover card: 2-hex blocked bow")
+	rules.B["terrain"] = {wk: "station"}; rules.B["map"]["holes"] = [{"kind": "hulk", "cells": [[w1.x, w1.y]]}]; wt = sync_w.call(); check(pills.call() == 0 and wt.contains("Derelict capital") and wt.contains("Move") and not wt.contains("End move") and wt.contains("Line of fire") and b.hud.tip_card.find_children("*", "Control", true, false).any(func(c: Node) -> bool: return str(c.get_meta("swatch_style", "")) == "solid"), "hover card: solid Derelict capital")
+	b._pinned_uid = foe_id; b._refresh_ui(); b._sync_ship_hover("", b.hud.target_card.pinned_rect().get_center()); check(b.hud.target_card.pinned_rect().has_area() and (not b.hud.tip.visible or not b.hud.tip.get_global_rect().grow(-1.0).intersects(b.hud.target_card.pinned_rect().grow(-1.0))), "hover card: pinned target clear")
+	b._pinned_uid = ""; b._hud_unpin_target(); b._sync_ship_hover("", Vector2(600, 400)); was_up = b.hud.tip.visible; b.thinking = true; b._sync_ship_hover("", Vector2(600, 400)); check(was_up and not b.hud.tip.visible and b._ptr_stale, "hover card: worker handoff clears"); b.thinking = false; b._ptr_stale = false; b._sync_ship_hover("", Vector2(600, 400)); was_up = b.hud.tip_card.visible; UiScale.set_player(1.15); b.hud._rebuild(); check(was_up and not b.hud.tip.visible and not b.hud.tip_card.visible, "hover card: resize clears"); UiScale.set_player(1.0); b.hud._rebuild()
+	var fd: Dictionary = b.VU[foe_id]; b.hover = Vector2i(int(fd["q"]), int(fd["r"])); b._sync_ship_hover(foe_id, Vector2(600, 400)); check(not b.hud.tip.visible and str(b.hud.target_card.hover_data.get("id", "")) == foe_id, "hover card: occupied foe keeps H6-B")
+	rules.B["terrain"] = kept[0]; rules.B["map"] = kept[1]; rules.RUN["fac"] = kept[2]; sh["fac"] = kept[3]; sh["cls"] = kept[4]; sh["facing"] = kept[5]; sh["mp"] = kept[6]; sh["turnsLeft"] = kept[7]; sh["postFire"] = kept[8]; sh["activated"] = kept[9]; b.hover = Vector2i(99999, 99999); b._hover_uid = ""; b._hud_clear_hover_ship(); b.hover_pick.clear(); b.hud.hide_tip(); b.api.version += 1; b.V = b.api.view(); b._index_view(); b._sync(b.V); b._update_reach(); check(int(b.r_audit["violations"]) == misread, "hover card: zero worker rules reads"); await _wait_threat(b, 30000)
 
 
 static func _marks_drawn(b) -> int:
