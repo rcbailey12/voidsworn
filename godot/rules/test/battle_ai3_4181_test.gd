@@ -22,6 +22,9 @@ func _initialize() -> void:
 	_overburn()
 	_nova()
 	_stance()
+	_reclaim_arrival()
+	_reclaim_guards()
+	_reclaim_boss()
 	print("battle AI-3: PASS" if failures == 0 else "battle AI-3: FAIL (%d)" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -172,3 +175,104 @@ func _stance() -> void:
 	ally.isSq = false
 	r.aiStance(u)
 	_check(u.stance == "screen", "ready tube can reach allied ship")
+
+
+func _eclipse(enemies: Array, sector: int, ai: String, alt: bool, kind := "battle") -> Array:
+	api.structured_events = true
+	api.new_battle_scenario({"seed": 5216, "admiral": "vex", "fleet": ["penitent"], "fac": "eclipse", "enemies": enemies,
+		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": kind, "sector": sector, "ai": ai, "alt": alt})
+	r = api.R; r.B.alt = alt; r.B.terrain.clear()
+	var _st: int = r.startSideTurn("enemy"); p = r.caps("player")[0]
+	p.merge({"q": 12, "r": 8, "facing": 3, "weapons": [], "hp": 300, "maxHp": 300, "shp": 0, "sh": [0, 0, 0, 0]}, true)
+	var _e: Array = api.take_events(); var _s: Array = api.take_structured_events()
+	return r.caps("enemy")
+
+
+func _reclaim_order(uid: String, tid: String, amt: int, late: bool) -> bool:
+	var evs: Array = api.take_events(); var sevs: Array = api.take_structured_events()
+	var im := -1; var ia := -1; var ih := -1; var ifire := -1; var heals := 0; var qheals := 0
+	for i: int in range(evs.size()):
+		var ev: Dictionary = evs[i]; var kind: String = str(ev.get("t", ""))
+		if kind == "move" and str(ev.get("unit", "")) == uid and bool(ev.get("late_fire", false)) == late and im < 0: im = i
+		elif kind == "ability" and str(ev.get("unit", "")) == uid and str(ev.get("ab", "")) == "reclaim" and ia < 0: ia = i
+		elif kind == "heal":
+			heals += 1
+			if str(ev.get("unit", "")) == tid and str(ev.get("source", "")) == "reclaim" and int(ev.get("amount", 0)) == amt and ih < 0: ih = i
+		elif kind == "fire" and str(ev.get("unit", "")) == uid and ifire < 0: ifire = i
+	for sev: Dictionary in sevs:
+		if str(sev.get("t", "")) == "heal" and str(sev.get("unit", "")) == tid and str(sev.get("source", "")) == "reclaim" and int(sev.get("amount", 0)) == amt: qheals += 1
+	return heals == 1 and qheals == 1 and im >= 0 and im < ia and ia < ih and ih < ifire
+
+
+func _reclaim_arrival() -> void:
+	for diff: String in ["standard", "veteran"]:
+		for alt: bool in [false, true]:
+			for late: bool in [true, false]:
+				var es: Array = _eclipse(["d_harvester", "d_scythe"], 2, diff, alt)
+				u = es[0]; var mote: Dictionary = es[1]
+				u.merge({"q": 4, "r": 8, "facing": 0, "hp": u["maxHp"], "mp": 3, "turnsLeft": 1, "abCd": 0, "hexMoved": 0}, true)
+				mote.merge({"q": 10, "r": 8, "hp": 37}, true)
+				if not late:
+					r.B["obj"] = null; u["transport"] = true
+				var tag: String = "%s/%s/%s" % [diff, "alt" if alt else "cls", "late" if late else "aim"]
+				_check(mote["maxHp"] == 63 and r.hdist(u, mote) == 6 and not _used("pre") and mote["hp"] == 37, "reclaim pre gap6 " + tag)
+				r.aiUnit(u)
+				_check(int(u["q"]) == 7 and int(u["r"]) == 8 and mote["hp"] == 50 and u["abCd"] == 3 and _reclaim_order(str(u["id"]), str(mote["id"]), 13, late), "reclaim arrival " + tag)
+	for alt: bool in [false, true]:
+		var es: Array = _eclipse(["d_harvester", "d_scythe"], 2, "veteran", alt)
+		u = es[0]; var mote: Dictionary = es[1]
+		u.merge({"q": 7, "r": 8, "abCd": 0, "hexMoved": 3}, true); mote.merge({"q": 10, "r": 8, "hp": 37}, true)
+		_check(_used("pre") and mote["hp"] == 50 and u["abCd"] == 3, "reclaim pre once")
+		mote["hp"] = 10; var _a: bool = r.aiAbilities(u, r.liveFrom(u), "aim"); var _e: bool = r.aiAbilities(u, r.liveFrom(u), "escape")
+		_check(mote["hp"] == 10 and u["abCd"] == 3, "reclaim no repeat on aim/escape")
+		u["abCd"] = 0; _check(not _used("escape") and mote["hp"] == 10, "reclaim escape stays off")
+	_setup("reclaim"); r.B.alt = false; u.merge({"hp": 50, "maxHp": 100, "hexMoved": 2, "weapons": [_gun()]}, true)
+	_check(not r.B.alt and _used("aim") and u["hp"] == 70 and u["abCd"] == 3, "classic _setup reclaim")
+
+
+func _reclaim_guards() -> void:
+	for k: String in ["gap4", "exact60", "still", "wing", "burning", "cd1", "dead", "braced", "risen"]:
+		var es: Array = _eclipse(["d_harvester", "d_scythe"], 2, "veteran", false)
+		u = es[0]; var mote: Dictionary = es[1]
+		u.merge({"q": 7, "r": 8, "facing": 0, "abCd": 0, "hexMoved": 3}, true); mote.merge({"q": 10, "r": 8, "hp": 37}, true)
+		if k in ["wing", "burning"]: u["hp"] = float(u["maxHp"]) - 1.0
+		match k:
+			"gap4": mote["q"] = 11
+			"exact60": mote.merge({"maxHp": 100, "hp": 60}, true)
+			"still": u.merge({"moved": true, "hexMoved": 0}, true)
+			"wing": mote["isSq"] = true
+			"burning": mote["burning"] = true
+			"cd1": u["abCd"] = 1
+			"dead": u["dead"] = true
+			"braced": u["braced"] = true
+			"risen": u["risen"] = r.B["round"]
+		var hp0: float = float(mote["hp"]); var uhp0: float = float(u["hp"]); var cd0: float = float(u["abCd"])
+		var _ok: bool = r.aiAbilities(u, r.liveFrom(u), "aim")
+		_check(float(mote["hp"]) == hp0 and float(u["hp"]) == uhp0 and float(u["abCd"]) == cd0 and (k != "burning" or r.canAbility(u)), "reclaim aim rejects " + k)
+	var es4: Array = _eclipse(["d_harvester", "d_scythe", "d_scythe"], 2, "standard", true)
+	u = es4[0]; var a: Dictionary = es4[1]; var b: Dictionary = es4[2]
+	u.merge({"q": 7, "r": 8, "abCd": 0, "hexMoved": 2}, true); a.merge({"q": 9, "r": 8, "hp": 20}, true); b.merge({"q": 10, "r": 8, "hp": 35}, true)
+	_check(r._hullCp(u) == 4 and _used("aim") and a["hp"] == 33 and b["hp"] == 35 and u["abCd"] == 3, "4 CP zenith repairs 1")
+	var es6: Array = _eclipse(["d_totality", "d_scythe", "d_scythe"], 1, "veteran", false)
+	u = es6[0]; a = es6[1]; b = es6[2]
+	u.merge({"q": 7, "r": 8, "hp": 255, "abCd": 0, "hexMoved": 2}, true); a.merge({"q": 9, "r": 8, "hp": 20}, true); b.merge({"q": 10, "r": 8, "hp": 55}, true)
+	_check(r._hullCp(u) == 6 and _used("aim") and a["hp"] == 31 and u["hp"] == 260 and b["hp"] == 55 and u["abCd"] == 3, "6 CP totality repairs 2 by fraction capped at max HP")
+
+
+func _reclaim_boss() -> void:
+	var es: Array = _eclipse(["d_boss", "d_harvester"], 3, "veteran", true, "boss")
+	var boss: Dictionary = es[0]; u = es[1]
+	boss.merge({"q": 11, "r": 8, "facing": 3, "hp": 350}, true)
+	u.merge({"q": 4, "r": 8, "facing": 0, "hp": u["maxHp"], "mp": 3, "turnsLeft": 1, "abCd": 0, "hexMoved": 0}, true)
+	var bow: Dictionary = r.bowOf(boss)
+	_check(boss["maxHp"] == 598 and not r.jt(boss.get("elite")) and int(bow["q"]) == 10 and int(bow["r"]) == 8, "boss 598 bow (10,8)")
+	_check(r.hdist(u, boss) == 6 and not _used("pre") and boss["hp"] == 350, "boss out of pre range")
+	r.aiUnit(u)
+	_check(int(u["q"]) == 7 and int(u["r"]) == 8 and r.hdist(u, boss) == 3 and r.hdist(u, {"q": 11, "r": 8}) == 4, "boss gap 3 stern 4")
+	_check(boss["hp"] == 470 and u["abCd"] == 3 and _reclaim_order(str(u["id"]), str(boss["id"]), 120, true), "boss +120 before shot")
+	boss["hp"] = 359; u["abCd"] = 0; _check(not _used("aim") and boss["hp"] == 359, "boss 359 fails")
+	boss["hp"] = 358; _check(_used("aim") and boss["hp"] == 478 and u["abCd"] == 3, "boss 358 qualifies")
+	boss["hp"] = 299; r.escortsBreak(); _check(r.jt(boss.get("burning")) and r.jt(r.B.get("escortsFled")) and r.jt(u.get("dead")) and r.jt(u.get("fled")), "boss 299 escortsBreak")
+	var live_u: Dictionary = r.makeUnit("enemy", "d_harvester", {"fac": "eclipse"}); live_u.merge({"q": 7, "r": 8, "hexMoved": 3}, true); r.B.units.append(live_u); u = live_u
+	_check(not r.canAbility(u) and not _used("aim") and boss["hp"] == 299, "live caster skips burning boss")
+	u["hp"] = float(u["maxHp"]) - 1.0; _check(r.canAbility(u) and not _used("aim") and boss["hp"] == 299 and u["abCd"] == 0, "live caster skips burning boss with scratch")

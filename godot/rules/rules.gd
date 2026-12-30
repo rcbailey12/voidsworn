@@ -9641,9 +9641,10 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 			useAbility(u)
 			if not live.call(): return false
 	if pre and u.get("ab") == "regrow" and abilityUseful(u) and u["hp"] < u["maxHp"] * 0.6: useAbility(u)
-	if pre and u.get("ab") == "reclaim" and abilityUseful(u):
+	if (pre or (aim and z0(u.get("hexMoved")) > 0)) and u.get("ab") == "reclaim" and abilityUseful(u):
 		var any = false
 		for x in alive("enemy"):
+			if aim and jt(x.get("burning")): continue
 			if not jt(x.get("isSq")) and hdist(x, u) <= 3 and x["hp"] < x["maxHp"] * 0.6: any = true; break
 		if any: useAbility(u)
 	# Issue 1447: judge the real R246 pools (shp), not the four per-side catches (about 2.35 x the pool), and also check from the
