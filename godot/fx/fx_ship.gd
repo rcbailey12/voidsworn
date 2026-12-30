@@ -202,6 +202,7 @@ var _scar_stage := [0, 0, 0]
 var _patch_time := [-1.0, -1.0, -1.0]
 var _damage_emitters: Array = []
 var _fading_emitters: Array = []
+var _scorch_spent := [false, false, false]
 var _squad_smoke := false
 var _wing_smoke: MeshInstance3D
 var _emitter_key := ""
@@ -704,6 +705,7 @@ func teardown(fx) -> void:
 	_refract_until = -1.0
 	_release_refract(fx)
 	_shield_refract_mi = null
+	_scorch_spent = [false, false, false]
 
 
 static func _find_meshes(n: Node) -> Array:
@@ -4372,10 +4374,22 @@ func damage_counts() -> Dictionary:
 	return counts
 
 
+func _has_live_scorch(sec: int) -> bool:
+	for e in _damage_emitters:
+		if int(e.get("sec", -1)) == sec and e.get("form") == DAMAGE_PLUME.Form.SCORCH:
+			var raw_n: Variant = e.get("node")
+			if is_instance_valid(raw_n) and raw_n is Node and not (raw_n as Node).is_queued_for_deletion():
+				return true
+	return false
+
+
 func _refresh_damage_emitters(fx) -> void:
 	var key := str(stage) + str(_burning) + str(fx.compat) + str(_jammed.keys()) + str(_mount_dead.keys()) + str(dead_nozzles)
 	if key == _emitter_key: return
 	_emitter_key = key
+	for i in 3:
+		if int(stage[i]) != 1:
+			_scorch_spent[i] = false
 	for e in _fading_emitters:
 		if is_instance_valid(e.get("node")):
 			e.node.queue_free()
@@ -4394,7 +4408,7 @@ func _refresh_damage_emitters(fx) -> void:
 					desired.append({"id": "fire%d" % i, "kind": "fire", "sec": i, "st": st})
 					fires += 1
 				# The hot wound already includes the smoke sheath. Do not draw it again at the same point.
-				elif smoke < caps.y:
+				elif smoke < caps.y and (st != 1 or not _scorch_spent[i] or _has_live_scorch(i)):
 					desired.append({"id": "smoke%d" % i, "kind": "smoke", "sec": i, "st": st})
 					smoke += 1
 		if weight >= 3 and smoke < caps.y:
@@ -4420,8 +4434,8 @@ func _refresh_damage_emitters(fx) -> void:
 				smoke += 1
 	var keep: Array = []
 	for e in _damage_emitters:
-		# Keep an expired stage 1 ticket until the stage changes, so another section cannot replay it.
-		if not is_instance_valid(e.get("node")) and e.form != DAMAGE_PLUME.Form.SCORCH:
+		var raw_n: Variant = e.get("node")
+		if not is_instance_valid(raw_n) or not (raw_n is Node) or (raw_n as Node).is_queued_for_deletion():
 			continue
 		var match_i := -1
 		for j in desired.size():
@@ -4429,7 +4443,7 @@ func _refresh_damage_emitters(fx) -> void:
 		if match_i >= 0:
 			keep.append(e)
 			desired.remove_at(match_i)
-		elif is_instance_valid(e.get("node")):
+		else:
 			# Old emitters fade only when repairing, with no new replacements in
 			# the same slot. Stage upgrades move the source inside immediately.
 			if stage[e.sec] < e.st and not fx.compat and desired.is_empty():
@@ -4438,6 +4452,8 @@ func _refresh_damage_emitters(fx) -> void:
 			else: e.node.queue_free()
 	for e in desired:
 		if _build_damage_emitter(fx, e):
+			if e.get("form") == DAMAGE_PLUME.Form.SCORCH:
+				_scorch_spent[e.sec] = true
 			keep.append(e)
 	_damage_emitters = keep
 
