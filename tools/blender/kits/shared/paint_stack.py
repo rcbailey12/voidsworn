@@ -18,7 +18,7 @@
 #      emissive surfaces and leaves the insides with the sheet's own materials.
 # The concept picture is never projected onto the ship: colours may be sampled from it (the faction stack says where).
 # Blender 4.5 on Ryan's PC and 5.x in the sandbox: no 5.x-only API is used.
-import os, sys, math, json, time
+import os, sys, math, json, time, numbers
 HERE = os.path.dirname(os.path.abspath(__file__))
 R209 = os.path.normpath(os.path.join(HERE, '..', '..', 'r209'))
 if R209 not in sys.path: sys.path.insert(0, R209)
@@ -825,8 +825,7 @@ def bake(obj, kind, margin, extend=False):
     # issue 2964 run 10: a padded stack extends each island's own edge texels into its margin. The default (adjacent
     # faces) margin sampled across the UV seams and faded the Glasswright margins to near black (43 percent of the
     # I16_11 hull ORM under the 0.4 occlusion floor), which mipmaps read back onto the pearl edges.
-    if extend:
-        rb.margin_type = 'EXTEND'
+    rb.margin_type = 'EXTEND' if extend else 'ADJACENT_FACES'
     bpy.ops.object.select_all(action='DESELECT'); obj.select_set(True); bpy.context.view_layer.objects.active = obj
     t0 = time.time()
     if kind == 'NORMAL':
@@ -1029,6 +1028,26 @@ def add_emission(m, image, strength=1.0):
     te = nt.nodes.new('ShaderNodeTexImage'); te.image = image; nt.links.new(uv.outputs[0], te.inputs[0])
     nt.links.new(te.outputs[0], bs.inputs['Emission Color']); bs.inputs['Emission Strength'].default_value = strength
     m['ps_emission'] = 1
+
+
+def _apply_base_color_factor(material, spec, role):
+    """Stamp optional validated linear base_color_factor RGBA extra on a hull/parts atlas material."""
+    bcf = getattr(spec, 'BASE_COLOR_FACTOR', None)
+    if bcf is None: return
+    if isinstance(bcf, dict):
+        unknown = set(bcf) - {'hull', 'parts'}
+        if unknown: raise ValueError(f'BASE_COLOR_FACTOR has unknown keys: {sorted(unknown)}')
+        raw = bcf.get(role)
+        if raw is None: return
+    else: raw = bcf
+    if not isinstance(raw, (list, tuple)) or len(raw) not in (3, 4):
+        raise ValueError(f'{role}: BASE_COLOR_FACTOR must be a 3- or 4-sequence, got {raw!r}')
+    vals = []
+    for v in raw:
+        if isinstance(v, bool) or not isinstance(v, numbers.Real) or not (math.isfinite(float(v)) and 0.0 <= float(v) <= 1.0):
+            raise ValueError(f'{role}: BASE_COLOR_FACTOR channel must be finite in [0, 1], got {v!r}')
+        vals.append(float(v))
+    material['base_color_factor'] = vals if len(vals) == 4 else vals + [1.0]
 
 
 # ------------------------------------------------------------------------------------------------------------ decal placement
@@ -1509,6 +1528,8 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
         INFO[f'zones_{group}'] = sorted(mats)
     HM = textured(f'{cell}_hull_mat', maps['H']['albedo'], maps['H']['orm'], maps['H']['normal'])
     PM = textured(f'{cell}_parts_mat', maps['P']['albedo'], maps['P']['orm'], maps['P']['normal'])
+    _apply_base_color_factor(HM, S, 'hull')
+    _apply_base_color_factor(PM, S, 'parts')
     if 'emission' in maps['H']:
         add_emission(HM, maps['H']['emission'], getattr(S, 'EMISSIVE_STRENGTH', 1.0))
     if 'emission' in maps['P']:

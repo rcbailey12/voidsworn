@@ -1,5 +1,6 @@
 """Stage 7 texture map size policy (R411, R555, R592; plain Python, no bpy)."""
 
+import math, numbers
 from pathlib import Path
 import sys
 from typing import NamedTuple
@@ -101,3 +102,26 @@ def apply_map_cap(role_images, policy, resize_fn):
             resize_fn(image, role, target)
             resized.append((role, image, target))
     return resized
+
+
+def apply_base_color_factors(doc, code):
+    """Promote hull/parts extras.base_color_factor into glTF pbrMetallicRoughness.baseColorFactor."""
+    targets, applied = {f'{code}_hull', f'{code}_parts'}, {}
+    for mat in doc.get('materials') or ():
+        if not isinstance(mat, dict) or mat.get('name') not in targets: continue
+        extras = mat.get('extras')
+        if not isinstance(extras, dict) or 'base_color_factor' not in extras: continue
+        name, raw = mat['name'], extras['base_color_factor']
+        if not isinstance(raw, (list, tuple)) or len(raw) not in (3, 4):
+            raise ValueError(f'{name}: base_color_factor must be a 3- or 4-sequence, got {raw!r}')
+        vals = []
+        for v in raw:
+            if isinstance(v, bool) or not isinstance(v, numbers.Real) or not (math.isfinite(float(v)) and 0.0 <= float(v) <= 1.0):
+                raise ValueError(f'{name}: base_color_factor channel must be finite in [0, 1], got {v!r}')
+            vals.append(float(v))
+        if len(vals) == 3: vals.append(1.0)
+        extras.pop('base_color_factor')
+        if not extras: del mat['extras']
+        mat.setdefault('pbrMetallicRoughness', {})['baseColorFactor'] = vals
+        applied[name] = vals
+    return applied

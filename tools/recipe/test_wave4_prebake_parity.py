@@ -1,5 +1,5 @@
-"""Pure-CPU parity tests for Wave 4 pre-bake G glow calibration and Phase 1 variant guards (Refs #5194)."""
-import importlib, os, sys, unittest
+"""Pure-CPU parity tests for Wave 4 pre-bake glow, baseColorFactor and margin parity (Refs #5194, #5225)."""
+import ast, importlib, os, sys, unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import MagicMock, patch
@@ -50,15 +50,28 @@ def _load():
     bpy = MagicMock(); bpy.context.scene = MagicMock(); bpy.context.scene.get = lambda k, d=None: d
     stubs = dict(bpy=bpy, bmesh=MagicMock(), mathutils=NS(Vector=MagicMock(), Matrix=MagicMock()),
                  **{'mathutils.bvhtree': NS(BVHTree=MagicMock())})
-    paths = [str(KITS / 'shared'), str(ROOT / 'tools' / 'blender' / 'r209'), str(KITS), *sys.path]
+    paths = [str(KITS / 'shared'), str(ROOT / 'tools' / 'blender' / 'r209'), str(KITS), str(ROOT / 'tools' / 'recipe'), *sys.path]
     with patch.dict(sys.modules, stubs), patch.object(sys, 'path', paths):
-        return importlib.import_module('paint_stack'), {k: importlib.import_module(f'{k}.stack') for k in WAVE4}
+        return (importlib.import_module('paint_stack'), {k: importlib.import_module(f'{k}.stack') for k in WAVE4},
+                importlib.import_module('export_map_policy'))
 
 
-PS, STACKS = _load()
+PS, STACKS, EMP = _load()
 
 
 class Wave4PrebakeParityTests(unittest.TestCase):
+    def setUp(self): self._saved_info = dict(PS.INFO); PS.INFO.clear()
+    def tearDown(self): PS.INFO.clear(); PS.INFO.update(self._saved_info)
+
+    def _run_stack(self, **spec_extra):
+        h, p, noop = _Obj('h0', 'hull', 'siron'), _Obj('p0', 'part', 'siron'), (lambda *_a, **_k: None)
+        S = NS(GLOW=(), ZONES={'siron': {}}, FALLBACK='siron', surface_layers=None, trim_sheet=lambda: {}, decal_atlas=lambda: np.zeros((2, 2, 4), np.float32), **spec_extra)
+        mocks = dict(split=lambda: ([h], [p], [], []), gpu=lambda _s: 'CPU', np_image=lambda n, *_a, **_k: NS(name=n), place_decals=lambda *_a: ([], []),
+                     unwrap=noop, triangulate_for_tangents=noop, mask_material=lambda n, *_a: _Mat(n), zone_material=lambda _S, z, *_a: _Mat(f'z_{z}'),
+                     bake_copy=lambda objs, n, *_a: NS(name=n, material_slots=[NS(material=objs[0].data.materials[0])]), new_image=lambda n, *_a, **_k: NS(name=n),
+                     _target=noop, _emit_switch=noop, bake=lambda *_a: 0.1, save=noop, textured=lambda n, *_a: _Mat(n), texel_density=lambda *_a: {})
+        with patch.multiple(PS, **mocks): PS._run_impl(S, '/tmp', 'cell', 512, 256, 16)
+        return h.data.materials[0], p.data.materials[0]
     def test_run_impl_assigns_calibrated_glow_before_self_light(self):
         h, p = _Obj('h0', 'hull', 'carapace'), _Obj('p0', 'part', 'flesh')
         gp, gh, interior = _Obj('gp', 'part', 'bile'), _Obj('gh', 'hull', 'bile'), _Obj('rm', 'interior', 'room')
@@ -121,7 +134,7 @@ class Wave4PrebakeParityTests(unittest.TestCase):
             self.assertEqual(baked[-1], ({'type': 'EMIT'}, 4, 'ADJACENT_FACES'))
             PS.bake(MagicMock(), 'EMIT', 4, extend=True)
             self.assertEqual(baked[-1], ({'type': 'EMIT'}, 4, 'EXTEND'))
-            rb.margin_type = 'ADJACENT_FACES'
+            PS.bake(MagicMock(), 'EMIT', 4, extend=False); self.assertEqual((baked[-1], rb.margin_type), (({'type': 'EMIT'}, 4, 'ADJACENT_FACES'), 'ADJACENT_FACES'))
             e = _Obj('e0_disc', 'part', 'glow', part_kind='engine')
             e.matrix_world = type('_Id', (), {'__matmul__': lambda _s, v: v})()
             e.data.vertices = [NS(co=NS(x=0.0, y=1.0, z=0.0)), NS(co=NS(x=1.0, y=-1.0, z=0.0))]
@@ -130,13 +143,13 @@ class Wave4PrebakeParityTests(unittest.TestCase):
             J = MagicMock(material_slots=[NS(material=None)])
             S = NS(ENGINE_GLOW={'kind': 'engine', 'strength': 2.0}, engine_glow_nodes=lambda *_a: MagicMock())
             noop = lambda *_a, **_k: None
-            PS.INFO.clear()
             with patch.multiple(PS, unwrap=noop, bake_copy=lambda *_a: J, new_image=lambda n, *_a, **_k: NS(name=n),
                                 _target=noop, save=noop, bake=spy_bake):
                 PS.bake_engine_glow(S, [e], '/tmp', 'cell', 256, 16)
+            PS.bake(MagicMock(), 'EMIT', 4, extend=False)
         self.assertEqual(calls, [((J, 'EMIT', 4), {'extend': True})])
-        self.assertEqual(baked, [({'type': 'EMIT'}, 4, 'ADJACENT_FACES'), ({'type': 'EMIT'}, 4, 'EXTEND'), ({'type': 'EMIT'}, 4, 'EXTEND')])
-        self.assertEqual((e.hide_render, PS.INFO['engine_glow']), (False, {'engines': 1, 'map': 'cell_engine_emission.png', 'res': 256}))
+        self.assertEqual([b[2] for b in baked], ['ADJACENT_FACES', 'EXTEND', 'ADJACENT_FACES', 'EXTEND', 'ADJACENT_FACES'])
+        self.assertEqual((e.hide_render, rb.margin_type, PS.INFO['engine_glow']), (False, 'ADJACENT_FACES', {'engines': 1, 'map': 'cell_engine_emission.png', 'res': 256}))
 
     def test_wave4_variant_guards_and_anchor_isolation(self):
         clean, leaks = dict(R209_LOOK_VARIANT='', R209_PAINT_VARIANT='', R209_STAGE1=''), []
@@ -160,6 +173,65 @@ class Wave4PrebakeParityTests(unittest.TestCase):
         for stem, code, extra in (('chorus_C14', 'B22_11', {}), ('chorus_C11', 'B21_11', {'R209_PAINT_VARIANT': 'control'})):
             with patch.dict(os.environ, {**clean, 'R209_SHIP': f'{stem}.json', **extra}):
                 locked = cho.for_ship(code); self.assertTrue('membrane' in locked.GLOW and 'membrane' not in locked.ZONES)
+
+    def test_run_impl_base_color_factor_stamping_and_validation(self):
+        for extra in ({}, {'BASE_COLOR_FACTOR': None}):
+            hm, pm = self._run_stack(**extra); self.assertTrue('base_color_factor' not in hm and 'base_color_factor' not in pm)
+        hm, pm = self._run_stack(BASE_COLOR_FACTOR={'hull': (0.25, 0.25, 0.25), 'parts': (0.31, 0.31, 0.31)})
+        self.assertEqual((hm['base_color_factor'], pm['base_color_factor']), ([0.25, 0.25, 0.25, 1.0], [0.31, 0.31, 0.31, 1.0]))
+        hm, pm = self._run_stack(BASE_COLOR_FACTOR=(0.2, 0.3, 0.4, 0.8))
+        self.assertEqual((hm['base_color_factor'], pm['base_color_factor']), ([0.2, 0.3, 0.4, 0.8], [0.2, 0.3, 0.4, 0.8]))
+        hm, pm = self._run_stack(BASE_COLOR_FACTOR={'hull': (0, 1, 0.5)})
+        self.assertEqual((hm['base_color_factor'], 'base_color_factor' in pm), ([0.0, 1.0, 0.5, 1.0], False))
+        for bad in ((True, 0.5, 0.5), (0.5, False, 0.5), (float('nan'), 0.5, 0.5), (float('inf'), 0.5, 0.5),
+                    (-0.01, 0.5, 0.5), (1.01, 0.5, 0.5), (0.5, 0.5), (0.5,) * 5, '012', 0.5, {'bad': (0.5, 0.5, 0.5)}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError): self._run_stack(BASE_COLOR_FACTOR=bad)
+
+    def test_wave4_base_color_factor_profiles_and_isolation(self):
+        clean = dict(R209_LOOK_VARIANT='', R209_PAINT_VARIANT='', R209_STAGE1='', R209_SHIP='')
+        sun_want = {'hull': (0.25, 0.25, 0.25), 'parts': (0.31, 0.31, 0.31)}
+        for faction, want in (('voidsworn', sun_want), ('eclipse', None)):
+            pairs, anchor, _ = WAVE4[faction]; st = STACKS[faction]
+            for stem, code in pairs:
+                with patch.dict(os.environ, {**clean, 'R209_SHIP': f'{stem}.json'}):
+                    prof = st.for_ship(code); self.assertIsNotNone(prof)
+                    self.assertEqual(getattr(prof, 'BASE_COLOR_FACTOR', None), want)
+                for v in VARIANTS:
+                    with patch.dict(os.environ, {**clean, 'R209_SHIP': f'{stem}.json', **v}): self.assertIsNone(getattr(st.for_ship(code), 'BASE_COLOR_FACTOR', None))
+            for extra in ({}, {'R209_STAGE1': '1'}, *VARIANTS):
+                with patch.dict(os.environ, {**clean, 'R209_SHIP': f'{anchor[0]}.json', **extra}): self.assertIsNone(getattr(st.for_ship(anchor[1]), 'BASE_COLOR_FACTOR', None))
+        with patch.dict(os.environ, clean):
+            for code in ('V16_37', 'voidsworn_SF3', 'voidsworn_SB4'): self.assertIsNone(getattr(STACKS['voidsworn'].for_ship(code), 'BASE_COLOR_FACTOR', None))
+            self.assertIsNone(STACKS['eclipse'].for_ship('D22_23'))
+
+    def test_apply_base_color_factors_and_export7_wiring(self):
+        doc = {'materials': [
+            {'name': 'V16_37_hull', 'pbrMetallicRoughness': {'baseColorTexture': {'index': 0}}, 'extras': {'base_color_factor': [0.25, 0.25, 0.25], 'authored_look': 1, 'rim': 0.018}},
+            {'name': 'V16_37_parts', 'extras': {'base_color_factor': [0.31, 0.31, 0.31, 1.0]}},
+            {'name': 'V16_37_glow', 'extras': {'base_color_factor': [0.9, 0.1, 0.1, 1.0]}},
+            {'name': 'V16_37_inside_hull', 'extras': {'base_color_factor': 'ignored'}},
+            {'name': 'other_hull', 'extras': {'authored_look': 1}},
+        ]}
+        EMP.apply_base_color_factors(doc, 'V16_37')
+        hull, parts, glow, inside, other = doc['materials']
+        self.assertEqual((hull['pbrMetallicRoughness'], hull['extras']), ({'baseColorTexture': {'index': 0}, 'baseColorFactor': [0.25, 0.25, 0.25, 1.0]}, {'authored_look': 1, 'rim': 0.018}))
+        self.assertEqual((parts['pbrMetallicRoughness'], 'extras' in parts), ({'baseColorFactor': [0.31, 0.31, 0.31, 1.0]}, False))
+        self.assertEqual((glow['extras'], inside['extras'], other), ({'base_color_factor': [0.9, 0.1, 0.1, 1.0]}, {'base_color_factor': 'ignored'}, {'name': 'other_hull', 'extras': {'authored_look': 1}}))
+        plain = {'materials': [{'name': 'E11_hull', 'extras': {'authored_look': 1}}]}
+        EMP.apply_base_color_factors(plain, 'E11'); self.assertNotIn('pbrMetallicRoughness', plain['materials'][0])
+        for bad in (None, 'abc', [0.2, 0.2], [0.2] * 5, [True, 0.2, 0.2], [float('nan'), 0.2, 0.2], [float('inf'), 0.2, 0.2], [-0.1, 0.2, 0.2], [0.2, 1.1, 0.2]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError): EMP.apply_base_color_factors({'materials': [{'name': 'X_hull', 'extras': {'base_color_factor': bad}}]}, 'X')
+        tree = ast.parse((ROOT / 'tools' / 'recipe' / 'export7.py').read_text(encoding='utf-8'))
+        load_line = next(n.lineno for n in tree.body if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'g')
+        guard_line = next(n.lineno for n in ast.walk(tree) if isinstance(n, ast.Constant) and n.value == 'metallicFactor')
+        call_if = [n for n in tree.body if isinstance(n, ast.If) and ast.unparse(n.test) == 'not UNBAKED'
+                   and any('apply_base_color_factors(g, CODE)' in ast.unparse(c) for c in ast.walk(n))]
+        self.assertTrue(len(call_if) == 1 and load_line < call_if[0].lineno < guard_line)
+        block, died = compile(ast.Module([call_if[0]], []), 'export7.py', 'exec'), []
+        bad_doc = {'materials': [{'name': 'V16_37_hull', 'extras': {'base_color_factor': [True, 0.2, 0.2]}}]}
+        exec(block, {'UNBAKED': False, 'export_map_policy': EMP, 'g': bad_doc, 'CODE': 'V16_37', 'die': died.append})
+        exec(block, {'UNBAKED': True, 'export_map_policy': EMP, 'g': bad_doc, 'CODE': 'V16_37', 'die': died.append})
+        self.assertEqual(len(died), 1)
 
 
 if __name__ == '__main__': unittest.main()
