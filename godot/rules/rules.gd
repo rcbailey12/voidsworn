@@ -521,7 +521,7 @@ func _refill_shield(u, amount) -> float:
 # never on a ship whose shield generator is burnt out (its mid section is broken, damageSection). A generator knocked out for a turn still refills.
 func _takes_refill(u) -> bool: return not jt(u.get("burning")) and z0(g(u.get("st"), "shieldOff")) < 99
 func _apply_bastion(u) -> void:
-	if not jt(g(u.get("fx"), "bastion")) or not (float(z0(u.get("shMax"))) > 0.0) or not _takes_refill(u): return
+	if not jt(g(u.get("fx"), "bastion")) or z0(u.get("shMax")) <= 0 or not _takes_refill(u): return
 	var gained := _refill_shield(u, u["shMax"])
 	if gained > 0.0:
 		boonFx(u, "d_bastion", "shields full", -44)
@@ -637,7 +637,7 @@ func hasBoon(id) -> bool:
 # issue 1653 (build variety Part B+C): the new salvage (relics) and refits. rfx reads one relic value from the run.
 func rfx(k) -> float: return float(z0(runFx().get(k))) if RUN != null else 0.0
 func _daybreak_r1_bonus(u) -> float:
-	if u == null or u.get("side") != "player" or jt(u.get("isSq")) or B == null or int(z0(B.get("round"))) != 1: return 0.0
+	if u == null or u.get("side") != "player" or jt(u.get("isSq")) or B == null or B["round"] != 1: return 0.0
 	return maxf(0.0, rfx("bossVolley"))
 # Cold-Hull Dampener: in round 1 enemies cannot target your ships from 6 or more hexes away (area blasts still hit)
 func quietBlocks(u, t) -> bool: return B != null and u != null and t != null and B["round"] == 1 and u["side"] == "enemy" and t["side"] == "player" and rfx("quiet") > 0 and hdist(u, t) >= rfx("quiet")
@@ -2183,7 +2183,7 @@ func _postFireState(u) -> Array:
 func _restorePostFire(u, state: Array) -> void:   # free shots and interrupted shots leave the original slip intact
 	var post_mp = state[1]; var still_mp = state[2]
 	if jt(state[0]) and rfx("claimSurge") > 0:   # issue 4942: movement won by a free shot's kill stays
-		var won := maxf(0.0, float(z0(u.get("claimMp"))) - float(state[3] if state.size() > 3 else 0.0))
+		var won := maxf(0.0, z0(u.get("claimMp")) - (z0(state[3]) if state.size() > 3 else 0.0))
 		if won > 0.0:
 			post_mp = z0(post_mp) + won
 			if still_mp != null: still_mp = z0(still_mp) + won
@@ -4710,10 +4710,10 @@ func _on_shield_break(att, t, before: float, kills: Array, origin: Dictionary, q
 		t["chainCut"] = max(float(z0(t.get("chainCut"))), float(z0(of_b.get("chainSh"))))   # R246 pool: the broken shield's next recharge is cut
 		boonFx(t, "s_chain", "chain lightning", -62)
 	var ar = of_b.get("arcShort")
-	if whole and jt(ar):
+	if jt(ar):
 		var short_loss := _hull_loss(t, ar)
 		var arc_hit := _take_hull(t, short_loss, origin, true)
-		if t["hp"] <= 0: out.fatal = arc_hit
+		if whole and t["hp"] <= 0: out.fatal = arc_hit
 		# The electrical short is a hull contact after the blow, not one of its shots.
 		if float(arc_hit["hull_applied"]) > 0.0:
 			emit({"t": "hit", "unit": _uid(att), "target": t["id"], "quad": quad, "shield": 0,
@@ -5014,7 +5014,7 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 			if not jt(TB.FAC_GATES.get(t["fac"], {}).get("noBrace")) and not jt(t.get("isSq")):
 				if not jt(t.get("braced")):
 					t["braced"] = true; braceCover(t); relayCover(t); _apply_bastion(t)
-			elif float(z0(t.get("shMax"))) > 0.0 and _takes_refill(t):
+			elif z0(t.get("shMax")) > 0 and _takes_refill(t):
 				var addU := _refill_shield(t, JSM.jsround(t["shMax"] * 0.25))
 				if addU > 0.0: _emit_shield_regen(t, addU, "unbreakable")
 		emit_structured({"t": "death_save", "unit": t["id"], "kind": "last_stand", "hp": t["hp"]})

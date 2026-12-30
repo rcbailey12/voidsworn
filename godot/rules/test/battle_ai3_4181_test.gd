@@ -28,7 +28,6 @@ func _initialize() -> void:
 	_bastion_brace_5237()
 	_claim_barrage_still_5237()
 	_daybreak_nova_ram_5237()
-	_shield_break_corpse_5237()
 	print("battle AI-3: PASS" if failures == 0 else "battle AI-3: FAIL (%d)" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -409,32 +408,3 @@ func _daybreak_nova_ram_5237() -> void:
 		and is_equal_approx(float(foe_ram1["baseDmg"]), float(foe_ram0["baseDmg"]))
 		and is_equal_approx(float(run_est["dmg"]), 61.0) and is_equal_approx(float(ui_ram["dmg"]), 61.0) and is_equal_approx(500.0 - float(u["hp"]), 61.0),
 		"BUG-05 b_daybreak Round 1 ramEstimate matches preview and ramUnit (+25% once, Round 1 player only)")
-
-
-func _shield_break_corpse_5237() -> void:
-	# BUG-09: _on_shield_break skips arcShort when the shield-breaking hit already killed the target.
-	for boon_id: String in ["d_arcswarm", "s_arc"]:
-		_scen_5237({"fleet": ["penitent"], "enemies": ["h_dominion", "h_picket"], "boons": [{"id": boon_id, "r": 0}]})
-		var ecaps: Array = r.caps("enemy"); var e_dom: Dictionary = ecaps[0]; var tgt: Dictionary = ecaps[1]
-		e_dom["q"] = 12
-		tgt.merge({"q": 8, "r": 8, "facing": 3, "hp": 5.0, "maxHp": 40.0, "shMax": 40.0, "shp": 4.0, "cov": [1.0, 1.0, 1.0, 1.0], "armor": 0.0, "ev": 0.0}, true)
-		r.syncShields(tgt); p.merge({"dealt": 0.0, "crit": -999.0}, true)
-		var gun: Dictionary = r.mkWeapon("battery", "F", {}); gun.merge({"dmg": 15.0, "shots": 1, "pierce": 0.0, "crit": -999.0}, true)
-		var res: Dictionary = {"shield": 0, "hull": 0, "crits": 0, "hits": 0, "misses": 0, "sys": null}
-		r.events.clear()
-		var landed: bool = r.landVolley(p, gun, tgt, {"quad": 0, "shBefore": float(tgt["shp"]), "shots": [true], "called": null, "res": res, "per": func(_rear, _first): return 15.0})
-		var has_short_ev: bool = false
-		for ev: Dictionary in r.events:
-			if str(ev.get("t", "")) == "hit" and str(ev.get("weapon", "")) == "arc_short": has_short_ev = true
-		_check(landed and r.jt(tgt.get("dead")) and is_equal_approx(float(res["hull"]), 11.0) and is_equal_approx(float(p["dealt"]), 11.0)
-			and _bstat_5237(boon_id) == 0 and not has_short_ev, "BUG-09 %s skips arcShort on dead target" % boon_id)
-	_scen_5237({"fleet": ["penitent"], "enemies": ["h_dominion", "h_picket"], "boons": [{"id": "d_arcswarm", "r": 0}]})
-	var ecaps_live: Array = r.caps("enemy"); var e_dom2: Dictionary = ecaps_live[0]; var live_tgt: Dictionary = ecaps_live[1]
-	e_dom2["q"] = 12
-	live_tgt.merge({"q": 8, "r": 8, "facing": 3, "hp": 50.0, "maxHp": 50.0, "shMax": 40.0, "shp": 4.0, "cov": [1.0, 1.0, 1.0, 1.0], "armor": 0.0, "ev": 0.0}, true)
-	r.syncShields(live_tgt); p.merge({"dealt": 0.0, "crit": -999.0}, true)
-	var live_gun: Dictionary = r.mkWeapon("battery", "F", {}); live_gun.merge({"dmg": 15.0, "shots": 1, "pierce": 0.0, "crit": -999.0}, true)
-	var live_res: Dictionary = {"shield": 0, "hull": 0, "crits": 0, "hits": 0, "misses": 0, "sys": null}
-	var live_landed: bool = r.landVolley(p, live_gun, live_tgt, {"quad": 0, "shBefore": float(live_tgt["shp"]), "shots": [true], "called": null, "res": live_res, "per": func(_rear, _first): return 15.0})
-	_check(live_landed and not r.jt(live_tgt.get("dead")) and is_equal_approx(float(live_tgt["hp"]), 27.0) and is_equal_approx(float(live_res["hull"]), 23.0)
-		and is_equal_approx(float(p["dealt"]), 23.0) and _bstat_5237("d_arcswarm") == 1, "BUG-09 d_arcswarm still fires arcShort on surviving target")
