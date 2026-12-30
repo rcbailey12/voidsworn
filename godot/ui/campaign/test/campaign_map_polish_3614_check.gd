@@ -27,6 +27,9 @@ const ShipView := preload("res://render/ship_view.gd")
 const PG := preload("res://render/placeholder_guard.gd")
 const LIVING := preload("res://world/world_living.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
+const World := preload("res://world/world.gd")
+const WS := preload("res://world/world_shaders.gd")
+const HS := preload("res://world/sky/hollow_sun_shader.gd")
 
 const ALL_FACTIONS := ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]
 const FIXTURE_DIR := "user://polish_3614_fixture"
@@ -341,7 +344,155 @@ func _check_rocks_and_scraps() -> void:
 	empty_scrap_holder.queue_free()
 
 
+func _cap_mirror(col: Vector3, r: float, cap: Vector3) -> Vector4:
+	if cap.z <= 0.0 or cap.y <= cap.x: return Vector4(col.x, col.y, col.z, 1.0)
+	var fade := 1.0 - smoothstep(cap.x, cap.y, r)
+	var enter := smoothstep(maxf(cap.x - 1.5, 0.0), cap.x, r) if cap.x > 0.0 else 1.0
+	var pk := maxf(col.x, maxf(col.y, col.z))
+	var out := col * lerpf(1.0, minf(1.0, cap.z / pk) if pk > 1e-4 else 1.0, enter) * fade
+	return Vector4(out.x, out.y, out.z, fade)
+
+func _crown_mirror(st: int, u: float, side: float, elev: float, sp: float) -> Vector2:
+	var up_e := smoothstep(0.05, 0.62, elev); var dn_e := smoothstep(0.10, 0.72, -elev)
+	if st == 1:
+		var dh := (u - 0.10) / 0.10; var dl := (u - 0.08) / 0.08
+		return Vector2((exp(-dh * dh) * smoothstep(0.16, 0.76, elev) + exp(-dl * dl) * dn_e * 0.25) * (0.75 + 0.35 * sp), 0.68)
+	if st == 2:
+		var au := 0.12 + 0.34 * (1.0 - side * side); var da := (u - au) / (0.14 + 0.08 * (1.0 - side * side))
+		var b := exp(-da * da) * up_e; var dl := (u - 0.15) / 0.12
+		return Vector2((b * 1.12 + (1.0 - smoothstep(0.06, au + 0.06, u)) * up_e * 0.30 + exp(-dl * dl) * dn_e * 0.45) * (0.58 + 0.64 * sp), clampf(b * 0.32, 0.0, 0.35))
+	var db := (u - 0.15) / 0.14; var gx := (side - 0.04) / 0.22
+	var la := (side + 0.46) / 0.28; var lr := (u - (0.54 + 0.10 * sp)) / 0.20
+	var ra := (side - 0.42) / 0.22; var rr_s := (u - (0.42 + 0.08 * sp)) / 0.16
+	var sh := (exp(-la * la - lr * lr) + exp(-ra * ra - rr_s * rr_s) * 1.14) * smoothstep(0.05, 0.45, elev) * (0.48 + 0.88 * sp)
+	var dl := (u - 0.16) / 0.13
+	return Vector2((exp(-db * db) * up_e * (1.0 - 0.44 * exp(-gx * gx)) + exp(-dl * dl) * dn_e * 0.56) * (0.55 + 0.70 * sp) + sh * 0.95, clampf(sh * 0.40, 0.0, 0.55))
+
+func _shader_uniforms(code: String) -> Array[String]:
+	var sh := Shader.new(); sh.code = code
+	var out: Array[String] = []
+	for u in sh.get_shader_uniform_list(): out.append(str((u as Dictionary).get("name", "")))
+	return out
+
+func _check_broken_crown() -> void:
+	var sl := HS.shared_lens_shader(WS.LENS)
+	_check(_shader_uniforms(sl).has("map_stage") and _shader_uniforms(sl).has("calm") and _shader_uniforms(MapSH.BH_LENSED).has("map_stage")
+		and _shader_uniforms(HS.shared_disc_shader(WS.DISC)).has("outer_cap") and _shader_uniforms(HS.shared_disc_shader(WS.disc_soft())).has("outer_cap")
+		and _shader_uniforms(HS.shared_haze_shader(WS.DISC_HAZE)).has("outer_cap") and sl.contains("calm > 0.5 ? 0.95 : (0.95 + 0.05 * sin(t * 0.7))"),
+		"P1-04 shaders compile with map_stage, calm and outer_cap across High and Low/Compatibility")
+	var c28 := _cap_mirror(Vector3(1.5, 0.8, 0.3), 28.0, Vector3(28.0, 33.5, 0.18)).x + 2.0 * _cap_mirror(Vector3(0.6, 0.3, 0.1), 28.0, Vector3(28.0, 33.5, 0.06)).x
+	var c30 := _cap_mirror(Vector3(1.5, 0.8, 0.3), 30.75, Vector3(28.0, 33.5, 0.18)).x + 2.0 * _cap_mirror(Vector3(0.6, 0.3, 0.1), 30.75, Vector3(28.0, 33.5, 0.06)).x
+	var c33 := _cap_mirror(Vector3(1.5, 0.8, 0.3), 33.5, Vector3(28.0, 33.5, 0.18)); var l28 := _cap_mirror(Vector3(1.5, 0.8, 0.3), 28.0, Vector3(28.0, 33.5, 0.30))
+	var l35 := _cap_mirror(Vector3(1.5, 0.8, 0.3), 35.2, Vector3(28.0, 33.5, 0.30))
+	_check(c28 <= 0.3001 and c30 <= 0.1501 and is_zero_approx(c33.x) and is_zero_approx(c33.w) and l28.x <= 0.3001 and is_zero_approx(l35.x) and is_zero_approx(l35.w),
+		"P1-04 S3 composite gas/haze cap holds <=0.30 from r=28 and tapers smoothly to 0 by 33.5")
+	var s1a := _crown_mirror(1, 0.10, 0.0, 1.0, 0.5); var s1b := _crown_mirror(1, 0.60, 0.0, 1.0, 0.5)
+	var s2a := _crown_mirror(2, 0.46, 0.0, 1.0, 0.5); var s2b := _crown_mirror(2, 0.46, 0.85, 0.5, 0.5)
+	var s3l := _crown_mirror(3, 0.59, -0.46, 0.88, 0.5); var s3r := _crown_mirror(3, 0.46, 0.42, 0.90, 0.5); var s3g := _crown_mirror(3, 0.52, 0.04, 0.99, 0.5)
+	_check(s1a.x > 0.8 and s1a.y >= 0.65 and s1b.x < 0.01 and s2a.x > s2b.x * 2.0 and s3l.x > s3g.x * 1.4 and s3r.x > s3g.x * 1.4 and absf(s3l.x - s3r.x) > 0.05,
+		"P1-04 crown profiles separate S1 white hairline, S2 bent far edge and S3 two uneven hot shoulders")
+	var holder := Node3D.new(); root.add_child(holder)
+	var compat := RenderingServer.get_current_rendering_method() == "gl_compatibility"
+	var non_map := World.build_hollow_sun_body(holder, Vector3.ZERO, 15.0, {"quality": "high"})
+	var nm_mats: Dictionary = non_map["materials"]; var nm_lm: Variant = nm_mats.get("lens", null); var nm_dm: ShaderMaterial = nm_mats["disc"]
+	_check((nm_dm.get_shader_parameter("outer_cap") as Vector3).is_equal_approx(Vector3.ZERO)
+		and (compat or (nm_lm is ShaderMaterial and int((nm_lm as ShaderMaterial).get_shader_parameter("map_stage")) == 0 and is_zero_approx(float((nm_lm as ShaderMaterial).get_shader_parameter("calm"))))),
+		"Non-map World.build_hollow_sun_body keeps map_stage=0, calm=0 and outer_cap=ZERO")
+	var cur_t := 0.0; var live_ok := true
+	for pair in [[false, false], [true, false], [false, true], [true, true], [false, false]]:
+		var rm := bool(pair[0]); var rf := bool(pair[1]); cur_t += 2.5
+		if nm_lm is ShaderMaterial:
+			var lm := nm_lm as ShaderMaterial
+			var ph0 := float(lm.get_shader_parameter("spin_phase")) + cur_t * float(lm.get_shader_parameter("spin"))
+			World.set_hollow_sun_accessibility(non_map, rm, rf, cur_t, 1.42)
+			var ph1 := float(lm.get_shader_parameter("spin_phase")) + cur_t * float(lm.get_shader_parameter("spin"))
+			if not is_equal_approx(float(lm.get_shader_parameter("calm")), 1.0 if (rm or rf) else 0.0) or not is_equal_approx(ph0, ph1) \
+					or not is_equal_approx(float(lm.get_shader_parameter("arc_gain")), float(nm_mats["base_arc_gain"]) * (0.88 if rf else 1.0) * 1.42) \
+					or not is_equal_approx(float(lm.get_shader_parameter("photon")), float(nm_mats["base_photon"]) * (0.88 if rf else 1.0)):
+				live_ok = false
+	_check(live_ok, "Shared lens set_hollow_sun_accessibility honors all 4 comfort states with phase and dawn preserved")
+	var msys := MapSys.new(); msys.rng = RandomNumberGenerator.new(); msys.rng.seed = 5121; msys.q = 1.0; msys.set_sector(3)
+	var entry_ok := true
+	for pair in [[false, false], [true, false], [false, true], [true, true]]:
+		var rm := bool(pair[0]); var rf := bool(pair[1])
+		var hi_m: Dictionary = msys.hollow_sun(holder, Map3D.SUN_R, {"quality": "high", "stage": 3, "reduce_motion": rm, "reduce_flashing": rf, "local_t": 4.0})["body"]["materials"]
+		var lo_m: Dictionary = msys.hollow_sun(holder, Map3D.SUN_R, {"quality": "low", "stage": 3, "reduce_motion": rm, "reduce_flashing": rf, "local_t": 4.0})["body"]["materials"]
+		var lm_lo: ShaderMaterial = lo_m["low_lens"]
+		if int(lm_lo.get_shader_parameter("map_stage")) != 3 or not is_equal_approx(float(lm_lo.get_shader_parameter("spin")), 0.0 if rm else 0.3) \
+				or not is_equal_approx(float(lm_lo.get_shader_parameter("gain")), float(lm_lo.get_meta("base_gain", 0.0)) * (0.88 if rf else 1.0)):
+			entry_ok = false
+		if not compat:
+			var lm_hi: ShaderMaterial = hi_m["lens"]
+			if int(lm_hi.get_shader_parameter("map_stage")) != 3 or not is_equal_approx(float(lm_hi.get_shader_parameter("calm")), 1.0 if (rm or rf) else 0.0) \
+					or not is_equal_approx(float(lm_hi.get_shader_parameter("spin")), 0.0 if rm else 0.35):
+				entry_ok = false
+	_check(entry_ok, "MapSys.hollow_sun entry construction honors all 4 comfort states on High and Low/Compatibility")
+	holder.queue_free()
+
+
+func _check_map_crown_camera(chart: Control, sector: int, disc_r: float) -> void:
+	var sl := HS.shared_lens_shader(WS.LENS)
+	var uses_arch_up := sl.contains("vec2 arch_up = map_stage > 0 ? vec2(ax2.y, -ax2.x) : up2;") \
+		and sl.contains("float up = smoothstep(-0.35, 0.35, dot(pd, arch_up));") \
+		and sl.contains("hs_map_crown_rgb(map_stage, c, u, side_s, clamp(dot(pd, arch_up), -1.0, 1.0), sp, band)")
+	var tilt_node: Node3D = chart._sun_body["tilt"]
+	var db: Basis = tilt_node.global_transform.basis.orthonormalized()
+	var cam_w: Vector3 = chart.cam.global_position
+	var view_xf: Transform3D = chart.cam.global_transform.affine_inverse()
+	var sun_w: Vector3 = chart.sys.sun_pos
+	var n_d: Vector3 = db.y.normalized()
+	var vd: Vector3 = (sun_w - cam_w).normalized()
+	var fdir: Vector3 = vd - n_d * vd.dot(n_d)
+	fdir = fdir.normalized() if fdir.length() > 1e-4 else Vector3(0.0, 0.0, 1.0)
+	var ax_w: Vector3 = n_d.cross(vd)
+	ax_w = ax_w.normalized() if ax_w.length() > 1e-4 else db.x.normalized()
+	var r_core: float = float(chart.sys.sun_core_radius(Map3D.SUN_R))
+	var disc_r_mid: float = lerpf(r_core * 1.2, disc_r, 1.0 / 2.6)
+	var hv3: Vector3 = view_xf * sun_w
+	var hv := Vector2(hv3.x, hv3.y)
+	var uf3: Vector3 = view_xf * (sun_w + fdir * disc_r_mid)
+	var ua3: Vector3 = view_xf * (sun_w + ax_w * disc_r_mid)
+	var up2 := (Vector2(uf3.x, uf3.y) - hv + Vector2(0.0, 1e-5)).normalized()
+	var ax2 := (Vector2(ua3.x, ua3.y) - hv + Vector2(1e-5, 0.0)).normalized()
+	var arch_up := Vector2(ax2.y, -ax2.x)
+	var crown_dir := arch_up if uses_arch_up else up2
+	var sc_c: Vector2 = chart._screen(sun_w)
+	var sc_f: Vector2 = chart._screen(sun_w + fdir * disc_r_mid)
+	var true_up := Vector2(sc_f.x - sc_c.x, sc_c.y - sc_f.y).normalized()
+	var old_deg := absf(rad_to_deg(atan2(up2.x, up2.y)))
+	var crown_deg := absf(rad_to_deg(atan2(crown_dir.x, crown_dir.y)))
+	var true_diff := rad_to_deg(acos(clampf(crown_dir.dot(true_up), -1.0, 1.0)))
+	var endp: Vector3 = sun_w + ax_w * disc_r_mid
+	var q_e: Vector3 = db.transposed() * (endp - sun_w)
+	var t_w: Vector3 = db * Vector3(-q_e.z, 0.0, q_e.x)
+	var dop_r: float = t_w.normalized().dot((cam_w - endp).normalized())
+	var side_sgn: float = -1.0 if dop_r < 0.0 else 1.0
+	var mats: Dictionary = chart._sun_body.get("materials", {})
+	var lm_v: Variant = mats.get("lens", null)
+	var basis_ok := true
+	if lm_v is ShaderMaterial:
+		var db_u: Variant = (lm_v as ShaderMaterial).get_shader_parameter("disc_basis")
+		basis_ok = db_u is Basis and (db_u as Basis).is_equal_approx(db)
+	var s3_ok := true
+	if sector == 3:
+		var pd_l := Vector2(-0.46, 0.888).normalized()
+		var pd_r := Vector2(0.42, 0.908).normalized()
+		var pd_g := Vector2(0.04, 0.999).normalized()
+		var hi_l := _crown_mirror(3, 0.59, clampf(pd_l.dot(ax2), -1.0, 1.0) * side_sgn, clampf(pd_l.dot(crown_dir), -1.0, 1.0), 0.5)
+		var hi_r := _crown_mirror(3, 0.46, clampf(pd_r.dot(ax2), -1.0, 1.0) * side_sgn, clampf(pd_r.dot(crown_dir), -1.0, 1.0), 0.5)
+		var hi_g := _crown_mirror(3, 0.52, clampf(pd_g.dot(ax2), -1.0, 1.0) * side_sgn, clampf(pd_g.dot(crown_dir), -1.0, 1.0), 0.5)
+		var old_l := _crown_mirror(3, 0.59, clampf(pd_l.dot(ax2), -1.0, 1.0) * side_sgn, clampf(pd_l.dot(up2), -1.0, 1.0), 0.5)
+		var lo_l := _crown_mirror(3, 0.59, pd_l.x, pd_l.y, 0.5)
+		var lo_r := _crown_mirror(3, 0.46, pd_r.x, pd_r.y, 0.5)
+		s3_ok = hi_l.x > 0.70 and hi_r.x > 0.80 and hi_l.x > hi_g.x * 4.0 and hi_r.x > hi_g.x * 4.0 \
+			and absf(hi_l.x - hi_r.x) > 0.05 and absf(hi_l.x - lo_l.x) < 0.05 and absf(hi_r.x - lo_r.x) < 0.05 and old_l.x < 0.10
+	_check(uses_arch_up and basis_ok and old_deg > 40.0 and crown_deg < 10.0 and true_diff < 5.0 and ax2.x * side_sgn > 0.95 and s3_ok,
+		"Sector %d live map camera keeps High crown upright within 10 deg and matches Low parity (arch=%.2f deg, true_diff=%.2f deg, old_up2=%.2f deg)" % [
+			sector, crown_deg, true_diff, old_deg])
+
+
 func _run() -> void:
+	root.size = Vector2i(1920, 1080)
 	var orig_manifest_path: String = ShipView.manifest_path
 	var fx := _create_authored_fixture()
 	_check(not fx.is_empty(), "authored Blender .glb hull PackedScene manifest fixture built cleanly")
@@ -432,8 +583,9 @@ func _run() -> void:
 	# Switch to the authored Blender .glb hull fixture for all live map checks (zero placeholder suppression!).
 	_use_manifest(str(fx["manifest"]))
 
-	# 1. Hollow Sun: zero asteroid-belt debris meshes across genuine Sectors 1-3 (High & Low).
+	# 1. Hollow Sun: zero asteroid-belt debris meshes, P1-04 broken crown stage params, S3 gas/haze cap, boss crown/stop clearance + 12px, and live comfort toggles.
 	var total_hs_debris_meshes := 0
+	var radii_by_sector := [3.0, 6.5, 11.0]
 	for sector in [1, 2, 3]:
 		var built := await _open_map(sector, "world", "high", 700 + sector * 11)
 		if built.is_empty():
@@ -444,11 +596,37 @@ func _run() -> void:
 		if sector > 1:
 			var col0_type := str(c_sec.RUN["map"]["cols"][0][0]["type"])
 			_check(col0_type == "shipyard", "Sector %d uses genuine regenerated genSector route graph (col0=%s)" % [sector, col0_type])
+		chart._settle_arrival(); chart._live_frame(0.1); chart.overlay.queue_redraw()
+		await process_frame; await process_frame
+		var last_col: Array = c_sec.RUN["map"]["cols"].back()
+		var boss_id := str((last_col[0] as Dictionary)["id"])
+		var boss_pos: Vector3 = (chart._nodes[boss_id] as Dictionary)["pos"]
+		var disc_r: float = float(chart.sys.sun_core_radius(Map3D.SUN_R)) * float(chart.sys.approach["disc_outer"])
+		var crown_r: float = float(chart.sys.sun_core_radius(Map3D.SUN_R)) * 1.62
+		var sc_c: Vector2 = chart._screen(chart.sys.sun_pos)
+		var cam_b: Basis = chart.cam.global_transform.basis
+		var sc_r := Vector2(absf(chart._screen(chart.sys.sun_pos + Vector3(disc_r, 0.0, 0.0)).x - sc_c.x), absf(chart._screen(chart.sys.sun_pos + Vector3(0.0, 0.0, disc_r)).y - sc_c.y))
+		var cr_r := Vector2(absf(chart._screen(chart.sys.sun_pos + cam_b.x * crown_r).x - sc_c.x), absf(chart._screen(chart.sys.sun_pos + cam_b.y * crown_r).y - sc_c.y))
+		var sun_rect: Rect2 = chart._sun_rect()
+		var crown_rect := Rect2(sc_c - cr_r, cr_r * 2.0).grow(ui.px(12))
+		var scale_k: float = ui.k
+		var boss_rect: Rect2 = chart._body_rect(boss_id, scale_k)
+		var boss_icon: Rect2 = chart._icon_hits.get(boss_id, Rect2())
+		var hit_c: String = chart._node_at(boss_rect.get_center())
+		var hit_e: String = chart._node_at(Vector2(boss_rect.end.x - 3.0 * scale_k, boss_rect.get_center().y))
+		var hit_i: String = chart._node_at(boss_icon.get_center()) if boss_icon.has_area() else ""
+		_check(sun_rect.is_equal_approx(Rect2(sc_c - sc_r, sc_r * 2.0).grow(ui.px(12))) and ui.px(12) > 0 and boss_rect.has_area() and boss_icon.has_area()
+			and not boss_icon.intersects(sun_rect) and not boss_icon.intersects(crown_rect) and not boss_rect.intersects(crown_rect)
+			and chart._body_hits.size() == chart._nodes.size()
+			and boss_pos.distance_to(chart.sys.sun_pos) - (33.5 if sector == 3 else disc_r) >= 6.5
+			and hit_c == boss_id and hit_e == boss_id and hit_i == boss_id,
+			"Sector %d boss crown, stop/hit area and Hollow Sun +12 scaled px exclusion box stay clear (vp=%s sun=%s icon=%s hits=%s/%s/%s)" % [
+				sector, str(root.size), str(sun_rect), str(boss_icon), hit_c, hit_e, hit_i])
+		_check_map_crown_camera(chart, sector, disc_r)
+		var compat := RenderingServer.get_current_rendering_method() == "gl_compatibility"
 		for qv in ["high", "low"]:
 			if qv == "low":
-				ui.map_quality = "low"
-				chart.set_quality("low")
-				await _wait_map(chart)
+				ui.map_quality = "low"; chart.set_quality("low"); await _wait_map(chart)
 			var hs_root: Node3D = chart.root3.get_node_or_null("HollowSun") if chart.root3 != null else null
 			var deb: Node3D = chart._debris
 			var mi_list: Array = deb.find_children("*", "MeshInstance3D", true, false) if deb != null else []
@@ -457,10 +635,45 @@ func _run() -> void:
 			_check(bool(built["loaded"]) and hs_root != null and deb != null and deb.get_parent() == hs_root and deb.get_child_count() == 0 and mi_list.is_empty() and mm_list.is_empty(),
 				"Sector %d (%s) HollowSun has zero asteroid-belt debris meshes (children=%d, mi=%d, mm=%d)" % [
 					sector, qv, deb.get_child_count() if deb != null else -1, mi_list.size(), mm_list.size()])
+			var mats: Dictionary = chart._sun_body.get("materials", {})
+			var dm: ShaderMaterial = mats.get("disc", null); var dm2: ShaderMaterial = mats.get("disc_soft", null)
+			if qv == "high" and not compat:
+				var lm: ShaderMaterial = mats.get("lens", null); var hz_list: Array = mats.get("haze", [])
+				var dcap := Vector3(28.0, 33.5, 0.18) if sector == 3 else Vector3.ZERO
+				var hcap := Vector3(28.0, 33.5, 0.06) if sector == 3 else Vector3.ZERO
+				_check(is_equal_approx(float(chart._sun_body.get("core_r", 0.0)), float(radii_by_sector[sector - 1]))
+					and lm != null and int(lm.get_shader_parameter("map_stage")) == sector and is_zero_approx(float(lm.get_shader_parameter("calm")))
+					and (dm.get_shader_parameter("outer_cap") as Vector3).is_equal_approx(dcap) and (dm2.get_shader_parameter("outer_cap") as Vector3).is_equal_approx(dcap)
+					and hz_list.size() == 2 and hz_list.all(func(m: ShaderMaterial) -> bool: return (m.get_shader_parameter("outer_cap") as Vector3).is_equal_approx(hcap)),
+					"Sector %d High HollowSun binds map_stage=%d, calm=0 and S3 composite outer_cap" % [sector, sector])
+				if sector == 3:
+					var live_ok := true; var base_a := float(mats["base_arc_gain"])
+					for pair in [[false, false], [true, false], [false, true], [true, true], [false, false]]:
+						var rm := bool(pair[0]); var rf := bool(pair[1]); chart._live_frame(0.4)
+						var t_loc := float(lm.get_shader_parameter("local_t"))
+						var ph0 := float(lm.get_shader_parameter("spin_phase")) + t_loc * float(lm.get_shader_parameter("spin"))
+						chart.set_accessibility(rm, rf)
+						var ph1 := float(lm.get_shader_parameter("spin_phase")) + t_loc * float(lm.get_shader_parameter("spin"))
+						if not is_equal_approx(float(lm.get_shader_parameter("calm")), 1.0 if (rm or rf) else 0.0) or not is_equal_approx(ph0, ph1) or not is_equal_approx(float(lm.get_shader_parameter("arc_gain")), base_a * (0.88 if rf else 1.0)): live_ok = false
+					_check(live_ok, "Sector 3 High live set_accessibility honors all 4 comfort states with continuous local phase")
+			else:
+				var low_lm: ShaderMaterial = mats.get("low_lens", null)
+				var lcap := Vector3(28.0, 33.5, 0.30) if sector == 3 else Vector3.ZERO
+				_check(chart._sun_body.get("lens") == null and low_lm != null and low_lm.shader != null and low_lm.shader.code == MapSH.BH_LENSED
+					and int(low_lm.get_shader_parameter("map_stage")) == sector and (dm.get_shader_parameter("outer_cap") as Vector3).is_equal_approx(lcap)
+					and (dm2.get_shader_parameter("outer_cap") as Vector3).is_equal_approx(lcap),
+					"Sector %d Low/Compatibility BH_LENSED binds map_stage=%d and S3 outer_cap" % [sector, sector])
+				if sector == 3:
+					var low_live_ok := true; var low_base := float(low_lm.get_meta("base_gain", 0.0))
+					for pair in [[false, false], [true, false], [false, true], [true, true], [false, false]]:
+						var rm := bool(pair[0]); var rf := bool(pair[1]); chart.set_accessibility(rm, rf)
+						if not is_equal_approx(float(low_lm.get_shader_parameter("spin")), 0.0 if rm else 0.3) or not is_equal_approx(float(low_lm.get_shader_parameter("gain")), low_base * (0.88 if rf else 1.0)): low_live_ok = false
+					_check(low_live_ok, "Sector 3 Low/Compatibility live set_accessibility honors all 4 comfort states")
 		ui.queue_free()
 		await process_frame
 		await process_frame
 	print("METRIC hollow_sun_debris_mesh_total=%d" % total_hs_debris_meshes)
+	_check_broken_crown()
 
 	# 2. Old Battlefield ("boneyard"): real Sector I/II/III graphs, clearance, asymmetric splits, RULEBOOK 6.9a (MI+MMI), shader cache.
 	var min_pair_3d_margin := INF

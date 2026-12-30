@@ -4,6 +4,7 @@ extends RefCounted
 # globals. HDR colours above 1 feed the map's glow (bloom).
 
 const HS_SHARED := preload("res://world/sky/hollow_sun_shader.gd")
+const WS := preload("res://world/world_shaders.gd")
 const DEAD := preload("res://render/dead_wreck.gd")
 
 static func map_sky() -> String:
@@ -1007,7 +1008,7 @@ void fragment() {
 const BH_LENSED := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
-""" + NOISE + HS_SHARED.SHARED_COLOR_LIB + """
+""" + NOISE + HS_SHARED.SHARED_COLOR_LIB + WS.MAP_CROWN_LIB + """
 uniform float r_shadow = 0.25;
 uniform float gain = 1.0;
 uniform float exposure_gain = 1.0;
@@ -1015,6 +1016,7 @@ uniform float spin = 0.3;
 uniform float use_local_t = 0.0;
 uniform float local_t = 0.0;
 uniform float tilt_dir = 0.0;   // screen angle of the disc's long axis (radians); arcs sit across it
+uniform int map_stage = 0;
 void vertex() {
 	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0], INV_VIEW_MATRIX[1], INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);
 	MODELVIEW_MATRIX = MODELVIEW_MATRIX * mat4(vec4(length(MODEL_MATRIX[0].xyz), 0.0, 0.0, 0.0), vec4(0.0, length(MODEL_MATRIX[1].xyz), 0.0, 0.0), vec4(0.0, 0.0, length(MODEL_MATRIX[2].xyz), 0.0), vec4(0.0, 0.0, 0.0, 1.0));
@@ -1022,11 +1024,13 @@ void vertex() {
 void fragment() {
 	vec2 p = (UV - 0.5) * 2.0;
 	p.y = -p.y;
-	float th = length(p) / r_shadow;          // in shadow radii
-	float ang = atan(p.y, p.x) - tilt_dir;
+	float pl = length(p);
+	vec2 pd = pl > 1e-4 ? p / pl : vec2(0.0, 1.0);
+	float th = pl / r_shadow;          // in shadow radii
+	float ang = atan(pd.y, pd.x) - tilt_dir;
 	float across = abs(sin(ang));               // 1 above and below the disc's line, 0 along it
 	// the upper arc is the big lensed image of the far side, the lower one a thinner secondary image
-	float up = step(0.0, sin(ang));
+	float up = map_stage > 0 ? smoothstep(-0.35, 0.35, sin(ang)) : step(0.0, sin(ang));
 	float w_out = mix(1.32, 1.44, up);   // a defined band, not a halo (NASA Goddard 2019: thin arcs hugging the shadow)
 	float band = smoothstep(1.035, 1.06, th) * (1.0 - smoothstep(w_out - 0.06, w_out, th));
 	float u = clamp((th - 1.05) / (w_out - 1.05), 0.0, 1.0);
@@ -1039,11 +1043,15 @@ void fragment() {
 	// Doppler beaming: shared law with the battle sky Hollow Sun
 	float beam = cos(ang + tilt_dir);
 	c = hs_apply_doppler(c, beam, 0.52);
+	vec3 arc_col = c * arc;
+	if (map_stage > 0) {
+		arc_col = hs_map_crown_rgb(map_stage, c, u, cos(ang), sin(ang), sp, band);
+	}
 	// the photon ring: thin, sharp, hugging the shadow, pixel-aware via fwidth so it stays crisp at 4K
 	float rw = max(fwidth(th) * 1.1, 0.011);
 	float ring = hs_photon_ring_profile(th - 1.02, rw, max(rw * 4.5, 0.05)) * 3.2 * (0.011 / rw) * (1.0 + 0.25 * beam)
 		* hs_ring_structure(mix(0.5, sp, 1.0 - smoothstep(0.02, 0.08, rw)));
-	ALBEDO = (c * arc + vec3(1.0, 0.88, 0.68) * ring) * gain;
+	ALBEDO = (arc_col + vec3(1.0, 0.88, 0.68) * ring) * gain;
 	ALBEDO *= exposure_gain;
 }
 """

@@ -332,6 +332,8 @@ func hollow_sun(parent: Node3D, core_r: float = 5.0, opts: Dictionary = {}) -> D
 		"haze_gain": 0.35 * stage_gain,
 		"arc_gain": 1.15 * stage_gain,
 		"photon": lerpf(0.65, 1.0, stage_gain),
+		"map_stage": stage,
+		"outer_cap": Vector3(28.0, 33.5, 0.30) if stage == 3 else Vector3.ZERO,
 		"quality": q_str,
 		"reduce_motion": reduce_motion,
 		"reduce_flashing": reduce_flashing,
@@ -347,6 +349,7 @@ func hollow_sun(parent: Node3D, core_r: float = 5.0, opts: Dictionary = {}) -> D
 			"gain": low_gain * (0.88 if reduce_flashing else 1.0),
 			"exposure_gain": 1.0,
 			"spin": 0.0 if reduce_motion else 0.3,
+			"map_stage": stage,
 			"use_local_t": 1.0,
 			"local_t": float(opts.get("local_t", 0.0)),
 		})
