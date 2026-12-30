@@ -1295,7 +1295,7 @@ def bake_engine_glow(S, objs, out, cell, res, samples):
     nt.links.new(col, em.inputs['Color']); em.inputs['Strength'].default_value = 1
     for i in range(len(J.material_slots)): J.material_slots[i].material = m
     im = new_image(f'{cell}_engine_emission', res, colour=True); _target([m], im)
-    INFO['bake_engine_glow_s'] = bake(J, 'EMIT', 4); save(im, out, im.name)
+    INFO['bake_engine_glow_s'] = bake(J, 'EMIT', 4, extend=True); save(im, out, im.name)
     for o in objs: o.hide_render = hid[o.name]
     bpy.data.objects.remove(J)
     g = bpy.data.materials.new('p3_glow'); g.use_nodes = True; gt = g.node_tree; b = gt.nodes['Principled BSDF']
