@@ -162,6 +162,7 @@ func _run() -> void:
 	_check_3525()
 	_check_4321(m)
 	_check_4325()
+	_check_p5_08()
 	m.call("play_map", 2)
 	_step(m, 4.0)
 	_ok(String(m.call("state")["mode"]) == "map", "back to the map after a sting")
@@ -672,3 +673,84 @@ func _check_4325() -> void:
 		_ok(not bool(f.get("_stem_pair")) and not f._last_pair.has(key), fac + " battle with no loadable pair plays unpaired")
 		f.release()
 		f.free()
+
+
+func _p5_08_go(f: Node, act: Callable, steps: int) -> AudioStreamPlayer:
+	act.call()
+	for _i: int in range(steps): f.call("_process", 0.05)
+	return f.get("_single")
+
+
+func _p5_08_cnt(f: Node, s: AudioStream) -> int:
+	return f.get_children().filter(func(c: Node) -> bool: return c is AudioStreamPlayer and (c as AudioStreamPlayer).playing and (c as AudioStreamPlayer).stream == s).size()
+
+
+func _p5_08_rev(f: Node, label: String, a: Callable, b: Callable,
+		a_db: float, b_db: float, delay: int, repeat_mid: bool = false, ret: Callable = Callable()) -> void:
+	var back: Callable = ret if ret.is_valid() else a
+	var pa: AudioStreamPlayer = _p5_08_go(f, a, 160)
+	var pos0: float = float((f.call("state") as Dictionary)["single_pos"])
+	var pb: AudioStreamPlayer = _p5_08_go(f, b, delay)
+	var db0: float = pa.volume_db
+	back.call()
+	var pos1: float = float((f.call("state") as Dictionary)["single_pos"])
+	var active: int = _p5_08_cnt(f, pa.stream)
+	var jump: float = absf(pa.volume_db - db0)
+	var err: float = 0.0
+	for k: int in range(1, 61):
+		f.call("_process", 0.05)
+		if k == 1: jump = maxf(jump, absf(pa.volume_db - db0))
+		if repeat_mid and k == 5:
+			var base0: float = float(f.get("_single_base"))
+			back.call()
+			_ok(is_same(f.get("_single"), pa) and is_equal_approx(float(f.get("_single_base")), base0), label + " repeat keeps fade")
+		var ga: float = db_to_linear(pa.volume_db - a_db)
+		var gb: float = db_to_linear(pb.volume_db - b_db) if is_instance_valid(pb) and pb.playing else 0.0
+		err = maxf(err, absf(linear_to_db(maxf(sqrt(ga * ga + gb * gb), 1e-6))))
+	_step(f, 0.1)
+	_ok(is_same(f.get("_single"), pa) and absf(pos1 - (pos0 + float(delay) * 0.05)) < 0.05 and active == 1
+		and jump < 0.05 and err < 0.15 and absf(pa.volume_db - a_db) < 0.02 and (f.get("_old") as Array).is_empty(),
+		"%s continuity (jump=%.3f err=%.3f trim=%.2f)" % [label, jump, err, pa.volume_db])
+
+
+func _check_p5_08() -> void:
+	var f: Node = Player.new()
+	root.add_child(f)
+	f.set_process(false)
+	var hull: Callable = func() -> void: f.call("play_faction_preview", "hullbreakers")
+	var ecl: Callable = func() -> void: f.call("play_faction_preview", "eclipse")
+	var title: Callable = func() -> void: f.call("play_title")
+	for steps: int in [10, 15, 20, 4]:
+		_p5_08_rev(f, "P5-08 desk %.2fs" % [float(steps) * 0.05], hull, ecl, -0.9, -0.9, steps)
+	_p5_08_rev(f, "P5-08 title->desk->title", title, hull, 0.0, -0.9, 20, true)
+	_p5_08_rev(f, "P5-08 desk->title->desk", hull, title, -0.9, 0.0, 10)
+	_p5_08_rev(f, "P5-08 missing preview", title, hull, 0.0, -0.9, 10, false, func() -> void: f.call("play_faction_preview", "nobody"))
+	f.set("_title_loop", "title_gone")
+	_p5_08_rev(f, "P5-08 title_war fallback", title, hull, 0.0, -0.9, 10)
+	_ok(String((f.call("state") as Dictionary)["single"]) == "title_war", "P5-08 legacy title_war active")
+	f.set("_title_loop", TITLE_LOOP)
+	var pa: AudioStreamPlayer = _p5_08_go(f, hull, 160)
+	var posa: float = float((f.call("state") as Dictionary)["single_pos"])
+	var pb: AudioStreamPlayer = _p5_08_go(f, ecl, 8)
+	var pc: AudioStreamPlayer = _p5_08_go(f, func() -> void: f.call("play_faction_preview", "chorus"), 8)
+	var pa1: AudioStreamPlayer = _p5_08_go(f, hull, 0)
+	var tab_ok: bool = is_same(pa1, pa) and absf(float((f.call("state") as Dictionary)["single_pos"]) - (posa + 0.80)) < 0.05 and _p5_08_cnt(f, pa.stream) == 1
+	_step(f, 3.1)
+	_ok(tab_ok and (f.get("_old") as Array).is_empty() and pb.is_queued_for_deletion() and pc.is_queued_for_deletion(), "P5-08 3-tab reclaims A and retires B, C")
+	pb = _p5_08_go(f, ecl, 62)
+	_ok(not is_same(_p5_08_go(f, hull, 0), pa) and is_zero_approx(float((f.call("state") as Dictionary)["single_pos"])) and is_zero_approx(float(f.get("_single_base"))), "P5-08 retired tail starts fresh")
+	for act: Callable in [func() -> void: f.call("play_map", 1), func() -> void: f.call("play_battle", "sunward", "chorus"), func() -> void: f.call("victory"), func() -> void: f.call("stop", 2.0)]:
+		var pt: AudioStreamPlayer = _p5_08_go(f, title, 160)
+		pb = _p5_08_go(f, hull, 10); pt = _p5_08_go(f, title, 0); pb = _p5_08_go(f, act, 0)
+		var cleared: bool = not bool(f.get("_preview_chain")) and is_zero_approx(float(f.get("_single_base")))
+		_step(f, 0.5)
+		_ok(cleared and not is_same(_p5_08_go(f, title, 0), pt) and is_zero_approx(float(f.get("_single_base"))), "P5-08 non-preview resets chain")
+	var pm: AudioStreamPlayer = _p5_08_go(f, title, 160)
+	f.call("set_volume", 0.0); f.call("set_on", false); paused = true
+	pb = _p5_08_go(f, hull, 10)
+	_ok(is_same(_p5_08_go(f, title, 0), pm) and float(f.get("_single_base")) > 0.5 and AudioServer.is_bus_mute(AudioServer.get_bus_index("music")) and f.process_mode == Node.PROCESS_MODE_ALWAYS, "P5-08 pause and mute keep reclaim")
+	paused = false; f.call("set_on", true); f.call("set_volume", 0.7)
+	_ok(is_equal_approx(float(f.call("_gain", "sting_victory")), -5.0) and is_equal_approx(float(f.call("_gain", "sting_champion")), -5.0) and is_equal_approx(float(f.call("_gain", "sting_lose")), -5.0), "P5-08 keeps #3115 sting trims")
+	f.call("release")
+	_ok(not bool(f.get("_preview_chain")) and is_zero_approx(float(f.get("_single_base"))) and (f.get("_old") as Array).is_empty() and (f.get("_streams") as Dictionary).is_empty(), "P5-08 release clears state")
+	f.free()
