@@ -593,6 +593,11 @@ func _ambush_walk_ok(path: Array, want_id: String, tag: String) -> void:
 	var meets: int = walk["steps"].filter(func(s): return bool(s["meeting"])).size()
 	_check(ok_ro and walk["hunter_node_id"] == want_id and walk["hunter_node_id"] == ref["hunter"] and walk["armed_id"] == ref["armed"] and clocks == ref["clocks"] and meets == 1,
 		"A %s: hunter_walk matches rules with 1 meeting at %s" % [tag, want_id])
+func _danger_ro(id: String) -> Dictionary:
+	var s0: Array = _ambush_snap()
+	var d: Dictionary = intel.danger(c.findNode(id))
+	_check(_ambush_same(s0), "A danger(%s) keeps snapshot/RUN/RNG invariant" % id)
+	return d
 func _ambush_once() -> void:
 	var orig_c = c; var orig_intel = intel; var orig_snap := _snapshot(); var orig_run := JSON.stringify(c._enc(c.RUN))
 	var pair := _ambush_fixture(orig_c, orig_intel)
@@ -620,8 +625,11 @@ func _ambush_once() -> void:
 	var st_pre := _ambush_stats(["2-0", "3-0"], "armed prefix")
 	_check(_ambush_counts(st_pre, 2, 1, 1, 4) and c.RUN.get("ambush") == true and is_equal_approx(_ambush_inc(st_pre, 0), 1.3125 * b2) and is_equal_approx(_ambush_inc(st_pre, 1), b3),
 		"A armed prefix: 1.3125 B_2 then B_3, 1 elite/relic, value 4, live flag armed")
-	var sd0 := _ambush_snap(); var solo3 := float(intel.danger(c.findNode("3-0"))["ratio"])
-	_check(_ambush_same(sd0) and is_equal_approx(solo3, 1.3125 * b3), "A standalone danger(n) keeps reading live ambush")
+	var sd0: Array = _ambush_snap()
+	var d2_arm: Dictionary = intel.danger(c.findNode("2-0")); var d3_arm: Dictionary = intel.danger(c.findNode("3-0"))
+	_check(_ambush_same(sd0) and is_equal_approx(float(d2_arm["ratio"]), 1.3125 * b2) and is_equal_approx(float(d3_arm["ratio"]), b3)
+		and d2_arm == intel._danger(c.findNode("2-0"), false, "elite") and d3_arm == intel._danger(c.findNode("3-0"), false, "battle"),
+		"A armed linear danger(n): 2-0 projects elite (1.3125 B_2), downstream 3-0 stays ordinary battle (B_3)")
 	var st_full := _ambush_stats(full, "armed full")
 	var sr0 := _ambush_snap(); var rts: Array = intel.routes_through("2-0")
 	var ww: int = maxi(int(intel.band_index(intel._danger(c.findNode("2-0"), false, "elite")["band"])), int(intel.band_index(intel._danger(c.findNode("3-0"), false, "battle")["band"])))
@@ -674,8 +682,70 @@ func _ambush_once() -> void:
 		c = pair2[0]; intel = pair2[1]; _hunter(0.0, false, 2.0); _set_ambush_map(base, lin, false); c.RUN["ambush"] = true
 		var st_re := _ambush_stats(["2-0", "3-0"], "retreat rearm")
 		_check(st_re == st_pre and c.RUN.get("ambush") == true, "A rearming a fresh fixture reproduces the armed prefix")
+	_ambush_node_parity(base, lin)
 	c = orig_c; intel = orig_intel
 	_check(_snapshot() == orig_snap and JSON.stringify(c._enc(c.RUN)) == orig_run, "A original harness run, RNG, UID and picked state stay untouched")
+
+
+func _ambush_node_parity(base: Array, lin: Array) -> void:
+	# Issue 5195 (L1B-04): per-node danger(n) ambush projection parity with path_stats().
+	var fork1: Array = [["0-0", "1-0"], ["0-0", "1-1"], ["1-0", "2-0"], ["1-1", "2-0"], ["2-0", "3-0"], ["3-0", "4-0"], ["4-0", "5-0"], ["5-0", "6-0"]]
+	var el_1: Array = [["shipyard"], ["elite"], ["battle"], ["battle"], ["drydock"], ["shipyard"], ["boss"]]
+	# (a) Forced Col 1 patrol consumes ambush; downstream Col 2 and Col 3 stay ordinary battle matching path_stats.
+	_hunter(0.0, false, 2.0); _set_ambush_map(base, lin, true, "0-0")
+	var d1a: Dictionary = _danger_ro("1-0"); var d2a: Dictionary = _danger_ro("2-0"); var d3a: Dictionary = _danger_ro("3-0")
+	var e1a: Dictionary = intel._danger(c.findNode("1-0"), false, "elite")
+	var b1a: Dictionary = intel._danger(c.findNode("1-0"), false, "battle")
+	var b2a: Dictionary = intel._danger(c.findNode("2-0"), false, "battle")
+	var b3a: Dictionary = intel._danger(c.findNode("3-0"), false, "battle")
+	var sta: Dictionary = _ambush_stats(["1-0", "2-0", "3-0"], "node parity forced col1")
+	_check(d1a == e1a and float(d1a["ratio"]) > float(b1a["ratio"]) and d2a == b2a and d3a == b3a
+		and is_equal_approx(_ambush_inc(sta, 0), float(d1a["ratio"])) and is_equal_approx(_ambush_inc(sta, 1), float(d2a["ratio"]))
+		and is_equal_approx(_ambush_inc(sta, 2), float(d3a["ratio"])),
+		"A 5195(a): Col 1 patrol projects elite; downstream Col 2 and Col 3 stay ordinary battle matching path_stats")
+	# (b) Fork bypassing Col 1 patrol via event/elite/shipyard keeps Col 2 patrol elite while Col 3 stays ordinary battle.
+	for bypass in ["event", "elite", "shipyard"]:
+		var fcols: Array = [["shipyard"], ["battle", bypass], ["battle"], ["battle"], ["drydock"], ["shipyard"], ["boss"]]
+		_set_ambush_map(fcols, fork1, true, "0-0")
+		var f1: Dictionary = _danger_ro("1-0"); var f2: Dictionary = _danger_ro("2-0"); var f3: Dictionary = _danger_ro("3-0")
+		_check(f1 == intel._danger(c.findNode("1-0"), false, "elite") and f2 == intel._danger(c.findNode("2-0"), false, "elite")
+			and f3 == intel._danger(c.findNode("3-0"), false, "battle"),
+			"A 5195(b): %s bypass keeps Col 2 patrol elite while Col 3 stays ordinary battle" % str(bypass))
+	# (c1) Col 1 Hunter meeting on ordinary patrol does not consume ambush; Col 2 projects elite, Col 3 ordinary battle.
+	_set_ambush_map(base, lin, true, "0-0"); _hunter(1.0, true, 1.0)
+	var c1_1: Dictionary = _danger_ro("1-0"); var c1_2: Dictionary = _danger_ro("2-0"); var c1_3: Dictionary = _danger_ro("3-0")
+	_check(c1_1 == intel._danger(c.findNode("1-0"), true) and c1_2 == intel._danger(c.findNode("2-0"), false, "elite")
+		and c1_3 == intel._danger(c.findNode("3-0"), false, "battle"),
+		"A 5195(c1): Col 1 Hunter meeting preserves ambush for Col 2 patrol; Col 3 stays ordinary battle")
+	# (c2) Clock-fill strike at Col 2 ordinary patrol does not consume ambush; Col 3 projects elite matching path_stats.
+	_set_ambush_map(el_1, lin, true, "0-0"); _hunter(float(c.HUNTER_CLOCK) - _mult(), false, 1.0)
+	var c2_2: Dictionary = _danger_ro("2-0"); var c2_3: Dictionary = _danger_ro("3-0")
+	var st_cf: Dictionary = _ambush_stats(["1-0", "2-0", "3-0"], "node parity clock-fill")
+	_check(_ambush_counts(st_cf, 3, 3, 3, 12) and c2_2 == intel._danger(c.findNode("2-0"), false, "battle")
+		and c2_3 == intel._danger(c.findNode("3-0"), false, "elite") and is_equal_approx(_ambush_inc(st_cf, 2), float(c2_3["ratio"])),
+		"A 5195(c2): clock-fill strike at Col 2 preserves ambush for Col 3 patrol matching path_stats")
+	# (d) Behind-pos, unreachable, and done patrols stay unpromoted; done battle passes ambush downstream.
+	_hunter(0.0, false, 2.0)
+	var cut_cols: Array = [["shipyard"], ["battle"], ["battle", "battle"], ["battle"], ["drydock"], ["shipyard"], ["boss"]]
+	_set_ambush_map(cut_cols, lin, true, "1-0")
+	var d_pos: Dictionary = _danger_ro("1-0"); var d_cut: Dictionary = _danger_ro("2-1")
+	c.findNode("2-0")["done"] = true
+	var d_done: Dictionary = _danger_ro("2-0"); var d_after: Dictionary = _danger_ro("3-0")
+	_check(d_pos == intel._danger(c.findNode("1-0"), false, "battle") and d_cut == intel._danger(c.findNode("2-1"), false, "battle")
+		and d_done == intel._danger(c.findNode("2-0"), false, "battle") and d_after == intel._danger(c.findNode("3-0"), false, "elite"),
+		"A 5195(d): behind-pos, unreachable, and done patrols stay unpromoted; done battle passes ambush to Col 3")
+	# (e) With RUN["ambush"] false or absent, patrols stay ordinary; native elite and boss stay unchanged either way.
+	for av in [false, null]:
+		_set_ambush_map(base, lin, av, "0-0")
+		_check(_danger_ro("1-0") == intel._danger(c.findNode("1-0"), false, "battle")
+			and _danger_ro("2-0") == intel._danger(c.findNode("2-0"), false, "battle")
+			and _danger_ro("3-0") == intel._danger(c.findNode("3-0"), false, "battle"),
+			"A 5195(e): ambush=%s keeps Col 1 to 3 patrols ordinary battle" % str(av))
+	_set_ambush_map(el_1, lin, false, "0-0")
+	var el_off: Dictionary = _danger_ro("1-0"); var boss_off: Dictionary = _danger_ro("6-0")
+	c.RUN["ambush"] = true
+	_check(_danger_ro("1-0") == el_off and _danger_ro("6-0") == boss_off,
+		"A 5195(e): native elite and boss danger unchanged between ambush false and true")
 
 
 # ---------------------------------------------------------------- R: R177 Say Less
