@@ -983,7 +983,7 @@ func _begin(a) -> void:
 	_end_enemy_follow()
 	_clear_target_silhouette()
 	_threat_version = -1
-	_ghost_threat = {}; _rest_threat = {}; _aim_inspect = ""; _aim_inspect_prev = ""
+	_ghost_threat = {}; _rest_threat = {}
 	_arrival_ver = -1
 	_pursuit.clear()
 	_threat_one_ver = -1
@@ -7242,7 +7242,7 @@ func _end_flow() -> void:
 	var volley := not _fire_aim.is_empty() or not aim.is_empty()
 	_fire_aim = {}
 	aim = {}
-	_ghost_threat = {}; _rest_threat = {}; _aim_inspect = ""; _aim_inspect_prev = ""
+	_ghost_threat = {}; _rest_threat = {}
 	_hud_unpin_target()
 	_clear_board_hover()
 	if volley and is_instance_valid(board) and board.fills != null and board.rings != null:
@@ -8464,7 +8464,6 @@ func _foot_danger(foot: Array) -> int:
 # Empty when the counts are off or the map is not in for this rules version: the tag never shows a made-up 0.
 var _ghost_threat := {}
 var _rest_threat := {}
-var _aim_inspect := ""; var _aim_inspect_prev := ""
 
 
 static func ghost_exposure(ghost_keys: Array, own_keys: Array, attackers: Dictionary, dmg: Dictionary) -> Dictionary:
@@ -10309,7 +10308,9 @@ func _on_click() -> void:
 				_close_pin_only()
 			return
 		if _fire_ready(uid):
-			var prev_i := inspect; _pinned_uid = uid; target = uid; inspect = uid; _note_aim_inspect(uid, prev_i, true)
+			_pinned_uid = uid
+			target = uid
+			inspect = uid
 			sfx.play("ui_click")
 			_refresh_ui()
 			return
@@ -10331,6 +10332,7 @@ func _on_click() -> void:
 		plan = _hover_state(hk)
 		plan_k = hk
 		if atk != null:
+			if _pinned_uid == target: _pinned_uid = ""; _hud_unpin_target(); _sync_pinned_inspect()
 			target = ""   # Codex on PR 1643: the Burn and fire target is no pick of the new plan
 		atk = null
 		_aims_check()   # issue 1589: picks that still bear from the new ghost stay
@@ -10358,7 +10360,6 @@ func _close_pin_only() -> bool:
 	_pinned_uid = ""
 	if inspect == was:
 		inspect = ""   # as the card's own close button does
-		if _aim_inspect == was: _aim_inspect = ""; _sync_aim_inspect()
 	_hud_unpin_target()
 	sfx.play("ui_cancel")
 	_refresh_ui()
@@ -10368,24 +10369,17 @@ func _close_pin_only() -> bool:
 # F1: target an enemy with the ship that is up (no rules call that changes anything)
 # Issue 1589: the guns that bear go into the plan as one pick, fired from the ghost when a move is planned. A second enemy
 # takes the guns still free. An enemy no gun reaches from here, with nothing planned yet, plans a Burn and fire instead.
-func _note_aim_inspect(tid: String, prev: String, had_aim := false) -> void:
-	_aim_inspect_prev = prev if not had_aim or (prev != "" and prev != _aim_inspect) else _aim_inspect_prev; _aim_inspect = tid
-func _sync_aim_inspect() -> void:
-	var has_aim := not aims.is_empty() or atk != null
-	if _aim_inspect != "" and not (_aimed(_aim_inspect) or (atk != null and target == _aim_inspect)):
-		if inspect == _aim_inspect: inspect = target if has_aim and target != "" else _aim_inspect_prev
-		_aim_inspect = target if has_aim and target != "" else ""
-	if not has_aim: _aim_inspect = ""; _aim_inspect_prev = ""
+func _sync_pinned_inspect() -> void:
+	if _pinned_uid != "" and str(VU.get(_pinned_uid, {}).get("side", "")) == "enemy": inspect = _pinned_uid
+	elif inspect != "" and str(VU.get(inspect, {}).get("side", "")) == "enemy": inspect = ""
 
 
 func _target(tid: String) -> void:
-	var prev_inspect := inspect; var had_aim := not aims.is_empty() or atk != null
 	inspect = tid
 	plog.note("targets")
 	var guns := _firing_set(tid)
 	if not guns.is_empty():
-		_plan_step(prev_inspect)
-		_note_aim_inspect(tid, prev_inspect, had_aim)
+		_plan_step()
 		_pinned_uid = tid
 		atk = null
 		aims.append({"tid": tid, "guns": guns})
@@ -10395,14 +10389,13 @@ func _target(tid: String) -> void:
 	elif aims.is_empty():
 		# Burn and fire, also over a planned move (Artoo on PR 1643): the ghost goes to the stop the rules pick for this
 		# target, as one more step that Backspace takes back
-		_plan_step(prev_inspect)
+		_plan_step()
 		_pinned_uid = tid
 		var allow_stationary := plan == null
 		plan = null
 		plan_k = ""
 		_update_target_plan(tid, allow_stationary)
 		if target != "":
-			_note_aim_inspect(tid, prev_inspect, had_aim)
 			_clear_fire_feedback()
 			sfx.play("ui_confirm", {"gain": 0.707946})
 		else:
@@ -10500,8 +10493,8 @@ func _section_ok(tid: String, sec: String) -> bool:
 
 
 # what the plan looked like before this step (Backspace goes back to it)
-func _plan_step(prev_inspect := inspect) -> void:
-	plan_steps.append({"plan": plan, "k": plan_k, "target": target, "atk": atk, "aims": aims.duplicate(true), "armed": armed, "pinned": _pinned_uid, "inspect": prev_inspect, "aim_i": _aim_inspect, "aim_p": _aim_inspect_prev})
+func _plan_step() -> void:
+	plan_steps.append({"plan": plan, "k": plan_k, "target": target, "atk": atk, "aims": aims.duplicate(true), "armed": armed, "pinned": _pinned_uid})
 
 
 func _plan_back() -> void:
@@ -10513,10 +10506,7 @@ func _plan_back() -> void:
 	aims = s["aims"]
 	armed = int(s["armed"])
 	_pinned_uid = str(s.get("pinned", ""))
-	var next_ai := str(s.get("aim_i", "")); var next_ap := str(s.get("aim_p", ""))
-	if _aim_inspect != "" and inspect == _aim_inspect: inspect = str(s.get("inspect", "")) if next_ai != "" else _aim_inspect_prev
-	elif (inspect == "" or inspect == next_ap) and next_ai != "": inspect = str(s.get("inspect", ""))
-	_aim_inspect = next_ai; _aim_inspect_prev = next_ap; _sync_aim_inspect()
+	_sync_pinned_inspect()
 	if _pinned_uid == "":
 		_hud_unpin_target()
 	_sync_input_state()
@@ -10534,17 +10524,18 @@ func _plan_clear() -> void:
 	plan_k = ""
 	target = ""
 	_pinned_uid = ""
+	_sync_pinned_inspect()
 	atk = null
 	aims = []
 	plan_steps = []
-	_sync_aim_inspect()
 	_hud_unpin_target()
 	_sync_input_state()
 
 
 # after the ghost moves or turns: keep each pick's guns that still bear from it, and say which picks fell away
 func _aims_check() -> void:
-	if aims.is_empty(): _sync_aim_inspect(); return
+	if aims.is_empty():
+		return
 	var keep: Array = []
 	var lost := PackedStringArray()
 	var taken: Array = []
@@ -10563,9 +10554,9 @@ func _aims_check() -> void:
 		target = "" if aims.is_empty() else str(aims[-1]["tid"])
 	if _pinned_uid != "" and not _aimed(_pinned_uid) and _pinned_uid != target and VU.get(_pinned_uid, {}).get("side", "") == "enemy":
 		_pinned_uid = target
+		_sync_pinned_inspect()
 		if _pinned_uid == "":
 			_hud_unpin_target()
-	_sync_aim_inspect()
 	_sync_input_state()
 	if not lost.is_empty():
 		hud.toast("No gun bears on %s from here: that pick is dropped." % ", ".join(lost))
@@ -10711,7 +10702,8 @@ func _after_batches() -> void:
 			_tip_retire_seen("fired", "activation_complete")
 			plog.close("rules")
 	if target != "" and (not VU.has(target) or VU[target]["dead"]):
-		target = ""; atk = null; _sync_aim_inspect()
+		if _pinned_uid == target: _pinned_uid = ""
+		target = ""; atk = null; _sync_pinned_inspect()
 	if active != "":
 		if sel != active:
 			sel = active
@@ -11528,8 +11520,6 @@ func _on_action(name: String, arg) -> void:
 			_pinned_uid = ""
 			if inspect == cid:
 				inspect = ""
-				if _aim_inspect == cid: _aim_inspect = ""
-			_sync_aim_inspect()
 			_hud_unpin_target()
 			_sync_input_state()
 			if sfx != null:
