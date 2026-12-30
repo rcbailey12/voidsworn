@@ -461,11 +461,15 @@ func migrateRun(r, renamed: Array = []) -> Variant:
 		_migrate_ledger(r)
 	return r
 
+static func _finite_cap(run: Dictionary) -> bool:
+	var cap = run.get("cpCap")
+	return (cap is int or cap is float) and is_finite(float(cap))
+
 # Old checkpoints and round snapshots included the equipped Ledger in permanent capacity.
 func _migrate_ledger(run: Dictionary) -> void:
 	var relics = run.get("relics")
-	if relics is Array and relics.has("ledger2") and not run.get("ledgerBaseCap", false):
-		run["cpCap"] = float(run["cpCap"]) - 1
+	if relics is Array and relics.has("ledger2") and not run.get("ledgerBaseCap", false) and _finite_cap(run):
+		run["cpCap"] = float(run["cpCap"]) - 1.0
 		run["ledgerBaseCap"] = true
 func runDefaults() -> Dictionary:
 	return {"fac": "sunward", "foes": null, "admiral": "vex", "credits": 0, "cpCap": 10, "sector": 1, "relics": [], "inventory": [], "fleet": [], "pos": null,
@@ -1669,9 +1673,10 @@ func changeFleet(fn: Callable) -> void:
 		var s = RUN["fleet"][i]; adjustHull(s, b[i], derive(s)["maxHp"])
 func commandCap() -> float:
 	if RUN == null: return 0.0
+	var base: float = float(RUN["cpCap"]) if _finite_cap(RUN) else 0.0
 	var relics = RUN.get("relics")
-	if not relics is Array: return float(z0(RUN.get("cpCap")))
-	return float(z0(RUN.get("cpCap"))) + (1.0 if relics.has("ledger2") else 0.0) + float(z0(runFx().get("bossCp")))   # issue 4942 Mandate Registry Relay
+	if not relics is Array: return base
+	return base + (1.0 if relics.has("ledger2") else 0.0) + float(z0(runFx().get("bossCp")))   # issue 4942 Mandate Registry Relay
 func fleetCP() -> float:
 	var t = 0.0
 	for s in RUN["fleet"]: t += float(HULLS[s["tpl"]]["cp"])
@@ -3602,6 +3607,7 @@ func _resume_saved_battle() -> bool:
 		res = _unpack_outcome(sb) if decided else battle_restore.call(sb)
 		if res is Dictionary and res.has("launch_error"): return true   # the host is returning to title, keep the checkpoint untouched
 		if not (res is Dictionary) or res.has("error") or not (res.get("B") is Dictionary) or not (res.get("run") is Dictionary): why = str(res.get("error", "restore failed")) if res is Dictionary else "restore failed"
+		elif _unplayable_run(res["run"]) or not _finite_cap(res["run"]): why = "the snapshot has the wrong shape"
 	if why != "":
 		saved_battle = null
 		push_warning("campaign: the round save was not used (%s); back to the last checkpoint" % why)
@@ -3647,7 +3653,7 @@ func _unpack_outcome(sb: Dictionary) -> Dictionary:
 		SaveRename.faction_tree(cfg, last_load_renamed, "battle cfg")
 		SaveRename.hunter_cfg(cfg, last_load_renamed)
 		SaveRename.faction_tree(b["units"], last_load_renamed, "battle units")
-	if _unplayable_run(root["run"]): return {"error": "the snapshot has the wrong shape"}
+	if _unplayable_run(root["run"]) or not _finite_cap(root["run"]): return {"error": "the snapshot has the wrong shape"}
 	b["busy"] = false   # decided with enemy orders still queued, it was saved in the middle of their turn
 	return root
 
@@ -4035,7 +4041,7 @@ func ACT_lateBuy(id: String) -> void:
 		st["bought"].append(o["r"]); changeFleet(func(): addRelic(o["r"]))
 		toast(relicName(o["r"]) + " is yours. " + relicDesc(o["r"]))
 	else:
-		st["cp"] = true; RUN["lateCp"] = float(z0(RUN.get("lateCp"))) + 1; RUN["cpCap"] = float(RUN["cpCap"]) + 1
+		st["cp"] = true; RUN["lateCp"] = float(z0(RUN.get("lateCp"))) + 1; RUN["cpCap"] = (float(RUN["cpCap"]) if _finite_cap(RUN) else float(runDefaults()["cpCap"])) + 1.0
 		toast("Command grows: " + numstr(commandCap()) + " command points.")
 	tel("shop", {"k": "late", "id": id, "cost": o["cost"]}); shipyardScreen(yard_node)
 # issue 1178: Eclipse core recovery (twin of campaign_run.js coreCost / ACT.restoreCore)
@@ -6439,7 +6445,7 @@ func _advance_sector() -> void:
 	if float(RUN["sector"]) >= 3:
 		endRun(true); return
 	var prev = hunterActive()
-	RUN["sector"] = float(RUN["sector"]) + 1; RUN["cpCap"] = float(RUN["cpCap"]) + 3; RUN["map"] = genSector(int(RUN["sector"])); RUN["pos"] = null
+	RUN["sector"] = float(RUN["sector"]) + 1; RUN["cpCap"] = (float(RUN["cpCap"]) if _finite_cap(RUN) else float(runDefaults()["cpCap"])) + 3.0; RUN["map"] = genSector(int(RUN["sector"])); RUN["pos"] = null
 	if jt(prev): _assign_next_hunter(prev)
 	var observed = prev.get("seen") if jt(prev) else null
 	var na = hunterAdapt(false, prev) if jt(prev) else null   # B4, #121 (A4): the outgoing commander adapts once, from his own seen
