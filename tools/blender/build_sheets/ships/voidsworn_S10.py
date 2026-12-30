@@ -151,6 +151,35 @@ def build_parts(meta, raw, length):
         yield dict(part, count=len(triangles)), triangles
 
 
+INTERIOR_V2_SUFFIXES = (
+    '_vigil_lamp',
+    '_vigil_core',
+    '_machinery',
+    '_magazine',
+    '_bridge',
+    '_frame',
+    '_deck',
+    '_crew',
+)
+INTERIOR_LIGHTS = {
+    'vigil_lamp': ((1.0, 0.5, 0.14), 0.82),
+    'vigil_core': ((1.0, 0.5, 0.14), 4.0),
+}
+
+
+def _interior_dress(name):
+    """Recover interior_kit dress_of room id and member kind from frozen V16-HYBRID part names."""
+    if name.startswith('in_v2_'):
+        dup = name.endswith('.001')
+        body = (name[:-4] if dup else name)[len('in_v2_'):]
+        for sfx in INTERIOR_V2_SUFFIXES:
+            if body.endswith(sfx):
+                return 'in_' + body[:-len(sfx)], sfx[1:], dup
+    if name.startswith('in_rb_watch_'):
+        return 'in_rb_watch', name[len('in_rb_watch_'):], False
+    return None, None, False
+
+
 def build(K):
     import bpy
     import kit
@@ -174,6 +203,7 @@ def build(K):
             pivot[k] = v
         pivot['slot'] = 'T'
         pivot['turret'] = 1
+    interior_names = {p['name'].removeprefix('IN__') for p in c['parts'] if p['role'] == 'interior'}
     for part, triangles in build_parts(c, raw, length):
         data = triangles.reshape(-1, 12)
         name = part['name'].removeprefix('EX__').removeprefix('IN__')
@@ -225,6 +255,19 @@ def build(K):
             mat['interior_zone'] = zone
             mat['interior_role'] = {'deck': 'deck', 'frame': 'frame', 'machinery': 'machinery',
                                     'vigil_core': 'core', 'vigil_lamp': 'wall'}[zone]
+            if zone in INTERIOR_LIGHTS:
+                light_rgb, light_strength = INTERIOR_LIGHTS[zone]
+                nt = getattr(mat, 'node_tree', None)
+                bsdf = nt.nodes.get('Principled BSDF') if nt is not None else None
+                if bsdf is not None:
+                    bsdf.inputs['Emission Color'].default_value = (*light_rgb, 1.0)
+                    bsdf.inputs['Emission Strength'].default_value = light_strength
+            dress_of, v2_kind, is_dup = _interior_dress(name)
+            if dress_of:
+                ob['dress_of'] = dress_of
+                if (v2_kind == 'frame' and not dress_of.startswith(('in_deck_', 'in_bh_', 'in_rb_'))
+                        and (is_dup or (name + '.001') not in interior_names)):
+                    ob['bay_member'] = 'portal'
         if turning:
             ob.parent = pivot
             ob['turret'] = 1

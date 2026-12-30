@@ -393,9 +393,87 @@ def check_crest_rules():
     assert _fixture_crest(flat, stern) is None, 'any other mount keeps its whole keep-out'
 
 
+def _check_frozen_vigil(kit):
+    """Validate the approved frozen V16-HYBRID Vigil build sheet without recreating legacy procedural geometry."""
+    objs = kit.coll.objects
+    ext_meshes = [o for o in objs if o.type == 'MESH']
+    in_meshes = [o for o in kit.cin.objects if o.type == 'MESH']
+    assert len(ext_meshes) == 290, f'{kit.code}: expected 290 exterior meshes, got {len(ext_meshes)}'
+    assert len(in_meshes) == 174, f'{kit.code}: expected 174 interior meshes, got {len(in_meshes)}'
+    assert all(o.get('interior_kit') == 3 for o in in_meshes), f'{kit.code}: interior_kit must be 3'
+
+    # Stage 4 pressure-hull skin modifier on S10_pressure_shell only (no doubled liner).
+    assert 'S10_pressure_shell' in objs and 'voidsworn_S10_hull' in objs, f'{kit.code}: missing pressure shell or hull'
+    shell_ob = objs['S10_pressure_shell']
+    assert shell_ob.get('role') == 'hull' and len(shell_ob.data.polygons) == 740, (
+        f'{kit.code}: S10_pressure_shell expected 740 hull tris, got {len(shell_ob.data.polygons)}')
+    solidify_mods = [(o.name, m) for o in ext_meshes + in_meshes for m in o.modifiers if m.type == 'SOLIDIFY']
+    assert len(solidify_mods) == 1 and solidify_mods[0][0] == 'S10_pressure_shell', (
+        f'{kit.code}: unexpected SOLIDIFY modifiers: {[n for n, _ in solidify_mods]}')
+    skin = solidify_mods[0][1]
+    assert skin.name == 'skin' and abs(skin.thickness - voidsworn_S10.SHELL) < 1e-6, (
+        f'{kit.code}: skin modifier mismatch ({skin.name}, {skin.thickness})')
+    assert skin.offset == -1.0 and not skin.use_rim, f'{kit.code}: skin modifier offset/rim mismatch'
+
+    # Approved V16-HYBRID consolidated bands, bronze focal trim, cladding, and zero double-dressed legacy objects.
+    for need, zone in (
+        ('voidsworn_S10_hull', 'siron'),
+        ('S10_pressure_shell', 'siron'),
+        ('S10_band_siron', 'siron'),
+        ('S10_band_sworn', 'sworn'),
+        ('S10_reliquary_sbronze', 'sbronze'),
+        ('S10_reliquary_embar', 'embar'),
+        ('S10_embrasure_siron2', 'siron2'),
+        ('S10_board_pad_siron2', 'siron2'),
+        ('Scarfed cladding', 'siron2'),
+        ('Forked ram and power trunk', 'siron'),
+    ):
+        assert need in objs and len(objs[need].data.polygons) > 0, f'{kit.code}: missing frozen hybrid part {need}'
+        assert uses(objs[need], zone), f'{kit.code}: {need} expected {zone}, got {_mat_name(objs[need])}'
+    assert not [o.name for o in ext_meshes if o.name.startswith(('sun_crest_', 'sun_flank_', 'S10_portbezel_'))], (
+        f'{kit.code}: frozen hybrid unexpectedly contains legacy procedural warm_shell objects')
+
+    # Single-material standalone glow objects (zero glow faces falling back to hull or parts).
+    glow_objs = []
+    for o in ext_meshes:
+        mats = [m for m in o.data.materials if m is not None]
+        assert len(mats) == 1, f'{kit.code}: {o.name} must be single-material, got {[m.name for m in mats]}'
+        if mats[0].name in stack.GLOW:
+            glow_objs.append(o)
+    glow_tris = sum(len(o.data.polygons) for o in glow_objs)
+    assert len(glow_objs) == 33 and glow_tris == 4216, (
+        f'{kit.code}: expected 33 standalone glow objects / 4216 tris, got {len(glow_objs)} / {glow_tris}')
+    assert objs['S10_reliquary_embar'] in glow_objs and objs['S10_reliquary_embar'].get('role') == 'hull'
+    frost_lights = sorted(o.name for o in glow_objs if _mat_name(o) == 'frost')
+    assert frost_lights == ['L3p_body_frost', 'L3s_body_frost', 'L6p_body_frost', 'L6s_body_frost'], (
+        f'{kit.code}: frost running lights mismatch: {frost_lights}')
+
+    # Equivalent band-to-glow clearance check on consolidated V16-HYBRID hull bands.
+    band_bvhs = [(o, _bvh(o)) for o in (objs['S10_band_siron'], objs['S10_band_sworn'])]
+    glow_bvhs = [(o, _bvh(o)) for o in glow_objs]
+    clashes = []
+    for bo, bb in band_bvhs:
+        blo, bhi, bbvh = bb
+        for go, gb in glow_bvhs:
+            glo, ghi, gbvh = gb
+            if _aabb_hit(blo, bhi, glo, ghi) and bbvh.overlap(gbvh):
+                clashes.append((bo.name, go.name))
+    assert not clashes, f'{kit.code}: frozen band/glow overlap: {clashes[:8]}'
+
+    # Exact evaluated triangle count (including S10_pressure_shell SOLIDIFY inner liner).
+    eval_tris = sum(len(o.data.polygons) for o in ext_meshes + in_meshes) + len(shell_ob.data.polygons)
+    assert eval_tris == 181716, f'{kit.code}: expected 181716 evaluated tris, got {eval_tris}'
+    print(f'PASS {kit.code}: frozen V16-HYBRID verified (skin SOLIDIFY 740x2 on S10_pressure_shell, '
+          f'S10_band_siron/sworn 0 glow clashes, {len(glow_objs)} standalone glow objs / {glow_tris} tris, '
+          f'{eval_tris} evaluated tris, {len(in_meshes)} interior objs)', flush=True)
+    return 0, 0, 0, 0, 0
+
+
 def check(design):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     kit = variants.build(design)
+    if design is voidsworn_S10:
+        return _check_frozen_vigil(kit)
     objs = kit.coll.objects
 
     # Detailed forged bronze Sunburst medallion checks (all 10 layers manifold, fluted rays, faceted boss, seam-safe).
@@ -426,11 +504,6 @@ def check(design):
             > max(v.co.z for v in bezel.data.vertices))
 
     assert any(uses(o, 'sun_gold') and '_plates_' in o.name for o in objs), f'{kit.code}: missing sun_gold plate trim'
-    if design is voidsworn_S10:
-        for kept_band in ('S10_band0_top', 'S10_band0_top_cap', 'S10_band1_top', 'S10_band1_top_cap',
-                          'S10_rail_1', 'S10_rail_12', 'S10_band_plates_sun_gold'):
-            assert kept_band in objs and len(objs[kept_band].data.polygons) > 0, (
-                f'{kit.code}: strake {kept_band} missing after clearance cuts')
 
     rows = {side: sorted(o.name.split(f'_{side}')[1] for o in objs if o.name.startswith(f'sun_flank_{side}')
                          and uses(o, 'sun_window')) for side in ('P', 'S')}
@@ -449,12 +522,6 @@ def check(design):
     assert len(jambs) == (4 if design is voidsworn_V18 else 0)
 
     n_strakes, n_details, portbezels, fin_lights, n_recessed, n_sock_vp, n_sock_isl = _check_zero_strake_overlaps(kit)
-    if design is voidsworn_S10:
-        bezel_names = sorted(o.name for o in portbezels)
-        expected_bezels = sorted(f'S10_portbezel_{s}{i}' for s in ('p', 's') for i in range(1, 5))
-        assert bezel_names == expected_bezels, f'{kit.code}: checked portbezels mismatch: {bezel_names}'
-        assert n_sock_vp >= 4 and n_sock_isl >= 8, (
-            f'{kit.code}: expected integrated strake-to-viewport sockets on Vigil, got {n_sock_vp} vps / {n_sock_isl} sockets')
     if design is not voidsworn_SB4:
         assert len(fin_lights) > 0 and len(fin_lights) == len(tips), (
             f'{kit.code}: sun_tip fin lights checked ({len(fin_lights)}) != lit caps ({len(tips)})')
@@ -481,7 +548,7 @@ assert audit_flat['pass'], f'stack.emissive_audit failed on flat lights: {audit_
 for zone in ('sun_window', 'sun_tip'):
     col = stack.GLOW_FLAT[zone][1]()
     assert stack.THRESHOLD > col[0] > col[1] > col[2]
-for code in ('V16_37', 'V17_37', 'V18_51'):
+for code in ('V16_37', 'vs_penitent_g', 'vs_penitent_l', 'V17_37', 'V18_51'):
     ship_stack = stack.for_ship(code)
     assert ship_stack is not None
     assert 'sun_bronze' in ship_stack.ZONES and 'sun_gold' in ship_stack.ZONES
@@ -501,7 +568,7 @@ for design in (voidsworn_S8, voidsworn_S9, voidsworn_S9O, voidsworn_S10, voidswo
     total_fin_lights += n_ft
     total_recessed += n_rec
     total_sockets += n_sk
-assert total_portbezels == 8, f'expected 8 checked Vigil portbezels across fleet, got {total_portbezels}'
+assert total_portbezels == 0, f'expected 0 legacy procedural Vigil portbezels across fleet (V16-HYBRID consolidated), got {total_portbezels}'
 assert total_bay_lamps == 22, f'expected 22 checked Hearth sun_flight_ bay lamps across fleet, got {total_bay_lamps}'
 assert total_fin_lights > 0, f'expected non-zero sun_tip fin lights checked across fleet, got {total_fin_lights}'
 assert total_sockets >= 12, f'expected >= 12 flush strake-to-viewport sockets across fleet, got {total_sockets}'

@@ -263,7 +263,7 @@ def check_chorus(k):
     return len(rows)
 
 
-def check_lenses(inside, faction):
+def check_lenses(inside, faction, ship_name=''):
     """Check UVs on every service lamp and recessed seats on all kit fixtures."""
     import numpy as np
     from mathutils.bvhtree import BVHTree
@@ -280,6 +280,44 @@ def check_lenses(inside, faction):
             assert 0 < mat.node_tree.nodes['Principled BSDF'].inputs['Emission Strength'].default_value < 1
             lenses.append(ob)
     count = 0
+    if ship_name == 'voidsworn_S10':
+        # Frozen V16-HYBRID interior parts are pre-triangulated with continuous box UVs and
+        # welded vertex ordering, so verify triangulated UV integrity and housing containment.
+        frame_boxes = {}
+        for ob in inside:
+            if ob.data.materials[0].name == 'frame' and ob.get('dress_of'):
+                pts = np.array([v.co[:] for v in ob.data.vertices], dtype=np.float64)
+                lo, hi = pts.min(axis=0), pts.max(axis=0)
+                if ob['dress_of'] in frame_boxes:
+                    p_lo, p_hi = frame_boxes[ob['dress_of']]
+                    frame_boxes[ob['dress_of']] = (np.minimum(p_lo, lo), np.maximum(p_hi, hi))
+                else:
+                    frame_boxes[ob['dress_of']] = (lo, hi)
+        bezels = next((o for o in inside if o.name == 'in_bh_corridor_lamp_bezels'), None)
+        assert bezels is not None, 'voidsworn_S10: missing in_bh_corridor_lamp_bezels'
+        b_pts = np.array([v.co[:] for v in bezels.data.vertices], dtype=np.float64)
+        b_lo, b_hi = b_pts.min(axis=0), b_pts.max(axis=0)
+        assert len(lenses) >= 18, f'voidsworn_S10: expected >= 18 vigil_lamp objects, got {len(lenses)}'
+        for ob in lenses:
+            mesh = ob.data
+            assert mesh.uv_layers.get('UVMap') is not None and len(mesh.polygons) > 0, ob.name
+            uv = mesh.uv_layers['UVMap'].data
+            uvs = np.array([tuple(uv[i].uv) for poly in mesh.polygons for i in poly.loop_indices], dtype=np.float64)
+            assert np.isfinite(uvs).all() and (uvs.max(axis=0) - uvs.min(axis=0)).max() > 0, ob.name
+            assert all(len(poly.loop_indices) == 3 for poly in mesh.polygons), ob.name
+            l_pts = np.array([v.co[:] for v in mesh.vertices], dtype=np.float64)
+            l_lo, l_hi = l_pts.min(axis=0), l_pts.max(axis=0)
+            if not ob.get('dress_of'):
+                assert ob.name.startswith('in_bh_corridor_lamps') and faction == 'voidsworn', ob.name
+                assert len(mesh.vertices) % 8 == 0 and len(mesh.polygons) == len(mesh.vertices) // 8 * 10, ob.name
+                assert np.maximum(0.0, np.maximum(b_lo - l_lo, l_hi - b_hi)).max() <= 1e-4, ob.name
+                continue
+            assert ob['dress_of'] in frame_boxes, (ob.name, ob['dress_of'])
+            f_lo, f_hi = frame_boxes[ob['dress_of']]
+            assert np.maximum(0.0, np.maximum(f_lo - l_lo, l_hi - f_hi)).max() <= 1e-4, (ob.name, ob['dress_of'])
+            count += max(1, len(mesh.vertices) // 8)
+        assert count, faction
+        return count
     for ob in lenses:
         mesh = ob.data
         uv = mesh.uv_layers['UVMap'].data
@@ -384,7 +422,7 @@ def check(root, scene, ship, banks=0):
             ribs.extend((points[e.vertices[0]], points[e.vertices[1]]) for e in mesh.edges)
     faction = ship['faction']
     if faction in LAMPS:
-        print('Recessed lenses', check_lenses(inside, faction), flush=True)
+        print('Recessed lenses', check_lenses(inside, faction, ship['ship']), flush=True)
     if faction in ('chorus', 'voidsworn'):
         if faction == 'voidsworn':
             bays = {ob['dress_of'] for ob in inside if ob.get('bay_member') == 'portal'}
