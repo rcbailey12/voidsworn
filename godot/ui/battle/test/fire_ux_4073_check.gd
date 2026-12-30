@@ -679,11 +679,13 @@ func _check_live() -> void:
 	# Inject only UI offers, never issue a ram.
 	var offers: Dictionary = b._ui(sid)
 	var saved := offers.duplicate()
+	var off_id := str(enemies[1]["id"])
 	offers.ram = {"target": foe_id}
 	for special in ["ram", "blink", "nova"]:
 		b.mode = special
 		var verb: String = special.capitalize() if special in ["ram"] else ""
-		check(b._click_verb(foe_id) == verb and b._click_verb(sid).is_empty(), special + " never offers an ordinary shot")
+		check(b._click_verb(foe_id) == verb and b._click_verb(off_id).is_empty() and b._click_verb(sid).is_empty(),
+			special + " never offers an ordinary shot")
 	b.mode = ""
 	offers.clear()
 	offers.merge(saved)
@@ -744,7 +746,7 @@ func _rmb(p: Vector2, pressed: bool) -> InputEventMouseButton:
 	return e
 
 
-func _check_track_1c_regressions(b, shooter: Dictionary, foe: Dictionary, _enemies: Array) -> void:
+func _check_track_1c_regressions(b, shooter: Dictionary, foe: Dictionary, enemies: Array) -> void:
 	var sid := str(shooter["id"])
 	var foe_id := str(foe["id"])
 	var fq := int(foe["q"])
@@ -909,6 +911,62 @@ func _check_track_1c_regressions(b, shooter: Dictionary, foe: Dictionary, _enemi
 		check(b.mode == "" and b.plan == null and b.aims.is_empty() and b.batches.is_empty(),
 			"4128 FSM: off-target click during mode == 'ram' cancels ram and returns without fallthrough")
 		offers.ram = old_ram
+
+	# 6b. Issue 5147: off-target enemy hover while Ram is armed shows Click to cancel Ram. on aim and burn branches
+	check(enemies.size() >= 3, "5147 ram hint: scenario has armed target, ready off-target, and burn off-target")
+	if enemies.size() >= 3:
+		var ready_foe: Dictionary = enemies[1]
+		var burn_foe: Dictionary = enemies[2]
+		var b_pos0 := Vector2i(int(burn_foe["q"]), int(burn_foe["r"]))
+		var dir: Array = b.api.R.DIRS[int(shooter["facing"])]
+		var max_r := 0
+		for w in shooter["weapons"]:
+			if str(w.get("k", "")) != "flak":
+				max_r = maxi(max_r, int(w["r"]))
+		burn_foe.merge({"q": int(shooter["q"]) + (max_r + 1) * int(dir[0]), "r": int(shooter["r"]) + (max_r + 1) * int(dir[1])}, true)
+		b._ui_cache.clear()
+		b._sync(b.api.view())
+		var ram_rules := JSON.stringify(b.api.view())
+		var tip_of := func(u: Dictionary) -> String:
+			b.hover = Vector2i(int(u["q"]), int(u["r"]))
+			return str(b._tip())
+		var plain_ready: String = tip_of.call(ready_foe)
+		var plain_burn: String = tip_of.call(burn_foe)
+		check(not b._firing_set(str(ready_foe["id"])).is_empty() and b._firing_set(str(burn_foe["id"])).is_empty()
+			and b._attack_move(str(burn_foe["id"])) != null and plain_ready.contains("Click to aim")
+			and not plain_ready.contains("Click to cancel Ram.") and plain_burn.contains("Click to plan a burn")
+			and not plain_burn.contains("Click to cancel Ram."), "5147 ram hint: non-Ram hover keeps aim and burn prompts")
+		var ram_offers: Dictionary = b._ui(sid)
+		var prev_ram = ram_offers.get("ram")
+		ram_offers["ram"] = {"target": foe_id, "path": [], "dmg": 5, "soak": 1, "recoil": 3, "section": "prow"}
+		b._ram_press()
+		await _frames(2)
+		var old_obj = b.V.get("obj")
+		b.V["obj"] = {"type": "hold", "hex": {"q": int(ready_foe["q"]), "r": int(ready_foe["r"])}, "score": 1, "escore": 2}
+		var ram_target_tip: String = tip_of.call(foe)
+		var ram_ready_tip: String = tip_of.call(ready_foe)
+		var ram_burn_tip: String = tip_of.call(burn_foe)
+		b.V["obj"] = old_obj
+		var no_other := func(t: String) -> bool: return not t.contains("Click to aim") and not t.contains("Click again to fire") and not t.contains("Click to reopen") and not t.contains("Click to plan a burn")
+		check(ram_target_tip.contains("recoil") and ram_target_tip.contains("Click the target or press") and not ram_target_tip.contains("Click to cancel Ram."),
+			"5147 ram hint: armed Ram target keeps its Ram forecast")
+		check(ram_ready_tip.count("Click to cancel Ram.") == 1 and ram_ready_tip.find(str(ready_foe["name"])) >= 0 and ram_ready_tip.find(str(ready_foe["name"])) < ram_ready_tip.find("Click to cancel Ram.")
+			and ram_ready_tip.contains("Relay") and ram_ready_tip.contains(Battle.RELAY_RULE) and ram_ready_tip.find("Click to cancel Ram.") < ram_ready_tip.find("Relay") and no_other.call(ram_ready_tip) and b._click_verb(str(ready_foe["id"])).is_empty(),
+			"5147 ram hint: ready off-target enemy shows Click to cancel Ram. with forecast and relay footer")
+		check(ram_burn_tip.count("Click to cancel Ram.") == 1 and ram_burn_tip.contains(str(burn_foe["name"])) and ram_burn_tip.contains("0 damage") and no_other.call(ram_burn_tip) and b._click_verb(str(burn_foe["id"])).is_empty(),
+			"5147 ram hint: burn-only off-target enemy shows Click to cancel Ram. instead of burn prompt")
+		for off_foe: Dictionary in [ready_foe, burn_foe]:
+			if b.mode != "ram":
+				b._ram_press()
+				await _frames(2)
+			_click_hex(b, int(off_foe["q"]), int(off_foe["r"]))
+			await _frames(2)
+			check(b.mode == "" and b.sel == sid and b.plan == null and b.atk == null and b.aims.is_empty() and b.target == "" and b._pinned_uid == "" and b.batches.is_empty() and JSON.stringify(b.api.view()) == ram_rules,
+				"5147 ram hint: off-target click on %s cancels Ram cleanly" % str(off_foe["id"]))
+		ram_offers["ram"] = prev_ram
+		burn_foe.merge({"q": b_pos0.x, "r": b_pos0.y}, true)
+		b._ui_cache.clear()
+		b._sync(b.api.view())
 
 	# 7. Nova & e_spread float dedup + zero "-0" float suppression (#003)
 	var nova_evs := [
