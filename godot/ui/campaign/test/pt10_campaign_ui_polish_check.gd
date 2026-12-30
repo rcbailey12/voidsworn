@@ -221,7 +221,7 @@ func _check_field_manual() -> void:
 	await _resize(SIZES[0], 1.3); _new_run("sunward", "vex", 4907); C.titleScreen(); ui.render(); await _frames(3)
 	var snap := _snapshot(); C.helpScreen(); ui.render(); await _frames(4)
 	var topics: Dictionary = ui._help_topics(ui._help_bindings()); var tabs: Array = ui.page_box.find_children("Help_*", "Button", true, false)
-	var man := ui.page_box.find_child("FieldManualUpper", true, false) as Control; var sc: ScrollContainer = ui._page_scroll
+	var man: Control = ui.page_box.find_child("FieldManualUpper", true, false) as Control; var sc: ScrollContainer = ui._page_scroll
 	var caps: Array = ui.page_box.find_children("*", "Label", true, false).filter(func(l: Node) -> bool: return not l.is_queued_for_deletion() and l.has_meta("help_caption")).map(func(l: Node) -> String: return (l as Label).text)
 	check(ui._help_topic == HD.TOPIC and topics.size() == 13 and tabs.size() == 13 and str(topics.keys()[0]) == HD.TOPIC and str(topics.keys()[-1]) == "Rules reference", "fresh Help opens on Field manual with 13 topics")
 	check(caps == [HD.CAPTION_A1, HD.CAPTION_A2, HD.CAPTION_B1, HD.CAPTION_B2] and man != null and sc != null and man.get_global_rect().position.x >= sc.get_global_rect().position.x - 2.0 and man.get_global_rect().end.x <= sc.get_global_rect().end.x + 2.0 and not man.find_children("*", "Control", true, false).any(func(n: Node) -> bool: return (n as Control).focus_mode != Control.FOCUS_NONE or (n as Control).mouse_filter != Control.MOUSE_FILTER_IGNORE) and man.accessibility_description.contains("Flank weapons") and man.accessibility_description.contains("120 degree front cone") and man.accessibility_description.contains("Stern hits"), "Field manual renders 4 captions, quiet art in well, and accessibility copy")
@@ -230,12 +230,12 @@ func _check_field_manual() -> void:
 	await _tap_key(KEY_PAGEDOWN, true); mod_v = sc.scroll_vertical
 	await _tap_key(KEY_PAGEDOWN); pd_v = sc.scroll_vertical
 	await _tap_key(KEY_END); end_v = sc.scroll_vertical
-	var b2 := ui.page_box.find_children("*", "Label", true, false).filter(func(l: Node) -> bool: return not l.is_queued_for_deletion() and str(l.get_meta("help_caption", "")) == "B2")
+	var b2: Array = ui.page_box.find_children("*", "Label", true, false).filter(func(l: Node) -> bool: return not l.is_queued_for_deletion() and str(l.get_meta("help_caption", "")) == "B2")
 	var b2_ok: bool = b2.size() == 1 and sc.get_global_rect().grow(2.0).encloses((b2[0] as Control).get_global_rect())
 	await _tap_key(KEY_PAGEUP); pu_v = sc.scroll_vertical
 	await _tap_key(KEY_HOME)
 	check(mod_v == 0 and pd_v > 0 and end_v >= pd_v and pu_v < end_v and sc.scroll_vertical == 0 and b2_ok, "PageDown/End/PageUp/Home scroll manual cleanly and reach B2")
-	var last_tab := ui.page_box.find_child("Help_Rules_reference", true, false) as Button; var rail := ui.page_box.find_child("HelpTopics", true, false) as Control
+	var last_tab: Button = ui.page_box.find_child("Help_Rules_reference", true, false) as Button; var rail: Control = ui.page_box.find_child("HelpTopics", true, false) as Control
 	if last_tab != null:
 		last_tab.grab_focus(); await _frames(2)
 	var tab_ok: bool = last_tab != null and rail != null and rail.get_global_rect().grow(2.0).encloses(last_tab.get_global_rect())

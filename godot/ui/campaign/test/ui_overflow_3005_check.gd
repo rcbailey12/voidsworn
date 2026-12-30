@@ -557,12 +557,12 @@ func _audit_progression_lineage_help() -> void:
 				ui.render()
 				await settle()
 				if topic == HD.TOPIC:
-					var man := ui.page_box.find_child("FieldManualUpper", true, false) as Control; var sc: ScrollContainer = ui._page_scroll
+					var man: Control = ui.page_box.find_child("FieldManualUpper", true, false) as Control; var sc: ScrollContainer = ui._page_scroll as ScrollContainer
 					var caps: Array = ui.page_box.find_children("*", "Label", true, false).filter(func(l: Node) -> bool: return not l.is_queued_for_deletion() and l.has_meta("help_caption")).map(func(l: Node) -> String: return (l as Label).text)
 					check(caps == [HD.CAPTION_A1, HD.CAPTION_A2, HD.CAPTION_B1, HD.CAPTION_B2] and man != null and not man.find_children("*", "Control", true, false).any(func(n: Node) -> bool: return (n as Control).focus_mode != Control.FOCUS_NONE or (n as Control).mouse_filter != Control.MOUSE_FILTER_IGNORE), "Help/%s %s: 4 exact captions and quiet art" % [topic, base_tag])
 					if sc != null:
 						sc.scroll_vertical = maxi(0, int(ceilf(sc.get_v_scroll_bar().max_value - sc.get_v_scroll_bar().page))); await settle(2)
-						var b2 := ui.page_box.find_children("*", "Label", true, false).filter(func(l: Node) -> bool: return not l.is_queued_for_deletion() and str(l.get_meta("help_caption", "")) == "B2")
+						var b2: Array = ui.page_box.find_children("*", "Label", true, false).filter(func(l: Node) -> bool: return not l.is_queued_for_deletion() and str(l.get_meta("help_caption", "")) == "B2")
 						check(b2.size() == 1 and sc.get_global_rect().grow(2.0).encloses((b2[0] as Control).get_global_rect()), "Help/%s %s: last tile reachable in well" % [topic, base_tag])
 						sc.scroll_vertical = 0; await settle(2)
 				elif topic == "Keys":

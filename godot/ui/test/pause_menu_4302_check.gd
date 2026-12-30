@@ -352,7 +352,7 @@ func _check_help(m: PauseMenu, tag: String, in_battle: bool) -> void:
 		check(body.get_child_count() >= 2, "%s: the topic %s has words" % [tag, t.text])
 		check(_title_case(t.text), "%s: the topic button \"%s\" is in Title Case" % [tag, t.text])
 		if m.help_topic == HelpDiagrams.TOPIC:
-			var man := body.find_child("FieldManualUpper", true, false) as Control
+			var man: Control = body.find_child("FieldManualUpper", true, false) as Control
 			var caps: Array = body.find_children("*", "Label", true, false).filter(func(l: Node) -> bool: return not l.is_queued_for_deletion() and l.has_meta("help_caption")).map(func(l: Node) -> String: return (l as Label).text)
 			check(caps == [HelpDiagrams.CAPTION_A1, HelpDiagrams.CAPTION_A2, HelpDiagrams.CAPTION_B1, HelpDiagrams.CAPTION_B2] and man != null and not man.find_children("*", "Control", true, false).any(func(c: Node) -> bool: return (c as Control).focus_mode != Control.FOCUS_NONE or (c as Control).mouse_filter != Control.MOUSE_FILTER_IGNORE), "%s: Field Manual has 4 exact captions and no focus traps (%s)" % [tag, str(caps)])
 		elif t.text != "Rules Reference" and m.help_topic != PauseMenu.BATTLE_TOPIC:
@@ -368,12 +368,12 @@ func _check_help(m: PauseMenu, tag: String, in_battle: bool) -> void:
 
 func _check_help_manual(m: PauseMenu, tag: String, in_battle: bool) -> void:
 	(m._help_tabs[HelpDiagrams.TOPIC] as Button).pressed.emit(); await _frames(3)
-	var sc: ScrollContainer = m._help_scroll; var sr: Rect2 = sc.get_global_rect(); var man := m._help_body.find_child("FieldManualUpper", true, false) as Control
+	var sc: ScrollContainer = m._help_scroll; var sr: Rect2 = sc.get_global_rect(); var man: Control = m._help_body.find_child("FieldManualUpper", true, false) as Control
 	var mod_pd := InputEventKey.new(); mod_pd.keycode = KEY_PAGEDOWN; mod_pd.physical_keycode = KEY_PAGEDOWN; mod_pd.ctrl_pressed = true; mod_pd.pressed = true; root.push_input(mod_pd); await _frames(2)
 	check(man != null and man.get_global_rect().position.x >= sr.position.x - 2.0 and man.get_global_rect().end.x <= sr.end.x + 2.0 and sc.get_h_scroll_bar().max_value <= sc.size.x + 2.0 and sc.scroll_vertical == 0, "%s: manual fits well and ignores Ctrl+PageDown" % tag)
 	var after_pd := 0; var after_end := 0; var after_pu := 0
 	_key(KEY_PAGEDOWN); await _frames(2); after_pd = sc.scroll_vertical; _key(KEY_END); await _frames(2); after_end = sc.scroll_vertical
-	var b2 := m._help_body.find_children("*", "Label", true, false).filter(func(l: Node) -> bool: return not l.is_queued_for_deletion() and str(l.get_meta("help_caption", "")) == "B2")
+	var b2: Array = m._help_body.find_children("*", "Label", true, false).filter(func(l: Node) -> bool: return not l.is_queued_for_deletion() and str(l.get_meta("help_caption", "")) == "B2")
 	var b2_ok: bool = b2.size() == 1 and sr.grow(2.0).encloses((b2[0] as Control).get_global_rect())
 	_key(KEY_PAGEUP); await _frames(2); after_pu = sc.scroll_vertical; _key(KEY_HOME); await _frames(2)
 	check(after_pd > 0 and after_end >= after_pd and after_pu < after_end and sc.scroll_vertical == 0 and b2_ok, "%s: PageDown/End/PageUp/Home scroll manual cleanly" % tag)
