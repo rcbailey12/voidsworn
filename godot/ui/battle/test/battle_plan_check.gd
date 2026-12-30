@@ -312,7 +312,7 @@ func _boss(fac: String) -> void:
 	if foe.ab == "nova":
 		foe.abCd = 0
 		R.B.cmdEUsed = true
-		check(_read(ship).words.when == "ON ACTIVATION" and "3-9 hexes forward" in card.layout.tips.timing, "conditional cannon")
+		check(_read(ship).words.when == ("YET" if R.daybreakBoss(foe) else "ON ACTIVATION") and "3-9 hexes forward" in card.layout.tips.timing, "conditional cannon")
 		await _paint()
 
 func _hunter(n: int) -> void:

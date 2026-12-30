@@ -1518,6 +1518,13 @@ func _i_restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
 	var board := RulesScript.new()
 	board.BW = R.BW; board.BH = R.BH; board.DIRS = R.DIRS; board.BLOCKING = R.BLOCKING
 	board.B = S["B"]; board.CUT = S["cut"]
+	if board.B.has("locked_blast"):
+		var h: Dictionary = board.B["locked_blast"]["center"]
+		if not board._onBoard_raw(h["q"], h["r"]):
+			return "the snapshot has the wrong shape"
+		var hexes: Array = S["hexes"]
+		if not hexes.any(func(x): return x is Dictionary and x.get("q") == h["q"] and x.get("r") == h["r"]):
+			return "the snapshot has the wrong shape"
 	var blocked := board.settleAllFeet()
 	if not blocked.is_empty():
 		var why := "two-hex ship %s has no legal position" % str(blocked["id"])
@@ -1556,14 +1563,18 @@ func _round_snapshot_has_shape(s: Variant) -> bool:
 	if not b.get("blast_cancellations", []) is Array: return false
 	var shooter_found := not b.has("locked_blast")
 	if b.has("locked_blast"):
-		var shot = b.locked_blast
-		if not (shot is Dictionary and shot.get("shooter") is String and shot.get("due_round") is int): return false
-		if not (shot.get("center") is Dictionary and _finite_number(shot.center.get("q")) and _finite_number(shot.center.get("r"))): return false
+		var shot = b["locked_blast"]
+		if not (shot is Dictionary and shot.get("shooter") is String and not (shot["shooter"] as String).is_empty() and shot.get("due_round") is int and int(shot["due_round"]) >= 1): return false
+		if not shot.get("center") is Dictionary: return false
+		var center: Dictionary = shot["center"]
+		for axis in ["q", "r"]:
+			var n = center.get(axis)
+			if not _finite_number(n) or floorf(n) != n: return false
 	for u in b["units"]:
 		if not u is Dictionary: return false
 		if R.jt(u.get("dead")) or R.jt(u.get("treeOff")): continue
 		if not (u.get("id") is String and u.get("side") is String): return false
-		if not shooter_found and u.id == b.locked_blast.shooter and R.daybreakBoss(u, b.cfg): shooter_found = true
+		if not shooter_found and u["id"] == b["locked_blast"]["shooter"] and u.get("ab") == "nova" and not R.jt(u.get("fled")) and R.daybreakBoss(u, b["cfg"]): shooter_found = true
 		for axis in ["q", "r"]:
 			if not _finite_number(u.get(axis)): return false
 		if R.hx2(u) and not _finite_number(u.get("facing")): return false

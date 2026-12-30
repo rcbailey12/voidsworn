@@ -216,7 +216,7 @@ func _read(id: String) -> Dictionary:
 
 func _hover(id: String) -> String:
 	var row: Array = CASES[id]
-	return row[9] + ("\nSpinal cannon   CAN FIRE ON ACTIVATION\n3-9 hexes forward" if row[2] and row[0] in ["sunward", "meridian", "eclipse"] else "")
+	return row[9] + ("\nSpinal cannon   %s\n3-9 hexes forward" % ("NO TARGET YET" if row[0] == "sunward" else "CAN FIRE ON ACTIVATION") if row[2] and row[0] in ["sunward", "meridian", "eclipse"] else "")
 
 
 # ---------------------------------------------------------------- WORDS
@@ -255,7 +255,7 @@ func _words() -> void:
 					ids.append(&"cannon")
 					var extra: Dictionary = spec.segments.back()
 					_segment(extra, ["", ""], k, at)
-					_check(extra.lines[0].text == "SPINAL CANNON" and extra.lines[1].text == "CAN FIRE ON ACTIVATION", at + ": separate cannon")
+					_check(extra.lines[0].text == "SPINAL CANNON" and extra.lines[1].text == ("NO TARGET YET" if row[0] == "sunward" else "CAN FIRE ON ACTIVATION"), at + ": separate cannon")
 				_check(spec["size"].y == roundf(56.0 * k) and spec["segments"].map(func(s): return s["id"]) == ids, "%s: all threats in one line" % at)
 				var said := []
 				for i in 3:

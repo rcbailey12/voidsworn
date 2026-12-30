@@ -71,15 +71,64 @@ func _end_player_r(inst: API, alt: bool, ps: Array) -> void:
 func _restore_b64(snap: Dictionary, use_cache: bool) -> Dictionary:
 	var fresh: API = _make_api(use_cache); var b64: String = Marshalls.raw_to_base64(snap["bytes"] as PackedByteArray)
 	return {"api": fresh, "err": fresh.restore_round(Marshalls.base64_to_raw(b64), int(snap["size"]), str(snap["fp"]))}
-func _bad_snap(snap: Dictionary, mode: String, val: Variant = null) -> bool:
-	var rd: Dictionary = API.Snap.unpack(snap["bytes"] as PackedByteArray, int(snap["size"]))["root"]; var bd: Dictionary = rd["B"]
-	if mode == "blast": bd["locked_blast"] = val
-	elif mode == "cancel": bd["blast_cancellations"] = val
-	elif mode == "nonboss": (bd["cfg"] as Dictionary)["kind"] = "battle"
-	else:
-		for u_v: Variant in (bd["units"] as Array):
-			if str((u_v as Dictionary).get("id", "")) == str(val): (u_v as Dictionary)[mode] = true
-	var rp: Dictionary = API.Snap.pack(rd); return _make_api(true).restore_round(rp["bytes"] as PackedByteArray, int(rp["size"]), str(snap["fp"])) == "the snapshot has the wrong shape"
+func _snap_mut(snap: Dictionary, fn: Callable) -> Dictionary:
+	var rd: Dictionary = API.Snap.unpack(snap["bytes"] as PackedByteArray, int(snap["size"]))["root"]
+	fn.call(rd); return API.Snap.pack(rd)
+func _u_of(rd: Dictionary, uid: String) -> Dictionary:
+	for u_v: Variant in ((rd["B"] as Dictionary)["units"] as Array):
+		var ud: Dictionary = u_v
+		if str(ud.get("id", "")) == uid: return ud
+	return {}
+func _check_t1e_snaps(snap: Dictionary, se: Dictionary, p0_id: String, tag: String) -> void:
+	var sid: String = str(se["shooter"]); var fp: String = str(snap["fp"])
+	var recv: API = _restore_b64(snap, true)["api"]
+	var rb: Dictionary = recv.R.B; var rph: String = recv.phase; var rh: String = _battle_hash(recv)
+	var rrng: int = int(recv.R.rng.rng_s); var rshot: Dictionary = recv.view()["locked_blast"]
+	var bad_cases: Array = [
+		["scalar", func(rd: Dictionary) -> void: (rd["B"] as Dictionary)["locked_blast"] = "bad"],
+		["no_shooter", func(rd: Dictionary) -> void: (rd["B"] as Dictionary)["locked_blast"] = {"center": {"q": 12, "r": 8}, "due_round": 2}],
+		["empty_id", func(rd: Dictionary) -> void: _u_of(rd, sid)["id"] = ""; (rd["B"] as Dictionary)["locked_blast"] = {"shooter": "", "center": {"q": 12, "r": 8}, "due_round": 2}],
+		["unknown_id", func(rd: Dictionary) -> void: (rd["B"] as Dictionary)["locked_blast"] = {"shooter": "missing", "center": {"q": 12, "r": 8}, "due_round": 2}],
+		["player_id", func(rd: Dictionary) -> void: (rd["B"] as Dictionary)["locked_blast"] = {"shooter": p0_id, "center": {"q": 12, "r": 8}, "due_round": 2}],
+		["wrong_side", func(rd: Dictionary) -> void: _u_of(rd, sid)["side"] = "player"],
+		["no_nova", func(rd: Dictionary) -> void: _u_of(rd, sid)["ab"] = "surge"],
+		["fled", func(rd: Dictionary) -> void: _u_of(rd, sid)["fled"] = true],
+		["dead", func(rd: Dictionary) -> void: _u_of(rd, sid)["dead"] = true],
+		["treeOff", func(rd: Dictionary) -> void: _u_of(rd, sid)["treeOff"] = true],
+		["bad_cfg", func(rd: Dictionary) -> void: ((rd["B"] as Dictionary)["cfg"] as Dictionary)["kind"] = "battle"],
+		["due_0", func(rd: Dictionary) -> void: ((rd["B"] as Dictionary)["locked_blast"] as Dictionary)["due_round"] = 0],
+		["due_neg", func(rd: Dictionary) -> void: ((rd["B"] as Dictionary)["locked_blast"] as Dictionary)["due_round"] = -1],
+		["due_flt", func(rd: Dictionary) -> void: ((rd["B"] as Dictionary)["locked_blast"] as Dictionary)["due_round"] = 2.0],
+		["miss_q", func(rd: Dictionary) -> void: ((rd["B"] as Dictionary)["locked_blast"] as Dictionary)["center"] = {"r": 8}],
+		["miss_r", func(rd: Dictionary) -> void: ((rd["B"] as Dictionary)["locked_blast"] as Dictionary)["center"] = {"q": 12}],
+		["nan_q", func(rd: Dictionary) -> void: ((rd["B"] as Dictionary)["locked_blast"] as Dictionary)["center"] = {"q": NAN, "r": 8}],
+		["inf_r", func(rd: Dictionary) -> void: ((rd["B"] as Dictionary)["locked_blast"] as Dictionary)["center"] = {"q": 12, "r": INF}],
+		["frac_pos", func(rd: Dictionary) -> void: ((rd["B"] as Dictionary)["locked_blast"] as Dictionary)["center"] = {"q": 12.5, "r": 8}],
+		["frac_neg", func(rd: Dictionary) -> void: ((rd["B"] as Dictionary)["locked_blast"] as Dictionary)["center"] = {"q": 12, "r": -0.5}],
+		["bad_row", func(rd: Dictionary) -> void: ((rd["B"] as Dictionary)["locked_blast"] as Dictionary)["center"] = {"q": 5, "r": int(recv.R.BH)}; (rd["hexes"] as Array).append({"q": 5, "r": int(recv.R.BH)})],
+		["bad_col", func(rd: Dictionary) -> void: ((rd["B"] as Dictionary)["locked_blast"] as Dictionary)["center"] = {"q": -3, "r": 4}; (rd["hexes"] as Array).append({"q": -3, "r": 4})],
+		["cut_only", func(rd: Dictionary) -> void: rd["cut"] = (rd["cut"] as Dictionary).merged({recv.R.hkey(12, 8): true}, true) if rd["cut"] is Dictionary else {recv.R.hkey(12, 8): true}],
+		["no_hex", func(rd: Dictionary) -> void: rd["hexes"] = (rd["hexes"] as Array).filter(func(x: Variant) -> bool: return not (x is Dictionary and int((x as Dictionary).get("q", -99)) == 12 and int((x as Dictionary).get("r", -99)) == 8))],
+		["cancel_dict", func(rd: Dictionary) -> void: (rd["B"] as Dictionary)["blast_cancellations"] = {}],
+		["cancel_str", func(rd: Dictionary) -> void: (rd["B"] as Dictionary)["blast_cancellations"] = "bad"],
+	]
+	for row: Array in bad_cases:
+		var rp: Dictionary = _snap_mut(snap, row[1] as Callable)
+		var err: String = recv.restore_round(rp["bytes"] as PackedByteArray, int(rp["size"]), fp)
+		_check(err == "the snapshot has the wrong shape" and is_same(recv.R.B, rb) and recv.phase == rph and _battle_hash(recv) == rh and int(recv.R.rng.rng_s) == rrng and _eq(recv.view()["locked_blast"], rshot) and recv.halted == "", "T1E %s reject %s (%s)" % [tag, str(row[0]), err])
+	var rev_api: API = _restore_b64(snap, true)["api"]; rev_api.R.CUT = {rev_api.R.hkey(12, 8): true}
+	var rev_err: String = rev_api.restore_round(snap["bytes"] as PackedByteArray, int(snap["size"]), fp)
+	_check(rev_err == "" and _eq(rev_api.view()["locked_blast"], se), "T1E %s accept reverse cut (%s)" % [tag, rev_err])
+	var ok_cases: Array = [
+		["int_floats", func(rd: Dictionary) -> void: ((rd["B"] as Dictionary)["locked_blast"] as Dictionary)["center"] = {"q": 12.0, "r": 8.0}],
+		["neg_q", func(rd: Dictionary) -> void: ((rd["B"] as Dictionary)["locked_blast"] as Dictionary)["center"] = {"q": -1, "r": 4}],
+		["empty_hex", func(rd: Dictionary) -> void: ((rd["B"] as Dictionary)["locked_blast"] as Dictionary)["center"] = {"q": 9, "r": 6}],
+		["overdue", func(rd: Dictionary) -> void: (rd["B"] as Dictionary)["round"] = 4; ((rd["B"] as Dictionary)["locked_blast"] as Dictionary)["due_round"] = 1],
+	]
+	for row: Array in ok_cases:
+		var gp: Dictionary = _snap_mut(snap, row[1] as Callable); var g_api: API = _make_api(true)
+		var g_err: String = g_api.restore_round(gp["bytes"] as PackedByteArray, int(gp["size"]), fp)
+		_check(g_err == "" and not g_api.view()["locked_blast"].is_empty() and g_api.halted == "", "T1E %s accept %s (%s)" % [tag, str(row[0]), g_err])
 func _daybreak_sc(alt: bool, fleet: Array) -> Dictionary: return {"seed": 5068, "admiral": "vex", "fac_player": "sunward", "fleet": fleet, "fac": "sunward", "enemies": ["ascendant"], "kind": "boss", "obj": "rout", "shape": "open", "map": "open", "dep": "line", "sector": 1, "alt": alt, "noStar": true}
 func _lock_daybreak(alt: bool, fleet: Array) -> Dictionary:
 	var inst: API = _make_api(true); inst.round_saves = true; inst.new_battle_scenario(_daybreak_sc(alt, fleet))
@@ -154,11 +203,7 @@ func _test_daybreak_modes() -> void:
 		g.take_events(); fresh.take_events()
 		var ev_a: Array = _finish_midlock_r2(g, alt, p0_id, p1_id); var ev_b: Array = _finish_midlock_r2(fresh, alt, p0_id, p1_id)
 		_check(_eq(ev_a, ev_b) and _battle_hash(g) == _battle_hash(fresh) and g.view()["locked_blast"].is_empty() and is_equal_approx(float((fresh.unit(p0_id) as Dictionary)["hp"]), 180.0), "T1E %s: mid-lock twins match" % tag)
-		if alt:
-			for bv: Variant in ["bad", {"shooter": str(se["shooter"]), "center": {"q": 12, "r": 8}, "due_round": 2.0}, {"shooter": str(se["shooter"]), "center": {"q": NAN, "r": 8}, "due_round": 2}, {"center": {"q": 12, "r": 8}, "due_round": 2}, {"shooter": p0_id, "center": {"q": 12, "r": 8}, "due_round": 2}, {"shooter": "missing", "center": {"q": 12, "r": 8}, "due_round": 2}]: _check(_bad_snap(snap, "blast", bv), "T1E: bad locked_blast rejected")
-			for bc: Variant in [{}, "bad"]: _check(_bad_snap(snap, "cancel", bc), "T1E: non-Array blast_cancellations rejected")
-			for mk: String in ["dead", "treeOff"]: _check(_bad_snap(snap, mk, se["shooter"]), "T1E: %s Daybreak shooter rejected" % mk)
-			_check(_bad_snap(snap, "nonboss"), "T1E: non-boss cfg shooter rejected")
+		_check_t1e_snaps(snap, se, p0_id, tag)
 
 func _test_full_p3_env_reload() -> void:
 	var inst: API = _make_api(true); inst.set_ai_level("veteran"); inst.round_saves = true; var r: Variant = inst.R; r.UID = 1; r.rng.rnd_seed(506802); var boons: Array = []
