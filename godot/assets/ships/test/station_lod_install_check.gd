@@ -9,8 +9,10 @@ extends SceneTree
 #   both installers load, call add_lods before generate_scene turns the meshes into runtime meshes, and save through save_cache.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
+const BUILD_ASSETS := preload("res://render/build_assets.gd")
 const INSTALLERS := ["../tools/blender/kits/hegemony_station/install.gd",
-	"../tools/blender/kits/hegemony_station/outpost_install.gd"]
+	"../tools/blender/kits/hegemony_station/outpost_install.gd",
+	"../tools/blender/kits/hegemony_station/debris_install.gd"]
 
 var source := "user://station_lod_%d.glb" % OS.get_process_id()
 var cache := "user://station_lod_%d.scn" % OS.get_process_id()
@@ -112,22 +114,102 @@ func _levels_shrink(mesh: ArrayMesh, i: int) -> bool:
 	return not counts.is_empty() and tris * 4 < full
 
 
+func _mip_level(img: Image, level: int) -> Image:
+	var all := img.duplicate() as Image
+	if all.is_compressed(): all.decompress()
+	var data := all.get_data()
+	var to := all.get_mipmap_offset(level + 1) if level < all.get_mipmap_count() else data.size()
+	return Image.create_from_data(maxi(1, all.get_width() >> level), maxi(1, all.get_height() >> level), false,
+		all.get_format(), data.slice(all.get_mipmap_offset(level), to))
+
+
+func _check_texture_compression(kit) -> void:
+	var checker := Image.create_empty(64, 64, false, Image.FORMAT_RGB8)
+	var bump := Image.create_empty(64, 64, false, Image.FORMAT_RGB8)
+	var orm := Image.create_empty(64, 64, false, Image.FORMAT_RGB8)
+	orm.fill(Color(0.9, 0.2, 0.6))
+	for y in 64:
+		for x in 64:
+			checker.set_pixel(x, y, Color.WHITE if ((x + y) & 1) == 0 else Color.BLACK)
+			var nx: float = (0.35 if ((x + y) & 1) == 0 else -0.35) + (0.35 if ((x >> 1) & 1) == 0 else -0.35)
+			bump.set_pixel(x, y, Color(nx * 0.5 + 0.5, 0.5, sqrt(1.0 - nx * nx) * 0.5 + 0.5))
+	var emit := Image.create_empty(32, 32, false, Image.FORMAT_RGB8)
+	for y in 32:
+		for x in 32:
+			emit.set_pixel(x, y, Color8(40 + x * 6, x * 3 + y * 2, 0))
+	var checker_tex := ImageTexture.create_from_image(checker)
+	var bump_tex := ImageTexture.create_from_image(bump)
+	var orm_tex := ImageTexture.create_from_image(orm)
+	var emit_tex := ImageTexture.create_from_image(emit)
+	var mat_std := StandardMaterial3D.new()
+	mat_std.albedo_texture = checker_tex
+	mat_std.normal_enabled = true; mat_std.normal_texture = bump_tex
+	mat_std.roughness_texture = orm_tex; mat_std.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+	mat_std.metallic_texture = orm_tex; mat_std.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+	mat_std.ao_enabled = true; mat_std.ao_texture = orm_tex; mat_std.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	mat_std.emission_enabled = true; mat_std.emission_texture = emit_tex
+	var mat_orm3d := ORMMaterial3D.new()
+	mat_orm3d.orm_texture = orm_tex; mat_orm3d.normal_enabled = true; mat_orm3d.normal_texture = bump_tex
+	var mat_dual := StandardMaterial3D.new()
+	mat_dual.albedo_texture = checker_tex; mat_dual.roughness_texture = checker_tex
+	mat_dual.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	var state := GLTFState.new()
+	var mats: Array[Material] = [mat_std, mat_orm3d, mat_dual]
+	state.set_materials(mats)
+	kit.compress_textures(state)
+	_report(is_same(mat_std.roughness_texture, mat_std.metallic_texture)
+		and is_same(mat_std.roughness_texture, mat_std.ao_texture)
+		and is_same(mat_std.roughness_texture, mat_orm3d.orm_texture)
+		and not is_same(mat_std.roughness_texture, orm_tex),
+		"shared ORM across roughness, metallic, ao and ORMMaterial3D deduplicates to one Texture2D")
+	var alb_img := mat_std.albedo_texture.get_image()
+	var nrm_img := mat_std.normal_texture.get_image()
+	var orm_img := mat_std.roughness_texture.get_image()
+	var em_img := mat_std.emission_texture.get_image()
+	_report(nrm_img.get_format() == Image.FORMAT_RGTC_RG and nrm_img.has_mipmaps(),
+		"normal map compresses to FORMAT_RGTC_RG with mipmaps")
+	_report(alb_img.is_compressed() and alb_img.has_mipmaps() and orm_img.is_compressed() and orm_img.has_mipmaps()
+		and em_img.is_compressed() and em_img.has_mipmaps() and em_img.get_format() != Image.FORMAT_RGTC_RG,
+		"albedo, ORM and emission compress with mipmaps")
+	var em_srgb: Image = BUILD_ASSETS.linear_light_mips(emit.duplicate() as Image)
+	var em_gen := em_srgb.duplicate() as Image
+	if em_srgb.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_SRGB) != OK:
+		em_srgb.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_SRGB)
+	if em_gen.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC) != OK:
+		em_gen.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_GENERIC)
+	_report(em_img.get_data() == em_srgb.get_data() and em_img.get_data() != em_gen.get_data(),
+		"emission uses COMPRESS_SOURCE_SRGB instead of COMPRESS_SOURCE_GENERIC")
+	var mid_luma := _mip_level(alb_img, 1).get_pixel(4, 4).r
+	_report(mid_luma > 0.62, "checker albedo averages in linear light (mip 1 luma %.3f > 0.62)" % mid_luma)
+	var dual_lin_luma := _mip_level(mat_dual.roughness_texture.get_image(), 1).get_pixel(4, 4).r
+	_report(not is_same(mat_dual.albedo_texture, mat_dual.roughness_texture) and dual_lin_luma < 0.55,
+		"shared albedo/roughness source produces distinct sRGB and linear textures (linear mip 1 %.3f)" % dual_lin_luma)
+	var r0 := _mip_level(orm_img, 0).get_pixel(2, 2).g
+	var r3 := _mip_level(orm_img, 3).get_pixel(2, 2).g
+	_report(r0 < 0.25 and r3 > r0 + 0.15,
+		"Toksvig widens coarse ORM roughness with rough normal (mip 0 %.3f -> mip 3 %.3f)" % [r0, r3])
+
+
 func _run() -> void:
-	var kits := []
+	var kits: Array = []
 	for relative: String in INSTALLERS:
 		var file := ProjectSettings.globalize_path("res://").path_join(relative).simplify_path()
 		var code := FileAccess.get_file_as_string(file)
-		var call_at := code.find("add_lods(state)")
 		var made_at := code.find("generate_scene(state)")
-		_report(call_at >= 0 and call_at < made_at, "%s calls add_lods before generate_scene" % file.get_file())
-		_report(made_at < code.find("save_cache(node, ") and not "ResourceSaver.save(" in code.substr(made_at), "%s saves only through save_cache" % file.get_file())
-		var script = load(file) if FileAccess.file_exists(file) else null
+		var tex_at := code.find("compress_textures(state)")
+		_report(tex_at >= 0 and tex_at < made_at, "%s calls compress_textures before generate_scene" % file.get_file())
+		if file.get_file() != "debris_install.gd":
+			var call_at := code.find("add_lods(state)")
+			_report(call_at >= 0 and call_at < made_at, "%s calls add_lods before generate_scene" % file.get_file())
+			_report(made_at < code.find("save_cache(node, ") and not "ResourceSaver.save(" in code.substr(made_at), "%s saves only through save_cache" % file.get_file())
+		var script: Variant = load(file) if FileAccess.file_exists(file) else null
 		_report(script is GDScript and script.can_instantiate(), "%s loads" % file.get_file())
 		kits.append(script)
 	if failures > 0 or not _write_fixture():
 		_report(false, "the installers and the stand-in GLB are needed for the rest")
 		_finish()
 		return
+	_check_texture_compression(kits[0])
 	var control := _scene(null)
 	var made := _scene(kits[0])
 	_report(kits[0].save_cache(control, cache) != "" and not FileAccess.file_exists(cache), "a station with no levels makes no cache")

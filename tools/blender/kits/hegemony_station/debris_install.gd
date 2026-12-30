@@ -1,5 +1,6 @@
 extends SceneTree
 # Refs #863. Cache new debris only. Keep the painted station cache untouched.
+const T2 = preload("install.gd")
 func _init() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() != 1: quit(1); return
@@ -7,23 +8,7 @@ func _init() -> void:
 	var state := GLTFState.new()
 	state.handle_binary_image_mode = GLTFState.HANDLE_BINARY_IMAGE_MODE_EMBED_AS_UNCOMPRESSED
 	if document.append_from_file(args[0], state) != OK: quit(1); return
-	var textures := {}
-	for material in state.get_materials():
-		for prop in ["albedo_texture","normal_texture","roughness_texture","metallic_texture","ao_texture"]:
-			var texture = material.get(prop)
-			if not texture is Texture2D: continue
-			var normal: bool = prop == "normal_texture"
-			var key := [texture.get_instance_id(), normal]
-			if not textures.has(key):
-				var image: Image = texture.get_image()
-				if image.is_compressed(): image.decompress()
-				image.convert(Image.FORMAT_RGBA8)
-				image.generate_mipmaps()
-				if normal: image.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_NORMAL)
-				elif image.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC) != OK:
-					image.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_GENERIC)
-				textures[key] = ImageTexture.create_from_image(image)
-			material.set(prop, textures[key])
+	T2.compress_textures(state)
 	var node := document.generate_scene(state)
 	if node == null: quit(1); return
 	# Copy authored custom data explicitly. The cache must not depend on the
