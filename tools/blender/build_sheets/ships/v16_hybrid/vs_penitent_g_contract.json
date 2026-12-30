@@ -1,0 +1,3946 @@
+{
+ "r209_game_ship": "vs_penitent_g",
+ "r209_guns": [
+  [
+   "P1",
+   [
+    -4.371138828673793e-08,
+    1.0,
+    0.0
+   ],
+   [
+    0.0,
+    1.0,
+    0.0
+   ]
+  ],
+  [
+   "P2",
+   [
+    -4.371138828673793e-08,
+    1.0,
+    0.0
+   ],
+   [
+    0.0,
+    1.0,
+    0.0
+   ]
+  ],
+  [
+   "P3",
+   [
+    -4.371138828673793e-08,
+    1.0,
+    0.0
+   ],
+   [
+    0.0,
+    1.0,
+    0.0
+   ]
+  ],
+  [
+   "P4",
+   [
+    -4.371138828673793e-08,
+    1.0,
+    0.0
+   ],
+   [
+    0.0,
+    1.0,
+    0.0
+   ]
+  ],
+  [
+   "S1",
+   [
+    -4.371138828673793e-08,
+    -1.0,
+    0.0
+   ],
+   [
+    0.0,
+    -1.0,
+    0.0
+   ]
+  ],
+  [
+   "S2",
+   [
+    -4.371138828673793e-08,
+    -1.0,
+    0.0
+   ],
+   [
+    0.0,
+    -1.0,
+    0.0
+   ]
+  ],
+  [
+   "S3",
+   [
+    -4.371138828673793e-08,
+    -1.0,
+    0.0
+   ],
+   [
+    0.0,
+    -1.0,
+    0.0
+   ]
+  ],
+  [
+   "S4",
+   [
+    -4.371138828673793e-08,
+    -1.0,
+    0.0
+   ],
+   [
+    0.0,
+    -1.0,
+    0.0
+   ]
+  ],
+  [
+   "T1",
+   [
+    1.0,
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.0,
+    1.0
+   ]
+  ]
+ ],
+ "r209_hp": {
+  "muzzles": [
+   {
+    "name": "P1_0",
+    "socket": "P1",
+    "tip": [
+     0.11771105974912643,
+     0.1410355269908905,
+     0.0
+    ],
+    "aim": [
+     -4.371138828673793e-08,
+     1.0,
+     0.0
+    ],
+    "normal": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "radius": 0.0025050807577054646,
+    "slot": 0,
+    "part": "casemate"
+   },
+   {
+    "name": "P2_0",
+    "socket": "P2",
+    "tip": [
+     0.02942776307463646,
+     0.1433485895395279,
+     0.0
+    ],
+    "aim": [
+     -4.371138828673793e-08,
+     1.0,
+     0.0
+    ],
+    "normal": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "radius": 0.0025050807577054646,
+    "slot": 0,
+    "part": "casemate"
+   },
+   {
+    "name": "P3_0",
+    "socket": "P3",
+    "tip": [
+     -0.05885552987456322,
+     0.14563460648059845,
+     0.0
+    ],
+    "aim": [
+     -4.371138828673793e-08,
+     1.0,
+     0.0
+    ],
+    "normal": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "radius": 0.0025050807577054646,
+    "slot": 0,
+    "part": "casemate"
+   },
+   {
+    "name": "P4_0",
+    "socket": "P4",
+    "tip": [
+     -0.1471388190984726,
+     0.14895133674144745,
+     0.0
+    ],
+    "aim": [
+     -4.371138828673793e-08,
+     1.0,
+     0.0
+    ],
+    "normal": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "radius": 0.0025050807577054646,
+    "slot": 0,
+    "part": "casemate"
+   },
+   {
+    "name": "S1_0",
+    "socket": "S1",
+    "tip": [
+     0.11771105974912643,
+     -0.1410355269908905,
+     0.0
+    ],
+    "aim": [
+     -4.371138828673793e-08,
+     -1.0,
+     0.0
+    ],
+    "normal": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "radius": 0.0025050807577054646,
+    "slot": 1,
+    "part": "casemate"
+   },
+   {
+    "name": "S2_0",
+    "socket": "S2",
+    "tip": [
+     0.02942776307463646,
+     -0.1433485895395279,
+     0.0
+    ],
+    "aim": [
+     -4.371138828673793e-08,
+     -1.0,
+     0.0
+    ],
+    "normal": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "radius": 0.0025050807577054646,
+    "slot": 1,
+    "part": "casemate"
+   },
+   {
+    "name": "S3_0",
+    "socket": "S3",
+    "tip": [
+     -0.05885552987456322,
+     -0.14563460648059845,
+     0.0
+    ],
+    "aim": [
+     -4.371138828673793e-08,
+     -1.0,
+     0.0
+    ],
+    "normal": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "radius": 0.0025050807577054646,
+    "slot": 1,
+    "part": "casemate"
+   },
+   {
+    "name": "S4_0",
+    "socket": "S4",
+    "tip": [
+     -0.1471388190984726,
+     -0.14895133674144745,
+     0.0
+    ],
+    "aim": [
+     -4.371138828673793e-08,
+     -1.0,
+     0.0
+    ],
+    "normal": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "radius": 0.0025050807577054646,
+    "slot": 1,
+    "part": "casemate"
+   },
+   {
+    "name": "T1_0",
+    "socket": "T1",
+    "tip": [
+     0.11821810252224992,
+     -0.015221215012209636,
+     0.07902065638497939
+    ],
+    "aim": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "radius": 0.001826545849852097,
+    "slot": 2,
+    "part": "turret"
+   },
+   {
+    "name": "T1_1",
+    "socket": "T1",
+    "tip": [
+     0.11821810252224992,
+     -0.005073738673423634,
+     0.07902065638497939
+    ],
+    "aim": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "radius": 0.001826545849852097,
+    "slot": 2,
+    "part": "turret"
+   },
+   {
+    "name": "T1_2",
+    "socket": "T1",
+    "tip": [
+     0.11821810252224992,
+     0.005073738673423634,
+     0.07902065638497939
+    ],
+    "aim": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "radius": 0.001826545849852097,
+    "slot": 2,
+    "part": "turret"
+   },
+   {
+    "name": "T1_3",
+    "socket": "T1",
+    "tip": [
+     0.11821810252224992,
+     0.015221215012209636,
+     0.07902065638497939
+    ],
+    "aim": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "radius": 0.001826545849852097,
+    "slot": 2,
+    "part": "turret"
+   }
+  ],
+  "engines": [
+   {
+    "name": "E1",
+    "pos": [
+     -0.48707888039070835,
+     0.05411987783910374,
+     -0.008117981373447181
+    ],
+    "dir": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "radius": 0.044242999474195244,
+    "shape": "circle",
+    "width": 0.08117981554898208,
+    "height": 0.08117981554898208,
+    "recess": 0.021431471304931275,
+    "inner_r": 0.022324449275970076,
+    "aspect": 1.0
+   },
+   {
+    "name": "E2",
+    "pos": [
+     -0.48707888039070835,
+     -0.05411987783910374,
+     -0.008117981373447181
+    ],
+    "dir": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "radius": 0.044242999474195244,
+    "shape": "circle",
+    "width": 0.08117981554898208,
+    "height": 0.08117981554898208,
+    "recess": 0.021431471304931275,
+    "inner_r": 0.022324449275970076,
+    "aspect": 1.0
+   }
+  ],
+  "bays": []
+ },
+ "r209_l_line": [
+  0.05943961494552365,
+  -0.39913409311582865,
+  -0.09470978480714577
+ ],
+ "r209_l_lines": [
+  [
+   0.05943961494552365,
+   -0.39913409311582865,
+   -0.09470978480714577
+  ],
+  [
+   -0.05060208502553217,
+   -0.22324449275970074,
+   0.17588960035612788
+  ]
+ ],
+ "r209_length_world": 14.5,
+ "r209_points": [
+  {
+   "kind": "core",
+   "name": "hp_core",
+   "pos": [
+    -0.297659323679601,
+    0.0,
+    -0.016912461572704603
+   ],
+   "side": "",
+   "section": ""
+  },
+  {
+   "kind": "breach",
+   "name": "hp_breach_0",
+   "pos": [
+    0.30915979754904016,
+    0.047568362430906085,
+    -0.04532539701484834
+   ],
+   "side": "P",
+   "section": "prow"
+  },
+  {
+   "kind": "breach",
+   "name": "hp_breach_1",
+   "pos": [
+    -0.012,
+    -0.06585997889962987,
+    -0.055
+   ],
+   "side": "S",
+   "section": "mid"
+  },
+  {
+   "kind": "breach",
+   "name": "hp_breach_2",
+   "pos": [
+    0.071,
+    0.0645445113873702,
+    -0.055
+   ],
+   "side": "P",
+   "section": "mid"
+  },
+  {
+   "kind": "breach",
+   "name": "hp_breach_3",
+   "pos": [
+    -0.245,
+    -0.09737093952308659,
+    -0.026
+   ],
+   "side": "S",
+   "section": "eng"
+  },
+  {
+   "kind": "rcs",
+   "name": "hp_rcs_0",
+   "pos": [
+    0.378839132776991,
+    0.04238637838000444,
+    -0.020668477682330055
+   ],
+   "side": "P",
+   "section": "",
+   "mouths": [
+    [
+     0.378839132776991,
+     0.0480127927006687,
+     -0.032399447905006755
+    ],
+    [
+     0.378839132776991,
+     0.05350039596646462,
+     -0.02386378592327121
+    ]
+   ],
+   "mouth_dir": [
+    0.0,
+    0.8411608934402466,
+    -0.5407849550247192
+   ],
+   "bore_radius": 0.0033824923145409206
+  },
+  {
+   "kind": "rcs",
+   "name": "hp_rcs_1",
+   "pos": [
+    -0.3517791878090715,
+    0.07686251508105138,
+    0.027511838671488154
+   ],
+   "side": "P",
+   "section": "",
+   "mouths": [
+    [
+     -0.3517791878090715,
+     0.08862063348182747,
+     0.03522105170628482
+    ],
+    [
+     -0.3517791878090715,
+     0.08064537695039693,
+     0.0414953258215296
+    ]
+   ],
+   "mouth_dir": [
+    0.0,
+    0.6183090806007385,
+    0.7859350442886353
+   ],
+   "bore_radius": 0.0033824923145409206
+  },
+  {
+   "kind": "board",
+   "name": "hp_board_0",
+   "pos": [
+    -0.20294953887245523,
+    0.0993345650245897,
+    0.0
+   ],
+   "side": "P",
+   "section": ""
+  },
+  {
+   "kind": "rcs",
+   "name": "hp_rcs_2",
+   "pos": [
+    0.378839132776991,
+    -0.04238637838000444,
+    -0.020668477682330055
+   ],
+   "side": "S",
+   "section": "",
+   "mouths": [
+    [
+     0.378839132776991,
+     -0.05350039596646462,
+     -0.02386378592327121
+    ],
+    [
+     0.378839132776991,
+     -0.0480127927006687,
+     -0.032399447905006755
+    ]
+   ],
+   "mouth_dir": [
+    0.0,
+    -0.8411608934402466,
+    -0.5407849550247192
+   ],
+   "bore_radius": 0.0033824923145409206
+  },
+  {
+   "kind": "rcs",
+   "name": "hp_rcs_3",
+   "pos": [
+    -0.3517791878090715,
+    -0.07686251508105137,
+    0.027511838671488154
+   ],
+   "side": "S",
+   "section": "",
+   "mouths": [
+    [
+     -0.3517791878090715,
+     -0.08064537695039693,
+     0.0414953258215296
+    ],
+    [
+     -0.3517791878090715,
+     -0.08862063348182747,
+     0.03522105170628482
+    ]
+   ],
+   "mouth_dir": [
+    0.0,
+    -0.6183090806007385,
+    0.7859350442886353
+   ],
+   "bore_radius": 0.0033824923145409206
+  },
+  {
+   "kind": "board",
+   "name": "hp_board_1",
+   "pos": [
+    -0.20294953887245523,
+    -0.0993345650245897,
+    0.0
+   ],
+   "side": "S",
+   "section": ""
+  }
+ ],
+ "r209_scale": 0.06764984629081841,
+ "r209_sheet": "voidsworn_S10",
+ "r209_t_lines": [
+  -0.40928157005945137,
+  0.19956704655791432
+ ],
+ "r209_t_paths": [
+  [
+   [
+    -0.40928157005945137,
+    0.1961845542433734
+   ],
+   [
+    -0.40589907774491046,
+    0.060884861661736574
+   ],
+   [
+    -0.4140170592998087,
+    0.02029495388724552
+   ],
+   [
+    -0.4072520746707268,
+    -0.02029495388724552
+   ],
+   [
+    -0.4126640623739923,
+    -0.060884861661736574
+   ],
+   [
+    -0.40928157005945137,
+    -0.1961845542433734
+   ]
+  ],
+  [
+   [
+    0.19956704655791432,
+    0.1961845542433734
+   ],
+   [
+    0.19956704655791432,
+    0.05411987703265473
+   ],
+   [
+    0.20971452350153708,
+    0.02029495388724552
+   ],
+   [
+    0.19280206192883248,
+    -0.013529969258163682
+   ],
+   [
+    0.2043025357982716,
+    -0.047354892403572886
+   ],
+   [
+    0.19956704655791432,
+    -0.1961845542433734
+   ]
+  ]
+ ],
+ "internal_cap_faces_removed": {
+  "EX__S10_hood_siron": 66,
+  "EX__S10_sill_siron": 32,
+  "EX__S10_chine_siron2": 20,
+  "EX__S10_parapet_siron2": 44,
+  "EX__S10_flank_siron": 22,
+  "EX__S10_band_siron": 16,
+  "IN__in_bh_spine_conduits": 756,
+  "IN__in_bh_mid_mezzanine": 96
+ },
+ "side_samples": [
+  {
+   "name": "hp_breach_0",
+   "point": [
+    0.30915979754904016,
+    -0.04532539701484834,
+    -0.047568362430906085
+   ],
+   "normal": [
+    0.2251181189749129,
+    -0.5739768353806308,
+    -0.787319772999277
+   ],
+   "clear": 0.03762585267433302,
+   "grid": [
+    0,
+    0
+   ],
+   "export": "hp_breach_0"
+  },
+  {
+   "name": "hp_breach_1",
+   "point": [
+    -0.012,
+    -0.055,
+    0.06585997889962987
+   ],
+   "normal": [
+    0.011227695142645494,
+    0.7947489032357554,
+    0.606834507643845
+   ],
+   "clear": 0.04834879301216844,
+   "grid": [
+    0,
+    0
+   ],
+   "export": "hp_breach_1"
+  },
+  {
+   "name": "hp_breach_2",
+   "point": [
+    0.071,
+    -0.055,
+    -0.0645445113873702
+   ],
+   "normal": [
+    0.0026402324681494946,
+    0.7982323305153793,
+    -0.6023439015151564
+   ],
+   "clear": 0.04263131934379369,
+   "grid": [
+    0,
+    0
+   ],
+   "export": "hp_breach_2"
+  },
+  {
+   "name": "hp_breach_3",
+   "point": [
+    -0.245,
+    -0.026,
+    0.09737093952308659
+   ],
+   "normal": [
+    -0.034476264719110396,
+    -0.6420347997104208,
+    0.7658999302335898
+   ],
+   "clear": 0.038910637325039237,
+   "grid": [
+    0,
+    0
+   ],
+   "export": "hp_breach_3"
+  },
+  {
+   "name": "hp_rcs_0",
+   "point": [
+    0.378839132776991,
+    -0.020668477682330055,
+    -0.04238637838000444
+   ],
+   "normal": [
+    0.2963623940929021,
+    -0.5143585296082357,
+    -0.8047388609895617
+   ],
+   "clear": 0.003746429076406554,
+   "grid": [
+    0,
+    0
+   ],
+   "export": "hp_rcs_0"
+  },
+  {
+   "name": "hp_rcs_2",
+   "point": [
+    -0.3517791878090715,
+    0.027511838671488154,
+    -0.07686251508105138
+   ],
+   "normal": [
+    -0.09876116294202432,
+    0.7783594893235734,
+    -0.6200022081204913
+   ],
+   "clear": 0.004530471510366319,
+   "grid": [
+    0,
+    0
+   ],
+   "export": "hp_rcs_1"
+  },
+  {
+   "name": "hp_board_0",
+   "point": [
+    -0.20294953887245523,
+    0.0,
+    -0.0993345650245897
+   ],
+   "normal": [
+    -0.03633944557868499,
+    0.0,
+    -0.9993395042201794
+   ],
+   "clear": 0.005392273738746425,
+   "grid": [
+    0,
+    0
+   ],
+   "export": "hp_board_0"
+  },
+  {
+   "name": "hp_rcs_1",
+   "point": [
+    0.378839132776991,
+    -0.020668477682330055,
+    0.04238637838000444
+   ],
+   "normal": [
+    0.2963623940929021,
+    -0.5143585296082357,
+    0.8047388609895617
+   ],
+   "clear": 0.003746429076406554,
+   "grid": [
+    0,
+    0
+   ],
+   "export": "hp_rcs_2"
+  },
+  {
+   "name": "hp_rcs_3",
+   "point": [
+    -0.3517791878090715,
+    0.027511838671488154,
+    0.07686251508105137
+   ],
+   "normal": [
+    -0.09876116294202432,
+    0.7783594893235734,
+    0.6200022081204913
+   ],
+   "clear": 0.004530471510366305,
+   "grid": [
+    0,
+    0
+   ],
+   "export": "hp_rcs_3"
+  },
+  {
+   "name": "hp_board_1",
+   "point": [
+    -0.20294953887245523,
+    0.0,
+    0.0993345650245897
+   ],
+   "normal": [
+    -0.03633944557868499,
+    0.0,
+    0.9993395042201794
+   ],
+   "clear": 0.005392273738746425,
+   "grid": [
+    0,
+    0
+   ],
+   "export": "hp_board_1"
+  }
+ ],
+ "nodes": [
+  {
+   "name": "vs_penitent_g",
+   "mesh": 0,
+   "children": [
+    1,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27
+   ],
+   "extras": {
+    "voidsworn_destruct": {
+     "version": 1,
+     "seams": [
+      {
+       "p": [
+        -0.40928157005945137,
+        0,
+        0
+       ],
+       "n": [
+        1,
+        0,
+        0
+       ],
+       "path": [
+        [
+         -0.40928157005945137,
+         -0.1961845542433734
+        ],
+        [
+         -0.40589907774491046,
+         -0.060884861661736574
+        ],
+        [
+         -0.4140170592998087,
+         -0.02029495388724552
+        ],
+        [
+         -0.4072520746707268,
+         0.02029495388724552
+        ],
+        [
+         -0.4126640623739923,
+         0.060884861661736574
+        ],
+        [
+         -0.40928157005945137,
+         0.1961845542433734
+        ]
+       ]
+      },
+      {
+       "p": [
+        0.19956704655791432,
+        0,
+        0
+       ],
+       "n": [
+        1,
+        0,
+        0
+       ],
+       "path": [
+        [
+         0.19956704655791432,
+         -0.1961845542433734
+        ],
+        [
+         0.19956704655791432,
+         -0.05411987703265473
+        ],
+        [
+         0.20971452350153708,
+         -0.02029495388724552
+        ],
+        [
+         0.19280206192883248,
+         0.013529969258163682
+        ],
+        [
+         0.2043025357982716,
+         0.047354892403572886
+        ],
+        [
+         0.19956704655791432,
+         0.1961845542433734
+        ]
+       ]
+      },
+      {
+       "p": [
+        0,
+        0.05943961494552365,
+        0
+       ],
+       "n": [
+        0,
+        1,
+        0
+       ],
+       "span": [
+        -0.39913409311582865,
+        -0.09470978480714577
+       ]
+      },
+      {
+       "p": [
+        0,
+        -0.05060208502553217,
+        0
+       ],
+       "n": [
+        0,
+        1,
+        0
+       ],
+       "span": [
+        -0.22324449275970074,
+        0.17588960035612788
+       ]
+      }
+     ],
+     "interior_materials": [
+      "vs_penitent_g_inside_0"
+     ]
+    }
+   }
+  },
+  {
+   "name": "turret_0",
+   "translation": [
+    0.07356920784126501,
+    0.06785843174699435,
+    0.0
+   ],
+   "rotation": [
+    0,
+    -0.7071067811865476,
+    0,
+    0.7071067811865476
+   ],
+   "extras": {
+    "kind": "turret",
+    "id": "T1",
+    "socket": "T1",
+    "weapon": "battery",
+    "slot": 2,
+    "arc_lo": -180,
+    "arc_hi": 180,
+    "rest_yaw": 0,
+    "rest_pitch": 0
+   },
+   "children": [
+    2,
+    11,
+    12,
+    13,
+    14
+   ]
+  },
+  {
+   "name": "turret_0_turn",
+   "mesh": 1
+  },
+  {
+   "name": "hp_w0_battery_P_0",
+   "translation": [
+    0.11771105974912643,
+    0.0,
+    -0.1410355269908905
+   ],
+   "extras": {
+    "kind": "gun",
+    "size": "M",
+    "slot": 0,
+    "weapon": "battery",
+    "arc": "P",
+    "arc_deg": 60,
+    "radius": 0.0025050807577054646,
+    "socket": "P1"
+   }
+  },
+  {
+   "name": "hp_w0_battery_P_1",
+   "translation": [
+    0.02942776307463646,
+    0.0,
+    -0.1433485895395279
+   ],
+   "extras": {
+    "kind": "gun",
+    "size": "M",
+    "slot": 0,
+    "weapon": "battery",
+    "arc": "P",
+    "arc_deg": 60,
+    "radius": 0.0025050807577054646,
+    "socket": "P2"
+   }
+  },
+  {
+   "name": "hp_w0_battery_P_2",
+   "translation": [
+    -0.05885552987456322,
+    0.0,
+    -0.14563460648059845
+   ],
+   "extras": {
+    "kind": "gun",
+    "size": "M",
+    "slot": 0,
+    "weapon": "battery",
+    "arc": "P",
+    "arc_deg": 60,
+    "radius": 0.0025050807577054646,
+    "socket": "P3"
+   }
+  },
+  {
+   "name": "hp_w0_battery_P_3",
+   "translation": [
+    -0.1471388190984726,
+    0.0,
+    -0.14895133674144745
+   ],
+   "extras": {
+    "kind": "gun",
+    "size": "M",
+    "slot": 0,
+    "weapon": "battery",
+    "arc": "P",
+    "arc_deg": 60,
+    "radius": 0.0025050807577054646,
+    "socket": "P4"
+   }
+  },
+  {
+   "name": "hp_w1_battery_S_0",
+   "translation": [
+    0.11771105974912643,
+    0.0,
+    0.1410355269908905
+   ],
+   "extras": {
+    "kind": "gun",
+    "size": "M",
+    "slot": 1,
+    "weapon": "battery",
+    "arc": "S",
+    "arc_deg": 60,
+    "radius": 0.0025050807577054646,
+    "socket": "S1"
+   }
+  },
+  {
+   "name": "hp_w1_battery_S_1",
+   "translation": [
+    0.02942776307463646,
+    0.0,
+    0.1433485895395279
+   ],
+   "extras": {
+    "kind": "gun",
+    "size": "M",
+    "slot": 1,
+    "weapon": "battery",
+    "arc": "S",
+    "arc_deg": 60,
+    "radius": 0.0025050807577054646,
+    "socket": "S2"
+   }
+  },
+  {
+   "name": "hp_w1_battery_S_2",
+   "translation": [
+    -0.05885552987456322,
+    0.0,
+    0.14563460648059845
+   ],
+   "extras": {
+    "kind": "gun",
+    "size": "M",
+    "slot": 1,
+    "weapon": "battery",
+    "arc": "S",
+    "arc_deg": 60,
+    "radius": 0.0025050807577054646,
+    "socket": "S3"
+   }
+  },
+  {
+   "name": "hp_w1_battery_S_3",
+   "translation": [
+    -0.1471388190984726,
+    0.0,
+    0.14895133674144745
+   ],
+   "extras": {
+    "kind": "gun",
+    "size": "M",
+    "slot": 1,
+    "weapon": "battery",
+    "arc": "S",
+    "arc_deg": 60,
+    "radius": 0.0025050807577054646,
+    "socket": "S4"
+   }
+  },
+  {
+   "name": "hp_w2_battery_T_0",
+   "translation": [
+    0.015221215012209636,
+    0.011162224637985038,
+    -0.0446488946809849
+   ],
+   "extras": {
+    "kind": "gun",
+    "size": "S",
+    "slot": 2,
+    "weapon": "battery",
+    "arc": "T",
+    "arc_deg": 180,
+    "radius": 0.001826545849852097,
+    "socket": "T1",
+    "turret": 0
+   }
+  },
+  {
+   "name": "hp_w2_battery_T_1",
+   "translation": [
+    0.005073738673423634,
+    0.011162224637985038,
+    -0.0446488946809849
+   ],
+   "extras": {
+    "kind": "gun",
+    "size": "S",
+    "slot": 2,
+    "weapon": "battery",
+    "arc": "T",
+    "arc_deg": 180,
+    "radius": 0.001826545849852097,
+    "socket": "T1",
+    "turret": 0
+   }
+  },
+  {
+   "name": "hp_w2_battery_T_2",
+   "translation": [
+    -0.005073738673423634,
+    0.011162224637985038,
+    -0.0446488946809849
+   ],
+   "extras": {
+    "kind": "gun",
+    "size": "S",
+    "slot": 2,
+    "weapon": "battery",
+    "arc": "T",
+    "arc_deg": 180,
+    "radius": 0.001826545849852097,
+    "socket": "T1",
+    "turret": 0
+   }
+  },
+  {
+   "name": "hp_w2_battery_T_3",
+   "translation": [
+    -0.015221215012209636,
+    0.011162224637985038,
+    -0.0446488946809849
+   ],
+   "extras": {
+    "kind": "gun",
+    "size": "S",
+    "slot": 2,
+    "weapon": "battery",
+    "arc": "T",
+    "arc_deg": 180,
+    "radius": 0.001826545849852097,
+    "socket": "T1",
+    "turret": 0
+   }
+  },
+  {
+   "name": "hp_eng_0",
+   "translation": [
+    -0.48707888039070835,
+    -0.008117981373447181,
+    -0.05411987783910374
+   ],
+   "extras": {
+    "kind": "engine",
+    "radius": 0.044242999474195244,
+    "engine": "E1",
+    "shape": "circle",
+    "width": 0.08118,
+    "height": 0.08118,
+    "aspect": 1.0,
+    "recess": 0.021431,
+    "inner_r": 0.022324
+   }
+  },
+  {
+   "name": "hp_eng_1",
+   "translation": [
+    -0.48707888039070835,
+    -0.008117981373447181,
+    0.05411987783910374
+   ],
+   "extras": {
+    "kind": "engine",
+    "radius": 0.044242999474195244,
+    "engine": "E2",
+    "shape": "circle",
+    "width": 0.08118,
+    "height": 0.08118,
+    "aspect": 1.0,
+    "recess": 0.021431,
+    "inner_r": 0.022324
+   }
+  },
+  {
+   "name": "hp_core",
+   "translation": [
+    -0.297659323679601,
+    -0.016912461572704603,
+    -0.0
+   ],
+   "extras": {
+    "kind": "core"
+   }
+  },
+  {
+   "name": "hp_breach_0",
+   "translation": [
+    0.30915979754904016,
+    -0.04532539701484834,
+    -0.047568362430906085
+   ],
+   "extras": {
+    "kind": "breach",
+    "side": "P",
+    "radius": 0,
+    "section": "prow",
+    "clear": 0.03762585267433302
+   }
+  },
+  {
+   "name": "hp_breach_1",
+   "translation": [
+    -0.012,
+    -0.055,
+    0.06585997889962987
+   ],
+   "extras": {
+    "kind": "breach",
+    "side": "S",
+    "radius": 0,
+    "section": "mid",
+    "clear": 0.04834879301216844
+   }
+  },
+  {
+   "name": "hp_breach_2",
+   "translation": [
+    0.071,
+    -0.055,
+    -0.0645445113873702
+   ],
+   "extras": {
+    "kind": "breach",
+    "side": "P",
+    "radius": 0,
+    "section": "mid",
+    "clear": 0.04263131934379369
+   }
+  },
+  {
+   "name": "hp_breach_3",
+   "translation": [
+    -0.245,
+    -0.026,
+    0.09737093952308659
+   ],
+   "extras": {
+    "kind": "breach",
+    "side": "S",
+    "radius": 0,
+    "section": "eng",
+    "clear": 0.038910637325039237
+   }
+  },
+  {
+   "name": "hp_rcs_0",
+   "translation": [
+    0.378839132776991,
+    -0.020668477682330055,
+    -0.04238637838000444
+   ],
+   "extras": {
+    "kind": "rcs",
+    "side": "P",
+    "radius": 0.003382,
+    "mouths": [
+     [
+      -0.005626,
+      -0.011731,
+      -0.0
+     ],
+     [
+      -0.011114,
+      -0.003195,
+      -0.0
+     ]
+    ],
+    "mouth_dir": [
+     -0.841161,
+     -0.540785,
+     -0.0
+    ]
+   }
+  },
+  {
+   "name": "hp_rcs_1",
+   "translation": [
+    -0.3517791878090715,
+    0.027511838671488154,
+    -0.07686251508105138
+   ],
+   "extras": {
+    "kind": "rcs",
+    "side": "P",
+    "radius": 0.003382,
+    "mouths": [
+     [
+      -0.011758,
+      0.007709,
+      -0.0
+     ],
+     [
+      -0.003783,
+      0.013983,
+      -0.0
+     ]
+    ],
+    "mouth_dir": [
+     -0.618309,
+     0.785935,
+     -0.0
+    ]
+   }
+  },
+  {
+   "name": "hp_board_0",
+   "translation": [
+    -0.20294953887245523,
+    0.0,
+    -0.0993345650245897
+   ],
+   "extras": {
+    "kind": "board",
+    "side": "P",
+    "radius": 0
+   }
+  },
+  {
+   "name": "hp_rcs_2",
+   "translation": [
+    0.378839132776991,
+    -0.020668477682330055,
+    0.04238637838000444
+   ],
+   "extras": {
+    "kind": "rcs",
+    "side": "S",
+    "radius": 0.003382,
+    "mouths": [
+     [
+      0.011114,
+      -0.003195,
+      -0.0
+     ],
+     [
+      0.005626,
+      -0.011731,
+      -0.0
+     ]
+    ],
+    "mouth_dir": [
+     0.841161,
+     -0.540785,
+     -0.0
+    ]
+   }
+  },
+  {
+   "name": "hp_rcs_3",
+   "translation": [
+    -0.3517791878090715,
+    0.027511838671488154,
+    0.07686251508105137
+   ],
+   "extras": {
+    "kind": "rcs",
+    "side": "S",
+    "radius": 0.003382,
+    "mouths": [
+     [
+      0.003783,
+      0.013983,
+      -0.0
+     ],
+     [
+      0.011758,
+      0.007709,
+      -0.0
+     ]
+    ],
+    "mouth_dir": [
+     0.618309,
+     0.785935,
+     -0.0
+    ]
+   }
+  },
+  {
+   "name": "hp_board_1",
+   "translation": [
+    -0.20294953887245523,
+    0.0,
+    0.0993345650245897
+   ],
+   "extras": {
+    "kind": "board",
+    "side": "S",
+    "radius": 0
+   }
+  }
+ ],
+ "asset": {
+  "extras": {
+   "game_ship": "vs_penitent_g"
+  }
+ },
+ "weapons": [
+  [
+   "battery",
+   "P"
+  ],
+  [
+   "battery",
+   "S"
+  ],
+  [
+   "battery",
+   "T"
+  ]
+ ],
+ "units": "nodes in normalized glTF XYZ, r209 vectors normalized sheet XYZ",
+ "cap_triangles": {
+  "Scarfed cladding": 90,
+  "Forked ram and power trunk": 236
+ },
+ "chunks": [
+  {
+   "file": "common_hull.npz",
+   "sha256": "1d2651e35ffed7e4417a6ed2d82486e8e2858117b99357c97bee52919207ed2a",
+   "triangles": 58161
+  },
+  {
+   "file": "common_mount.npz",
+   "sha256": "eb5b4648343d0774504f48b336db252012d19cd184ba3acd623eb17283b2fb7b",
+   "triangles": 39487
+  },
+  {
+   "file": "common_interior.npz",
+   "sha256": "589dbeefd270faa6fc8697cec0296333876bf44d5ca98e1a030217fba730838f",
+   "triangles": 63940
+  },
+  {
+   "file": "vs_penitent_g.npz",
+   "sha256": "ecf2ea301e9bc00892027aa08046a7b81f73f371b05938f7f6087f9b3f4cac34",
+   "triangles": 21418
+  }
+ ],
+ "parts": [
+  {
+   "name": "EX__voidsworn_S10_hull",
+   "role": "hull",
+   "count": 3640
+  },
+  {
+   "name": "EX__S10_neck_siron2",
+   "role": "hull",
+   "count": 376
+  },
+  {
+   "name": "EX__S10_neck_sworn",
+   "role": "hull",
+   "count": 720
+  },
+  {
+   "name": "EX__S10_hood_siron",
+   "role": "hull",
+   "count": 1106
+  },
+  {
+   "name": "EX__S10_sill_siron",
+   "role": "hull",
+   "count": 1074
+  },
+  {
+   "name": "EX__S10_chine_siron2",
+   "role": "hull",
+   "count": 516
+  },
+  {
+   "name": "EX__S10_chine_sworn",
+   "role": "hull",
+   "count": 608
+  },
+  {
+   "name": "EX__S10_hood_siron2",
+   "role": "hull",
+   "count": 1280
+  },
+  {
+   "name": "EX__S10_hood_sworn",
+   "role": "hull",
+   "count": 512
+  },
+  {
+   "name": "EX__S10_sill_sworn",
+   "role": "hull",
+   "count": 736
+  },
+  {
+   "name": "EX__S10_parapet_siron2",
+   "role": "hull",
+   "count": 571
+  },
+  {
+   "name": "EX__S10_bay_siron2",
+   "role": "hull",
+   "count": 400
+  },
+  {
+   "name": "EX__S10_bay_siron",
+   "role": "hull",
+   "count": 40
+  },
+  {
+   "name": "EX__S10_pier_siron",
+   "role": "hull",
+   "count": 6700
+  },
+  {
+   "name": "EX__S10_chine_rib_siron",
+   "role": "hull",
+   "count": 2128
+  },
+  {
+   "name": "EX__S10_embrasure_siron2",
+   "role": "hull",
+   "count": 336
+  },
+  {
+   "name": "EX__S10_fin_siron",
+   "role": "hull",
+   "count": 280
+  },
+  {
+   "name": "EX__S10_aisle_siron2",
+   "role": "hull",
+   "count": 7456
+  },
+  {
+   "name": "EX__S10_aisle_siron",
+   "role": "hull",
+   "count": 263
+  },
+  {
+   "name": "EX__S10_ridge_siron2",
+   "role": "hull",
+   "count": 846
+  },
+  {
+   "name": "EX__S10_ridge_siron",
+   "role": "hull",
+   "count": 1118
+  },
+  {
+   "name": "EX__S10_ridge_sworn",
+   "role": "hull",
+   "count": 512
+  },
+  {
+   "name": "EX__S10_keystone_siron2",
+   "role": "hull",
+   "count": 270
+  },
+  {
+   "name": "EX__S10_keystone_sworn",
+   "role": "hull",
+   "count": 160
+  },
+  {
+   "name": "EX__S10_reliquary_siron",
+   "role": "hull",
+   "count": 840
+  },
+  {
+   "name": "EX__S10_reliquary_siron2",
+   "role": "hull",
+   "count": 280
+  },
+  {
+   "name": "EX__S10_reliquary_embar",
+   "role": "hull",
+   "count": 84
+  },
+  {
+   "name": "EX__S10_reliquary_sworn",
+   "role": "hull",
+   "count": 168
+  },
+  {
+   "name": "EX__S10_reliquary_sbronze",
+   "role": "hull",
+   "count": 306
+  },
+  {
+   "name": "EX__S10_spine_siron2",
+   "role": "hull",
+   "count": 140
+  },
+  {
+   "name": "EX__S10_spine_siron",
+   "role": "hull",
+   "count": 1416
+  },
+  {
+   "name": "EX__S10_spine_sworn",
+   "role": "hull",
+   "count": 1040
+  },
+  {
+   "name": "EX__S10_flank_siron",
+   "role": "hull",
+   "count": 1567
+  },
+  {
+   "name": "EX__S10_flank_siron2",
+   "role": "hull",
+   "count": 488
+  },
+  {
+   "name": "EX__S10_flank_sworn",
+   "role": "hull",
+   "count": 672
+  },
+  {
+   "name": "EX__S10_board_pad_siron2",
+   "role": "hull",
+   "count": 64
+  },
+  {
+   "name": "EX__S10_band_siron",
+   "role": "hull",
+   "count": 1174
+  },
+  {
+   "name": "EX__S10_band_sworn",
+   "role": "hull",
+   "count": 1440
+  },
+  {
+   "name": "EX__S10_keel_siron",
+   "role": "hull",
+   "count": 1016
+  },
+  {
+   "name": "EX__S10_keel_sworn",
+   "role": "hull",
+   "count": 992
+  },
+  {
+   "name": "EX__S10_keel_siron2",
+   "role": "hull",
+   "count": 1678
+  },
+  {
+   "name": "EX__S10_stern_siron",
+   "role": "hull",
+   "count": 1208
+  },
+  {
+   "name": "EX__S10_stern_siron2",
+   "role": "hull",
+   "count": 896
+  },
+  {
+   "name": "EX__S10_stern_sworn",
+   "role": "hull",
+   "count": 1656
+  },
+  {
+   "name": "Scarfed cladding",
+   "role": "hull",
+   "count": 5188
+  },
+  {
+   "name": "Forked ram and power trunk",
+   "role": "hull",
+   "count": 4200
+  },
+  {
+   "name": "EX__C1p_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__C1p_mount_ember",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__C1p_body_siron",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__C1p_body_siron2",
+   "role": "mount",
+   "count": 20
+  },
+  {
+   "name": "EX__C2p_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__C2p_mount_ember",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__C2p_body_siron",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__C2p_body_siron2",
+   "role": "mount",
+   "count": 20
+  },
+  {
+   "name": "EX__C3p_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__C3p_mount_ember",
+   "role": "mount",
+   "count": 10
+  },
+  {
+   "name": "EX__C3p_body_siron",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__C3p_body_siron2",
+   "role": "mount",
+   "count": 20
+  },
+  {
+   "name": "EX__C1s_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__C1s_mount_ember",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__C1s_body_siron",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__C1s_body_siron2",
+   "role": "mount",
+   "count": 20
+  },
+  {
+   "name": "EX__C2s_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__C2s_mount_ember",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__C2s_body_siron",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__C2s_body_siron2",
+   "role": "mount",
+   "count": 20
+  },
+  {
+   "name": "EX__C3s_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__C3s_mount_ember",
+   "role": "mount",
+   "count": 10
+  },
+  {
+   "name": "EX__C3s_body_siron",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__C3s_body_siron2",
+   "role": "mount",
+   "count": 20
+  },
+  {
+   "name": "EX__W1_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__W1_mount_dark",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__W1_body_glow",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__W1_body_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__W1_body_siron",
+   "role": "mount",
+   "count": 16
+  },
+  {
+   "name": "EX__W2_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__W2_mount_dark",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__W2_body_glow",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__W2_body_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__W2_body_siron",
+   "role": "mount",
+   "count": 16
+  },
+  {
+   "name": "EX__W3_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__W3_mount_dark",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__W3_body_glow",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__W3_body_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__W3_body_siron",
+   "role": "mount",
+   "count": 16
+  },
+  {
+   "name": "EX__R1_mount_siron2",
+   "role": "mount",
+   "count": 20
+  },
+  {
+   "name": "EX__R1_mount_siron",
+   "role": "mount",
+   "count": 20
+  },
+  {
+   "name": "EX__R1_body_siron",
+   "role": "mount",
+   "count": 76
+  },
+  {
+   "name": "EX__R1_body_embar",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__R1_body_siron2",
+   "role": "mount",
+   "count": 776
+  },
+  {
+   "name": "EX__R1_body_sworn",
+   "role": "mount",
+   "count": 80
+  },
+  {
+   "name": "EX__R2_mount_siron2",
+   "role": "mount",
+   "count": 20
+  },
+  {
+   "name": "EX__R2_mount_siron",
+   "role": "mount",
+   "count": 20
+  },
+  {
+   "name": "EX__R2_body_siron",
+   "role": "mount",
+   "count": 76
+  },
+  {
+   "name": "EX__R2_body_embar",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__R2_body_siron2",
+   "role": "mount",
+   "count": 1032
+  },
+  {
+   "name": "EX__R2_body_sworn",
+   "role": "mount",
+   "count": 80
+  },
+  {
+   "name": "EX__R3_mount_siron2",
+   "role": "mount",
+   "count": 20
+  },
+  {
+   "name": "EX__R3_mount_siron",
+   "role": "mount",
+   "count": 20
+  },
+  {
+   "name": "EX__R3_body_siron",
+   "role": "mount",
+   "count": 100
+  },
+  {
+   "name": "EX__R3_body_embar",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__R3_body_siron2",
+   "role": "mount",
+   "count": 1288
+  },
+  {
+   "name": "EX__R3_body_sworn",
+   "role": "mount",
+   "count": 68
+  },
+  {
+   "name": "EX__R4_mount_siron2",
+   "role": "mount",
+   "count": 20
+  },
+  {
+   "name": "EX__R4_mount_siron",
+   "role": "mount",
+   "count": 20
+  },
+  {
+   "name": "EX__R4_body_siron",
+   "role": "mount",
+   "count": 70
+  },
+  {
+   "name": "EX__R4_body_embar",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__R4_body_siron2",
+   "role": "mount",
+   "count": 1036
+  },
+  {
+   "name": "EX__R4_body_sworn",
+   "role": "mount",
+   "count": 76
+  },
+  {
+   "name": "EX__R5_mount_siron2",
+   "role": "mount",
+   "count": 20
+  },
+  {
+   "name": "EX__R5_mount_siron",
+   "role": "mount",
+   "count": 20
+  },
+  {
+   "name": "EX__R5_body_siron",
+   "role": "mount",
+   "count": 72
+  },
+  {
+   "name": "EX__R5_body_embar",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__R5_body_siron2",
+   "role": "mount",
+   "count": 772
+  },
+  {
+   "name": "EX__R5_body_sworn",
+   "role": "mount",
+   "count": 72
+  },
+  {
+   "name": "EX__E1_body_siron",
+   "role": "mount",
+   "count": 1024
+  },
+  {
+   "name": "EX__E1_body_sworn",
+   "role": "mount",
+   "count": 512
+  },
+  {
+   "name": "EX__E1_body_ember",
+   "role": "mount",
+   "count": 1344
+  },
+  {
+   "name": "EX__E1_body_siron2",
+   "role": "mount",
+   "count": 236
+  },
+  {
+   "name": "EX__E1_body_glow",
+   "role": "mount",
+   "count": 440
+  },
+  {
+   "name": "EX__E1_mount_siron2",
+   "role": "mount",
+   "count": 538
+  },
+  {
+   "name": "EX__E1_mount_sworn",
+   "role": "mount",
+   "count": 688
+  },
+  {
+   "name": "EX__E1_mount_siron",
+   "role": "mount",
+   "count": 352
+  },
+  {
+   "name": "EX__E2_body_siron",
+   "role": "mount",
+   "count": 1024
+  },
+  {
+   "name": "EX__E2_body_sworn",
+   "role": "mount",
+   "count": 512
+  },
+  {
+   "name": "EX__E2_body_ember",
+   "role": "mount",
+   "count": 1344
+  },
+  {
+   "name": "EX__E2_body_siron2",
+   "role": "mount",
+   "count": 236
+  },
+  {
+   "name": "EX__E2_body_glow",
+   "role": "mount",
+   "count": 440
+  },
+  {
+   "name": "EX__E2_mount_siron2",
+   "role": "mount",
+   "count": 538
+  },
+  {
+   "name": "EX__E2_mount_sworn",
+   "role": "mount",
+   "count": 688
+  },
+  {
+   "name": "EX__E2_mount_siron",
+   "role": "mount",
+   "count": 352
+  },
+  {
+   "name": "EX__Q1p_mount_siron2",
+   "role": "mount",
+   "count": 44
+  },
+  {
+   "name": "EX__Q1p_body_sworn",
+   "role": "mount",
+   "count": 756
+  },
+  {
+   "name": "EX__Q2p_mount_siron2",
+   "role": "mount",
+   "count": 44
+  },
+  {
+   "name": "EX__Q2p_body_sworn",
+   "role": "mount",
+   "count": 756
+  },
+  {
+   "name": "EX__V1p_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__V1p_mount_ember",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__V1p_body_siron",
+   "role": "mount",
+   "count": 72
+  },
+  {
+   "name": "EX__V1p_body_siron2",
+   "role": "mount",
+   "count": 40
+  },
+  {
+   "name": "EX__V2p_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__V2p_mount_ember",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__V2p_body_siron",
+   "role": "mount",
+   "count": 72
+  },
+  {
+   "name": "EX__V2p_body_siron2",
+   "role": "mount",
+   "count": 40
+  },
+  {
+   "name": "EX__V3p_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__V3p_mount_ember",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__V3p_body_siron",
+   "role": "mount",
+   "count": 72
+  },
+  {
+   "name": "EX__V3p_body_siron2",
+   "role": "mount",
+   "count": 40
+  },
+  {
+   "name": "EX__G1p_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__G1p_mount_dark",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__G1p_body_glow",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__G1p_body_siron2",
+   "role": "mount",
+   "count": 60
+  },
+  {
+   "name": "EX__G1p_body_siron",
+   "role": "mount",
+   "count": 16
+  },
+  {
+   "name": "EX__G2p_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__G2p_mount_dark",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__G2p_body_glow",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__G2p_body_siron2",
+   "role": "mount",
+   "count": 60
+  },
+  {
+   "name": "EX__G2p_body_siron",
+   "role": "mount",
+   "count": 16
+  },
+  {
+   "name": "EX__L1p_mount_siron2",
+   "role": "mount",
+   "count": 160
+  },
+  {
+   "name": "EX__L1p_body_dark",
+   "role": "mount",
+   "count": 70
+  },
+  {
+   "name": "EX__L2p_mount_siron2",
+   "role": "mount",
+   "count": 160
+  },
+  {
+   "name": "EX__L2p_body_dark",
+   "role": "mount",
+   "count": 70
+  },
+  {
+   "name": "EX__L3p_mount_siron2",
+   "role": "mount",
+   "count": 160
+  },
+  {
+   "name": "EX__L3p_body_frost",
+   "role": "mount",
+   "count": 70
+  },
+  {
+   "name": "EX__L4p_mount_siron2",
+   "role": "mount",
+   "count": 160
+  },
+  {
+   "name": "EX__L4p_body_dark",
+   "role": "mount",
+   "count": 70
+  },
+  {
+   "name": "EX__L5p_mount_siron2",
+   "role": "mount",
+   "count": 160
+  },
+  {
+   "name": "EX__L5p_body_dark",
+   "role": "mount",
+   "count": 70
+  },
+  {
+   "name": "EX__L6p_mount_siron2",
+   "role": "mount",
+   "count": 160
+  },
+  {
+   "name": "EX__L6p_body_frost",
+   "role": "mount",
+   "count": 70
+  },
+  {
+   "name": "EX__L7p_mount_siron2",
+   "role": "mount",
+   "count": 160
+  },
+  {
+   "name": "EX__L7p_body_dark",
+   "role": "mount",
+   "count": 70
+  },
+  {
+   "name": "EX__Q1s_mount_siron2",
+   "role": "mount",
+   "count": 44
+  },
+  {
+   "name": "EX__Q1s_body_sworn",
+   "role": "mount",
+   "count": 756
+  },
+  {
+   "name": "EX__Q2s_mount_siron2",
+   "role": "mount",
+   "count": 44
+  },
+  {
+   "name": "EX__Q2s_body_sworn",
+   "role": "mount",
+   "count": 756
+  },
+  {
+   "name": "EX__V1s_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__V1s_mount_ember",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__V1s_body_siron",
+   "role": "mount",
+   "count": 72
+  },
+  {
+   "name": "EX__V1s_body_siron2",
+   "role": "mount",
+   "count": 40
+  },
+  {
+   "name": "EX__V2s_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__V2s_mount_ember",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__V2s_body_siron",
+   "role": "mount",
+   "count": 72
+  },
+  {
+   "name": "EX__V2s_body_siron2",
+   "role": "mount",
+   "count": 40
+  },
+  {
+   "name": "EX__V3s_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__V3s_mount_ember",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__V3s_body_siron",
+   "role": "mount",
+   "count": 72
+  },
+  {
+   "name": "EX__V3s_body_siron2",
+   "role": "mount",
+   "count": 40
+  },
+  {
+   "name": "EX__G1s_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__G1s_mount_dark",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__G1s_body_glow",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__G1s_body_siron2",
+   "role": "mount",
+   "count": 60
+  },
+  {
+   "name": "EX__G1s_body_siron",
+   "role": "mount",
+   "count": 16
+  },
+  {
+   "name": "EX__G2s_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__G2s_mount_dark",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__G2s_body_glow",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__G2s_body_siron2",
+   "role": "mount",
+   "count": 60
+  },
+  {
+   "name": "EX__G2s_body_siron",
+   "role": "mount",
+   "count": 16
+  },
+  {
+   "name": "EX__L1s_mount_siron2",
+   "role": "mount",
+   "count": 160
+  },
+  {
+   "name": "EX__L1s_body_dark",
+   "role": "mount",
+   "count": 70
+  },
+  {
+   "name": "EX__L2s_mount_siron2",
+   "role": "mount",
+   "count": 160
+  },
+  {
+   "name": "EX__L2s_body_dark",
+   "role": "mount",
+   "count": 70
+  },
+  {
+   "name": "EX__L3s_mount_siron2",
+   "role": "mount",
+   "count": 160
+  },
+  {
+   "name": "EX__L3s_body_frost",
+   "role": "mount",
+   "count": 70
+  },
+  {
+   "name": "EX__L4s_mount_siron2",
+   "role": "mount",
+   "count": 160
+  },
+  {
+   "name": "EX__L4s_body_dark",
+   "role": "mount",
+   "count": 70
+  },
+  {
+   "name": "EX__L5s_mount_siron2",
+   "role": "mount",
+   "count": 160
+  },
+  {
+   "name": "EX__L5s_body_dark",
+   "role": "mount",
+   "count": 70
+  },
+  {
+   "name": "EX__L6s_mount_siron2",
+   "role": "mount",
+   "count": 160
+  },
+  {
+   "name": "EX__L6s_body_frost",
+   "role": "mount",
+   "count": 70
+  },
+  {
+   "name": "EX__L7s_mount_siron2",
+   "role": "mount",
+   "count": 160
+  },
+  {
+   "name": "EX__L7s_body_dark",
+   "role": "mount",
+   "count": 70
+  },
+  {
+   "name": "EX__H1_mount_siron2",
+   "role": "mount",
+   "count": 280
+  },
+  {
+   "name": "EX__H1_mount_dark",
+   "role": "mount",
+   "count": 56
+  },
+  {
+   "name": "EX__H1_body_siron",
+   "role": "mount",
+   "count": 362
+  },
+  {
+   "name": "EX__H1_body_sworn",
+   "role": "mount",
+   "count": 60
+  },
+  {
+   "name": "EX__H2_mount_siron2",
+   "role": "mount",
+   "count": 280
+  },
+  {
+   "name": "EX__H2_mount_dark",
+   "role": "mount",
+   "count": 56
+  },
+  {
+   "name": "EX__H2_body_siron",
+   "role": "mount",
+   "count": 362
+  },
+  {
+   "name": "EX__H2_body_sworn",
+   "role": "mount",
+   "count": 60
+  },
+  {
+   "name": "EX__H3_mount_siron2",
+   "role": "mount",
+   "count": 280
+  },
+  {
+   "name": "EX__H3_mount_dark",
+   "role": "mount",
+   "count": 56
+  },
+  {
+   "name": "EX__H3_body_siron",
+   "role": "mount",
+   "count": 362
+  },
+  {
+   "name": "EX__H3_body_sworn",
+   "role": "mount",
+   "count": 60
+  },
+  {
+   "name": "EX__H4_mount_siron2",
+   "role": "mount",
+   "count": 280
+  },
+  {
+   "name": "EX__H4_mount_dark",
+   "role": "mount",
+   "count": 56
+  },
+  {
+   "name": "EX__H4_body_siron",
+   "role": "mount",
+   "count": 362
+  },
+  {
+   "name": "EX__H4_body_sworn",
+   "role": "mount",
+   "count": 60
+  },
+  {
+   "name": "EX__H5_mount_siron2",
+   "role": "mount",
+   "count": 280
+  },
+  {
+   "name": "EX__H5_mount_dark",
+   "role": "mount",
+   "count": 56
+  },
+  {
+   "name": "EX__H5_body_siron",
+   "role": "mount",
+   "count": 362
+  },
+  {
+   "name": "EX__H5_body_sworn",
+   "role": "mount",
+   "count": 60
+  },
+  {
+   "name": "EX__H6_mount_siron2",
+   "role": "mount",
+   "count": 280
+  },
+  {
+   "name": "EX__H6_mount_dark",
+   "role": "mount",
+   "count": 56
+  },
+  {
+   "name": "EX__H6_body_siron",
+   "role": "mount",
+   "count": 362
+  },
+  {
+   "name": "EX__H6_body_sworn",
+   "role": "mount",
+   "count": 60
+  },
+  {
+   "name": "EX__H7_mount_siron2",
+   "role": "mount",
+   "count": 278
+  },
+  {
+   "name": "EX__H7_mount_dark",
+   "role": "mount",
+   "count": 56
+  },
+  {
+   "name": "EX__H7_body_siron",
+   "role": "mount",
+   "count": 362
+  },
+  {
+   "name": "EX__H7_body_sworn",
+   "role": "mount",
+   "count": 60
+  },
+  {
+   "name": "EX__H8_mount_siron2",
+   "role": "mount",
+   "count": 278
+  },
+  {
+   "name": "EX__H8_mount_dark",
+   "role": "mount",
+   "count": 56
+  },
+  {
+   "name": "EX__H8_body_siron",
+   "role": "mount",
+   "count": 362
+  },
+  {
+   "name": "EX__H8_body_sworn",
+   "role": "mount",
+   "count": 60
+  },
+  {
+   "name": "EX__HB1_mount_siron2",
+   "role": "mount",
+   "count": 48
+  },
+  {
+   "name": "EX__HB1_body_siron",
+   "role": "mount",
+   "count": 40
+  },
+  {
+   "name": "EX__HB1_body_dark",
+   "role": "mount",
+   "count": 12
+  },
+  {
+   "name": "EX__HB1_body_sworn",
+   "role": "mount",
+   "count": 80
+  },
+  {
+   "name": "EX__BOARD0_mount_siron2",
+   "role": "mount",
+   "count": 280
+  },
+  {
+   "name": "EX__BOARD0_mount_dark",
+   "role": "mount",
+   "count": 56
+  },
+  {
+   "name": "EX__BOARD0_body_siron",
+   "role": "mount",
+   "count": 362
+  },
+  {
+   "name": "EX__BOARD0_body_sworn",
+   "role": "mount",
+   "count": 60
+  },
+  {
+   "name": "EX__BOARD1_mount_siron2",
+   "role": "mount",
+   "count": 280
+  },
+  {
+   "name": "EX__BOARD1_mount_dark",
+   "role": "mount",
+   "count": 56
+  },
+  {
+   "name": "EX__BOARD1_body_siron",
+   "role": "mount",
+   "count": 362
+  },
+  {
+   "name": "EX__BOARD1_body_sworn",
+   "role": "mount",
+   "count": 60
+  },
+  {
+   "name": "EX__FLYERP1",
+   "role": "mount",
+   "count": 296
+  },
+  {
+   "name": "EX__FLYERS1",
+   "role": "mount",
+   "count": 296
+  },
+  {
+   "name": "EX__FLYERP2",
+   "role": "mount",
+   "count": 286
+  },
+  {
+   "name": "EX__FLYERS2",
+   "role": "mount",
+   "count": 286
+  },
+  {
+   "name": "EX__FLYERP3",
+   "role": "mount",
+   "count": 272
+  },
+  {
+   "name": "EX__FLYERS3",
+   "role": "mount",
+   "count": 272
+  },
+  {
+   "name": "EX__FLYERP4",
+   "role": "mount",
+   "count": 286
+  },
+  {
+   "name": "EX__FLYERS4",
+   "role": "mount",
+   "count": 286
+  },
+  {
+   "name": "EX__FLYERP5",
+   "role": "mount",
+   "count": 272
+  },
+  {
+   "name": "EX__FLYERS5",
+   "role": "mount",
+   "count": 272
+  },
+  {
+   "name": "EX__FLYERP6",
+   "role": "mount",
+   "count": 296
+  },
+  {
+   "name": "EX__FLYERS6",
+   "role": "mount",
+   "count": 296
+  },
+  {
+   "name": "EX__FLYERP7",
+   "role": "mount",
+   "count": 293
+  },
+  {
+   "name": "EX__FLYERS7",
+   "role": "mount",
+   "count": 294
+  },
+  {
+   "name": "EX__FLYERP8",
+   "role": "mount",
+   "count": 285
+  },
+  {
+   "name": "EX__FLYERS8",
+   "role": "mount",
+   "count": 289
+  },
+  {
+   "name": "EX__FLYERP9",
+   "role": "mount",
+   "count": 282
+  },
+  {
+   "name": "EX__FLYERS9",
+   "role": "mount",
+   "count": 282
+  },
+  {
+   "name": "EX__FLYERP10",
+   "role": "mount",
+   "count": 296
+  },
+  {
+   "name": "EX__FLYERS10",
+   "role": "mount",
+   "count": 296
+  },
+  {
+   "name": "EX__FLYERP11",
+   "role": "mount",
+   "count": 290
+  },
+  {
+   "name": "EX__FLYERS11",
+   "role": "mount",
+   "count": 290
+  },
+  {
+   "name": "IN__in_deck_bow",
+   "role": "interior",
+   "count": 44
+  },
+  {
+   "name": "IN__in_deck_upper",
+   "role": "interior",
+   "count": 52
+  },
+  {
+   "name": "IN__in_deck_gun",
+   "role": "interior",
+   "count": 52
+  },
+  {
+   "name": "IN__in_deck_main_aft",
+   "role": "interior",
+   "count": 52
+  },
+  {
+   "name": "IN__in_bh_F0",
+   "role": "interior",
+   "count": 120
+  },
+  {
+   "name": "IN__in_bh_F1",
+   "role": "interior",
+   "count": 120
+  },
+  {
+   "name": "IN__in_bh_F2",
+   "role": "interior",
+   "count": 120
+  },
+  {
+   "name": "IN__in_bh_F3",
+   "role": "interior",
+   "count": 672
+  },
+  {
+   "name": "IN__in_bh_F4_upper",
+   "role": "interior",
+   "count": 404
+  },
+  {
+   "name": "IN__in_bh_F5_upper",
+   "role": "interior",
+   "count": 84
+  },
+  {
+   "name": "IN__in_bh_F6_upper",
+   "role": "interior",
+   "count": 84
+  },
+  {
+   "name": "IN__in_bh_F7_upper",
+   "role": "interior",
+   "count": 84
+  },
+  {
+   "name": "IN__in_bh_F8_upper",
+   "role": "interior",
+   "count": 84
+  },
+  {
+   "name": "IN__in_bh_F9_upper",
+   "role": "interior",
+   "count": 84
+  },
+  {
+   "name": "IN__in_bh_F10_upper",
+   "role": "interior",
+   "count": 84
+  },
+  {
+   "name": "IN__in_bh_F11_upper",
+   "role": "interior",
+   "count": 84
+  },
+  {
+   "name": "IN__in_bh_F12_upper",
+   "role": "interior",
+   "count": 84
+  },
+  {
+   "name": "IN__in_bh_F13_upper",
+   "role": "interior",
+   "count": 84
+  },
+  {
+   "name": "IN__in_bh_F14_upper",
+   "role": "interior",
+   "count": 84
+  },
+  {
+   "name": "IN__in_bh_F15_upper",
+   "role": "interior",
+   "count": 84
+  },
+  {
+   "name": "IN__in_bh_F16_upper",
+   "role": "interior",
+   "count": 84
+  },
+  {
+   "name": "IN__in_bh_F17_upper",
+   "role": "interior",
+   "count": 420
+  },
+  {
+   "name": "IN__in_bh_web_mid_0",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_web_mid_1",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_web_mid_2",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_web_mid_3",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_web_mid_4",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_web_mid_5",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_web_mid_6",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_web_mid_7",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_web_mid_8",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_web_react_0",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_web_react_1",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_web_react_2",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_web_react_3",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_web_up_2",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_web_up_3",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_web_up_4",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_web_up_5",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_web_up_6",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_web_up_7",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_bh_reactor_cradles",
+   "role": "interior",
+   "count": 192
+  },
+  {
+   "name": "IN__in_bh_spine_ribs",
+   "role": "interior",
+   "count": 1066
+  },
+  {
+   "name": "IN__in_bh_spine_conduits",
+   "role": "interior",
+   "count": 2002
+  },
+  {
+   "name": "IN__in_bh_mid_mezzanine",
+   "role": "interior",
+   "count": 288
+  },
+  {
+   "name": "IN__in_bh_corridor_lamp_bezels",
+   "role": "interior",
+   "count": 1092
+  },
+  {
+   "name": "IN__in_bh_corridor_lamps",
+   "role": "interior",
+   "count": 1110
+  },
+  {
+   "name": "IN__in_v2_deck_bow_frame",
+   "role": "interior",
+   "count": 328
+  },
+  {
+   "name": "IN__in_v2_deck_upper_frame",
+   "role": "interior",
+   "count": 1746
+  },
+  {
+   "name": "IN__in_v2_deck_gun_frame",
+   "role": "interior",
+   "count": 1004
+  },
+  {
+   "name": "IN__in_v2_deck_main_aft_frame",
+   "role": "interior",
+   "count": 642
+  },
+  {
+   "name": "IN__in_v2_bh_F1_frame",
+   "role": "interior",
+   "count": 144
+  },
+  {
+   "name": "IN__in_v2_bh_F2_frame",
+   "role": "interior",
+   "count": 136
+  },
+  {
+   "name": "IN__in_v2_bh_F3_frame",
+   "role": "interior",
+   "count": 144
+  },
+  {
+   "name": "IN__in_v2_bh_F4_upper_frame",
+   "role": "interior",
+   "count": 144
+  },
+  {
+   "name": "IN__in_v2_bh_F5_upper_frame",
+   "role": "interior",
+   "count": 144
+  },
+  {
+   "name": "IN__in_v2_bh_F6_upper_frame",
+   "role": "interior",
+   "count": 144
+  },
+  {
+   "name": "IN__in_v2_bh_F7_upper_frame",
+   "role": "interior",
+   "count": 144
+  },
+  {
+   "name": "IN__in_v2_bh_F8_upper_frame",
+   "role": "interior",
+   "count": 144
+  },
+  {
+   "name": "IN__in_v2_bh_F9_upper_frame",
+   "role": "interior",
+   "count": 144
+  },
+  {
+   "name": "IN__in_v2_bh_F10_upper_frame",
+   "role": "interior",
+   "count": 144
+  },
+  {
+   "name": "IN__in_v2_bh_F11_upper_frame",
+   "role": "interior",
+   "count": 144
+  },
+  {
+   "name": "IN__in_v2_bh_F12_upper_frame",
+   "role": "interior",
+   "count": 144
+  },
+  {
+   "name": "IN__in_v2_bh_F13_upper_frame",
+   "role": "interior",
+   "count": 142
+  },
+  {
+   "name": "IN__in_v2_bh_F14_upper_frame",
+   "role": "interior",
+   "count": 144
+  },
+  {
+   "name": "IN__in_v2_bh_F15_upper_frame",
+   "role": "interior",
+   "count": 144
+  },
+  {
+   "name": "IN__in_v2_bh_F16_upper_frame",
+   "role": "interior",
+   "count": 136
+  },
+  {
+   "name": "IN__in_v2_bh_F17_upper_frame",
+   "role": "interior",
+   "count": 140
+  },
+  {
+   "name": "IN__in_v2_lance_capacitors_frame",
+   "role": "interior",
+   "count": 108
+  },
+  {
+   "name": "IN__in_v2_lance_capacitors_machinery",
+   "role": "interior",
+   "count": 186
+  },
+  {
+   "name": "IN__in_v2_bow_stores_deck",
+   "role": "interior",
+   "count": 338
+  },
+  {
+   "name": "IN__in_v2_bow_stores_frame",
+   "role": "interior",
+   "count": 1079
+  },
+  {
+   "name": "IN__in_v2_bow_stores_machinery",
+   "role": "interior",
+   "count": 156
+  },
+  {
+   "name": "IN__in_v2_bow_stores_vigil_lamp",
+   "role": "interior",
+   "count": 206
+  },
+  {
+   "name": "IN__in_v2_gun_gallery_p_deck",
+   "role": "interior",
+   "count": 656
+  },
+  {
+   "name": "IN__in_v2_gun_gallery_p_frame",
+   "role": "interior",
+   "count": 3848
+  },
+  {
+   "name": "IN__in_v2_gun_gallery_p_machinery",
+   "role": "interior",
+   "count": 468
+  },
+  {
+   "name": "IN__in_v2_gun_gallery_p_vigil_lamp",
+   "role": "interior",
+   "count": 772
+  },
+  {
+   "name": "IN__in_v2_gun_gallery_s_deck",
+   "role": "interior",
+   "count": 656
+  },
+  {
+   "name": "IN__in_v2_gun_gallery_s_frame",
+   "role": "interior",
+   "count": 3848
+  },
+  {
+   "name": "IN__in_v2_gun_gallery_s_machinery",
+   "role": "interior",
+   "count": 468
+  },
+  {
+   "name": "IN__in_v2_gun_gallery_s_vigil_lamp",
+   "role": "interior",
+   "count": 772
+  },
+  {
+   "name": "IN__in_v2_shell_rooms_p_frame",
+   "role": "interior",
+   "count": 144
+  },
+  {
+   "name": "IN__in_v2_shell_rooms_p_magazine",
+   "role": "interior",
+   "count": 56
+  },
+  {
+   "name": "IN__in_v2_shell_rooms_p_frame.001",
+   "role": "interior",
+   "count": 180
+  },
+  {
+   "name": "IN__in_v2_shell_rooms_p_machinery",
+   "role": "interior",
+   "count": 372
+  },
+  {
+   "name": "IN__in_v2_shell_rooms_s_frame",
+   "role": "interior",
+   "count": 144
+  },
+  {
+   "name": "IN__in_v2_shell_rooms_s_magazine",
+   "role": "interior",
+   "count": 56
+  },
+  {
+   "name": "IN__in_v2_shell_rooms_s_frame.001",
+   "role": "interior",
+   "count": 180
+  },
+  {
+   "name": "IN__in_v2_shell_rooms_s_machinery",
+   "role": "interior",
+   "count": 372
+  },
+  {
+   "name": "IN__in_v2_gun_deck_passage_deck",
+   "role": "interior",
+   "count": 656
+  },
+  {
+   "name": "IN__in_v2_gun_deck_passage_frame",
+   "role": "interior",
+   "count": 2416
+  },
+  {
+   "name": "IN__in_v2_gun_deck_passage_machinery",
+   "role": "interior",
+   "count": 372
+  },
+  {
+   "name": "IN__in_v2_gun_deck_passage_vigil_lamp",
+   "role": "interior",
+   "count": 516
+  },
+  {
+   "name": "IN__in_v2_capacitor_bank_p_frame",
+   "role": "interior",
+   "count": 80
+  },
+  {
+   "name": "IN__in_v2_capacitor_bank_p_machinery",
+   "role": "interior",
+   "count": 120
+  },
+  {
+   "name": "IN__in_v2_capacitor_bank_p_frame.001",
+   "role": "interior",
+   "count": 108
+  },
+  {
+   "name": "IN__in_v2_capacitor_bank_p_machinery.001",
+   "role": "interior",
+   "count": 155
+  },
+  {
+   "name": "IN__in_v2_fire_plot_vigil_lamp",
+   "role": "interior",
+   "count": 96
+  },
+  {
+   "name": "IN__in_v2_fire_plot_frame",
+   "role": "interior",
+   "count": 884
+  },
+  {
+   "name": "IN__in_v2_fire_plot_bridge",
+   "role": "interior",
+   "count": 192
+  },
+  {
+   "name": "IN__in_v2_fire_plot_deck",
+   "role": "interior",
+   "count": 192
+  },
+  {
+   "name": "IN__in_v2_fire_plot_frame.001",
+   "role": "interior",
+   "count": 1220
+  },
+  {
+   "name": "IN__in_v2_fire_plot_machinery",
+   "role": "interior",
+   "count": 156
+  },
+  {
+   "name": "IN__in_v2_fire_plot_vigil_lamp.001",
+   "role": "interior",
+   "count": 240
+  },
+  {
+   "name": "IN__in_v2_crew_port_aft_vigil_lamp",
+   "role": "interior",
+   "count": 168
+  },
+  {
+   "name": "IN__in_v2_crew_port_aft_frame",
+   "role": "interior",
+   "count": 1520
+  },
+  {
+   "name": "IN__in_v2_crew_port_aft_crew",
+   "role": "interior",
+   "count": 336
+  },
+  {
+   "name": "IN__in_v2_crew_port_aft_deck",
+   "role": "interior",
+   "count": 264
+  },
+  {
+   "name": "IN__in_v2_crew_port_aft_frame.001",
+   "role": "interior",
+   "count": 1524
+  },
+  {
+   "name": "IN__in_v2_crew_port_aft_machinery",
+   "role": "interior",
+   "count": 216
+  },
+  {
+   "name": "IN__in_v2_crew_port_aft_vigil_lamp.001",
+   "role": "interior",
+   "count": 288
+  },
+  {
+   "name": "IN__in_v2_fwd_hoist_s_vigil_lamp",
+   "role": "interior",
+   "count": 120
+  },
+  {
+   "name": "IN__in_v2_fwd_hoist_s_frame",
+   "role": "interior",
+   "count": 1096
+  },
+  {
+   "name": "IN__in_v2_fwd_hoist_s_bridge",
+   "role": "interior",
+   "count": 240
+  },
+  {
+   "name": "IN__in_v2_fwd_hoist_s_deck",
+   "role": "interior",
+   "count": 272
+  },
+  {
+   "name": "IN__in_v2_fwd_hoist_s_frame.001",
+   "role": "interior",
+   "count": 1220
+  },
+  {
+   "name": "IN__in_v2_fwd_hoist_s_machinery",
+   "role": "interior",
+   "count": 156
+  },
+  {
+   "name": "IN__in_v2_fwd_hoist_s_vigil_lamp.001",
+   "role": "interior",
+   "count": 240
+  },
+  {
+   "name": "IN__in_v2_shell_hoist_s_frame",
+   "role": "interior",
+   "count": 80
+  },
+  {
+   "name": "IN__in_v2_shell_hoist_s_machinery",
+   "role": "interior",
+   "count": 120
+  },
+  {
+   "name": "IN__in_v2_shell_hoist_s_frame.001",
+   "role": "interior",
+   "count": 108
+  },
+  {
+   "name": "IN__in_v2_shell_hoist_s_machinery.001",
+   "role": "interior",
+   "count": 156
+  },
+  {
+   "name": "IN__in_v2_crew_mid_vigil_lamp",
+   "role": "interior",
+   "count": 168
+  },
+  {
+   "name": "IN__in_v2_crew_mid_frame",
+   "role": "interior",
+   "count": 1520
+  },
+  {
+   "name": "IN__in_v2_crew_mid_crew",
+   "role": "interior",
+   "count": 336
+  },
+  {
+   "name": "IN__in_v2_crew_mid_deck",
+   "role": "interior",
+   "count": 264
+  },
+  {
+   "name": "IN__in_v2_crew_mid_frame.001",
+   "role": "interior",
+   "count": 1524
+  },
+  {
+   "name": "IN__in_v2_crew_mid_machinery",
+   "role": "interior",
+   "count": 216
+  },
+  {
+   "name": "IN__in_v2_crew_mid_vigil_lamp.001",
+   "role": "interior",
+   "count": 288
+  },
+  {
+   "name": "IN__in_v2_conduit_aft_p_frame",
+   "role": "interior",
+   "count": 40
+  },
+  {
+   "name": "IN__in_v2_conduit_aft_p_machinery",
+   "role": "interior",
+   "count": 94
+  },
+  {
+   "name": "IN__in_v2_conduit_aft_p_frame.001",
+   "role": "interior",
+   "count": 36
+  },
+  {
+   "name": "IN__in_v2_conduit_aft_p_machinery.001",
+   "role": "interior",
+   "count": 192
+  },
+  {
+   "name": "IN__in_v2_conduit_aft_s_frame",
+   "role": "interior",
+   "count": 40
+  },
+  {
+   "name": "IN__in_v2_conduit_aft_s_machinery",
+   "role": "interior",
+   "count": 94
+  },
+  {
+   "name": "IN__in_v2_conduit_aft_s_frame.001",
+   "role": "interior",
+   "count": 36
+  },
+  {
+   "name": "IN__in_v2_conduit_aft_s_machinery.001",
+   "role": "interior",
+   "count": 192
+  },
+  {
+   "name": "IN__in_v2_aft_bulkhead_watch_vigil_lamp",
+   "role": "interior",
+   "count": 24
+  },
+  {
+   "name": "IN__in_v2_aft_bulkhead_watch_frame",
+   "role": "interior",
+   "count": 284
+  },
+  {
+   "name": "IN__in_v2_aft_bulkhead_watch_crew",
+   "role": "interior",
+   "count": 48
+  },
+  {
+   "name": "IN__in_v2_aft_bulkhead_watch_deck",
+   "role": "interior",
+   "count": 72
+  },
+  {
+   "name": "IN__in_v2_aft_bulkhead_watch_frame.001",
+   "role": "interior",
+   "count": 600
+  },
+  {
+   "name": "IN__in_v2_aft_bulkhead_watch_machinery",
+   "role": "interior",
+   "count": 108
+  },
+  {
+   "name": "IN__in_v2_aft_bulkhead_watch_vigil_lamp.001",
+   "role": "interior",
+   "count": 108
+  },
+  {
+   "name": "IN__in_v2_upper_rooms_deck",
+   "role": "interior",
+   "count": 640
+  },
+  {
+   "name": "IN__in_v2_upper_rooms_frame",
+   "role": "interior",
+   "count": 3020
+  },
+  {
+   "name": "IN__in_v2_upper_rooms_machinery",
+   "role": "interior",
+   "count": 312
+  },
+  {
+   "name": "IN__in_v2_upper_rooms_vigil_lamp",
+   "role": "interior",
+   "count": 596
+  },
+  {
+   "name": "IN__in_v2_command_deck",
+   "role": "interior",
+   "count": 184
+  },
+  {
+   "name": "IN__in_v2_command_frame",
+   "role": "interior",
+   "count": 796
+  },
+  {
+   "name": "IN__in_v2_command_machinery",
+   "role": "interior",
+   "count": 120
+  },
+  {
+   "name": "IN__in_v2_command_vigil_lamp",
+   "role": "interior",
+   "count": 156
+  },
+  {
+   "name": "IN__in_v2_plenum_frame",
+   "role": "interior",
+   "count": 108
+  },
+  {
+   "name": "IN__in_v2_plenum_machinery",
+   "role": "interior",
+   "count": 228
+  },
+  {
+   "name": "IN__in_v2_reactor_machinery",
+   "role": "interior",
+   "count": 1490
+  },
+  {
+   "name": "IN__in_v2_reactor_vigil_core",
+   "role": "interior",
+   "count": 144
+  },
+  {
+   "name": "IN__in_v2_reactor_frame",
+   "role": "interior",
+   "count": 108
+  },
+  {
+   "name": "IN__in_v2_reactor_machinery.001",
+   "role": "interior",
+   "count": 336
+  },
+  {
+   "name": "IN__in_v2_coolant_p_frame",
+   "role": "interior",
+   "count": 80
+  },
+  {
+   "name": "IN__in_v2_coolant_p_machinery",
+   "role": "interior",
+   "count": 116
+  },
+  {
+   "name": "IN__in_v2_coolant_p_frame.001",
+   "role": "interior",
+   "count": 98
+  },
+  {
+   "name": "IN__in_v2_coolant_p_machinery.001",
+   "role": "interior",
+   "count": 156
+  },
+  {
+   "name": "IN__in_v2_coolant_s_frame",
+   "role": "interior",
+   "count": 80
+  },
+  {
+   "name": "IN__in_v2_coolant_s_machinery",
+   "role": "interior",
+   "count": 116
+  },
+  {
+   "name": "IN__in_v2_coolant_s_frame.001",
+   "role": "interior",
+   "count": 100
+  },
+  {
+   "name": "IN__in_v2_coolant_s_machinery.001",
+   "role": "interior",
+   "count": 156
+  },
+  {
+   "name": "IN__in_v2_engine_room_frame",
+   "role": "interior",
+   "count": 1560
+  },
+  {
+   "name": "IN__in_v2_engine_room_machinery",
+   "role": "interior",
+   "count": 368
+  },
+  {
+   "name": "IN__in_v2_engine_room_frame.001",
+   "role": "interior",
+   "count": 36
+  },
+  {
+   "name": "IN__in_v2_engine_room_machinery.001",
+   "role": "interior",
+   "count": 192
+  },
+  {
+   "name": "IN__in_rb_watch_deck",
+   "role": "interior",
+   "count": 12
+  },
+  {
+   "name": "IN__in_rb_watch_frame",
+   "role": "interior",
+   "count": 258
+  },
+  {
+   "name": "IN__in_rb_watch_embar",
+   "role": "interior",
+   "count": 82
+  },
+  {
+   "name": "EX__T1_mount_siron2",
+   "role": "mount",
+   "count": 672
+  },
+  {
+   "name": "EX__T1_mount_sworn",
+   "role": "mount",
+   "count": 320
+  },
+  {
+   "name": "EX__T1_turn_siron",
+   "role": "mount",
+   "count": 516
+  },
+  {
+   "name": "EX__T1_turn_siron2",
+   "role": "mount",
+   "count": 1020
+  },
+  {
+   "name": "EX__T1_turn_sworn",
+   "role": "mount",
+   "count": 1202
+  },
+  {
+   "name": "EX__T1_turn_dark",
+   "role": "mount",
+   "count": 424
+  },
+  {
+   "name": "Ram shutters",
+   "role": "hull",
+   "count": 368
+  },
+  {
+   "name": "EX__P1_Eight Sear casemates",
+   "role": "mount",
+   "count": 2112
+  },
+  {
+   "name": "EX__P2_Eight Sear casemates",
+   "role": "mount",
+   "count": 2112
+  },
+  {
+   "name": "EX__P3_Eight Sear casemates",
+   "role": "mount",
+   "count": 2112
+  },
+  {
+   "name": "EX__P4_Eight Sear casemates",
+   "role": "mount",
+   "count": 2112
+  },
+  {
+   "name": "EX__S1_Eight Sear casemates",
+   "role": "mount",
+   "count": 2112
+  },
+  {
+   "name": "EX__S2_Eight Sear casemates",
+   "role": "mount",
+   "count": 2112
+  },
+  {
+   "name": "EX__S3_Eight Sear casemates",
+   "role": "mount",
+   "count": 2112
+  },
+  {
+   "name": "EX__S4_Eight Sear casemates",
+   "role": "mount",
+   "count": 2112
+  }
+ ],
+ "sha256": "477798cb68e23636d7e33c3edd6ceb2b83c7f65d542b09ad13e1af9b3d409aa1"
+}
