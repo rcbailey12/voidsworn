@@ -10,6 +10,62 @@ const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const entries = Object.entries;
 const own = Object.hasOwn;
 const BASELINE = { short: 44, synth: 263, pj: 101, idleTail: 92, unknown: 0 };
+const is2DBus = bus => bus === 'ui' || bus === 'ambient';
+// 13 shipped 2D UI/ambient stereo clip sets (15 files). Combat usage overrides this allowlist.
+const STEREO_2D = new Set([
+  'ambient', 'ui_reward_vault', 'ui_confirm_latch', 'ui_turn_start', 'ui_enemy_turn',
+  'ui_boss_arrival_long', 'evt_gravity_well', 'map_fleet_jump', 'ui_module_install',
+  'ui_click_switch', 'evt_nebula_bed_f2', 'ui_rank_up_f2', 'battle_ambient_bed_waveh',
+]);
+// 22 temporary pinned legacy combat stereo triples (clip_set, zero_based_index, filename).
+const STEREO_PINS = new Set([
+  ['wep_sunward_hbattery', 1, 'wep_sunward_hbattery_more_0.ogg'], ['wep_directorate_laser', 1, 'wep_directorate_laser_b_more_0.ogg'],
+  ['wep_directorate_turbo', 2, 'wep_directorate_turbo_more_0.ogg'], ['wep_directorate_hturbo', 1, 'wep_directorate_hturbo_more_0.ogg'],
+  ['wep_flak_airburst', 1, 'wep_flak_airburst_more_0.ogg'], ['wep_directorate_picket', 1, 'wep_directorate_picket_more_0.ogg'],
+  ['wep_chorus_spore_cloud', 1, 'wep_chorus_spore_cloud_more_0.ogg'], ['wep_hullbreaker_scatter', 1, 'wep_hullbreaker_scatter_more_0.ogg'],
+  ['wep_chorus_spines', 1, 'wep_chorus_spines_more_0.ogg'], ['wep_ithar_shard', 1, 'wep_ithar_shard_more_0.ogg'],
+  ['wep_ithar_needle', 1, 'wep_ithar_needle_more_0.ogg'], ['wep_ithar_needle', 2, 'wep_ithar_needle_more_1.ogg'],
+  ['wep_eclipse_gauss_fire', 1, 'wep_eclipse_gauss_fire_ctl_more_0.ogg'], ['wep_chorus_sporeb', 1, 'wep_chorus_sporeb_more_0.ogg'],
+  ['imp_metal_light', 1, 'imp_metal_light_more_0.ogg'], ['imp_metal_heavy', 2, 'imp_metal_heavy_more_0.ogg'],
+  ['imp_las', 1, 'imp_las_more_0.ogg'], ['imp_bio_flesh', 2, 'imp_bio_flesh_more_0.ogg'],
+  ['imp_bio_flesh', 3, 'imp_bio_flesh_more_1.ogg'], ['imp_glass_armor', 1, 'imp_glass_armor_more_0.ogg'],
+  ['imp_glass_armor', 2, 'imp_glass_armor_more_1.ogg'], ['shd_hit_absorb', 1, 'shd_hit_absorb_more_0.ogg'],
+].map(t => t.join('\0')));
+
+function readHeader(file) {
+  const fd = fs.openSync(path.join(root, 'audio/clips', file), 'r'), b = Buffer.alloc(312);
+  try {
+    let off = 0, n = 0;
+    while (off < 312 && (n = fs.readSync(fd, b, off, 312 - off, off)) > 0) off += n;
+    return b.subarray(0, off);
+  } finally { fs.closeSync(fd); }
+}
+
+function oggChannels(b, where) {
+  const p = Buffer.isBuffer(b) && b.length >= 28 ? 27 + b[26] : -1;
+  need(p >= 28 && b.length >= p + 30 && b.toString('latin1', 0, 4) === 'OggS' &&
+    b[4] === 0 && (b[5] & 3) === 2 && b.readUInt32LE(18) === 0 && b[26] > 0 && b[27] === 30 &&
+    b[p] === 1 && b.toString('latin1', p + 1, p + 7) === 'vorbis' &&
+    b.readUInt32LE(p + 7) === 0 && b.readUInt32LE(p + 12) > 0 && (b[p + 29] & 1) === 1,
+    where + ': invalid Ogg/Vorbis header');
+  return b[p + 11];
+}
+
+function braceEnd(text, start) {
+  let depth = 0;
+  for (const m of text.slice(start).matchAll(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[{}]/g))
+    if (m[0] === '{') depth++;
+    else if (m[0] === '}' && --depth === 0) return start + m.index + 1;
+  return -1;
+}
+
+function sfxFn2D(sfx, pos) {
+  let start = 0, end = sfx.length;
+  for (const fn of sfx.matchAll(/^(?:static\s+)?func\b/gm))
+    if (fn.index <= pos) start = fn.index; else { end = fn.index; break; }
+  const body = sfx.slice(start, end), assigned = [...body.matchAll(/\.bus\s*=(?!=)\s*(?:["']([^"']+)["']|(\S+))/g)];
+  return !/\bAudioStreamPlayer3D\b/.test(body) && assigned.length > 0 && assigned.every(m => is2DBus(m[1]));
+}
 
 function need(ok, message) {
   if (!ok) throw new Error(message);
@@ -60,6 +116,7 @@ function load() {
       .filter(f => f.isFile() && f.name.endsWith('.ogg')).map(f => f.name)),
     stems: JSON.parse(read('rules/data/faction_ids.json')).legacy_to_new,
     tables: JSON.parse(read('rules/data/tables.json')).tables,
+    header: readHeader,
   };
 }
 
@@ -91,11 +148,11 @@ function validVariant(id, variant, stems, tables) {
   return known(stem) && tables.FAC_WPOOL[stems[stem] || stem]?.includes(weapon);
 }
 
-function inspect({ references, calls, sfx, music, layout, cues, index, files, stems, tables }) {
+function inspect({ references, calls, sfx, music, layout, cues, index, files, stems, tables, header = readHeader }) {
   cues = catalog(cues, 'cues.json');
   index = catalog(index, 'clips/index.json');
   const names = buses(sfx, music, layout);
-  const indexed = new Set(), used = new Set(), ids = new Set(Object.keys(cues));
+  const indexed = new Set(), used = new Set(), combat = new Set(), ids = new Set(Object.keys(cues));
   for (const [key, takes] of entries(index)) {
     need(key.trim() && Array.isArray(takes) && takes.length, key + ': expected nonempty clip set');
     for (const file of takes) {
@@ -104,20 +161,27 @@ function inspect({ references, calls, sfx, music, layout, cues, index, files, st
       indexed.add(file);
     }
   }
-  function clips(key, where) {
+  function clips(key, where, inCombat = false) {
     need(typeof key === 'string' && own(index, key), where + ': missing clip set ' + key);
     used.add(key);
+    if (inCombat) combat.add(key);
     return index[key].length;
   }
 
   // Extra cues installed by _read_data must not shadow JSON ids.
-  for (const [, id] of sfx.matchAll(/_cue_data\["(\w+)"\]\s*=/g)) {
-    need(!ids.has(id), 'duplicate runtime cue ' + id);
-    ids.add(id);
+  const sfx2D = [];
+  for (const m of sfx.matchAll(/_cue_data\["(\w+)"\]\s*=(?:\s*(\{|\w+))?/g)) {
+    need(!ids.has(m[1]), 'duplicate runtime cue ' + m[1]);
+    ids.add(m[1]);
+    const def = m[2] && m[2] !== '{' && new RegExp(`\\b(?:const|var)\\s+${m[2]}\\s*(?::\\s*\\w+\\s*)?:?=\\s*\\{`).exec(sfx);
+    const open = m[2] === '{' ? m.index + m[0].length - 1 : def ? def.index + def[0].length - 1 : -1;
+    const end = open >= 0 ? braceEnd(sfx, open) : -1;
+    const bs = end > open ? [...sfx.slice(open, end).matchAll(/"bus"\s*:\s*"([^"]+)"/g)] : [];
+    if (bs.length && bs.every(b => is2DBus(b[1]))) sfx2D.push([open, end]);
   }
-  for (const [, key] of sfx.matchAll(/"s"\s*:\s*"([^"]+)"/g)) clips(key, 'sfx.gd');
+  for (const m of sfx.matchAll(/"s"\s*:\s*"([^"]+)"/g)) clips(m[1], 'sfx.gd', !sfx2D.some(([a, b]) => m.index >= a && m.index < b));
   for (const [, bus] of sfx.matchAll(/"bus"\s*:\s*"([^"]+)"/g)) need(names.has(bus), 'sfx.gd: invalid bus ' + bus);
-  for (const [, key] of sfx.matchAll(/\bclips\["([^"]+)"\]/g)) clips(key, 'sfx.gd');
+  for (const m of sfx.matchAll(/\bclips\["([^"]+)"\]/g)) clips(m[1], 'sfx.gd', !sfxFn2D(sfx, m.index));
   for (const { file, id } of calls) need(ids.has(id), file + ': unknown play cue ' + id);
 
   const short = [], debt = { synth: [], pj: [], idleTail: [], unknown: [] };
@@ -136,13 +200,13 @@ function inspect({ references, calls, sfx, music, layout, cues, index, files, st
   }
   // Count supplied profiles here. wave_hi_mix_check.gd::_check_take_gain_coverage
   // uses WeaponMix.bands and body_sets to catch missing reachable profiles.
-  function mixCount(bands, where) {
+  function mixCount(bands, where, inCombat) {
     need(object(bands) && Object.keys(bands).length, where + ': invalid take_gain_db bands');
     const lengths = [];
     for (const [band, profile] of entries(bands)) {
       need(/^\d+$/.test(band) && (Array.isArray(profile) || object(profile) && Object.keys(profile).length),
         where + ': invalid mix band ' + band);
-      if (object(profile)) for (const key of Object.keys(profile)) clips(key, where);
+      if (object(profile)) for (const key of Object.keys(profile)) clips(key, where, inCombat);
       for (const trims of Array.isArray(profile) ? [profile] : Object.values(profile)) {
         need(Array.isArray(trims) && trims.length && trims.every(Number.isFinite), where + ': invalid trims');
         lengths.push(trims.length);
@@ -157,6 +221,7 @@ function inspect({ references, calls, sfx, music, layout, cues, index, files, st
     fields(cue, id, ['g', 'max', 'gap', 'defer', 'pri', 'spj', 'duck'],
       ['bus', 'salvo', 'tail', 'pj', 'layers', 'synth', 'variants', 'take_gain_db', 'duration', 'lead', 'loop']);
     need(names.has(cue.bus), id + ': invalid bus ' + cue.bus);
+    const inCombat = !is2DBus(cue.bus);
     need(Number.isInteger(cue.max) && cue.max > 0 && cue.gap >= 0 && cue.defer >= 0, id + ': invalid max/gap/defer');
     need(Number.isInteger(cue.pri) && cue.pri >= 0 && cue.pri <= 4, id + ': invalid pri ' + cue.pri);
     if (cue.defer > 0 && cue.gap > 0)
@@ -184,20 +249,30 @@ function inspect({ references, calls, sfx, music, layout, cues, index, files, st
         const at = where + '.layers[' + i + ']';
         fields(layer, at, ['g', 'r', 'd'], ['s', 'pj', 'span', 'end_rate']);
         need(layer.pj === null || Number.isFinite(layer.pj), at + ': invalid pj');
-        return clips(layer.s, at);
+        return clips(layer.s, at, inCombat);
       });
       // S14-5.8: frequent weapons, impacts, blasts and main buttons, per base/variant.
       // _mixed_layers rolls calibrated trims (including rate reprises), not raw files.
       const mixed = own(mix, variant);
       if (mixed || /^(gun_|salvo_|lance|torp|gauss_|hit|shield|patter_|pop$|boom_|ui_(click|hover)$)/.test(id)) {
         rows++;
-        const takes = mixed ? mixCount(mix[variant], where) : Math.max(...counts);
+        const takes = mixed ? mixCount(mix[variant], where, inCombat) : Math.max(...counts);
         if (takes < 4) short.push(where + '=' + takes);
       }
     }
   }
   for (const file of files) need(indexed.has(file), 'unindexed clip ' + file);
   for (const key of Object.keys(index)) need(used.has(key), 'unused clip set ' + key);
+  for (const [key, takes] of entries(index)) {
+    const allow2D = STEREO_2D.has(key) && !combat.has(key);
+    takes.forEach((file, i) => {
+      const where = `${key}[${i}] (${file})`, ch = oggChannels(header(file), where);
+      if (ch === 1) return;
+      need(ch === 2, `${where}: expected mono or allowed stereo, got ${ch} channels`);
+      need(allow2D || STEREO_PINS.has(`${key}\0${i}\0${file}`),
+        `${where}: stereo clip not allowed${STEREO_2D.has(key) && combat.has(key) ? ' in combat' : ''}`);
+    });
+  }
   return { rows, items: { short, ...debt } };
 }
 
@@ -215,7 +290,7 @@ function audit(input, limits = BASELINE) {
   return report.join('\n');
 }
 
-module.exports = { load, inspect, audit };
+module.exports = { load, inspect, audit, STEREO_2D, STEREO_PINS };
 if (require.main === module) {
   try { console.log('PASS audio_lint\n' + audit(load())); }
   catch (e) { console.error('FAIL audio_lint: ' + e.message); process.exitCode = 1; }
