@@ -11,16 +11,14 @@ func clear() -> void:
 	spec = {}; _sig = ""; custom_minimum_size = Vector2.ZERO; accessibility_description = ""
 	for c: Node in get_children(): remove_child(c); c.queue_free()
 func setup(card: Dictionary, k: float, max_w: float, host: Object = null) -> bool:
-	var kind: String = str(card.get("kind", "")); var tk: String = str(card.get("terrain_kind", ""))
+	var kind: String = str(card.get("kind", "")); var tk: String = str(card.get("terrain_kind", "")); var q: Color = Kit.colour(&"text_quiet")
 	if card.is_empty() or not (kind == "move" or (kind == "ground" and (bool(card.get("solid", false)) or tk in ["neb", "debris", "storm", "rock", "hulk"]))): clear(); return false
 	var sig: String = JSON.stringify(card)
 	if sig == _sig and is_equal_approx(k, _k) and is_equal_approx(max_w, _max_w) and get_child_count() > 0: return true
 	clear(); spec = card.duplicate(true); _sig = sig; _k = k; _max_w = max_w; add_theme_constant_override("separation", Kit.px(6, k))
-	var q: Color = Kit.colour(&"text_quiet")
 	if kind == "move":
-		add_child(_lbl("Planned move" if bool(card.get("planned", false)) else "Move here", 18, Kit.colour(&"text"), k, GS.sheet_medium()))
 		var strip: Container = _box(k, 8, true); var turns: int = int(card.get("turns", 0)); var gof: int = int(card.get("guns_of", 0))
-		strip.add_child(Kit.stat_pill(str(int(card.get("cost", 0))), "move", &"neutral", "move", k)); add_child(strip)
+		add_child(_lbl("Planned move" if bool(card.get("planned", false)) else "Move here", 18, Kit.colour(&"text"), k, GS.sheet_medium())); strip.add_child(Kit.stat_pill(str(int(card.get("cost", 0))), "move", &"neutral", "move", k)); add_child(strip)
 		if turns > 0: strip.add_child(Kit.stat_pill(str(turns), "turn" if turns == 1 else "turns", &"neutral", "turn", k))
 		if gof > 0:
 			var gn: int = int(card.get("guns", 0)); var gc: Color = Kit.colour(&"text" if gn > 0 else &"text_quiet"); var br: Container = _box(k, 5)

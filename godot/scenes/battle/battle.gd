@@ -3088,6 +3088,7 @@ func _cmd(f: Callable) -> bool:
 	if np != "" and api.phase != "halted":
 		_error("NOT PORTED: " + np)
 	if ev.is_empty() and not ok:
+		if sel != "" and _reach_ver != int(api.version): _update_reach()
 		return false
 	if _decided():
 		_submit_outcome()
@@ -10240,8 +10241,8 @@ func _on_click() -> void:
 		if not u.is_empty() and u["id"] != w and not (u["side"] == "player" and u.get("squadron", false)):
 			var tid: String = u["id"]
 			if api.wing_order(w, tid):
-				_update_reach()
 				hud.toast(("%s will strike %s until it is destroyed." if u["side"] == "enemy" else "%s will guard %s, hitting anything that comes near it.") % [_name(w), _name(tid)])
+			_update_reach()
 		_refresh_ui()
 		return
 	if not u.is_empty() and u["side"] == "player" and u.get("squadron", false):

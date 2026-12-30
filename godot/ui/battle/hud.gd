@@ -1857,8 +1857,7 @@ func show_tip_card(bb: String, at: Vector2, card: Dictionary) -> void:
 	if (bb == "" and card.is_empty()) or bool(_last.get("letterbox", false)) or cinematic or is_instance_valid(endcard) or _menu_up(): hide_tip(); return
 	var vs := root.get_viewport_rect().size
 	if not card.is_empty() and tip_card != null and tip_card.setup(card, k, minf(float(s(HoverMiniCard.WIDTH)), maxf(float(s(220)), vs.x - tip.get_theme_stylebox("panel").get_minimum_size().x - float(s(20)))), self):
-		_tip_card_data = card.duplicate(true); tip_text.scroll_active = false; tip_text.fit_content = true; tip_text.custom_minimum_size.y = 0; tip_text.get_v_scroll_bar().value = 0.0; tip_text.text = ""; tip_text.visible = false
-		tip_card.visible = true; _tip_vp = vs; tip.visible = true; tip.reset_size(); _tip_at = at; _place_tip(); return
+		_tip_card_data = card.duplicate(true); tip_text.scroll_active = false; tip_text.fit_content = true; tip_text.custom_minimum_size.y = 0; tip_text.get_v_scroll_bar().value = 0.0; tip_text.text = ""; tip_text.visible = false; tip_card.visible = true; _tip_vp = vs; tip.visible = true; tip.reset_size(); _tip_at = at; _place_tip(); return
 	if bb == "": hide_tip(); return
 	_tip_card_data = {}
 	if tip_card != null: tip_card.clear(); tip_card.hide()
