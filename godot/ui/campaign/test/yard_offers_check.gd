@@ -5,6 +5,7 @@ const Guard := preload("res://tools/ci/check_guard.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
 const Yard := preload("res://ui/campaign/shipyard.gd")
+const Offers := preload("res://ui/campaign/yard_offers.gd")
 const Tips := preload("res://ui/campaign/campaign_tips.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
@@ -59,6 +60,7 @@ func _run() -> void:
 		await _retarget()
 		await _hold_guards()
 		await _double_click_hold()
+		await _t9_checks()
 		await _layouts()
 	UiScale.set_player(1.0)
 	ui.queue_free()
@@ -129,6 +131,9 @@ func _parity(fac: String) -> void:
 		check(offers.name == "YardOffers" and offers.is_visible_in_tree(), tag + " Dry Dock")
 		check(offers.hexes.size() == sale_count + C.RUN.inventory.size() + C.lateShopOffers().size(), tag + " all hexes including late market")
 		check(offers.hexes[2].disabled and "Sold" in _words(offers.hexes[2].get_parent()), tag + " sold")
+		var late_at: int = sale_count + C.RUN.inventory.size()
+		check(offers.hexes[late_at + 1].disabled and "Sold" in _words(offers.hexes[late_at + 1].get_parent()), tag + " sold relic")
+		if kind == "limit": check(offers.hexes[-1].disabled and "Limit" in _words(offers.hexes[-1].get_parent()), tag + " limit cp")
 		check(C.RUN.fleet.all(func(ship): return not C.canFitModule(ship, "hangar")), tag + " no suitable ship")
 		var actual := {}
 		for i in offers.hexes.size():
@@ -169,6 +174,15 @@ func _parity(fac: String) -> void:
 					check(("-" + C.numstr(plan.price)) in cost and C.numstr(C.RUN[plan.purse] - plan.price) in cost, tag + " delta and balance")
 					check(("Biomass" if fac == "chorus" else "Credits") in cost, tag + " purse")
 					check(buttons["buyMod/%d" % i].text == ("Store graft" if fac == "chorus" else "To hold"), tag + " stow")
+				var mod_id: String = str(hex.get_meta("offer_hex", {}).get("mod", ""))
+				if not C.canFitModule(yard.selected, mod_id):
+					check(offers.detail.get_node_or_null("BlockedFace") != null and buttons[key].disabled and buttons[key].icon != null and not yard.diagram.has_proposal(), tag + " blocked face and lock " + mod_id)
+					if not held and kind != "poor": check(not buttons["buyMod/%d" % i].disabled, tag + " To hold stays open " + mod_id)
+				elif not buttons[key].disabled: check(buttons[key].icon == null, tag + " unlocked Equip has no lock " + mod_id)
+			elif kind == "poor":
+				var short_msg: String = "Not enough biomass." if fac == "chorus" else "Not enough credits."
+				var detail_words: Array = _words(offers.detail)
+				check(short_msg in detail_words and "Owned" not in detail_words and offers.detail.get_node_or_null("OfferCost") != null, tag + " late shortfall")
 			check(_snapshot() == before, "%s open, hover and pick %d changed run or profile" % [tag, i])
 		var wanted := {}
 		for act: Array in C.page.acts:
@@ -413,12 +427,89 @@ func _hold_guards() -> void:
 	check(target.mods == ["drive"] and C.RUN.inventory[-1] == "gyro", "only hold slot 13 fits the picked ship")
 	_move_pointer(Vector2(2, 2))
 
+func _t9_checks() -> void:
+	ui._yard_state.erase("offer_focus")
+	# Blocked fits: filled slot (hold + market) and incompatible hull keep neutral face, real blocker, lock, no proposal, open To hold.
+	_start("sunward")
+	C.RUN.fleet[0].mods = ["gyro"]; C.RUN.inventory = ["auspex"]
+	C.yard_node.stock.mods = ["auspex", "hangar", "prow"]; C.yard_node.stock.sold = []
+	C.shipyardScreen(C.yard_node); await _render()
+	var offers := yard._offers
+	for idx: int in [3, 0, 1]:
+		_pick(idx)
+		var mod_id: String = "hangar" if idx == 1 else "auspex"
+		var bf: Control = offers.detail.get_node_or_null("BlockedFace") as Control
+		var pills: Array = []
+		if bf != null: pills = bf.find_children("T3Pill*", "PanelContainer", true, false)
+		var btns: Dictionary = _buttons(offers)
+		var equip: Button = btns.get(("equip/0:" if idx == 3 else "buyFitMod/%d:" % idx) + str(yard.selected.uid)) as Button
+		var words: Array = _words(offers.detail)
+		check(bf != null and not pills.is_empty() and pills.all(func(p): return p.get_meta("t3_pill_tone", &"") == &"neutral"), "T9 blocked neutral pills %d" % idx)
+		check(C.fitBlock(yard.selected, mod_id) in words and offers.detail.find_children("SmoothGauge*", "Panel", true, false).is_empty(), "T9 blocker %d" % idx)
+		check(equip != null and equip.disabled and equip.icon != null and not yard.diagram.has_proposal() and not offers.stripes.visible, "T9 lock no projection %d" % idx)
+		if idx == 3: check("All weapons" in words and offers.detail.get_node_or_null("OfferCost") == null, "T9 hold auspex face")
+		else: check(btns.has("buyMod/%d" % idx) and not (btns["buyMod/%d" % idx] as Button).disabled, "T9 To hold open %d" % idx)
+	# Owned relic outside stock.bought (rich and poor, both currencies), sold, capped, genuine shortfall, number key + focus.
+	for fac: String in ["sunward", "chorus"]:
+		for poor: bool in [false, true]:
+			_start(fac, "poor" if poor else "stock")
+			C.RUN.inventory = []; C.RUN.relics = ["banner"]
+			C.shipyardScreen(C.yard_node); await _render()
+			offers = yard._offers
+			var tag: String = "T9 %s %s" % [fac, "poor" if poor else "rich"]
+			for kc: Key in [KEY_4, KEY_5]:
+				var ev := InputEventKey.new(); ev.keycode = kc; ev.pressed = true; root.push_input(ev, true)
+			var ow: Array = _words(offers.detail)
+			check(offers.picked == offers.hexes[3] and root.gui_get_focus_owner() == offers.hexes[3], tag + " key 4 picks owned, key 5 skips sold")
+			check("Owned" in _words(offers.hexes[3].get_parent()) and "Owned" in ow and offers.detail.get_node_or_null("OfferState") != null, tag + " owned mark")
+			check(offers.detail.get_node_or_null("OfferCost") == null and _buttons(offers).is_empty() and not ow.any(func(w): return "Not enough" in str(w)), tag + " owned hides spend/buy")
+			check(offers.hexes[4].disabled and "Sold" in _words(offers.hexes[4].get_parent()), tag + " sold relic")
+			_pick(5)
+			var cw: Array = _words(offers.detail)
+			var short_msg: String = "Not enough biomass." if fac == "chorus" else "Not enough credits."
+			check((short_msg in cw) == poor and "Owned" not in cw and offers.detail.get_node_or_null("OfferCost") != null, tag + " shortfall vs open")
+	check(offers._late_state({"done": true, "full": false, "kind": "relic", "r": "banner", "ok": false}) == &"sold"
+		and offers._late_state({"done": false, "full": true, "kind": "cp", "ok": false}) == &"limit", "T9 done/full priority")
+	# Torpedo magazine reload gauge (2 -> 1), reversed pair (1 -> 2), zero endpoints, unchanged, and subpixel.
+	_start("sunward")
+	C.RUN.fleet[0] = C.newShip("harrow"); C.RUN.flagUid = C.RUN.fleet[0].uid
+	C.yard_node.stock.mods = ["magazine", "prow", "auspex"]; C.yard_node.stock.sold = []
+	C.shipyardScreen(C.yard_node); await _render(); _pick(0)
+	var mag_gauges: Array = yard._offers.detail.find_children("SmoothGauge*", "Panel", true, false)
+	var rel_list: Array = mag_gauges.filter(func(g): return int(g.get_meta("delta_gauge", {}).get("dir", 0)) == -1)
+	check(mag_gauges.size() == 2 and rel_list.size() == 1, "T9 magazine reload and damage once each")
+	var room := Rect2(2, 2, 76, 10)
+	if rel_list.size() == 1:
+		var rs: Dictionary = rel_list[0].get_meta("delta_gauge", {}); var rl: Dictionary = Offers.delta_gauge_layout(room, rs, 1.0)
+		check(is_equal_approx(float(rs.old_frac), 1.0) and is_equal_approx(float(rs.new_frac), 0.5) and is_equal_approx(float(rs.common_frac), 0.5)
+			and rs.tone == &"good" and bool(rl.has_arrow) and float(rl.tip_x) < float(rl.base_x) and is_equal_approx(float(rl.new_x), 40.0), "T9 magazine 2->1 left good")
+	var before_rows: int = yard._offers.detail.get_child_count()
+	yard._offers._change({"stat_key": "speed", "old": 3.0, "new": 3.0, "delta": 0.0, "is_better": true}, {"action": "refit", "ship": C.RUN.fleet[0]})
+	check(yard._offers.detail.get_child_count() == before_rows, "T9 _change suppresses unchanged stat")
+	var cases: Array = [[1.0, 2.0, false, 1, &"bad", 0.5, 1.0, 0.5], [0.0, 4.0, true, 1, &"good", 0.0, 1.0, 0.0],
+		[4.0, 0.0, false, -1, &"bad", 1.0, 0.0, 0.0], [2.0, 2.0, true, 0, &"neutral", 1.0, 1.0, 1.0],
+		[0.0, 0.0, true, 0, &"neutral", 0.0, 0.0, 0.0], [1000.0, 1001.0, true, 1, &"good", 1000.0 / 1001.0, 1.0, 1000.0 / 1001.0],
+		[1000.0, 999.0, false, -1, &"bad", 1.0, 0.999, 0.999]]
+	for c_row: Array in cases:
+		var s: Dictionary = Offers.delta_gauge_spec(float(c_row[0]), float(c_row[1]), bool(c_row[2]))
+		var l: Dictionary = Offers.delta_gauge_layout(room, s, 1.0)
+		var d: int = int(c_row[3])
+		check(int(s.dir) == d and s.tone == c_row[4] and float(s.axis) > 0.0 and is_finite(float(s.old_frac))
+			and is_equal_approx(float(s.old_frac), float(c_row[5])) and is_equal_approx(float(s.new_frac), float(c_row[6]))
+			and is_equal_approx(float(s.common_frac), float(c_row[7])) and bool(l.has_arrow) == (d != 0)
+			and (d == 0 or (float(l.tip_x) > float(l.base_x) if d > 0 else float(l.tip_x) < float(l.base_x)))
+			and (float(c_row[0]) < 1000.0 or (l.change as Rect2).size.x < 1.0)
+			and is_equal_approx((l.common as Rect2).size.x, 76.0 * float(c_row[7]))
+			and is_equal_approx(float(l.new_x), 2.0 + 76.0 * float(c_row[6])), "T9 gauge %s->%s" % [str(c_row[0]), str(c_row[1])])
+
 func _layouts() -> void:
 	for size in [Vector2i(1280, 720), Vector2i(1280, 1024), HD, Vector2i(2560, 1440)]:
 		for scale in [1.0, 1.15, 1.3]:
 			root.size = size
 			UiScale.set_player(scale)
 			_start("chorus", "long")
+			C.RUN.relics = ["banner"]
+			C.shipyardScreen(C.yard_node)
 			await _render()
 			var tag := "%s x %s" % [size, scale]
 			var offers := yard._offers
@@ -430,7 +521,7 @@ func _layouts() -> void:
 			fit.pressed.emit()
 			await _frames()
 			check(yard._active_tab == "drydock" and offers.picked == offers.hexes[3], tag + " Fit graft finds hold")
-			for i in [0, 1, 16, offers.hexes.size() - 1]:
+			for i in [0, 1, 16, offers.hexes.size() - 3, offers.hexes.size() - 1]:
 				_pick(i)
 				await _frames(5)
 				var screen := Rect2(Vector2.ZERO, Vector2(size)).grow(1)
