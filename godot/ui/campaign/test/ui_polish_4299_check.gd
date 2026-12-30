@@ -379,6 +379,7 @@ func _check_yard(tag: String) -> void:
 	await _check_enter_target(tag)
 	await _check_ask_twice(tag)
 	await _check_no_money(tag)
+	await _check_strip_shieldless(tag)
 
 
 # Issue 4311: the whole-fleet repair button at no bill, a small one and one of four digits.
@@ -789,6 +790,32 @@ func _check_sale_strip(yard: Yard, at: String) -> void:
 	check(not yard._cp_view.has_meta("after") and not sa.is_visible_in_tree() and not sf.is_visible_in_tree() and _state() == before, "%s: sale preview clears cleanly without mutating state" % at)
 
 
+func _check_strip_shieldless(tag: String) -> void:
+	for spec: Array in [["chorus", "matriarch", "b_brood", 78.0, false], ["eclipse", "sekhmar", "d_harvester", 54.0, false], ["sunward", "vex", "penitent", 54.0, true]]:
+		var fac: String = spec[0]; var adm: String = spec[1]; var tpl: String = spec[2]; var want_w: float = spec[3]; var want_sh: bool = spec[4]
+		_new_run(); C.META["admirals"][adm] = true; C.newRun(adm, fac); C.modal_d = null
+		var ship: Dictionary = C.newShip(tpl); var uid := str(ship["uid"]); C.RUN["fleet"] = [ship]; C.RUN["flagUid"] = uid
+		var strip := Yard.FleetCardStrip.new()
+		root.add_child(strip); strip.setup(C, ui.k); strip.size = Vector2(ui.px(900), ui.px(240)); strip.show_fleet(C.RUN["fleet"], uid, uid); await _frames(3)
+		var card: Button = strip.card_for(uid); var at := "%s, strip %s" % [tag, fac]
+		var shield_bar: Control = card.find_child("ShieldBar", true, false) as Control
+		var hull_bar: Control = card.find_child("HullBar", true, false) as Control; var slots_row: Control = card.find_child("SlotRow", true, false) as Control
+		var track_x: float = (hull_bar.get_child(1) as Control).global_position.x; var pips_x: float = (slots_row.get_child(1) as Control).global_position.x
+		check(shield_bar != null and shield_bar.visible == want_sh, at + ": ShieldBar visibility matches shMax")
+		check(is_equal_approx((hull_bar.get_child(0) as Label).custom_minimum_size.x, float(Yard.Kit.px(want_w, ui.k)))
+			and absf(track_x - pips_x) <= 1.0 and card.get_global_rect().grow(1.0).encloses(slots_row.get_global_rect()),
+			"%s: HullBar track (%.1f) aligns with SlotRow pips (%.1f) inside card" % [at, track_x, pips_x])
+		strip.set_dock_compact(true); await _frames(2)
+		check(shield_bar != null and shield_bar.visible == want_sh and is_equal_approx((slots_row.get_child(0) as Control).custom_minimum_size.x, float(Yard.Kit.px(50.0, ui.k)))
+			and card.get_global_rect().grow(1.0).encloses(slots_row.get_global_rect()), at + ": compact keeps ShieldBar state and compact SlotRow")
+		strip.set_dock_compact(false); await _frames(2)
+		var lines: Array = strip._facts[uid]
+		check(absf((hull_bar.get_child(1) as Control).global_position.x - (slots_row.get_child(1) as Control).global_position.x) <= 1.0
+			and str(lines[0]).contains("Shield ") == want_sh and str(lines[1]).contains("Shield ") == want_sh and not str(lines[0]).contains("Shield 0") and not str(lines[1]).contains("Shield 0"),
+			at + ": restored vertical aligns and summary matches shield presence")
+		strip.queue_free(); await _frames(2)
+
+
 func _check_catalog(yard: Yard, hulls: Array, at: String) -> void:
 	var node := {"id": "SY-ROLL", "type": "shipyard", "col": 1}
 	C.seed_rng(77)
@@ -1034,8 +1061,10 @@ func _check_from_other_buttons(tag: String) -> void:
 	for from: String in ["KeepRefit", "FitRefit"]:
 		var at := "%s, %s then 2 then Enter" % [tag, from]
 		await _fresh(_open_refits)
-		await _tap(KEY_1)   # Keep takes the keyboard only once a refit is picked
 		var pick = _dialog().find_child("RefitPick", true, false)
+		check(pick.keep.get_meta("go_text", "") == "Send to Hold" and pick.keep.get_meta("go_key", "") == "H", at + ": blank hold reads Send to Hold (H)")
+		await _tap(KEY_1)   # Keep takes the keyboard only once a refit is picked
+		check(pick.keep.get_meta("go_text", "") == "Send to Hold" and pick.keep.get_meta("go_key", "") == "H", at + ": fit-ready hold reads Send to Hold (H)")
 		var uid := str(pick.target["uid"])
 		check(C.canFitModule(pick.target, "cogitator"), at + ": the picked ship can take the second refit")
 		_named(_dialog(), from).grab_focus()
@@ -1045,6 +1074,13 @@ func _check_from_other_buttons(tag: String) -> void:
 		check("cogitator" in C._ship(uid)["mods"] and not "cogitator" in C.RUN["inventory"] and not "prow" in C._ship(uid)["mods"],
 			"%s: it is fitted, not stowed (ship %s, hold %s)" % [at, str(C._ship(uid)["mods"]), str(C.RUN["inventory"])])
 		check(C.RUN["credits"] == 999, at + ": the credits stay as they were")
+	await _fresh(func() -> void:
+		C.W["modOffer"] = ["prow", "hangar"]
+		C.show_modal("mod", {"opts": ["prow", "hangar"]}, [["takeMod", "prow", 1], ["takeMod", "hangar", 1]]))
+	await _tap(KEY_2)
+	var blocked_pick = _dialog().find_child("RefitPick", true, false)
+	check(blocked_pick.fit.disabled and blocked_pick.keep.get_meta("go_text", "") == "Send to Hold" and blocked_pick.keep.get_meta("go_key", "") == "Enter",
+		tag + ": blocked refit primary reads Send to Hold (Enter)")
 
 
 # ---------------------------------------------------------------- 8: the 3D map

@@ -1,7 +1,7 @@
 extends VBoxContainer
 ## Issue 4299: pick a refit, pick the ship, then one Fit or Keep pair. The refit cards take the digits 1 to N, the fleet
 ## strip takes the ship (its cards show the open slots), and the footer names what Enter does: Fit on <Ship> when the ship
-## can take it, Keep in Hold when she cannot, with the reason beside it. It replaces a Fit and a Keep button on every row.
+## can take it, Send to Hold when she cannot, with the reason beside it. It replaces a Fit and a Keep button on every row.
 ## Selecting is a preview: the run changes only on the footer's button or Enter. Used for a battle's recovered refits and
 ## for a refit bought at the yard (one refit, already paid for).
 
@@ -191,13 +191,13 @@ func _show() -> void:
 	why.text = "" if module == "" or fits or target.is_empty() else Dialog.refit_names(C, C.fitBlock(target, module))
 	if module == "":
 		Dialog.quiet(fit, "Choose a Refit", k)
-		Dialog.order_words(keep, "Keep in Hold", k, "H")
+		Dialog.order_words(keep, "Send to Hold", k, "H")
 	elif fits:
 		Dialog.go(fit, on, k)
-		Dialog.order_words(keep, "Keep in Hold", k, "H")
+		Dialog.order_words(keep, "Send to Hold", k, "H")
 	else:   # she cannot take it: keeping it is what Enter does
 		Dialog.order_words(fit, on, k, "")
-		Dialog.go(keep, "Keep in Hold", k)
+		Dialog.go(keep, "Send to Hold", k)
 	Kit.wire_sound(fit, "tab" if module == "" else ui.cue_role("fitBoughtRefit" if bought else "fitRewardRefit", "primary"))
 	fit.set_meta("finish", fits)
 	keep.set_meta("finish", module != "" and not fits)
