@@ -89,7 +89,9 @@ def _is_missing_stat_error(exc, ship_dir=None, doc=None):
                 entries = set(_list_dir_retry(ship_dir, fail_closed=True))
             except OSError:
                 return True
-            for fname in doc["sha256"]:
+            for fname, expected_sha in doc["sha256"].items():
+                if expected_sha == _EMPTY_SHA256:
+                    continue
                 if fname not in entries:
                     return False
                 try:
@@ -567,7 +569,9 @@ def _read_marker_retry(marker, fail_closed=False, fail_on_decode=False, fail_on_
             if wait and (is_io or is_dec):
                 time.sleep(wait)
                 continue
-            is_empty = _is_empty_decode(exc) or (not isinstance(exc, json.JSONDecodeError) and isinstance(exc, ValueError))
+            is_empty = _is_empty_decode(exc) or (
+                isinstance(exc, ValueError) and not isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError))
+            )
             if (
                 _is_io_error(exc, include_not_found=fail_closed)
                 or (fail_on_decode and is_dec)
@@ -590,7 +594,9 @@ def _checkpoint_read_probe(ship_dir, doc):
         entries = set(_list_dir_retry(ship_dir, fail_closed=True))
     except OSError:
         return "uncertain"
-    for fname in doc["sha256"]:
+    for fname, expected_sha in doc["sha256"].items():
+        if expected_sha == _EMPTY_SHA256:
+            continue
         if fname not in entries:
             return "missing"
         fpath = ship_dir / fname

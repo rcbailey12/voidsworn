@@ -73,6 +73,11 @@ class QueueTests(unittest.TestCase):
                 raise RuntimeError(f"boom on {name}")
             scratch = Path(self.enterContext(tempfile.TemporaryDirectory()))
             files, refs = bake_test.Tests.fake_build(None, name, code, inputs, scratch)
+            # Match real Colab ships, which routinely include 0-byte log_guard.txt and log_trace.txt.
+            for empty_log in ("log_guard.txt", "log_trace.txt"):
+                lp = scratch / empty_log
+                lp.write_bytes(b"")
+                files.append(lp)
             bake.check_match(name, pins[name], refs)
             done[name] = bake.save_result(out_dir, name, code, pin, "L4", files, refs)
             self.baked.append((spec["job_id"], name))
@@ -1940,6 +1945,19 @@ class QueueTests(unittest.TestCase):
             if mode in ("copy_done_4_enoent", "bin_manifest_pers", "txt_ref_pers"):
                 self.assertEqual(res["failed"], [], f"mode={mode} should defer, not fail")
                 self.assertIn("r10_j", res["skipped"], f"mode={mode}")
+
+        # Opus R11 follow-up: non-UTF8 bytes in S2/.done.json must recover (rebake only S2, keeping S1) instead of wedging.
+        udrv, uinp = self._drive("non_utf8_done")
+        udirs = self._put(udrv, "nu_j", f"{S1},{S2}", PIN_A)
+        self.assertEqual(self._run(udrv, worker_id="w-nu0")["done"], ["nu_j"])
+        (udirs["done"] / "nu_j.json").unlink()
+        self._put(udrv, "nu_j", f"{S1},{S2}", PIN_A)
+        (udrv / q.BAKES_DIR / "nu_j" / S2 / ".done.json").write_bytes(b"\xff\xfe\x00\x80")
+        self.baked.clear()
+        r_nu = self._run(udrv, worker_id="w-nu1")
+        self.assertEqual((r_nu["done"], r_nu["failed"]), (["nu_j"], []))
+        self.assertEqual([n for j, n in self.baked if j == "nu_j"], [S2])
+        bake.verify(udrv / q.BAKES_DIR / "nu_j", PIN_A, {S1: C1, S2: C2}, uinp)
 
 
 if __name__ == "__main__":
