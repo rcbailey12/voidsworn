@@ -41,6 +41,13 @@ class TestMain extends MainScript:
 	func save_settings() -> void:
 		_settings_to_ui_sound()
 
+class CountUiSfx extends Sfx:
+	var mix_calls: int = 0
+	func _apply_mix() -> void: mix_calls += 1; super._apply_mix()
+	func step_dts(dts: Array) -> void:
+		for dt: Variant in dts: Sfx._clock_held = 100.0 + float(dt); _process(0.016)
+	func idle_at(dt: float) -> bool: mix_calls = 0; step_dts([dt]); return not _was_dipping and mix_calls == 0
+
 
 var fails := 0
 var heard: Array = []
@@ -80,6 +87,7 @@ func _run() -> void:
 	await _pause_ui_sound()
 	await _pause_real_controls_walk()
 	await _dips()
+	_menu_fade_reset()
 	_hierarchy()
 	_focus()
 	_yard()
@@ -611,6 +619,24 @@ func _dips() -> void:
 		_check(_db("music_duck") <= -8.0 and is_equal_approx(_db("battle_sfx"), Sfx.EFFECTS_LIFT_DB - 4.0) and is_zero_approx(_db("ui")),
 			"%s clears the score and the battle from under itself (%.1f, %.1f dB)" % [cue, _db("music_duck"), _db("battle_sfx")])
 	s.stop_all()
+
+func _menu_fade_reset() -> void:
+	var held: float = Sfx._clock_held; var lost: float = Sfx._clock_lost; var m_bus: int = AudioServer.get_bus_index("music_duck"); var ui: CountUiSfx = CountUiSfx.new(); ui.only = "ui_"
+	s.stop_all(true); s.process_mode = Node.PROCESS_MODE_DISABLED; Sfx._clock_lost = 0.0; Sfx._clock_held = 100.0; root.add_child(ui)
+	_check(ui.idle_at(0.05), "fresh idle UI bank skips _apply_mix")
+	Sfx._clock_held = 100.0; ui.play("ui_boss"); ui.step_dts([0.10, 2.61, 3.05])
+	_check(is_zero_approx(_db("music_duck")) and ui.idle_at(4.00), "sparse 2.61 to 3.05 menu release settles once then idles")
+	ui.stop_all(true); Sfx._clock_held = 100.0; ui.play("ui_boss"); ui.step_dts([0.10, 2.61, 2.735]); var mid_db: float = _db("music_duck"); ui.step_dts([3.05])
+	_check(is_equal_approx(mid_db, -5.0) and is_zero_approx(_db("music_duck")) and ui.idle_at(4.00), "partial hitch 2.61 to 2.735 to 3.05 settles cleanly")
+	ui.stop_all(true); Sfx._clock_held = 100.0; ui.play("ui_boss"); ui.step_dts([3.10, 3.50]); var zf_ok: bool = is_zero_approx(_db("music_duck")) and ui.idle_at(4.00)
+	ui.stop_all(true); Sfx._clock_held = 100.0; ui.play("ui_boss"); Sfx._clock_held = 102.61; ui.set_volume(0.8); ui.step_dts([3.10])
+	_check(zf_ok and is_zero_approx(_db("music_duck")) and ui.idle_at(4.00), "zero-frame 0.0 to 3.10 hitch and direct-arm clear menu dip")
+	ui.stop_all(true); Sfx._clock_held = 100.0; ui.music_duck(-8.0, 0.5, "ui"); ui.step_dts([0.10, 0.51]); Sfx._clock_held = 100.635; ui.music_duck(-6.0, 0.4, "ui"); ui.step_dts([0.75, 1.05, 1.50])
+	_check(is_zero_approx(_db("music_duck")) and ui.idle_at(2.00), "nested menu dip clears cleanly once after final release")
+	ui.stop_all(true); Sfx._clock_held = 100.0; ui.play("ui_boss"); ui.step_dts([0.10, 2.61]); AudioServer.set_bus_volume_linear(m_bus, 0.0); ui.step_dts([3.05]); var zero_kept: bool = AudioServer.get_bus_volume_linear(m_bus) <= 0.0; AudioServer.set_bus_volume_linear(m_bus, 1.0)
+	ui.stop_all(true); s.process_mode = Node.PROCESS_MODE_INHERIT; Sfx._clock_held = 100.0; s.mix_duck(-9.0, 1.0); Sfx._clock_held = 100.10; s._apply_mix(); ui._was_dipping = false; ui.set_volume(0.5); var armed: bool = ui._was_dipping; Sfx._clock_held = 101.05; s._apply_mix(); ui._was_dipping = true; ui.step_dts([1.50])
+	_check(zero_kept and not armed and is_equal_approx(_db("music_duck"), -9.0) and not ui._was_dipping, "external zero and live battle takeover stay untouched")
+	ui.stop_all(true); ui.free(); Sfx._clock_held = held; Sfx._clock_lost = lost; s.stop_all(true); s.set_volume(0.8)
 
 
 # Line 13 of Ryan's bar: levels follow what the sound is. Linear gains of one-layer cues on their way to the sfx bus.

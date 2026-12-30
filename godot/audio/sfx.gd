@@ -84,6 +84,7 @@ var _late_beds := {}   # one opening request per bed while its clip is still bei
 var cam: Camera3D
 var focus_fn := Callable()     # issue 2034: returns the selected ship's world position (Vector3) or null; the battle sets it
 var _follow_t := 0.0
+var _was_dipping := false   # R10B Audit 1: per-bank falling-edge latch for UI-only release settle
 var _pending_generation := 0
 var _cancelled_tags := {}
 var _loop_copies := {}   # issue 1237: source clip -> its looping copy
@@ -503,6 +504,8 @@ func _apply_mix() -> void:
 	# Tactical cues: the ui bus keeps its own base level (BUSES) under the slider
 	_set_level("ui", linear_to_db(maxf(float(BUSES["ui"]) * channel_gain(tactical_vol), 1e-5)))
 	_set_level("sfx", _base_sfx_db)
+	if not only.is_empty():
+		_was_dipping = _dipping(now)
 
 
 # Issue 4641: the mix is written every frame, but a bus that somebody else silenced (a capture tool, a check) stays silent
@@ -1297,8 +1300,10 @@ func _process(delta: float) -> void:
 	var now := _now()
 	_reap(_vnow())
 	if not only.is_empty():
-		if _dipping(now):
-			_apply_mix()   # the menus' own dip; a live battle still owns the buses
+		var now_dipping := _dipping(now)
+		if now_dipping or _was_dipping:
+			_apply_mix()   # finish the last menu release even after a long frame; live battle still owns buses
+		_was_dipping = now_dipping
 		return
 	_apply_mix()
 	_follow_t += delta
