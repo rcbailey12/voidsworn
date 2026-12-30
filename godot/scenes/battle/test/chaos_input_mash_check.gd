@@ -2,7 +2,6 @@ extends SceneTree
 # Pack F Axis 1 + Issue 5162 (BUG-A1-01, BUG-A1-02): Opening/victory-hold skip consumption + input mash chaos.
 # Run: godot --headless --path godot --script res://scenes/battle/test/chaos_input_mash_check.gd
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "return_value_discarded")
-
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const KIT := preload("res://tools/ci/fuzz_kit.gd")
 const Battle := preload("res://scenes/battle/battle.gd")
@@ -31,7 +30,7 @@ class Deck extends CanvasLayer:
 	func over_ui(_p: Vector2) -> bool: return false
 class Bare extends Battle:
 	signal tick
-	var cmd_calls: int = 0
+	var cmd_calls: int = 0; var key_events: int = 0
 	func _ready() -> void: set_process(false)
 	func _refresh_ui() -> void: _refresh_state()
 	func _overlay() -> void: pass
@@ -52,6 +51,7 @@ class Bare extends Battle:
 		if _threat_busy and _ptr_depth == 0: _threat_done()
 		return super._api_join()
 	func _cmd(f: Callable) -> bool: cmd_calls += 1; return super._cmd(f)
+	func _on_key_event(e: InputEventKey) -> void: key_events += 1; super._on_key_event(e)
 	func unspent() -> Array:
 		var out: Array = []
 		for s: Dictionary in api.R.alive("player"):
@@ -77,8 +77,7 @@ func _deal_battle(seed_n: int) -> Bare:
 	for s: Dictionary in kit.P: s["speed"] = 3; s["mp"] = 3
 	for i: int in kit.E.size(): kit.E[i]["weapons"] = []; kit.E[i]["speed"] = 0; kit.settle(kit.E[i], int(kit.P[i]["q"]) + 3, int(kit.P[i]["r"]), 3)
 	var b := Bare.new(); b.api = kit.api; b.api.take_events(); b.api.set_undo(true); b._sync_handoff()
-	b.PACE = b._api_tables()["PACE"]; b.can_retreat = true; b.danger_on = false; b.threat_on = false
-	b.hud = Deck.new(); b.sfx = Sfx.new(); b.board = Battle.Board.new(); b.cam = Battle.CamRig.new()
+	b.PACE = b._api_tables()["PACE"]; b.can_retreat = true; b.danger_on = false; b.threat_on = false; b.hud = Deck.new(); b.sfx = Sfx.new(); b.board = Battle.Board.new(); b.cam = Battle.CamRig.new()
 	for part: Node in [b.hud, b.board, b.cam]: b.add_child(part)
 	root.add_child(b); b._sync(b.api.view()); b._hand_over(); return b
 func _open_blue(b: Bare) -> Array:
@@ -87,30 +86,27 @@ func _open_blue(b: Bare) -> Array:
 		if b._unit_at(int(st["q"]), int(st["r"])).is_empty(): out.append(st)
 	return out
 func _check_skip_leaks() -> void:
-	var b: Bare = _deal_battle(99); var start_n: int = b.unspent().size()
-	b.opening = true; b.handed_t = -1.0; b.cmd_calls = 0; b._unhandled_input(_key(KEY_SPACE)); b.settle()
-	_check(not b.opening and b.unspent().size() == start_n and b.cmd_calls == 0 and b._just_handed(), "BUG-A1-01: opening Space skip consumed and refreshed handed_t")
-	b._unhandled_input(_key(KEY_SPACE)); b.settle()
-	_check(b.unspent().size() == start_n and b.cmd_calls == 0, "BUG-A1-01: immediate Space double-tap after opening skip spends 0 ships")
-	b.opening = true; b.handed_t = -1.0; b.cmd_calls = 0; b._unhandled_input(_key(KEY_B)); b.settle()
-	var u0: Dictionary = b.api.unit(b.sel)
-	_check(not b.opening and b.cmd_calls == 0 and not bool(u0.get("braced", false)), "BUG-A1-01: opening B skip does not brace ship 1")
-	b.opening = true; b.handed_t = -1.0; b._unhandled_input(_key(KEY_ESCAPE))
-	_check(not b.opening and b.hud.menu == null, "BUG-A1-01: opening Esc skip does not open Pause Menu")
+	var b: Bare = _deal_battle(99); var start_n: int = b.unspent().size(); var ke: int = b.key_events
+	for k: Key in [KEY_SPACE, KEY_G, KEY_B]:
+		ke = b.key_events; b.opening = true; b.handed_t = -1.0; b.cmd_calls = 0; b._unhandled_input(_key(k)); b.settle()
+		var u0: Dictionary = b.api.unit(b.sel)
+		_check(not b.opening and b.unspent().size() == start_n and b.cmd_calls == 0 and b.key_events == ke and not bool(u0.get("braced", false)) and b._just_handed(), "BUG-A1-01: opening %s skip consumed with 0 leaks" % OS.get_keycode_string(k))
+	b._unhandled_input(_key(KEY_SPACE)); b.settle(); _check(b.unspent().size() == start_n and b.cmd_calls == 0, "BUG-A1-01: immediate Space double-tap spends 0 ships")
+	var prev_sel: String = b.sel; b._unhandled_input(_key(KEY_TAB)); _check(b.sel != "" and b.sel != prev_sel, "BUG-A1-01: Tab cycles ship immediately after opening skip")
+	prev_sel = b.sel; b.opening = true; b._unhandled_input(_key(KEY_TAB)); _check(not b.opening and b.sel != "" and b.sel != prev_sel, "BUG-A1-01: Tab during opening ends opening and switches ship")
 	var blue: Array = _open_blue(b); _check(not blue.is_empty(), "BUG-A1-01: opening LMB fixture has open blue hex")
 	if not blue.is_empty():
 		var dst: Dictionary = blue[0]; b.hover = Vector2i(int(dst["q"]), int(dst["r"])); b.opening = true; b.handed_t = -1.0; b.cmd_calls = 0
 		var dn: InputEventMouseButton = _mouse(MOUSE_BUTTON_LEFT, true); var up: InputEventMouseButton = _mouse(MOUSE_BUTTON_LEFT, false)
-		b._input(dn); b._unhandled_input(dn); b._input(up); b._unhandled_input(up)
-		_check(not b.opening and b.plan == null and b.cmd_calls == 0, "BUG-A1-01: opening LMB skip does not plan or click board")
-	b.opening = true; b.hud.show_menu("Menu", [], 0); b._unhandled_input(_key(KEY_ESCAPE))
-	_check(b.hud.menu == null and b.opening, "BUG-A1-01: opening does not swallow Esc when Pause Menu is already open")
-	b.select(b.sel, "roster"); _check(not b.opening, "BUG-A1-01: explicit roster pick clears opening beat")
+		b._input(dn); b._unhandled_input(dn); b._input(up); b._unhandled_input(up); _check(not b.opening and b.plan == null and b.cmd_calls == 0, "BUG-A1-01: opening LMB skip does not plan or click board")
+	b.opening = true; b.hud.hide_menu(); b._unhandled_input(_key(KEY_ESCAPE)); _check(not b.opening and b.hud.menu != null, "BUG-A1-01: Esc during opening opens Pause Menu")
+	b.opening = true; b._unhandled_input(_key(KEY_ESCAPE)); _check(b.hud.menu == null and b.opening, "BUG-A1-01: Esc closes open Pause Menu while opening")
+	b.opening = true; b._opening_live = false; b.select(b.sel, "roster"); _check(b.opening, "BUG-A1-01: bare opening stays intact on roster pick")
+	b._opening_live = true; b.select(b.sel, "roster"); _check(not b.opening and not b._opening_live, "BUG-A1-01: live opening clears on roster pick")
 	b.ended = true; b._final_visual_hold = true; b.hud.hide_menu(); b._unhandled_input(_key(KEY_ESCAPE))
-	_check(not b._final_visual_hold and b.hud.menu == null, "BUG-A1-02: _final_visual_hold Esc clears hold without Pause Menu")
-	b._unhandled_input(_key(KEY_ESCAPE)); _check(b.hud.menu != null, "BUG-A1-02: Esc opens Pause Menu after _final_visual_hold clears")
-	b.hud.hide_menu(); b._final_visual_hold = true; b._unhandled_input(_key(KEY_SPACE))
-	_check(not b._final_visual_hold and b.hud.menu == null, "BUG-A1-02: _final_visual_hold Space clears hold cleanly"); b.sfx.free(); b.free()
+	_check(b.hud.menu != null and b._final_visual_hold, "BUG-A1-02: Esc during _final_visual_hold opens Pause Menu for Save and Quit")
+	b.hud.hide_menu(); ke = b.key_events; b._unhandled_input(_key(KEY_SPACE)); _check(not b._final_visual_hold and b.key_events == ke and b.hud.menu == null, "BUG-A1-02: Space clears hold and is consumed")
+	b._final_visual_hold = true; b._unhandled_input(_mouse(MOUSE_BUTTON_LEFT, true)); _check(not b._final_visual_hold and b.hud.menu == null, "BUG-A1-02: LMB clears hold cleanly"); b.sfx.free(); b.free()
 func _run_battle_mash() -> void:
 	for n: int in range(1, SEEDS + 1):
 		var b: Bare = _deal_battle(n); var start_n: int = b.unspent().size(); b.handed_t = Time.get_ticks_msec() / 1000.0
@@ -136,18 +132,15 @@ func _run_battle_mash() -> void:
 		for k: Key in [KEY_SPACE, KEY_G, KEY_B, KEY_X]: b._on_key(k)
 		_check(b.cmd_calls == cm, "seed %d: Ask prompt blocked order keys" % n); b.hud.hide_ask(); b.sfx.free(); b.free()
 func _run_campaign_mash() -> void:
-	root.size = Vector2i(1920, 1080); var c := Campaign.new(); _check(c.load_tables() == "", "campaign tables load")
-	c.persist_on = false; c.fixed_clock = true; c.teaching_tips = false
+	root.size = Vector2i(1920, 1080); var c := Campaign.new(); _check(c.load_tables() == "", "campaign tables load"); c.persist_on = false; c.fixed_clock = true; c.teaching_tips = false
 	for s: int in range(1, 20):
 		c.rng.rnd_seed(s); c.newRun("vex", "sunward", {}, false); c.ACT_enterNode(str(c.availableNodes()[0]))
 		if c.availableNodes().size() >= 2: break
-	c.modal_d = null; c.B = null; c.mapScreen(); var ui := CampaignUI.new(); ui.use_3d_map = false; root.add_child(ui)
-	ui.bind(c); ui.teaching.disabled = true; ui.map3d.intel = CampaignUI.Map3D.Intel.new(c); ui.render(); await process_frame
+	c.modal_d = null; c.B = null; c.mapScreen(); var ui := CampaignUI.new(); ui.use_3d_map = false; root.add_child(ui); ui.bind(c); ui.teaching.disabled = true; ui.map3d.intel = CampaignUI.Map3D.Intel.new(c); ui.render(); await process_frame
 	var p0: String = ui.picked; _check(ui._routes.size() >= 2 and p0 != "", "campaign map fixture has >= 2 routes")
 	ui.map3d.visible = true; ui.map3d.backdrop = false; ui.map3d._flying = true
 	for k: Key in [KEY_1, KEY_2, KEY_ENTER, KEY_SPACE, KEY_ESCAPE]: ui._unhandled_input(_key(k))
-	ui._route_click_id = p0; ui._route_click_rect = Rect2(0.0, 0.0, 1920.0, 1080.0)
-	ui._input(_mouse(MOUSE_BUTTON_LEFT, true, Vector2(120.0, 220.0), true))
+	ui._route_click_id = p0; ui._route_click_rect = Rect2(0.0, 0.0, 1920.0, 1080.0); ui._input(_mouse(MOUSE_BUTTON_LEFT, true, Vector2(120.0, 220.0), true))
 	_check(ui.picked == p0 and str(c.page.get("kind", "")) == "map", "map: _flying blocked route switch and double jump")
 	ui.map3d._flying = false; ui.map3d.loading = true; ui._unhandled_input(_key(KEY_2))
 	_check(ui.picked == p0, "map: loading cover blocked blind digit route pick"); ui.map3d.loading = false; ui.map3d.visible = false
@@ -157,8 +150,6 @@ func _run_campaign_mash() -> void:
 	ui.render(); await process_frame; ui._unhandled_input(_key(KEY_ESCAPE))
 	_check(c.modal_d == null, "modal: Esc dismissed rendered modal"); ui.queue_free(); await process_frame; await process_frame
 func _run() -> void:
-	KeyBindings.reset_all(); _check(kit.load_rules() == "", "battle rules load")
-	_check_skip_leaks(); _run_battle_mash(); await _run_campaign_mash()
-	KeyBindings.reset_all(); Caches.clear_all(); kit.close(); OS.remove_logger(sink)
-	_check(sink.rows.is_empty(), "zero engine errors (%d: %s)" % [sink.rows.size(), sink.rows.slice(0, 3)])
+	KeyBindings.reset_all(); _check(kit.load_rules() == "", "battle rules load"); _check_skip_leaks(); _run_battle_mash(); await _run_campaign_mash()
+	KeyBindings.reset_all(); Caches.clear_all(); kit.close(); OS.remove_logger(sink); _check(sink.rows.is_empty(), "zero engine errors (%d: %s)" % [sink.rows.size(), sink.rows.slice(0, 3)])
 	print("chaos_input_mash_check: %d checks, %d failed" % [checks, fails]); quit(1 if fails > 0 else 0)

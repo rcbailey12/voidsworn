@@ -971,6 +971,7 @@ func _begin(a) -> void:
 	_join_think()
 	retiring = false
 	opening = false
+	_opening_live = false
 	relay_glided = false
 	_skipped_camera_kinds.clear()
 	_acting = ""
@@ -1351,6 +1352,7 @@ const OPEN_HOLD := 1.75
 const RELAY_GLIDE := 1.2      # Council item 23: the one glide to the relay in a Hold battle's opening beat
 const RELAY_HOLD := 1.0       # then it rests on the relay this long before the hand-over glide
 var opening := false
+var _opening_live := false    # true only while _start_opening() owns the opening camera beat
 var _clock_opening := false
 var relay_glided := false     # the trace: this battle's opening glided to the relay
 var opening_framed := false   # every ship and objective hex fitted in the clear part of the screen (for the trace)
@@ -1421,6 +1423,7 @@ func _start_opening() -> void:
 		cam.snap()
 	opening_framed = _fits_open(pts, regions)
 	opening = true
+	_opening_live = true
 	var g := _gen
 	var tm := get_tree().create_timer(OPEN_HOLD, false)
 	while opening and not quitting and is_inside_tree() and tm.time_left > 0.0:
@@ -1445,6 +1448,7 @@ func _end_opening() -> void:
 	if not opening:
 		return
 	opening = false
+	_opening_live = false
 	# Standalone quit frees the camera and ships before the battle itself exits.
 	if quitting or retiring or not is_inside_tree() or is_queued_for_deletion() or not is_instance_valid(cam):
 		return
@@ -7404,7 +7408,8 @@ func _usable(u: Dictionary) -> bool:
 
 
 func select(id: String, how := "pick") -> void:
-	if opening and how == "roster":
+	if _opening_live and how == "roster":
+		_opening_live = false
 		opening = false   # explicit fleet-list pick supersedes the opening camera beat
 	if id != sel:
 		tip_slot = "%s:player:%s" % [str(V.get("round", 1)), id]
@@ -9285,6 +9290,10 @@ func _input(e: InputEvent) -> void:
 		_board_press = false
 
 
+static func _is_escape_key(e: InputEvent) -> bool:
+	return e is InputEventKey and ((e as InputEventKey).keycode == KEY_ESCAPE or ((e as InputEventKey).keycode == KEY_NONE and (e as InputEventKey).physical_keycode == KEY_ESCAPE))
+
+
 func _unhandled_input(e: InputEvent) -> void:
 	if _deployment_api != null or api == null or (e is InputEventMouse and hud.get("endcard") != null):
 		return
@@ -9297,16 +9306,17 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	if opening and not _battle_modal_open() and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed) or (e is InputEventKey and (e as InputEventKey).pressed)):
 		_end_opening()
-		handed_t = Time.get_ticks_msec() / 1000.0
-		if e is InputEventMouseButton:
-			_cancel_gesture()
-		get_viewport().set_input_as_handled()
-		return
+		if not _is_escape_key(e) and not (e is InputEventKey and KeyBindings.event_matches(e as InputEventKey, &"vs_next_ship")):
+			handed_t = Time.get_ticks_msec() / 1000.0
+			if e is InputEventMouseButton:
+				_cancel_gesture()
+			get_viewport().set_input_as_handled()
+			return
 	if _take_kill_press(e):
 		get_viewport().set_input_as_handled()
 		return
 	# Issue 4382: the victory banner is waiting for the last hull to break. A key or a click brings it now.
-	if _final_visual_hold and not _battle_modal_open() and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]) or (e is InputEventKey and (e as InputEventKey).pressed and not (e as InputEventKey).echo)):
+	if _final_visual_hold and not _battle_modal_open() and not _is_escape_key(e) and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]) or (e is InputEventKey and (e as InputEventKey).pressed and not (e as InputEventKey).echo)):
 		_final_visual_hold = false
 		if gfx != null and gfx.has_method("skip_death_slowmo"):
 			gfx.skip_death_slowmo()
@@ -9340,7 +9350,7 @@ func _unhandled_input(e: InputEvent) -> void:
 
 
 func _on_key(k: int) -> void:
-	opening = false   # synthetic key dispatch bypasses _unhandled_input, so the opening beat is already past
+	opening = false; _opening_live = false   # synthetic key dispatch bypasses _unhandled_input
 	var ev := InputEventKey.new()
 	ev.keycode = k as Key
 	ev.pressed = true
