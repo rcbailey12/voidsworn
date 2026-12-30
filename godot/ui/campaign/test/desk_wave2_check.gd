@@ -156,6 +156,14 @@ func desk_state(tag: String, res: Vector2i, scale: float) -> void:
 	var foot: Control = page.find_child("DeskFoot", true, false)
 	check(no_overlap(foot, tag + " footer") and no_overlap(m, tag + " mastery") and no_overlap(m.find_child("MasteryHead", true, false), tag + " mastery head")
 		and m.get_global_rect().grow(1).encloses(to_go.get_global_rect()) and to_go.size.x >= to_go.get_combined_minimum_size().x - 0.5, tag + " the Mastery words are whole and clear of each other")
+	var desk_node: Control = page.find_child("DeskSplit", true, false) as Control
+	var outer_sc: ScrollContainer = desk_node.get_parent().get_parent() as ScrollContainer if desk_node != null and desk_node.get_parent() != null else null
+	check(outer_sc != null and outer_sc.follow_focus and outer_sc.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED,
+		tag + " DeskSplit scroll enables follow_focus and disables horizontal scroll")
+	var foot_r: Rect2 = foot.get_global_rect()
+	var flush_ok: bool = opts_r.size.y >= float(Kit.px(76, k)) - 1.0 and opts_r.size.y >= foot_r.size.y - 1.0 \
+		and (res.y != 1080 or (absf(opts_r.size.y - foot_r.size.y) <= 1.0 and absf(opts_r.position.y - foot_r.position.y) <= 1.0))
+	check(flush_ok, tag + " left footer meets 76 px floor and aligns flush with DeskFoot (opts=%.1f, foot=%.1f)" % [opts_r.size.y, foot_r.size.y])
 	# the floor and the fit
 	var low := []
 	for l in page.find_children("*", "Label", true, false):

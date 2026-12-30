@@ -116,8 +116,12 @@ static func append(ui, parent: VBoxContainer, report: Dictionary, width: float, 
 	var wide := width >= TABLE_WIDTH
 	if wide:
 		var headers := ui.hbox(8) as HBoxContainer
+		headers.name = "ReportHeaders"
 		for i in HEADERS.size():
-			_cell(headers, Kit.label(HEADERS[i], 17, k, GS.TEXT2, GS.sheet_medium(), false), i, k)
+			var header: Label = Kit.label(HEADERS[i], 17, k, GS.TEXT2, GS.sheet_medium(), false)
+			if i > 0:
+				header.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			_cell(headers, header, i, k)
 		table.add_child(headers)
 	for row in rows:
 		table.add_child(GS.thin_bar(k, 0.0, GS.SHEET_HAIR, 0.0, 1.0, GS.SHEET_HAIR))
@@ -135,19 +139,23 @@ static func append(ui, parent: VBoxContainer, report: Dictionary, width: float, 
 			link.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 			identity.add_child(link)
 		var stats: Array[Control] = [
-			_value(ui, str(int(row["kills"])), col),
-			_value(ui, figure(row["damage_dealt"]), col, float(row["damage_dealt"]) / dealt_max, Color(GS.MAP_EMBER, 0.40)),
-			_value(ui, figure(row["damage_taken"]), col, float(row["damage_taken"]) / taken_max, Color(GS.TEXT2, 0.36)),
-			_value(ui, _hull(ui, row), col),
-			_value(ui, "+" + figure(row["captain_xp"]), col),
+			_value(ui, str(int(row["kills"])), col, -1.0, GS.TEXT2, wide),
+			_value(ui, figure(row["damage_dealt"]), col, float(row["damage_dealt"]) / dealt_max, Color(GS.MAP_EMBER, 0.40), wide),
+			_value(ui, figure(row["damage_taken"]), col, float(row["damage_taken"]) / taken_max, Color(GS.TEXT2, 0.36), wide),
+			_value(ui, _hull(ui, row), col, -1.0, GS.TEXT2, wide),
+			_value(ui, "+" + figure(row["captain_xp"]), col, -1.0, GS.TEXT2, wide),
 		]
 		if _promoted(row, report.get("xp", [])):
 			var rank: String = ui.C.rankName(row["captain"])
-			var promotion := Kit.label(rank, 17, k, GS.TEXT2, GS.sheet_medium(), true, WIDTHS[5] - 2.0)
+			var promoted_lbl: Label = Kit.label("Promoted", 17, k, GS.TEXT2)
+			var promotion: Label = Kit.label(rank, 17, k, GS.TEXT2, GS.sheet_medium(), true, WIDTHS[5] - 2.0)
+			if wide:
+				promoted_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+				promotion.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 			promotion.name = "Promotion"
 			promotion.tooltip_text = "Promoted to " + rank
 			promotion.mouse_filter = Control.MOUSE_FILTER_PASS
-			stats[4].add_child(Kit.label("Promoted", 17, k, GS.TEXT2))
+			stats[4].add_child(promoted_lbl)
 			stats[4].add_child(promotion)
 		if wide:
 			_cell(line, identity, 0, k)
@@ -182,9 +190,11 @@ static func _cell(line: BoxContainer, cell: Control, column: int, k: float) -> v
 	line.add_child(cell)
 
 
-static func _value(ui, text: String, col: Color, share := -1.0, tint := GS.TEXT2) -> VBoxContainer:
+static func _value(ui, text: String, col: Color, share := -1.0, tint := GS.TEXT2, right_align := false) -> VBoxContainer:
 	var value := ui.vbox(2) as VBoxContainer
-	var number := Kit.label(text, 17, ui.k, col, GS.num(), false)
+	var number: Label = Kit.label(text, 17, ui.k, col, GS.num(), false)
+	if right_align:
+		number.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	value.add_child(number)
 	if share >= 0.0:
 		value.add_child(GS.thin_bar(ui.k, share, tint, 0.0, 3.0, Color(GS.SHEET_HAIR, 0.5)))

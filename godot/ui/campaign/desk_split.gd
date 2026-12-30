@@ -59,6 +59,8 @@ static func build(ui) -> Control:
 	var host: Control = ui._desk_host()
 	var scroll := ScrollContainer.new()   # the page fits every real window. This keeps a tiny one usable
 	scroll.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
 	var middle := CenterContainer.new()
 	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	middle.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -237,7 +239,7 @@ static func _footer(ui, L: Dictionary) -> Control:
 	var font := options.get_theme_font("font")
 	var size := options.get_theme_font_size("font_size")
 	var wide := clampf(font.get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x + pad, ceilf(room * 0.5), room - Kit.px(112, ui.k))
-	var tall := maxf(Kit.px(60, ui.k), font.get_multiline_string_size("Run Options: Alternate Fleet, Alternate Command, Threat 99, Experimental", HORIZONTAL_ALIGNMENT_LEFT, room - Kit.px(112, ui.k) - pad, size).y + Kit.px(16, ui.k))   # the longest summary, so a pick that drops an option moves nothing
+	var tall := maxf(Kit.px(76, ui.k), font.get_multiline_string_size("Run Options: Alternate Fleet, Alternate Command, Threat 99, Experimental", HORIZONTAL_ALIGNMENT_LEFT, room - Kit.px(112, ui.k) - pad, size).y + Kit.px(16, ui.k))   # match DeskFoot's 76 px floor and hold the longest summary so picks move nothing
 	options.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	back.custom_minimum_size = Vector2(room - wide, tall)
 	options.custom_minimum_size = Vector2(wide, tall)
