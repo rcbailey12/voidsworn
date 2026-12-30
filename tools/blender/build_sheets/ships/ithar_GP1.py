@@ -349,6 +349,10 @@ def build(K):
             group = 'E1' if name.startswith('port') else 'E2'
         ob = geometry(K, K._obj, name, record, group, aliases.get(name),
                       pivot if name == 'turret_o1' else None)
+        if name in ('port_pane_hull', 'stbd_pane_hull'):
+            side = 'port' if name.startswith('port') else 'stbd'
+            ob['closed_packet_skin'] = 1
+            ob['closed_packet_caps'] = f'{CODE}_{side}_lance {CODE}_{side}_drive'
         if name in ('bridge_a', 'bridge_f', 'port_pane_hull', 'stbd_pane_hull'):
             K.mass(name, ob, 'vaulted bridge' if name.startswith('bridge') else 'ribbon hull')
     K.mark('flowing_hull', 'hull', ['bevel', 'step', 'overhang'])
