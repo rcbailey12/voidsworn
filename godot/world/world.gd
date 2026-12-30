@@ -454,7 +454,7 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 		"galaxy_plate": String(opts.get("galaxy_plate", SKY.galaxy_plate_for_seed(bseed))),
 		"star_style": "STB", "reduce_motion": bool(opts.get("reduce_motion", false)),
 		"reduce_flashing": bool(opts.get("reduce_flashing", false)), "force_on_deadstar": stage < 3,
-		"space_gain": 0.65, "lobe_gain": 0.5,
+		"space_gain": 0.65, "lobe_gain": 0.5, "hs_crown": true,
 	}
 	_baker = BAKER.service(get_tree())
 	var env: Environment = opts.get("environment", null)
@@ -1138,6 +1138,7 @@ func has_player_sky() -> bool:
 	return not _sky_player_cfg.is_empty() and _sky_preview_cfg.is_empty() and _sky_mat != null \
 		and _sky_mat.shader.code == SKY.SKY_PREVIEW and int(_sky_mat.get_shader_parameter("hs_stage")) == stage \
 		and float(_sky_mat.get_shader_parameter("hs_enabled")) == (0.0 if local_sun else 1.0) \
+		and bool(_sky_mat.get_shader_parameter("hs_crown")) == (not local_sun and bool(_sky_player_cfg.get("hs_crown", false))) \
 		and (not wants_gal or float(_sky_mat.get_shader_parameter("gal_enabled")) > 0.5)
 
 
@@ -1251,6 +1252,7 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 		_sky_mat.set_shader_parameter("hs_quality", 0 if low else 2)
 		_sky_mat.set_shader_parameter("hs_lensing", 1.0 if bool(cfg.get("hs_lensing", true)) else 0.0)
 		_sky_mat.set_shader_parameter("hs_fine_march", bool(cfg.get("hs_fine_march", false)))
+		_sky_mat.set_shader_parameter("hs_crown", show_sun and bool(cfg.get("hs_crown", false)))
 		_sky_mat.set_shader_parameter("hs_dither_tex", _sky_asset("res://world/sky/hs_dither.png"))
 		if not low:
 			var dtex := _sky_asset("res://world/sky/hs_disc_detail.png")
@@ -1263,6 +1265,7 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 	else:
 		_sky_mat.set_shader_parameter("hs_enabled", 0.0)
 		_sky_mat.set_shader_parameter("hs_stage", 0)
+		_sky_mat.set_shader_parameter("hs_crown", false)
 		_sky_mat.set_shader_parameter("sun_k", 0.0 if deadstar or not bool(cfg.get("legacy_sun", true)) else 1.0)
 		lm["hs_cone"] = 0.0
 		lm["hs_ang"] = 0.0
