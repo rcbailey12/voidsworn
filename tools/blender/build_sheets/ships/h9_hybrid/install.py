@@ -63,10 +63,10 @@ def install(K, kit):
         for ob in list(collection.objects):
             if ob.type == 'MESH':
                 K.xunits.pop(ob.name, None)
-                data = ob.data
+                mesh = ob.data
                 bpy.data.objects.remove(ob, do_unlink=True)
-                if data and data.users == 0:
-                    bpy.data.meshes.remove(data)
+                if mesh.users == 0:
+                    bpy.data.meshes.remove(mesh)
     bpy.context.view_layer.update()
     fittings.refit(K)
     for kind in ('breach', 'board'):
@@ -120,13 +120,15 @@ def install(K, kit):
                        ('BR1', 'Bridge deck 1'), ('BR2', 'Bridge deck 2'),
                        ('BR3', 'Bridge deck 3'), ('chin', 'Armoured bow')]:
         ob = max(hull[tag], key=lambda obj: len(obj.data.polygons))
-        ob['mass'] = 1
         if tag == 'saddle':
-            md = ob.modifiers.new('skin', 'SOLIDIFY')
-            md.thickness = 0.15
-            md.offset = -1.0
-            md.use_rim = True
-            md.use_rim_only = True
+            # The closed saddle has no boundary edges. Keep the contract's
+            # scaled skin thickness without duplicating the authored liner.
+            skin = ob.modifiers.new(name='skin', type='SOLIDIFY')
+            skin.thickness = 0.15
+            skin.offset = -1.0
+            skin.use_rim = True
+            skin.use_rim_only = True
+        ob['mass'] = 1
         K.masses.append(dict(name=label, obj=ob.name, role='pale plate', src='H9 hybrid', note=''))
     K.change('Opus bridge, armour and drives. Astra accelerator, paired lances and rooms.',
              'H9-HYBRID-OPUS-LEAD. The aft race and sealed magazines belong to Vector only.')
