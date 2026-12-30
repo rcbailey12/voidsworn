@@ -54,7 +54,7 @@ func spend(fx, ship) -> void:
 	_armed = false
 	if not _guard(fx, ship): return
 	_rel_t0 = float(fx.now)
-	_rel_pearl = _cam(fx) != null and not bool(fx.reduce_flashing) and not (bool(fx.reduce_motion) or ship._reduce_motion()) and fx.flash_at(ship.to_world(ship.hull.c), _rel_t0, maxf(ship.hull.box.size.length(), float(ship.hull.L)) / maxf(float(fx.unit), 1e-4), 0.0, 0.40, true)
+	_rel_pearl = _cam(fx) != null and not bool(fx.reduce_flashing) and not (bool(fx.reduce_motion) or ship._reduce_motion()) and fx.flash_at(ship.to_world(ship.hull.c), _rel_t0, maxf(float(ship.hull.L), maxf(float(ship.hull.W), float(ship.hull.H))) / maxf(float(fx.unit), 1e-4), 0.0, 0.40, true)
 	step(fx, ship)
 func step(fx, ship) -> void:
 	if (not _armed and _rel_t0 < 0.0 and _pairs.is_empty() and _proxy == null) or not _guard(fx, ship): return

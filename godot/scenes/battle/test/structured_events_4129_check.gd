@@ -259,7 +259,10 @@ func _check_phase_fold(b, p_id: String, e_id: String) -> void:
 	var lev0: int = b.gfx._lev.size()
 	var lsrc0: int = b.gfx._lsrc.size()
 	var mark_on := func() -> bool: return f._pairs.size() == 2 and is_instance_valid(f._pairs[0]) and f._pairs[0].visible
-	var mark_fade := func() -> float: return float((f._pairs[0].mesh.surface_get_material(1) as ShaderMaterial).get_shader_parameter("fade"))
+	var mark_fade := func() -> float: return -1.0 if f._pairs.is_empty() or not is_instance_valid(f._pairs[0]) else float((f._pairs[0].mesh.surface_get_material(1) as ShaderMaterial).get_shader_parameter("fade"))
+	b.cam.t = sv.global_position
+	b.cam.r = 210.0
+	b.cam.snap()
 	b.gfx.sync_ship(e_id, {"fold": true})
 	_check(f._armed and f._rel_t0 < 0.0 and mark_on.call() and f._proxy == null and b.gfx._lev.size() == lev0 and b.gfx._lsrc.size() == lsrc0, "fold 3B rest: slashes only, quiet restore, no hull veil or wash light")
 	sv.step_board_mark_alpha(0.0, 0.0)
@@ -286,18 +289,26 @@ func _check_phase_fold(b, p_id: String, e_id: String) -> void:
 	lev0 = b.gfx._lev.size()
 	b.gfx.dstate["hit_log"] = []
 	await _fold_miss(b, e_id)
-	_check(not f._armed and not mark_on.call() and f._rel_t0 >= 0.0 and f._rel_pearl and is_instance_valid(f._proxy) and b.gfx._lev.size() == lev0 and (b.gfx.dstate["hit_log"] as Array).any(func(r): return r.get("status") == "fold"), "fold_miss drops slashes, books pearl proxy, retires light, logs cue")
+	_check(not f._armed and not mark_on.call() and f._rel_t0 >= 0.0 and f._rel_pearl and is_instance_valid(f._proxy) and b.gfx._lev.size() == lev0 and (b.gfx.dstate["hit_log"] as Array).any(func(r): return r.get("status") == "fold"), "fold_miss drops slashes, books pearl proxy, retires light, logs cue (armed=%s mark=%s t0=%.2f pearl=%s proxy=%s lev=%d/%d)" % [f._armed, mark_on.call(), f._rel_t0, f._rel_pearl, is_instance_valid(f._proxy), b.gfx._lev.size(), lev0])
 	b.gfx.sync_ship(e_id, {"fold": false})
 	b.gfx.step(0.12)
-	var mid_fade := float(f._proxy_mat.get_shader_parameter("fade"))
+	var mid_fade: float = float(f._proxy_mat.get_shader_parameter("fade")) if f._proxy_mat != null else -1.0
 	b.gfx.step(0.35)
-	_check(mid_fade > 0.5 and f._rel_t0 < 0.0 and f._proxy == null, "fold false sync lets release finish")
+	_check(mid_fade > 0.5 and f._rel_t0 < 0.0 and f._proxy == null, "fold false sync lets release finish (mid_fade=%.2f)" % mid_fade)
 	b.gfx.step(1.5)
 	await _fold_miss(b, e_id)
 	sv.step_board_mark_alpha(0.0, 1.0)
 	sv.set_mark_visibility(true, false)
 	b.gfx.sync_ship(e_id, {"fold": true})
 	_check(f._armed and f._rel_t0 < 0.0 and f._proxy == null and mark_on.call(), "fold rearm cancels active release")
+	b.gfx.step(1.5)
+	b.cam.r = 60.0
+	b.cam.snap()
+	await _fold_miss(b, e_id)
+	_check(f._rel_t0 >= 0.0 and not f._rel_pearl and f._proxy == null, "fold_miss refuses pearl on close WCAG area and takes soft release")
+	b.gfx.step(0.45)
+	b.cam.r = 210.0
+	b.cam.snap()
 	b.gfx.reduce_flashing = true
 	await _fold_miss(b, e_id)
 	sv.step_board_mark_alpha(0.0, 1.0)
@@ -320,9 +331,10 @@ func _check_phase_fold(b, p_id: String, e_id: String) -> void:
 	b.gfx.step(1.5)
 	await _fold_miss(b, e_id)
 	var t0: float = f._rel_t0
+	var had_pearl: bool = f._rel_pearl and is_instance_valid(f._proxy)
 	b.gfx.reduce_flashing = true
 	b.gfx.step(0.06)
-	_check(is_equal_approx(f._rel_t0, t0) and not f._rel_pearl and f._proxy == null, "fold live comfort toggle drops pearl without restarting")
+	_check(had_pearl and is_equal_approx(f._rel_t0, t0) and not f._rel_pearl and f._proxy == null, "fold live comfort toggle drops pearl without restarting")
 	b.gfx.step(0.40)
 	b.gfx.reduce_flashing = false
 	var mats_ok: bool = e_ship.meshes.map(mat_sig) == snap
