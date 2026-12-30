@@ -486,8 +486,8 @@ func _hunter_fork_cases() -> void:
 		c.RUN["pos"] = r_parent
 		_hunter(0.0, false, float(c.RUN["sector"]))
 		await _refresh()
-		var linked := chart._patrols.filter(func(pt): return pt.size() > 5 and str(pt[5]) == rid)
-		var ambient := chart._patrols.filter(func(pt): return pt.size() <= 5 or str(pt[5]) == "")
+		var linked: Array = chart._patrols.filter(func(pt): return pt.size() > 5 and str(pt[5]) == rid)
+		var ambient: Array = chart._patrols.filter(func(pt): return pt.size() <= 5 or str(pt[5]) == "")
 		_check(not linked.is_empty() and linked.all(func(pt): return pt[0].visible) and ambient.size() >= 1 and ambient.all(func(pt): return pt[0].visible),
 			"genuine raider %s shows its linked rival patrol and ambient patrols" % rid)
 		var r_lead_fac: String = str(chart._nodes[rid]["obj"].get_node("EnemyFleet").get_child(0).get_child(0).u["fac"])

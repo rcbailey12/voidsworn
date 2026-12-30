@@ -386,7 +386,7 @@ func _hunter_strip_and_bevel_cases() -> void:
 	var saved_hunters = c.RUN["hunters"].duplicate(true)
 	var saved_hunter = c.RUN.get("hunter")
 	var saved_strike = c.RUN.get("hunterStrike")
-	var saved_hidden := ui.fleet_hidden
+	var saved_hidden: bool = bool(ui.fleet_hidden)
 
 	var h: Dictionary = c.ensureHunter()
 	h["met"] = 0; h["dead"] = false; h["scars"] = 0; h["scarKinds"] = []
