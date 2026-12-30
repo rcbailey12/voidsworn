@@ -7408,9 +7408,8 @@ func _usable(u: Dictionary) -> bool:
 
 
 func select(id: String, how := "pick") -> void:
-	if _opening_live and how == "roster":
-		_opening_live = false
-		opening = false   # explicit fleet-list pick supersedes the opening camera beat
+	if opening and _opening_live and how == "roster":
+		_end_opening()   # explicit fleet-list pick ends the opening beat and brings zoom home
 	if id != sel:
 		tip_slot = "%s:player:%s" % [str(V.get("round", 1)), id]
 		# Issue 4554: the rules send no activation when your next ship comes up (only with its first order, and none in Classic),
@@ -9350,7 +9349,10 @@ func _unhandled_input(e: InputEvent) -> void:
 
 
 func _on_key(k: int) -> void:
-	opening = false; _opening_live = false   # synthetic key dispatch bypasses _unhandled_input
+	if _opening_live:
+		_end_opening()
+	else:
+		opening = false   # synthetic key dispatch bypasses _unhandled_input
 	var ev := InputEventKey.new()
 	ev.keycode = k as Key
 	ev.pressed = true
