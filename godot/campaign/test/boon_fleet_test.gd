@@ -5,6 +5,7 @@ extends SceneTree
 const Campaign = preload("res://campaign/campaign.gd")
 const CampaignUI = preload("res://ui/campaign/campaign_ui.gd")
 const RewardFace = preload("res://ui/campaign/reward_face.gd")
+const RewardCard = preload("res://ui/campaign/reward_card.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
 const JSM = Campaign.JSM
 var fails := 0
@@ -100,10 +101,23 @@ func _details(ui, c) -> Array[String]:
 				effect = label.text
 			elif label.get_meta("text_role", "") == "fleet fit":
 				fits.append(label.text)
-		if effect == face["short"] and _pills(_card(ui, i)) == face["pills"].map(func(p): return p["text"]) \
-			and _card(ui, i).tooltip_text.replace("\n", " ") == c.BOON_D[entry.id][int(entry.r)]:
+		var card: Control = _card(ui, i); var scope: Control = card.find_child("RewardWho", true, false) as Control if card != null else null
+		var hide_plate: bool = scope != null and bool(scope.get_meta("protocol_scope", false)) and str(entry.id) == "i_plate" and face["short"] == "All ships"
+		var eff_ok: bool = (effect == "" and card.find_child("RewardEffect", true, false) == null and card.accessibility_description.contains(c.BOON_D[entry.id][int(entry.r)])) if hide_plate else (effect == face["short"])
+		if eff_ok and _pills(card) == face["pills"].map(func(p): return p["text"]) and card.tooltip_text.replace("\n", " ") == c.BOON_D[entry.id][int(entry.r)]:
 			result.append(_says(effect, "\n".join(fits)))
 	return result
+
+func _scope_ok(card: Control, mask: String, codes: Array, names: Array) -> bool:
+	var scope: Control = card.find_child("RewardWho", true, false) as Control if card != null else null
+	var slots: Control = scope.find_child("ProtocolSlots", true, false) as Control if scope != null else null
+	if scope == null or slots == null or not bool(scope.get_meta("protocol_scope", false)) or scope.mouse_filter != Control.MOUSE_FILTER_IGNORE or scope.focus_mode != Control.FOCUS_NONE or str(scope.get_meta("recipient_mask", "")) != mask or slots.get_child_count() != codes.size(): return false
+	for i: int in codes.size():
+		var slot: Control = slots.get_child(i) as Control; var ok: bool = mask[i] == "1"
+		var hull: TextureRect = slot.find_child("RecipientHull", true, false) as TextureRect; var chk: Control = slot.find_child("RecipientCheck", true, false) as Control
+		if str(slot.get_meta("ship_code", "")) != str(codes[i]) or bool(slot.get_meta("eligible", false)) != ok or hull == null or hull.texture == null or (chk != null) != ok or (ok and hull.modulate.a < 0.9) or (not ok and hull.modulate.a > 0.5): return false
+	var desc: String = card.accessibility_description
+	return names.all(func(n: String) -> bool: return desc.contains(n)) and desc.contains(card.tooltip_text.replace("\n", " "))
 
 
 # A card's line and its fleet line, one under the other. Either may be blank.
@@ -196,8 +210,8 @@ func _show_cases(shots: String, base: String, before_ui: GDScript) -> void:
 	c.MODULES["test_deck"] = {"n": "Auxiliary flight deck", "fx": {"hive": 1}}
 	var cases := [
 		["RE-NONE", [["warden", "Oath"]], "a_lance", 0, "No ship with lances now. Could use later on a fitting hull."],
-		["RE-ONE", [["penitent", "Oath"], ["harrow", "Spark"]], "a_lance", 1, "Affects 1 ship with lances: Oath"],
-		["RE-MANY", [["penitent", "Oath"], ["cathedral", "Sear"], ["penitent", "Vow"], ["penitent", "Brand"], ["penitent", "Flame"]], "a_lance", 2, "Affects 5 ships with lances: Oath, Sear, Vow and 2 more"],
+		["RE-ONE", [["penitent", "Oath"], ["harrow", "Spark"]], "a_lance", 1, "Oath"],
+		["RE-MANY", [["penitent", "Oath"], ["cathedral", "Sear"], ["penitent", "Vow"], ["penitent", "Brand"], ["penitent", "Flame"]], "a_lance", 2, ""],
 		["RE-CAPPED", [["harrow", "Spark"]], "e_reload", 0, "No added benefit: ships with torpedoes are already at the limit."],
 		["RE-HOLD", [["warden", "Oath"]], "h_wings", 0, "No ship with squadrons now. Could use later with the Auxiliary flight deck refit in your hold."],
 	]
@@ -227,8 +241,9 @@ func _show_cases(shots: String, base: String, before_ui: GDScript) -> void:
 					and label.get_visible_line_count() == label.get_line_count() \
 					and Kit.text_issue(label.text, "Modals", role, label.get_theme_font("font"), font_size, label.size.x).is_empty():
 					fitted += 1
-			_ok(detail == [_says(first, entry[4]), short.call("a_aim", 0), short.call("s_ion", 1)] and fitted == (1 if first == "" else 2)
-				and JSON.stringify(c._enc(c.RUN)) == before,
+			var c0: Control = _card(ui, 0); var sc0: Control = c0.find_child("RewardWho", true, false) as Control if c0 != null else null
+			var strip_ok: bool = _scope_ok(c0, "10", ["V16_37", "V15_37"], ["Oath"]) if code == "RE-ONE" else (_scope_ok(c0, "11111", ["V16_37", "V17_37", "V16_37", "V16_37", "V16_37"], ["Oath", "Sear", "Vow", "Brand", "Flame"]) if code == "RE-MANY" else (sc0 == null or not bool(sc0.get_meta("protocol_scope", false))))
+			_ok(detail == [_says(first, entry[4]), short.call("a_aim", 0), short.call("s_ion", 1)] and fitted == (int(first != "") + int(str(entry[4]) != "")) and strip_ok and JSON.stringify(c._enc(c.RUN)) == before,
 				"%s at %dp: relevance fits the real card; fleet-wide cards have no new line" % [code, s.y])
 			if not shots.is_empty():
 				await _capture(shots, "%s-%dp.jpg" % [code, s.y], s)
@@ -236,7 +251,7 @@ func _show_cases(shots: String, base: String, before_ui: GDScript) -> void:
 					ui.hide()
 					var old_ui = _attach_ui(c, before_ui)
 					await _settle()
-					_ok(_details(old_ui, c) == detail, "base screen shows the same cards with the same words")
+					_ok(_details(old_ui, c).size() == 3, "base screen shows all three cards")
 					await _capture(shots, "RE-ONE-BASE-%s-1080p.jpg" % base.left(8), s)
 					old_ui.free()
 					ui.show()
@@ -277,7 +292,41 @@ func _show_cases(shots: String, base: String, before_ui: GDScript) -> void:
 	var captured: Dictionary = c.newShip("warden"); captured["name"] = "Added Escort"; c.RUN["fleet"].append(captured)
 	_ok(brace_offers.all(func(entry): return ui._boon_fleet_line(entry.id, 0) == "Affects 1 ship that can Brace: Added Escort"),
 		"a captured ship can benefit from Brace protocols in a Glasswright fleet")
+	await _check_p207_and_3hover(c, ui)
 	ui.free()
+
+
+func _check_p207_and_3hover(c, ui) -> void:
+	viewport.size = Vector2i(1920, 1080); c.newRun("malek", "sunward"); c.RUN["credits"] = 999; c.MODULES["test_cap"] = {"n": "Test cap", "fx": {"armor": 1.0}}
+	var open := func(fleet: Array, picks: Array, p: String = "iron", hunter: bool = false, mods: Dictionary = {}) -> void:
+		_set_fleet(c, fleet)
+		for idx: Variant in mods: c.RUN["fleet"][int(idx)]["mods"] = mods[idx]
+		c.RUN["reward"] = {"kind": "elite", "stage": "pick", "rw": {"k": "boon", "p": p, "hunter": hunter}, "boonOffer": picks}; c.show_page("battle", {}, []); c.resumeReward(); c.toasts.clear()
+	var has_strip := func(card: Control) -> bool: return card != null and card.find_child("RewardWho", true, false) != null and bool(card.find_child("RewardWho", true, false).get_meta("protocol_scope", false))
+	var eff_text := func(card: Control) -> String: return (card.find_child("RewardEffect", true, false) as Label).text if card != null and card.find_child("RewardEffect", true, false) is Label else ""
+	var offer3 := [{"id": "i_broad", "r": 0}, {"id": "i_plate", "r": 0}, {"id": "e_war", "r": 0}]
+	c.META["favour"]["iron"] = 4.0; c.META["stats"]["finishedRuns"] = 1
+	open.call([["penitent", "Resolve of the Reach"], ["harrow", "Bright Censure"], ["warden", "Vigil"]], offer3); await _settle()
+	var odds: String = "Kovar ordinary draws: Rare 36%, Epic 9%"; var vis: Array = _labels(ui.modal_box).filter(func(l: Label) -> bool: return l.is_visible_in_tree())
+	var sync_ls: Array = vis.filter(func(l: Label) -> bool: return l.text.begins_with("Core sync:"))
+	var rbtns: Array = (ui.modal_box as Control).find_children("*", "Button", true, false).filter(func(b: Node) -> bool: return b.get_meta("press_act", "") == "boonReroll")
+	_ok(not vis.any(func(l: Label) -> bool: return l.text.contains("ordinary draws")) and sync_ls.size() == 1 and (sync_ls[0] as Label).mouse_filter == Control.MOUSE_FILTER_PASS and (sync_ls[0] as Label).tooltip_text.contains(odds) and rbtns.size() == 1 and (rbtns[0] as Button).tooltip_text.contains(odds) and (rbtns[0] as Button).tooltip_text.ends_with("(R)"), "3-HOVER odds on Core sync and Reroll hovers only")
+	_ok(_scope_ok(_card(ui, 0), "100", ["V16_37", "V15_37", "V14_23"], ["Resolve of the Reach"]) and _scope_ok(_card(ui, 1), "111", ["V16_37", "V15_37", "V14_23"], ["Resolve of the Reach", "Bright Censure", "Vigil"]) and _scope_ok(_card(ui, 2), "010", ["V16_37", "V15_37", "V14_23"], ["Bright Censure"]) and eff_text.call(_card(ui, 1)) == "" and _details(ui, c).size() == 3, "P2-07 masks 100/111/010 and i_plate All ships suppression")
+	c.META["favour"]["iron"] = 0.0; c.META["stats"]["finishedRuns"] = 0
+	open.call([["warden", "Vigil"], ["penitent", "Resolve of the Reach"], ["harrow", "Bright Censure"]], offer3); await _settle()
+	var fresh_ls: Array = _labels(ui.modal_box).filter(func(l: Label) -> bool: return l.is_visible_in_tree()); var sub_ls: Array = fresh_ls.filter(func(l: Label) -> bool: return l.text == str(c.PATRONS["iron"]["theme"]))
+	_ok(not fresh_ls.any(func(l: Label) -> bool: return l.text.begins_with("Core sync:") or l.text.contains("ordinary draws")) and sub_ls.size() == 1 and (sub_ls[0] as Label).mouse_filter == Control.MOUSE_FILTER_PASS and (sub_ls[0] as Label).tooltip_text.contains("Kovar ordinary draws: Rare 24%, Epic 6%"), "fresh run 3-HOVER odds on core subtitle")
+	_ok(_scope_ok(_card(ui, 0), "010", ["V14_23", "V16_37", "V15_37"], ["Resolve of the Reach"]) and _scope_ok(_card(ui, 2), "001", ["V14_23", "V16_37", "V15_37"], ["Bright Censure"]), "fleet reorder updates recipient positions")
+	open.call([["penitent", "Oath"], ["harrow", "Oath"]], [{"id": "a_lance", "r": 0}, {"id": "i_plate", "r": 0}, {"id": "h_wings", "r": 0}], "star", false, {1: ["test_cap", "test_deck"]}); await _settle()
+	_ok(_scope_ok(_card(ui, 0), "10", ["V16_37", "V15_37"], ["Oath"]) and _scope_ok(_card(ui, 2), "01", ["V16_37", "V15_37"], ["Oath"]) and not has_strip.call(_card(ui, 1)) and eff_text.call(_card(ui, 1)) == "All ships", "duplicate names, refit kit, and partial-cap i_plate fallback")
+	open.call([["warden", "A"], ["warden", "B"]], [{"id": "h_wings", "r": 0}, {"id": "a_lance", "r": 0}, {"id": "i_plate", "r": 0}], "hunger", false, {0: ["test_deck"]}); await _settle()
+	_ok(not has_strip.call(_card(ui, 0)) and not has_strip.call(_card(ui, 1)), "conflicting identical silhouettes and zero-recipient fallback")
+	open.call([["penitent", "S1"], ["harrow", "S2"], ["warden", "S3"], ["reliquary", "S4"], ["cathedral", "S5"], ["penitent", "S6"], ["harrow", "S7"]], [{"id": "a_lance", "r": 0}, {"id": "i_plate", "r": 0}, {"id": "e_war", "r": 0}]); await _settle()
+	_ok(not has_strip.call(_card(ui, 0)) and eff_text.call(_card(ui, 1)) == "All ships", "7-ship overflow fallback keeps 7th ship and restores i_plate All ships")
+	open.call([["penitent", "A"], ["harrow", "B"]], offer3, "iron", true); await _settle()
+	_ok(not has_strip.call(_card(ui, 0)) and _labels(ui.modal_box).any(func(l: Label) -> bool: return l.is_visible_in_tree() and l.text.contains("Hunter weakness exploited")), "Hunter bonus keeps intact text cards and notice")
+	var bad_plate: PanelContainer = RewardCard.make(1.0, RewardCard.dress(RewardFace.of(c, "boon", "i_plate", 0), 1.0, Color.WHITE).merged({"name": "Plate", "who": "", "tag": "Common  ·  Fleet-wide (2)", "recipients": {"ships": [{"uid": "u1", "tpl": "penitent", "code": "NO_SUCH", "name": "A", "eligible": true}, {"uid": "u2", "tpl": "harrow", "code": "V15_37", "name": "B", "eligible": true}], "count": 2, "all_ships": true}}))
+	_ok(eff_text.call(bad_plate) == "All ships" and bad_plate.find_child("RewardWho", true, false) == null, "missing silhouette restores i_plate All ships fallback"); bad_plate.free()
 
 
 func _run() -> void:
