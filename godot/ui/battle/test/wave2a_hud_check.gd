@@ -99,6 +99,7 @@ func _run() -> void:
 	await _frames(2)
 	await _check_card(h)
 	await _check_deck(h)
+	await _check_tipcard_got_it(h)
 	await _check_world_layer(h)
 	await _check_exposure_figure_badge(h)
 	await _check_overlap_scales(h)
@@ -713,6 +714,45 @@ func _check_deck(h) -> void:
 	h.show_tipcard("ship_up", "Your ship is up", "Plan its move, then confirm.")
 	check(tip_was and not h.dtip.visible, "deck: opening a teaching tip card hides the open deck hover tip")
 	h.hide_tipcard()
+
+
+# Issue 5236 (FH-01A): tipcard Got it uses the quiet secondary skin so End ship keeps the one Ember CTA.
+func _check_tipcard_got_it(h: PreviewHUD) -> void:
+	h.show_tipcard("ship_up", "Your ship is up", "Plan its move, then confirm.")
+	await _frames(1)
+	var got_it: Button = null
+	var off_btn: Button = null
+	if h.tipcard != null:
+		for node: Node in h.tipcard.find_children("*", "Button", true, false):
+			var btn: Button = node as Button
+			if btn != null and btn.text == "Got it": got_it = btn
+			elif btn != null and btn.text == "Disable Tips": off_btn = btn
+	check(got_it != null and off_btn != null, "tipcard: Got it and Disable Tips buttons exist")
+	if got_it != null and off_btn != null:
+		var pri_btn: Button = h._button("Primary", "tip_probe", null, true)
+		h.root.add_child(pri_btn)
+		var quiet_boxes: bool = true
+		for st: String in ["normal", "hover", "pressed", "disabled"]:
+			if got_it.has_theme_stylebox_override(st): quiet_boxes = false
+		var got_box: StyleBox = got_it.get_theme_stylebox("normal")
+		var pri_box: StyleBox = pri_btn.get_theme_stylebox("normal")
+		var got_col: Color = got_it.get_theme_color("font_color")
+		var pri_col: Color = pri_btn.get_theme_color("font_color")
+		check(quiet_boxes and not got_it.has_theme_color_override("font_color") and not got_it.has_theme_font_override("font")
+			and got_box == off_btn.get_theme_stylebox("normal") and got_box is StyleBoxFlat
+			and pri_btn.has_theme_stylebox_override("normal") and pri_box is StyleBoxTexture and got_box != pri_box
+			and got_col == HUD.S_TEXT and got_col != pri_col,
+			"tipcard: Got it uses quiet secondary style distinct from primary Ember CTA (%s vs %s)" % [got_box.get_class(), pri_box.get_class()])
+		h.root.remove_child(pri_btn)
+		pri_btn.free()
+		var tip_acts: Array = []
+		var on_tip_act: Callable = func(act: String, arg: Variant) -> void: tip_acts.append([act, arg])
+		h.action.connect(on_tip_act)
+		got_it.pressed.emit()
+		h.action.disconnect(on_tip_act)
+		check(tip_acts == [["tip_ok", "ship_up"]], "tipcard: pressing Got it emits tip_ok with tip id (%s)" % str(tip_acts))
+	h.hide_tipcard()
+	await _frames(1)
 
 
 # Issue 4830: the plan's chips share a row, the turn pair shares the next one, and the big hex stands under both on the same foot as
