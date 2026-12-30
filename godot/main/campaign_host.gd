@@ -220,6 +220,11 @@ var _music_rewards := false   # issue 4534: that music was asked for by the rewa
 # Issue 4534: a won battle's rewards ask for the map bed too, as they do when a save is resumed at them.
 const MAP_MUSIC_PAGES := ["map"]
 const YARD_MUSIC_PAGES := ["shipyard", "drydock"]
+const FX_DEATH_SCRIPT := "res://fx/fx_death.gd"
+const SESSION_CUT_PRUNE_BYTES := 192 * 1024 * 1024
+const SESSION_CUT_PRUNE_COUNT := 10
+static func _prune_session_cuts(factions: Array) -> void:
+	if ResourceLoader.has_cached(FX_DEATH_SCRIPT): load(FX_DEATH_SCRIPT).prune_session_cuts(factions, SESSION_CUT_PRUNE_BYTES, SESSION_CUT_PRUNE_COUNT)
 static func music_key(kind: String, run, modal = null) -> String:
 	if kind == "title":
 		return "title"
@@ -253,8 +258,10 @@ func _on_changed() -> void:
 		_music_page = key
 		if key.begins_with("map:"):
 			main.music.play_map(int(key.substr(4)))
-			if C.RUN.get("map") is Dictionary:
-				main.hulks_ahead([str(C.RUN.get("fac", "")), str(C.RUN["map"].get("fac", ""))])   # issue 4325: this sector's wrecks
+			var map_run: Variant = C.get("RUN") if C != null else null
+			if map_run is Dictionary and map_run.get("map") is Dictionary:
+				var facs := [str(map_run.get("fac", "")), str((map_run["map"] as Dictionary).get("fac", ""))]
+				main.hulks_ahead(facs); _prune_session_cuts(facs)   # issue 4325: this sector's wrecks
 		elif key.begins_with("yard"):
 			var sector := int(key.substr(5)) if key.begins_with("yard:") else 1
 			if main.music.has_method("play_yard"):
@@ -442,6 +449,11 @@ func _play_battle() -> void:
 	var map3d = ui.get("map3d") if ui != null else null
 	if map3d != null and is_instance_valid(map3d) and map3d.has_method("release_for_battle"):
 		map3d.release_for_battle()   # issue 3055: the hidden map's full-screen buffers go for the battle
+	var run_d: Variant = C.get("RUN") if C != null else null
+	if run_d is Dictionary:
+		var bfac := str(cfg_now.get("fac", "")) if cfg_now is Dictionary else ""
+		if bfac.is_empty() and run_d.get("map") is Dictionary: bfac = str((run_d["map"] as Dictionary).get("fac", ""))
+		_prune_session_cuts([str(run_d.get("fac", "")), bfac])
 	var r: Dictionary = await main.play_api(a, po)
 	if a.round_saves: C.flush_async_saves()
 	if map3d != null and is_instance_valid(map3d) and map3d.has_method("restore_after_battle"):

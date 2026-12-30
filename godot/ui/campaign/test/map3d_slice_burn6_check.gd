@@ -35,7 +35,7 @@ const Loading = preload("res://main/load_screen.gd")
 const SV = preload("res://render/ship_view.gd")
 const HT = preload("res://render/hull_table.gd")
 const REGIONS := ["boneyard", "nebula", "world", "frontier", "deep"]
-const SECTIONS := ["W", "P", "H", "R", "L", "J", "C", "S", "T", "E", "X", "I", "K", "A", "Z", "D", "F"]
+const SECTIONS := ["W", "P", "H", "R", "L", "J", "C", "S", "T", "E", "X", "I", "K", "A", "Z", "B", "D", "F"]
 const LIVING := Map3D.System.LIVING
 const WR := Map3D.Props.WR
 const ROCKS := "res://render/held_rocks/"   # rocks under names of their own, so a read of one can fail
@@ -910,6 +910,7 @@ func _stalled() -> void:
 	await _cold_parts(reads)
 	await _listed(reads)
 	await _any_order(reads)
+	await _battle_suspend(reads)
 	_check(reads.astray.is_empty(), "Z no worker read a model file that the check did not plant %s" % str(reads.astray.keys().slice(0, 3)))
 	WR.lib_dir = rocks
 	_forget_parts()
@@ -1698,6 +1699,93 @@ func _any_order(reads: HeldReads, seeds := 6, steps := 14, first := 4615) -> voi
 	errors.broken = false
 	_check(bad.is_empty() and dealt.size() == 15, "Z %d deals of %d steps, %d kinds: no model read on the main thread, every map ends whole %s" % [seeds, steps, dealt.size(), str(bad.slice(0, 2))])
 	done.append("Z")
+
+
+# ---------------------------------------------------------------- B: battle suspension and backdrop-safe lazy rebind
+func _battle_suspend(reads: HeldReads) -> void:
+	reads.release(reads.scenes.keys())
+	_new_run(11, 1, "boneyard")
+	var base := _loose()
+	var map := _map(1000000, true, Windowed)
+	# 1) Release BEFORE first load (Continue into a saved battle before map ever rendered).
+	map.release_for_battle()
+	var pre_ok: bool = map.released_for_battle() and map.root3 == null and (map._suspended as Dictionary).is_empty() and not map.loading
+	_check(pre_ok, "B release before first load drops viewport with empty suspended snapshot")
+	map.restore_after_battle()
+	map.backdrop = true
+	map.sync()
+	await _frames(2)
+	_check(not map.loading and _covers(map) == 0 and map.root3 == null,
+		"B backdrop sync after saved-battle resume raises no loading cover even without snapshot")
+	map.backdrop = false
+	map.sync()
+	await _settle(map)
+	await _frames(2)
+	var want_default := _shown_shot(map)
+	map._uz_t = 0.78
+	map._pan_t = Vector3(5.0, 0.0, -3.0)
+	await _frames(2)
+	var want := _shown_shot(map)
+	var had_wrecks: bool = not map._wreck_assets.is_empty()
+	# 2) Release AFTER first load: suspend 4K hulls/wrecks, defer backdrop, restore camera on map return.
+	map.release_for_battle()
+	_check(map.root3 == null and map._wreck_assets.is_empty() and map._nodes.is_empty()
+		and map.vp.size == Vector2i(2, 2) and map.released_for_battle() and not map.loading,
+		"B release_for_battle suspends Boneyard hulls, wrecks and viewport (had_wrecks=%s)" % str(had_wrecks))
+	map.restore_after_battle()
+	var want_msaa: Viewport.MSAA = Viewport.MSAA_4X if str(map._effective_quality()) != "low" else Viewport.MSAA_2X
+	_check(map.vpc.stretch and map.vp.msaa_3d == want_msaa and map.root3 == null and not map.released_for_battle(),
+		"B restore_after_battle restores viewport without eager sector rebuild")
+	map.backdrop = true
+	map.sync()
+	await _frames(2)
+	_check(not map.loading and _covers(map) == 0 and map.root3 == null,
+		"B backdrop sync behind Victory Rewards raises no loading cover")
+	reads.here.clear()
+	map.backdrop = false
+	map.sync()
+	await _settle(map)
+	await _frames(2)
+	var got := _shown_shot(map)
+	_check(got == want, "B map return rebuilds bit-identical Boneyard %s" % first_change(want, got))
+	_check(reads.here.is_empty(), "B map return reads zero models on main thread %s" % str(reads.here.keys()))
+	_check(is_equal_approx(float(map._uz_t), 0.78) and (map._pan_t as Vector3).is_equal_approx(Vector3(5.0, 0.0, -3.0)),
+		"B map return preserves pre-battle camera zoom/pan (uz=%.2f pan=%s)" % [float(map._uz_t), str(map._pan_t)])
+	await _drop(map)
+	# 3) Release DURING first load (seeded across cover-wait and mid-build slices).
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5093
+	var mid_bad: Array[String] = []
+	for cut_frames: int in [1, 3]:
+		var m_mid := _map(0, true, Windowed)
+		m_mid.sync()
+		await _frames(cut_frames)
+		m_mid.release_for_battle()
+		if rng.randf() < 0.5:
+			m_mid.sync()
+		await _frames(1)
+		if m_mid.loading or m_mid._building or m_mid.root3 != null or _covers(m_mid) != 0 or not m_mid.released_for_battle():
+			mid_bad.append("frame %d release not clean" % cut_frames)
+		m_mid.slice_us = 1000000
+		m_mid.restore_after_battle()
+		m_mid.backdrop = true
+		for _sync_i in (1 + rng.randi() % 2):
+			m_mid.sync()
+		await _frames(2)
+		if m_mid.loading or _covers(m_mid) != 0 or m_mid.root3 != null:
+			mid_bad.append("frame %d backdrop raised cover" % cut_frames)
+		m_mid.backdrop = false
+		m_mid.sync()
+		await _settle(m_mid)
+		await _frames(2)
+		var mid_got := _shown_shot(m_mid)
+		if mid_got != want_default:
+			mid_bad.append("frame %d rebuild diff: %s" % [cut_frames, first_change(want_default, mid_got)])
+		await _drop(m_mid)
+	_check(mid_bad.is_empty(), "B release during first load (frames 1, 3) cancels cleanly and rebuilds whole %s" % str(mid_bad))
+	await _reads_over(reads.scenes.keys())
+	_check(_loose() == base, "B battle suspend/resume leaves zero orphan nodes (%d)" % (_loose() - base))
+	done.append("B")
 
 
 # ---------------------------------------------------------------- D: out of the tree under the cover

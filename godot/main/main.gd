@@ -214,6 +214,14 @@ func _drop_ahead() -> void:
 	_ahead_loading = ""
 
 
+func _trim_ahead_for_battle(keep_paths: Array = []) -> void:
+	_ahead_factions = []; _ahead_todo.clear(); _ahead_wanted.clear()
+	if keep_paths.is_empty(): _ahead_kept.clear(); return
+	var keep := {}
+	for p in keep_paths: keep[str(p)] = true
+	for p in _ahead_kept.keys():
+		if not keep.has(str(p)): _ahead_kept.erase(p)
+func _on_battle_cover_dropped(_pipes: int, _drop_us: int) -> void: _trim_ahead_for_battle()
 func _process(_dt: float) -> void:
 	_reap_retired_prefetches()
 	_step_campaign_read()
@@ -2674,8 +2682,11 @@ func play_api(a, opts := {}) -> Dictionary:
 	battle = b
 	if player_path != null:
 		player_path.watch_battle(b, a, campaign)
+	if b.has_signal("cover_dropped") and not b.cover_dropped.is_connected(_on_battle_cover_dropped): b.cover_dropped.connect(_on_battle_cover_dropped, CONNECT_ONE_SHOT)
 	b.begin_with(a)
 	var r: Dictionary = await b.finished
+	if is_instance_valid(b) and b.has_signal("cover_dropped") and b.cover_dropped.is_connected(_on_battle_cover_dropped): b.cover_dropped.disconnect(_on_battle_cover_dropped)
+	_trim_ahead_for_battle()
 	close_pause_menu()
 	battle = null
 	if r.get("result") == "recovery_quit" and b.recovery_worker_active():
@@ -2790,6 +2801,7 @@ func _enter_battle(b: Node) -> void:
 		add_child(b)
 	else:
 		b.unpark_stage()
+	if b.get("gfx") is Node: FxAtlasStock.register_fx(b.get("gfx") as Node)
 
 
 func _drop_stage_if(b: Node) -> void:
@@ -2809,6 +2821,8 @@ func _park_stage(b: Node, parts: Dictionary) -> void:
 	var t := Time.get_ticks_usec()
 	_retire_t0 = t
 	b.park_stage()
+	if b.get("gfx") is Node: FxAtlasStock.register_fx(b.get("gfx") as Node)
+	if ResourceLoader.has_cached("res://fx/fx_hull.gd"): load("res://fx/fx_hull.gd").prune_dead.call_deferred()
 	parts["stage_park"] = Time.get_ticks_usec() - t
 	_stage_free_in_slices(b, parts)
 

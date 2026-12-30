@@ -16,8 +16,8 @@ extends RefCounted
 const FactionIds := preload("res://rules/faction_ids.gd")
 
 const COMMON_BUCKET := "common"
-const MAX_FACTION_BUCKETS := 6
-const MAX_FACTION_VRAM_BYTES := 1024 * 1024 * 1024
+const MAX_FACTION_BUCKETS := 3
+const MAX_FACTION_VRAM_BYTES := 384 * 1024 * 1024
 
 static var _entries: Dictionary = {}        # normalized res:// path -> Texture2D
 static var _entry_bytes: Dictionary = {}    # normalized res:// path -> estimated VRAM bytes
@@ -36,6 +36,10 @@ static var _blocking: Dictionary = {}       # phase -> {"waits", "loads", "usec"
 static var blocking_log: Array[Dictionary] = []   # {"path", "kind", "usec", "phase"}, the first BLOCK_LOG_MAX
 static var max_faction_buckets: int = MAX_FACTION_BUCKETS
 static var max_faction_vram_bytes: int = MAX_FACTION_VRAM_BYTES
+static var _stage_fxs: Array[WeakRef] = []  # not GPU: WeakRefs to kept FX stages pruned on eviction
+static var _evicted_paths: Dictionary = {}  # not GPU: evicted res:// paths pending reset sweep
+static var _evicted_ids: Dictionary = {}    # not GPU: evicted Texture2D instance ids (ints only)
+static var _shader_tex_uniforms: Dictionary = {}  # not GPU: shader id -> PackedStringArray of object uniforms
 
 
 static func normalize_path(path: String) -> String:
@@ -56,15 +60,35 @@ static func normalize_bucket(bucket: String) -> String:
 
 static func _threaded_allowed() -> bool:
 	return DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() != "dummy"
-
-
+static func _format_bytes(w: int, h: int, fmt: int, has_mips: bool) -> int:
+	var texels := maxi(w, 1) * maxi(h, 1); var base := texels * 4
+	match fmt:
+		Image.FORMAT_DXT1, Image.FORMAT_RGTC_R: base = maxi(texels >> 1, 1)
+		Image.FORMAT_BPTC_RGBA, Image.FORMAT_RGTC_RG, Image.FORMAT_DXT5, Image.FORMAT_DXT3, Image.FORMAT_BPTC_RGBF, Image.FORMAT_BPTC_RGBFU, Image.FORMAT_L8, Image.FORMAT_R8: base = texels
+		Image.FORMAT_RG8, Image.FORMAT_LA8: base = texels * 2
+		Image.FORMAT_RGBH, Image.FORMAT_RGBAH: base = texels * 8
+		Image.FORMAT_RGBF, Image.FORMAT_RGBAF: base = texels * 16
+	return int((base * 4) / 3.0) if has_mips else base
+static func _ctex_header_bytes(load_path: String, fallback_w: int, fallback_h: int) -> int:
+	if load_path.is_empty() or not FileAccess.file_exists(load_path): return -1
+	var f := FileAccess.open(load_path, FileAccess.READ)
+	if f == null: return -1
+	var hdr := f.get_buffer(52); f.close()
+	if hdr.size() < 52 or hdr.decode_u32(0) != 0x32545347: return -1
+	var hw := hdr.decode_u32(8); var hh := hdr.decode_u32(12)
+	return _format_bytes(hw if hw > 0 else fallback_w, hh if hh > 0 else fallback_h,
+		Image.FORMAT_BPTC_RGBA if hdr.decode_u32(36) == 3 else hdr.decode_u32(48),
+		hdr.decode_u32(44) > 0 or (hdr.decode_u32(16) & (1 << 23)) != 0)
 static func _estimate_bytes(tex: Texture2D) -> int:
-	if tex == null:
-		return 0
-	var w := maxi(tex.get_width(), 1)
-	var h := maxi(tex.get_height(), 1)
-	# VRAM BPTC (1 byte/texel) plus mipmap chain (+1/3), matching weapon_atlas_warm_3123_check.gd.
-	return int((w * h * 4) / 3)
+	if tex == null: return 0
+	var w := maxi(tex.get_width(), 1); var h := maxi(tex.get_height(), 1)
+	if tex is ImageTexture or not _threaded_allowed():
+		var img := tex.get_image()
+		if img != null: return _format_bytes(w, h, img.get_format(), img.has_mipmaps())
+	if tex is CompressedTexture2D:
+		var parsed := _ctex_header_bytes((tex as CompressedTexture2D).load_path, w, h)
+		if parsed > 0: return parsed
+	return _format_bytes(w, h, Image.FORMAT_RGBA8, false)
 
 
 static func _inc_stat(key: String, delta := 1) -> void:
@@ -100,8 +124,107 @@ static func faction_vram_bytes() -> int:
 			continue
 		total += int(_entry_bytes.get(p, 0))
 	return total
-
-
+static func common_vram_bytes() -> int: return total_vram_bytes() - faction_vram_bytes()
+static func bucket_vram_bytes(bucket: String) -> int:
+	var paths: Dictionary = _buckets.get(normalize_bucket(bucket), {}); var total := 0
+	for p in paths:
+		if _entries.has(p): total += int(_entry_bytes.get(p, 0))
+	return total
+static func register_fx(fx: Node) -> void:
+	if not is_instance_valid(fx): return
+	var fid := fx.get_instance_id()
+	for i in range(_stage_fxs.size() - 1, -1, -1):
+		var r: Variant = _stage_fxs[i].get_ref()
+		if not is_instance_valid(r) or not (r is Node): _stage_fxs.remove_at(i)
+		elif (r as Object).get_instance_id() == fid: return
+	_stage_fxs.append(weakref(fx))
+static func _mat_uses_evicted(mat: Variant, evicted_texs: Dictionary, evicted_paths: Dictionary = {}) -> bool:
+	var sm := mat as ShaderMaterial
+	if sm == null or sm.shader == null: return false
+	var sid := sm.shader.get_instance_id()
+	if not _shader_tex_uniforms.has(sid):
+		var names := PackedStringArray()
+		for u in sm.shader.get_shader_uniform_list():
+			if (u as Dictionary).get("type") is int and int((u as Dictionary).get("type")) == TYPE_OBJECT: names.append(str((u as Dictionary).get("name", "")))
+		_shader_tex_uniforms[sid] = names
+	for uname in (_shader_tex_uniforms[sid] as PackedStringArray):
+		var v: Variant = sm.get_shader_parameter(uname)
+		if v is Texture2D and (evicted_texs.has((v as Object).get_instance_id()) or evicted_paths.has(normalize_path((v as Resource).resource_path))): return true
+	return false
+static func _drop_node_if_evicted(body: Node, evicted_texs: Dictionary, evicted_paths: Dictionary) -> bool:
+	var nodes: Array[Node] = body.find_children("*", "GeometryInstance3D", true, false)
+	if body is GeometryInstance3D: nodes.append(body)
+	var hit := false
+	for n in nodes:
+		var gi := n as GeometryInstance3D; var mats: Array = [gi.material_override]
+		if gi is MeshInstance3D:
+			var mi := gi as MeshInstance3D
+			for si in mi.get_surface_override_material_count(): mats.append(mi.get_surface_override_material(si))
+			for si in (mi.mesh.get_surface_count() if mi.mesh != null else 0): mats.append(mi.mesh.surface_get_material(si))
+		for m in mats:
+			if _mat_uses_evicted(m, evicted_texs, evicted_paths): hit = true; break
+		if hit: break
+	if not hit: return false
+	for n in nodes:
+		(n as GeometryInstance3D).material_override = null
+		if n is MeshInstance3D:
+			for si in (n as MeshInstance3D).get_surface_override_material_count(): (n as MeshInstance3D).set_surface_override_material(si, null)
+	body.queue_free(); return true
+static func _prune_fx_refs(fx: Node, evicted_paths: Dictionary, evicted_texs: Dictionary, from_reset := false) -> void:
+	var ds: Variant = fx.get("dstate") if "dstate" in fx else null
+	if not (ds is Dictionary): return
+	var dstate := ds as Dictionary; var ships: Variant = fx.get("ships")
+	var wv: Variant = fx.get("warmed"); var pk: Variant = fx._parked() if fx.has_method("_parked") else false
+	if not from_reset and not (wv is bool and wv) and (not (ships is Dictionary) or (ships as Dictionary).is_empty()) and not (pk is bool and pk): return
+	var dicts: Array = [fx.get("_shield_textures"), dstate.get("death_vfx_atlases"), dstate.get("core_atlases"), dstate.get("combat_vfx_textures"), dstate.get("weapon_atlases"), dstate.get("death_atlases"), dstate.get("production_atlases"), dstate.get("route_atlases")]
+	for dm in dicts:
+		if not (dm is Dictionary): continue
+		for k in (dm as Dictionary).keys():
+			var v: Variant = (dm as Dictionary)[k]
+			if evicted_paths.has(normalize_path(str(k))) or (v is Texture2D and evicted_texs.has((v as Object).get_instance_id())): (dm as Dictionary).erase(k)
+	var pics: Variant = dstate.get("pics")
+	for pp in [[pics.get("free_by_key") if pics is Object else null, false], [dstate.get("projectile_pool"), true]]:
+		if not (pp[0] is Dictionary): continue
+		var pdict := pp[0] as Dictionary; var need_hidden: bool = pp[1] is bool and pp[1]
+		for bank in pdict.keys():
+			if not (pdict[bank] is Array): continue
+			var arr := pdict[bank] as Array
+			for i in range(arr.size() - 1, -1, -1):
+				var entry: Variant = arr[i]
+				if is_instance_valid(entry) and entry is Node3D and (not need_hidden or not (entry as Node3D).visible) and _drop_node_if_evicted(entry as Node, evicted_texs, evicted_paths): arr.remove_at(i)
+			if arr.is_empty(): pdict.erase(bank)
+	var fb: Variant = fx.get("flip_batches")
+	if fb is Dictionary:
+		for bk in (fb as Dictionary).keys():
+			var b: Variant = (fb as Dictionary)[bk]; var ok_b := b is Object or b is Dictionary
+			var sl: Variant = b.get("slots") if ok_b else null; var bn: Variant = b.get("node") if ok_b else null
+			var cnt: Variant = sl.get("count") if (sl is Object or sl is Dictionary) else 0
+			if (cnt == null or (cnt is int and cnt == 0)) and is_instance_valid(bn) and bn is Node and _drop_node_if_evicted(bn as Node, evicted_texs, evicted_paths): (fb as Dictionary).erase(bk)
+	for pair in [[dstate.get("pilot_warm_resources"), false], [fx.get("_pilot_stock"), true]]:
+		if not (pair[0] is Array): continue
+		var marr := pair[0] as Array; var hit := false
+		for i in range(marr.size() - 1, -1, -1):
+			if _mat_uses_evicted(marr[i], evicted_texs, evicted_paths): marr.remove_at(i); hit = true
+		if hit and pair[1] is bool and pair[1] and "_pilot_stock_key" in fx: fx.set("_pilot_stock_key", "")
+static func prune_fx_evicted(fx: Variant) -> void:
+	if not is_instance_valid(fx) or not (fx is Node) or (_evicted_paths.is_empty() and _evicted_ids.is_empty()): return
+	_prune_fx_refs(fx as Node, _evicted_paths, _evicted_ids, true)
+	for tid in _evicted_ids.keys():
+		if not is_instance_id_valid(int(tid)): _evicted_ids.erase(tid)
+static func _prune_stage_fxs(evicted_paths: Dictionary, evicted_texs: Dictionary) -> void:
+	var seen := {}
+	for i in range(_stage_fxs.size() - 1, -1, -1):
+		var r: Variant = _stage_fxs[i].get_ref()
+		if is_instance_valid(r) and r is Node: seen[(r as Object).get_instance_id()] = r
+		else: _stage_fxs.remove_at(i)
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null and tree.root != null:
+		for h in [tree.root, tree.root.get_node_or_null("Main")]:
+			if h == null: continue
+			for c in (h as Node).get_children():
+				if c.get("stage_mode") is bool and c.get("stage_mode") and c.get("gfx") is Node:
+					var g := c.get("gfx") as Node; seen[g.get_instance_id()] = g
+	for fx_n in seen.values(): _prune_fx_refs(fx_n as Node, evicted_paths, evicted_texs)
 static func total_vram_bytes() -> int:
 	var total := 0
 	for p in _entries:
@@ -118,11 +241,15 @@ static func _evict_bucket(bucket: String) -> int:
 		return 0
 	var paths: Dictionary = _buckets[bucket]
 	_buckets.erase(bucket)
-	var evicted := 0
+	var evicted := 0; var evicted_paths := {}; var evicted_texs := {}
 	for p in paths.keys():
 		var pset: Dictionary = _path_buckets.get(p, {})
 		pset.erase(bucket)
 		if pset.is_empty():
+			var old_t: Variant = _entries.get(p)
+			if old_t is Texture2D:
+				var tid := (old_t as Object).get_instance_id(); evicted_texs[tid] = true; _evicted_ids[tid] = true
+			old_t = null; evicted_paths[p] = true; _evicted_paths[p] = true
 			_path_buckets.erase(p)
 			_entries.erase(p)
 			_entry_bytes.erase(p)
@@ -130,7 +257,7 @@ static func _evict_bucket(bucket: String) -> int:
 		else:
 			_path_buckets[p] = pset
 	if evicted > 0:
-		_inc_stat("evictions", evicted)
+		_inc_stat("evictions", evicted); _prune_stage_fxs(evicted_paths, evicted_texs)
 	return evicted
 
 
@@ -269,6 +396,7 @@ static func _store_tex(path: String, tex: Texture2D, buckets_map: Dictionary) ->
 	if tex == null:
 		return
 	_entries[path] = tex
+	_evicted_paths.erase(path); _evicted_ids.erase(tex.get_instance_id())
 	_entry_bytes[path] = _estimate_bytes(tex)
 	var protected := _active_factions.duplicate()
 	for raw_b in buckets_map.keys():
@@ -494,6 +622,7 @@ static func clear_static() -> void:
 	_stats.clear()
 	_blocking.clear()
 	blocking_log.clear()
+	_stage_fxs.clear(); _evicted_paths.clear(); _evicted_ids.clear(); _shader_tex_uniforms.clear()
 	phase = "boot"
 	max_faction_buckets = MAX_FACTION_BUCKETS
 	max_faction_vram_bytes = MAX_FACTION_VRAM_BYTES

@@ -965,6 +965,7 @@ static func park_debris(fx) -> void:
 		if is_instance_valid(b): _park_plate(fx, b)
 	st.erase("body_plate_materials")
 	st["debris_awake"] = {}
+	if ResourceLoader.has_cached("res://fx/fx_atlas_stock.gd"): load("res://fx/fx_atlas_stock.gd").prune_fx_evicted(fx)
 
 
 static func _park_plate(fx, rb: RigidBody3D) -> void:
@@ -2591,6 +2592,23 @@ static func _drop_oldest_session_cut() -> void:
 		_session_cuts.erase(at_bucket)
 	_session_cut_count = maxi(0, _session_cut_count - 1)
 	_session_cut_bytes = 0 if _session_cut_count == 0 else maxi(0, _session_cut_bytes - dropped_bytes)
+static func prune_session_cuts(keep_factions: Array, max_bytes := -1, max_count := -1) -> int:
+	var keep := {}; var dropped := 0
+	for raw_f in keep_factions:
+		var s := str(raw_f).strip_edges()
+		if not s.is_empty(): keep[FactionIds.canon(s)] = true
+	for bk: Variant in _session_cuts.keys():
+		var fac := FactionIds.canon(str((bk as Array)[0])) if bk is Array and not (bk as Array).is_empty() else ""
+		if keep.has(fac): continue
+		var b: Array = _session_cuts[bk]; var bucket_bytes := 0
+		for e: Dictionary in b: bucket_bytes += int(e.get("bytes", 0))
+		_session_cuts.erase(bk); dropped += b.size(); _session_cut_count = maxi(0, _session_cut_count - b.size())
+		_session_cut_bytes = 0 if _session_cut_count == 0 else maxi(0, _session_cut_bytes - bucket_bytes)
+	while _session_cut_count > 0 and ((max_count > 0 and _session_cut_count > max_count) or (max_bytes > 0 and _session_cut_bytes > max_bytes)):
+		var before := _session_cut_count; _drop_oldest_session_cut()
+		if _session_cut_count >= before: break
+		dropped += before - _session_cut_count
+	return dropped
 
 
 # A finished CutWork for these inputs from an earlier battle this session, with this battle's materials, or null.

@@ -17,6 +17,10 @@ const DEBRIS_MOD := preload("res://fx/layers/debris.gd")
 const PILOT_MOD := preload("res://fx/layers/pilot.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
 
+class StrStageNode extends Node:
+	var stage_mode := "yes"
+	var gfx: Node = null
+
 var failures := 0
 var checks := 0
 
@@ -536,6 +540,500 @@ func _test_encounter_state_reset_and_shutdown(world: Node3D, cam: Camera3D) -> v
 		"StaticCaches.clear_all releases all cached textures, pending requests, LRU state and caps")
 
 
+func _write_ctex_hdr(path: String, w: int, h: int, flags: int, data_fmt: int, mips: int, img_fmt: int) -> void:
+	var buf := PackedByteArray()
+	buf.resize(52)
+	buf.encode_u32(0, 0x32545347)
+	buf.encode_u32(4, 1)
+	buf.encode_u32(8, w)
+	buf.encode_u32(12, h)
+	buf.encode_u32(16, flags)
+	buf.encode_u32(36, data_fmt)
+	buf.encode_u16(40, w)
+	buf.encode_u16(42, h)
+	buf.encode_u32(44, mips)
+	buf.encode_u32(48, img_fmt)
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f != null:
+		f.store_buffer(buf)
+		f.close()
+
+
+func _test_vram_format_accounting_and_defaults() -> void:
+	STATIC_CACHES.clear_all()
+	_check(ATLAS_STOCK.MAX_FACTION_BUCKETS == 3 and ATLAS_STOCK.MAX_FACTION_VRAM_BYTES == 384 * 1024 * 1024
+		and ATLAS_STOCK.max_faction_buckets == 3 and ATLAS_STOCK.max_faction_vram_bytes == 384 * 1024 * 1024,
+		"default faction caps are 3 buckets and 384 MiB")
+	var fixtures := [
+		["rgba8_nomip", Image.FORMAT_RGBA8, false, 16 * 1024 * 1024],
+		["rgba8_mip", Image.FORMAT_RGBA8, true, int((16 * 1024 * 1024 * 4) / 3.0)],
+		["bptc_nomip", Image.FORMAT_BPTC_RGBA, false, 4 * 1024 * 1024],
+		["bptc_mip", Image.FORMAT_BPTC_RGBA, true, int((4 * 1024 * 1024 * 4) / 3.0)],
+	]
+	for row: Array in fixtures:
+		var fmt: Image.Format = row[1]
+		var img := Image.create_empty(2048, 2048, row[2] is bool and row[2], fmt)
+		var tex := ImageTexture.create_from_image(img)
+		var got := ATLAS_STOCK._estimate_bytes(tex)
+		var want := int(row[3])
+		_check(absf(float(got - want)) <= float(want) * 0.001,
+			"_estimate_bytes(%s 2048x2048) matches format bytes (got=%d want=%d)" % [str(row[0]), got, want])
+	var ctex_path := "user://ctex_hdr_5093.ctex"
+	_write_ctex_hdr(ctex_path, 2048, 2048, 0x0C800000, 0, 11, Image.FORMAT_BPTC_RGBA)
+	var bptc_hdr := ATLAS_STOCK._ctex_header_bytes(ctex_path, 1, 1)
+	_write_ctex_hdr(ctex_path, 2048, 2048, 0x0C000000, 2, 0, Image.FORMAT_RGBA8)
+	var rgba_hdr := ATLAS_STOCK._ctex_header_bytes(ctex_path, 1, 1)
+	_write_ctex_hdr(ctex_path, 2048, 2048, 1 << 23, 3, 0, Image.FORMAT_RGBA8)
+	var basis_hdr := ATLAS_STOCK._ctex_header_bytes(ctex_path, 1, 1)
+	DirAccess.remove_absolute(ctex_path)
+	_check(bptc_hdr == int((4 * 1024 * 1024 * 4) / 3.0) and rgba_hdr == 16 * 1024 * 1024
+		and basis_hdr == int((4 * 1024 * 1024 * 4) / 3.0) and ATLAS_STOCK._ctex_header_bytes(ctex_path, 1, 1) == -1,
+		"GST2 .ctex header parser decodes BPTC, unmipped RGBA8, Basis Universal and missing path cleanly")
+	STATIC_CACHES.clear_all()
+	ATLAS_STOCK.set_active_factions([])
+	var common_p := "res://fx/atlases/death/small/flash_color.png"
+	var p_sun := DEATH_VFX.tex_path("death_sunward_core", "color")
+	var p_hul := DEATH_VFX.tex_path("death_hullbreaker_core", "color")
+	var p_mer := DEATH_VFX.tex_path("death_meridian_arc_blast", "color")
+	var p_gla := DEATH_VFX.tex_path("death_glasswright_shatter", "color")
+	ATLAS_STOCK.fetch(common_p, ATLAS_STOCK.COMMON_BUCKET)
+	ATLAS_STOCK.fetch(p_sun, "sunward")
+	ATLAS_STOCK.fetch(p_hul, "hullbreakers")
+	ATLAS_STOCK.fetch(p_mer, "meridian")
+	ATLAS_STOCK.fetch(p_gla, "glasswrights")
+	_check(ATLAS_STOCK.resident_factions() == ["hullbreakers", "meridian", "glasswrights"]
+		and not ATLAS_STOCK.has_cached(p_sun) and ATLAS_STOCK.has_cached(common_p),
+		"default 3-faction cap auto-evicts oldest faction on 4th fetch while keeping common resident")
+	_check(ATLAS_STOCK.common_vram_bytes() > 0 and ATLAS_STOCK.faction_vram_bytes() > 0
+		and ATLAS_STOCK.common_vram_bytes() + ATLAS_STOCK.faction_vram_bytes() == ATLAS_STOCK.total_vram_bytes(),
+		"common_vram_bytes + faction_vram_bytes equals total_vram_bytes")
+	_check(ATLAS_STOCK.bucket_vram_bytes("sunward") == 0 and ATLAS_STOCK.bucket_vram_bytes("glasswrights") > 0
+		and ATLAS_STOCK.bucket_vram_bytes("corsair") == ATLAS_STOCK.bucket_vram_bytes("hullbreakers"),
+		"bucket_vram_bytes reports canonical per-bucket bytes accurately")
+
+
+func _weak_stock_refs(paths: Array[String]) -> Array[WeakRef]:
+	var out: Array[WeakRef] = []
+	for p in paths:
+		var t: Variant = ATLAS_STOCK._entries.get(ATLAS_STOCK.normalize_path(p))
+		out.append(weakref(t) if t is Object else null)
+	return out
+
+
+func _test_stage_reuse_eviction_releases_textures(world: Node3D, cam: Camera3D) -> void:
+	STATIC_CACHES.clear_all()
+	var fx = _new_fx(world, cam, 0)
+	ATLAS_STOCK.register_fx(fx)
+	var chorus_paths: Array[String] = []
+	for asset: String in ["death_chorus_rupture", "death_chorus_ichor"]:
+		for ch: String in ["color", "flow", "thickness", "normal"]:
+			chorus_paths.append(DEATH_VFX.tex_path(asset, ch))
+	# Battle 1: Chorus on kept stage; emit both pooled death_vfx cards, then park/reset encounter.
+	var h1 := Node3D.new()
+	world.add_child(h1)
+	_add_box_ship(h1, fx, "ch_r1", "chorus", Vector3(-20.0, 0.0, 0.0), [["bio", "bioplasma"]], false)
+	await fx.warmup(cam, 0)
+	DEATH_VFX.emit_chorus_rupture(fx, null, Vector3.ZERO, Vector3.UP, fx.now, 10.0)
+	DEATH_VFX.emit_chorus_ichor(fx, null, Vector3.ZERO, Vector3.RIGHT, fx.now, 10.0)
+	fx.reset_encounter()
+	h1.free()
+	await process_frame
+	var weaks: Array[WeakRef] = _weak_stock_refs(chorus_paths)
+	var dv_b1: Dictionary = fx.dstate.get("death_vfx_atlases", {})
+	var all_alive := true
+	for i in chorus_paths.size():
+		if not ATLAS_STOCK.has_cached(chorus_paths[i]) or not dv_b1.has(chorus_paths[i]) \
+				or weaks[i] == null or weaks[i].get_ref() == null:
+			all_alive = false
+	_check(all_alive, "stage reuse battle 1 caches all 8 Chorus death_vfx sheets in stock and fx.dstate")
+	# Battles 2-4: Meridian, Eclipse, Glasswrights on the same kept stage evict Chorus.
+	for row: Array in [
+		["me_r2", "meridian", [["lance", "lance"]]],
+		["ec_r3", "eclipse", [["gauss", "gauss"]]],
+		["gl_r4", "glasswrights", [["torp", "startorp"]]],
+	]:
+		var hk := Node3D.new()
+		world.add_child(hk)
+		_add_box_ship(hk, fx, str(row[0]), str(row[1]), Vector3(20.0, 0.0, 0.0), row[2] as Array, false)
+		var plan: Dictionary = fx.stage_warm_plan()
+		await fx.warmup_delta(cam, plan, 0)
+		fx.stage_warm.note(plan)
+		fx.reset_encounter()
+		hk.free()
+		await process_frame
+	var dv_ev: Dictionary = fx.dstate.get("death_vfx_atlases", {})
+	var core_ev: Dictionary = fx.dstate.get("core_atlases", {})
+	var still_stock := 0
+	var still_dstate := 0
+	var still_weak := 0
+	for i in chorus_paths.size():
+		if ATLAS_STOCK.has_cached(chorus_paths[i]):
+			still_stock += 1
+		if dv_ev.has(chorus_paths[i]) or core_ev.has(chorus_paths[i]):
+			still_dstate += 1
+		if weaks[i] != null and weaks[i].get_ref() != null:
+			still_weak += 1
+	_check(ATLAS_STOCK.bucket_vram_bytes("chorus") == 0 and still_stock == 0
+		and still_dstate == 0 and still_weak == 0,
+		"stage reuse eviction drops all 8 Chorus sheets from stock, dstate, pools and releases WeakRefs (stock=%d dstate=%d weak=%d)" % [
+			still_stock, still_dstate, still_weak])
+	# Battle 5: returning to Chorus on the same kept stage re-warms cleanly under cover.
+	var h5 := Node3D.new()
+	world.add_child(h5)
+	_add_box_ship(h5, fx, "ch_r5", "chorus", Vector3(-20.0, 0.0, 0.0), [["bio", "bioplasma"]], false)
+	var plan5: Dictionary = fx.stage_warm_plan()
+	var chorus_in_plan5: bool = "chorus" in (plan5.get("factions", []) as Array)
+	await fx.warmup_delta(cam, plan5, 0)
+	var dv_b5: Dictionary = fx.dstate.get("death_vfx_atlases", {})
+	var reloaded: bool = chorus_in_plan5 and int(fx.late_shader_count()) == 0
+	for p in chorus_paths:
+		if not ATLAS_STOCK.has_cached(p) or not dv_b5.has(p):
+			reloaded = false
+	_check(reloaded, "returning to Chorus on kept stage re-detects missing bucket and reloads cleanly")
+	fx.reset_encounter()
+	h5.free()
+	await process_frame
+	var dv_b5_post: Dictionary = fx.dstate.get("death_vfx_atlases", {})
+	var survived_reset := true
+	for p in chorus_paths:
+		if not ATLAS_STOCK.has_cached(p) or not dv_b5_post.has(p):
+			survived_reset = false
+	_check(survived_reset, "reloaded Chorus sheets survive subsequent reset_encounter()")
+	fx.release(false)
+	fx.free()
+	STATIC_CACHES.clear_all()
+
+
+func _collect_evicted_from_mat(mat: Variant, label: String, evicted_set: Dictionary, hits: Array[String]) -> void:
+	var sm := mat as ShaderMaterial
+	if sm == null or sm.shader == null:
+		return
+	for u in sm.shader.get_shader_uniform_list():
+		if (u as Dictionary).get("type") is int and int((u as Dictionary).get("type")) == TYPE_OBJECT:
+			var uname := str((u as Dictionary).get("name", ""))
+			var v: Variant = sm.get_shader_parameter(uname)
+			if v is Texture2D:
+				var np := ATLAS_STOCK.normalize_path((v as Resource).resource_path)
+				if evicted_set.has(np):
+					hits.append("%s.%s=%s" % [label, uname, np])
+
+
+func _collect_evicted_from_val(val: Variant, label: String, evicted_set: Dictionary, hits: Array[String], seen: Dictionary) -> void:
+	if val == null:
+		return
+	if val is Texture2D:
+		var np := ATLAS_STOCK.normalize_path((val as Resource).resource_path)
+		if evicted_set.has(np):
+			hits.append("%s=%s" % [label, np])
+		return
+	if val is ShaderMaterial:
+		var oid := (val as Object).get_instance_id()
+		if seen.has(oid):
+			return
+		seen[oid] = true
+		_collect_evicted_from_mat(val, label, evicted_set, hits)
+		return
+	if val is Node:
+		var n := val as Node
+		var nid := n.get_instance_id()
+		if seen.has(nid) or n.is_queued_for_deletion():
+			return
+		seen[nid] = true
+		if n is GeometryInstance3D:
+			var gi := n as GeometryInstance3D
+			_collect_evicted_from_mat(gi.material_override, label + ".override", evicted_set, hits)
+			if gi is MeshInstance3D:
+				var mi := gi as MeshInstance3D
+				for si in mi.get_surface_override_material_count():
+					_collect_evicted_from_mat(mi.get_surface_override_material(si), "%s.surf_over[%d]" % [label, si], evicted_set, hits)
+				for si in (mi.mesh.get_surface_count() if mi.mesh != null else 0):
+					_collect_evicted_from_mat(mi.mesh.surface_get_material(si), "%s.surf[%d]" % [label, si], evicted_set, hits)
+		for mk in n.get_meta_list():
+			_collect_evicted_from_val(n.get_meta(mk, null), "%s.meta(%s)" % [label, str(mk)], evicted_set, hits, seen)
+		for child in n.get_children():
+			_collect_evicted_from_val(child, "%s/%s" % [label, str(child.name)], evicted_set, hits, seen)
+		return
+	if val is Dictionary:
+		var d := val as Dictionary
+		for k in d:
+			var ks := ATLAS_STOCK.normalize_path(str(k))
+			if evicted_set.has(ks):
+				hits.append("%s[%s]" % [label, ks])
+			_collect_evicted_from_val(d[k], "%s[%s]" % [label, str(k)], evicted_set, hits, seen)
+		return
+	if val is Array:
+		var a := val as Array
+		for i in a.size():
+			_collect_evicted_from_val(a[i], "%s[%d]" % [label, i], evicted_set, hits, seen)
+		return
+	if val is Object and is_instance_valid(val):
+		var obj := val as Object
+		var oid := obj.get_instance_id()
+		if seen.has(oid):
+			return
+		seen[oid] = true
+		if obj.get("free_by_key") is Dictionary:
+			_collect_evicted_from_val(obj.get("free_by_key"), label + ".free_by_key", evicted_set, hits, seen)
+		if obj.get("node") is Node:
+			_collect_evicted_from_val(obj.get("node"), label + ".node", evicted_set, hits, seen)
+
+
+func _find_evicted_refs_in_fx(fx: Node, evicted_paths: Dictionary) -> Array[String]:
+	var hits: Array[String] = []
+	var seen := {}
+	_collect_evicted_from_val(fx, "fx", evicted_paths, hits, seen)
+	_collect_evicted_from_val(fx.get("dstate"), "fx.dstate", evicted_paths, hits, seen)
+	_collect_evicted_from_val(fx.get("_pilot_stock"), "fx._pilot_stock", evicted_paths, hits, seen)
+	_collect_evicted_from_val(fx.get("flip_batches"), "fx.flip_batches", evicted_paths, hits, seen)
+	_collect_evicted_from_val(fx.get("_shield_textures"), "fx._shield_textures", evicted_paths, hits, seen)
+	return hits
+
+
+func _has_star_pool_entry(fx: Node) -> bool:
+	var pp: Variant = (fx.get("dstate") as Dictionary).get("projectile_pool")
+	if not (pp is Dictionary):
+		return false
+	for k in (pp as Dictionary):
+		if str(k).begins_with("star|glasswrights") and (pp as Dictionary)[k] is Array and not ((pp as Dictionary)[k] as Array).is_empty():
+			return true
+	return false
+
+
+func _test_glasswright_star_eviction_and_stage_invariant(world: Node3D, cam: Camera3D) -> void:
+	STATIC_CACHES.clear_all()
+	var fx = _new_fx(world, cam, 0)
+	ATLAS_STOCK.register_fx(fx)
+	var star_paths: Array[String] = []
+	var star_set := {}
+	for kind: String in ["lw_body_core_star", "lw_body_glints_star", "lw_trail_wake_star"]:
+		for ch: String in ["color", "flow", "thickness"]:
+			var p := ATLAS_STOCK.normalize_path(LW_BOOK.DIR + "%s/%s_%s.png" % [kind, kind, ch])
+			star_paths.append(p)
+			star_set[p] = true
+	# Battle 1: Sunward vs Glasswrights builds pooled Glasswrights star projectile (9 _star/ sheets).
+	var h1 := Node3D.new()
+	world.add_child(h1)
+	_add_box_ship(h1, fx, "gs_sun1", "sunward", Vector3(-20.0, 0.0, 0.0), [["battery", "battery"]], true)
+	_add_box_ship(h1, fx, "gs_gla1", "glasswrights", Vector3(20.0, 0.0, 0.0), [["torp", "startorp"]], true)
+	await fx.warmup(cam, 0)
+	fx.reset_encounter()
+	h1.free()
+	await process_frame
+	var weaks: Array[WeakRef] = _weak_stock_refs(star_paths)
+	var all_star_cached := _has_star_pool_entry(fx) and star_paths.size() == 9
+	for i in star_paths.size():
+		if not ATLAS_STOCK.has_cached(star_paths[i]) or weaks[i] == null or weaks[i].get_ref() == null:
+			all_star_cached = false
+	_check(all_star_cached, "Sunward vs Glasswrights caches all 9 _star/ sheets and pooled star projectile")
+	# Battles 2-3: Sunward vs Meridian, then Sunward vs Eclipse evicts Glasswrights under 3-bucket cap.
+	for row: Array in [
+		["gs_sun2", "gs_mer2", "meridian", [["lance", "lance"]]],
+		["gs_sun3", "gs_ecl3", "eclipse", [["gauss", "gauss"]]],
+	]:
+		var hk := Node3D.new()
+		world.add_child(hk)
+		_add_box_ship(hk, fx, str(row[0]), "sunward", Vector3(-20.0, 0.0, 0.0), [["battery", "battery"]], true)
+		_add_box_ship(hk, fx, str(row[1]), str(row[2]), Vector3(20.0, 0.0, 0.0), row[3] as Array, false)
+		var plan: Dictionary = fx.stage_warm_plan()
+		await fx.warmup_delta(cam, plan, 0)
+		fx.stage_warm.note(plan)
+		fx.reset_encounter()
+		hk.free()
+		await process_frame
+	var still_stock := 0
+	var still_weak := 0
+	for i in star_paths.size():
+		if ATLAS_STOCK.has_cached(star_paths[i]):
+			still_stock += 1
+		if weaks[i] != null and weaks[i].get_ref() != null:
+			still_weak += 1
+	var leaked_refs := _find_evicted_refs_in_fx(fx, star_set)
+	_check(ATLAS_STOCK.bucket_vram_bytes("glasswrights") == 0 and still_stock == 0
+		and still_weak == 0 and not _has_star_pool_entry(fx) and leaked_refs.is_empty(),
+		"Glasswrights eviction drops pooled star body, releases all 9 _star/ WeakRefs, and leaves zero stage refs (stock=%d weak=%d refs=%s)" % [
+			still_stock, still_weak, str(leaked_refs.slice(0, 4))])
+	# Battle 4: Glasswrights returns -> star projectile + 9 _star/ sheets rebuild and survive subsequent reset_encounter().
+	var h4 := Node3D.new()
+	world.add_child(h4)
+	_add_box_ship(h4, fx, "gs_sun4", "sunward", Vector3(-20.0, 0.0, 0.0), [["battery", "battery"]], true)
+	_add_box_ship(h4, fx, "gs_gla4", "glasswrights", Vector3(20.0, 0.0, 0.0), [["torp", "startorp"]], true)
+	var plan4: Dictionary = fx.stage_warm_plan()
+	var gla_in_plan4: bool = "glasswrights" in (plan4.get("factions", []) as Array)
+	await fx.warmup_delta(cam, plan4, 0)
+	fx.stage_warm.note(plan4)
+	fx.reset_encounter()
+	h4.free()
+	await process_frame
+	var rebuilt_survived := gla_in_plan4 and int(fx.late_shader_count()) == 0 and _has_star_pool_entry(fx)
+	for p in star_paths:
+		if not ATLAS_STOCK.has_cached(p):
+			rebuilt_survived = false
+	_check(rebuilt_survived, "returning to Glasswrights rebuilds pooled star projectile + 9 _star/ sheets and survives subsequent reset_encounter()")
+	fx.release(false)
+	fx.free()
+	STATIC_CACHES.clear_all()
+
+
+func _test_eviction_seeded_differential() -> void:
+	STATIC_CACHES.clear_all()
+	var facs: Array[String] = ["sunward", "hullbreakers", "meridian", "glasswrights", "eclipse", "chorus"]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5093
+	var cap := 3
+	var byte_cap := 96
+	ATLAS_STOCK.max_faction_buckets = cap
+	ATLAS_STOCK.max_faction_vram_bytes = byte_cap
+	# Synthetic 16-byte/32-byte/64-byte RGBA8 textures (2x2=16, 4x2=32, 4x4=64 bytes).
+	var tex_pool: Dictionary = {}
+	var sizes: Array[Vector2i] = [Vector2i(2, 2), Vector2i(4, 2), Vector2i(4, 4)]
+	for f in facs:
+		for k in 2:
+			var sz: Vector2i = sizes[(facs.find(f) + k) % sizes.size()]
+			var p := "res://synthetic_5093/%s_%d.png" % [f, k]
+			tex_pool[p] = ImageTexture.create_from_image(Image.create_empty(sz.x, sz.y, false, Image.FORMAT_RGBA8))
+	var common_p := "res://synthetic_5093/common.png"
+	var common_tex := ImageTexture.create_from_image(Image.create_empty(2, 2, false, Image.FORMAT_RGBA8))
+	ATLAS_STOCK._store_tex(common_p, common_tex, {"common": true})
+	# Plain reference model tracking buckets, lru, bytes and active set.
+	var ref_buckets := {"common": {common_p: true}}
+	var ref_entry_bytes := {common_p: 16}
+	var ref_lru: Array = []
+	var ref_active := {}
+	var ref_evict := func(prot: Dictionary) -> void:
+		while true:
+			var fbytes := 0
+			for p in ref_entry_bytes:
+				if not (ref_buckets["common"] as Dictionary).has(p):
+					fbytes += int(ref_entry_bytes[p])
+			var over_c := ref_lru.size() > cap
+			var over_b := fbytes > byte_cap and ref_lru.size() > 1
+			if not over_c and not over_b:
+				break
+			var victim := ""
+			for cand in ref_lru:
+				if not prot.has(cand):
+					victim = cand
+					break
+			if victim.is_empty():
+				break
+			ref_lru.erase(victim)
+			var vp: Dictionary = ref_buckets.get(victim, {})
+			ref_buckets.erase(victim)
+			for p in vp.keys():
+				var still := false
+				for b in ref_buckets:
+					if (ref_buckets[b] as Dictionary).has(p):
+						still = true
+						break
+				if not still:
+					ref_entry_bytes.erase(p)
+	var mismatches := 0
+	for step in 120:
+		var op := rng.randi() % 3
+		if op == 0:
+			var f := facs[rng.randi() % facs.size()]
+			var p := "res://synthetic_5093/%s_%d.png" % [f, rng.randi() % 2]
+			var tex: ImageTexture = tex_pool[p]
+			ATLAS_STOCK._store_tex(p, tex, {f: true})
+			var bset: Dictionary = ref_buckets.get(f, {})
+			bset[p] = true
+			ref_buckets[f] = bset
+			ref_entry_bytes[p] = tex.get_width() * tex.get_height() * 4
+			ref_lru.erase(f)
+			ref_lru.append(f)
+			var prot := ref_active.duplicate()
+			prot[f] = true
+			ref_evict.call(prot)
+		elif op == 1:
+			var chosen: Array[String] = []
+			for _j in (rng.randi() % 3):
+				chosen.append(facs[rng.randi() % facs.size()])
+			ATLAS_STOCK.set_active_factions(chosen)
+			ref_active.clear()
+			for f in chosen:
+				ref_active[f] = true
+				if ref_buckets.has(f):
+					ref_lru.erase(f)
+					ref_lru.append(f)
+			ref_evict.call(ref_active)
+		else:
+			var f := facs[rng.randi() % facs.size()]
+			ATLAS_STOCK.touch_factions([f])
+			var prot := ref_active.duplicate()
+			prot[f] = true
+			if ref_buckets.has(f):
+				ref_lru.erase(f)
+				ref_lru.append(f)
+			ref_evict.call(prot)
+		var ref_fbytes := 0
+		for p in ref_entry_bytes:
+			if not (ref_buckets["common"] as Dictionary).has(p):
+				ref_fbytes += int(ref_entry_bytes[p])
+		if ATLAS_STOCK.resident_factions() != ref_lru \
+				or ATLAS_STOCK.faction_vram_bytes() != ref_fbytes \
+				or ATLAS_STOCK.common_vram_bytes() != 16 \
+				or ATLAS_STOCK.common_vram_bytes() + ATLAS_STOCK.faction_vram_bytes() != ATLAS_STOCK.total_vram_bytes():
+			mismatches += 1
+	_check(mismatches == 0, "seeded 120-step differential check matches reference LRU and byte-cap model (mismatches=%d)" % mismatches)
+	STATIC_CACHES.clear_all()
+
+
+func _test_park_while_live_releases_on_reset(world: Node3D, cam: Camera3D) -> void:
+	STATIC_CACHES.clear_all()
+	var fake_stage := StrStageNode.new()
+	root.add_child(fake_stage)
+	var fx = _new_fx(world, cam, 0)
+	ATLAS_STOCK.register_fx(fx)
+	var chorus_paths: Array[String] = []
+	for asset: String in ["death_chorus_rupture", "death_chorus_ichor"]:
+		for ch: String in ["color", "flow", "thickness", "normal"]:
+			chorus_paths.append(DEATH_VFX.tex_path(asset, ch))
+	var h := Node3D.new()
+	world.add_child(h)
+	_add_box_ship(h, fx, "pk_cho", "chorus", Vector3(-30.0, 0.0, 0.0), [["bio", "bioplasma"]], false)
+	_add_box_ship(h, fx, "pk_sun", "sunward", Vector3(-10.0, 0.0, 0.0), [["battery", "battery"]], true)
+	_add_box_ship(h, fx, "pk_mer", "meridian", Vector3(10.0, 0.0, 0.0), [["lance", "lance"]], false)
+	_add_box_ship(h, fx, "pk_ecl", "eclipse", Vector3(30.0, 0.0, 0.0), [["gauss", "gauss"]], false)
+	await fx.warmup(cam, 0)
+	await process_frame
+	ATLAS_STOCK.touch_factions(["sunward", "meridian", "eclipse"])
+	var res4: Array = ATLAS_STOCK.resident_factions()
+	var weaks: Array[WeakRef] = _weak_stock_refs(chorus_paths)
+	_check(res4.size() == 4 and str(res4[0]) == "chorus" and weaks.size() == 8 and weaks[0] != null and weaks[0].get_ref() != null,
+		"4 protected factions stay resident with chorus oldest in LRU (%s)" % str(res4))
+	# Emit live Chorus cards and park BEFORE reset_encounter(), triggering eviction while cards are live.
+	var live_r := DEATH_VFX.emit_chorus_rupture(fx, null, Vector3.ZERO, Vector3.UP, fx.now, 10.0)
+	var live_i := DEATH_VFX.emit_chorus_ichor(fx, null, Vector3.ZERO, Vector3.RIGHT, fx.now, 10.0)
+	var lr_v: Variant = live_r.get_meta("pic_live", false) if is_instance_valid(live_r) else false
+	var li_v: Variant = live_i.get_meta("pic_live", false) if is_instance_valid(live_i) else false
+	var cards_live: bool = (lr_v is bool and lr_v) and (li_v is bool and li_v)
+	live_r = null
+	live_i = null
+	fx.park_encounter()
+	var evicted_on_park: bool = ATLAS_STOCK.bucket_vram_bytes("chorus") == 0 and not ATLAS_STOCK.has_cached(chorus_paths[0])
+	for n in fx.encounter_nodes():
+		if is_instance_valid(n):
+			(n as Node).free()
+	fx.reset_encounter()
+	h.free()
+	await process_frame
+	var dv_post: Dictionary = fx.dstate.get("death_vfx_atlases", {})
+	var still_dstate := 0
+	var still_weak := 0
+	for i in chorus_paths.size():
+		if dv_post.has(chorus_paths[i]):
+			still_dstate += 1
+		if weaks[i] != null and weaks[i].get_ref() != null:
+			still_weak += 1
+	_check(cards_live and evicted_on_park and still_dstate == 0 and still_weak == 0,
+		"park while live evicts oldest of 4 factions and reset_encounter releases returned card WeakRefs (live=%s evicted=%s dstate=%d weak=%d)" % [
+			str(cards_live), str(evicted_on_park), still_dstate, still_weak])
+	fake_stage.free()
+	fx.release(false)
+	fx.free()
+	STATIC_CACHES.clear_all()
+
+
 func _run() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -548,6 +1046,11 @@ func _run() -> void:
 	await _test_faction_and_loadout_scoping(world, cam)
 	await _test_sliced_async_warmup(world, cam)
 	_test_lru_eviction_and_budget()
+	_test_vram_format_accounting_and_defaults()
+	await _test_stage_reuse_eviction_releases_textures(world, cam)
+	await _test_park_while_live_releases_on_reset(world, cam)
+	await _test_glasswright_star_eviction_and_stage_invariant(world, cam)
+	_test_eviction_seeded_differential()
 	_test_dictionary_ship_entries(world, cam)
 	_test_encounter_state_reset_and_shutdown(world, cam)
 

@@ -198,11 +198,12 @@ func _test_fragment_slots(errors: ErrorLog) -> void:
 
 func _test_atlas_stock() -> void:
 	STATIC_CACHES.clear_all()
-	_check(ATLAS_STOCK.MAX_FACTION_BUCKETS == 6 and ATLAS_STOCK.MAX_FACTION_VRAM_BYTES == 1024 * 1024 * 1024,
-		"ATLAS_STOCK default constants raised to 6 factions and 1024 MiB")
-	_check(ATLAS_STOCK.max_faction_buckets == 6 and ATLAS_STOCK.max_faction_vram_bytes == 1024 * 1024 * 1024,
-		"StaticCaches.clear_all restores 6-faction / 1024 MiB runtime caps")
+	_check(ATLAS_STOCK.MAX_FACTION_BUCKETS == 3 and ATLAS_STOCK.MAX_FACTION_VRAM_BYTES == 384 * 1024 * 1024,
+		"ATLAS_STOCK default constants set to 3 factions and 384 MiB (Spec V3)")
+	_check(ATLAS_STOCK.max_faction_buckets == 3 and ATLAS_STOCK.max_faction_vram_bytes == 384 * 1024 * 1024,
+		"StaticCaches.clear_all restores 3-faction / 384 MiB runtime caps")
 
+	ATLAS_STOCK.max_faction_buckets = 6
 	ATLAS_STOCK.set_active_factions([])
 	var faction_paths := {
 		"sunward": DEATH_VFX.tex_path("death_sunward_core", "color"),
@@ -224,7 +225,7 @@ func _test_atlas_stock() -> void:
 	_check(all_cached and int(ATLAS_STOCK.stats().get("evictions", 0)) == 0
 		and ATLAS_STOCK.faction_vram_bytes() > 0
 		and ATLAS_STOCK.faction_vram_bytes() <= ATLAS_STOCK.MAX_FACTION_VRAM_BYTES,
-		"all 6 factions stay simultaneously resident under default 6-bucket / 1024 MiB caps (vram=%d bytes)" % ATLAS_STOCK.faction_vram_bytes())
+		"all 6 factions stay simultaneously resident with explicit max_faction_buckets=6 override (vram=%d bytes)" % ATLAS_STOCK.faction_vram_bytes())
 
 	# Tightening byte cap still evicts oldest unprotected faction while keeping common bucket.
 	STATIC_CACHES.clear_all()
@@ -241,9 +242,9 @@ func _test_atlas_stock() -> void:
 
 	STATIC_CACHES.clear_all()
 	_check(ATLAS_STOCK.cached_count() == 0 and ATLAS_STOCK.resident_factions().is_empty()
-		and ATLAS_STOCK.max_faction_buckets == 6
-		and ATLAS_STOCK.max_faction_vram_bytes == 1024 * 1024 * 1024,
-		"StaticCaches.clear_all empties stock and restores 6-faction / 1024 MiB defaults")
+		and ATLAS_STOCK.max_faction_buckets == 3
+		and ATLAS_STOCK.max_faction_vram_bytes == 384 * 1024 * 1024,
+		"StaticCaches.clear_all empties stock and restores 3-faction / 384 MiB defaults")
 
 
 func _import_has_mipmaps(path: String) -> bool:

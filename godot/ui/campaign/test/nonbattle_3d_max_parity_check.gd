@@ -921,7 +921,7 @@ func _check_campaign_settings_refresh() -> void:
 	c.mapScreen()
 	await process_frame
 	var post_battle_ok := await _wait_map(chart)
-	var want_post_gen: int = gen_battle if _compat else gen_battle + 1
+	var want_post_gen: int = gen_battle + 1
 	_check(post_battle_ok and not chart.released_for_battle() and chart.visible and ui.root.visible
 		and chart._load_gen == want_post_gen and chart.env.sky.radiance_size == want_hi_rad
 		and not chart.env.ssao_enabled and not chart._mini_key.shadow_enabled,
