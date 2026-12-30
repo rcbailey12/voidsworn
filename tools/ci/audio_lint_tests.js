@@ -134,10 +134,12 @@ for (const corrupt of malformed) {
   plant((c, i, a) => mutateHeaders(a, { 'boomLow_0.ogg': corrupt }), /invalid Ogg\/Vorbis header/);
 }
 
-// 4. Moved pin (shifted index) and different filename at pinned slot both rejected.
-plant((c, i) => {
+// 4. Moved pin (shifted index, injecting stereo so test stays independent of disk mono conversion)
+// and different filename at pinned slot both rejected.
+plant((c, i, a) => {
   const takes = i.wep_sunward_hbattery;
   [takes[0], takes[1]] = [takes[1], takes[0]];
+  mutateHeaders(a, { 'wep_sunward_hbattery_more_0.ogg': setCh(2) });
 }, /wep_sunward_hbattery\[0\].*stereo clip not allowed/);
 plant((c, i, a) => {
   const takes = i.wep_sunward_hbattery;
@@ -166,13 +168,32 @@ plant((c, i, a) => {
   a.sfx = a.sfx.replace('"s": "evt_pass_by_slug"', '"s": "evt_pass_by_slug"}, {"s": "ui_click_switch"');
 }, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
 plant((c, i, a) => {
+  a.sfx = a.sfx.replace('"s": "evt_pass_by_slug"', '"s": "evt_pass_by_slug"}, {"s": \'ui_click_switch\'');
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
   a.sfx += '\nfunc _install_inline_combat():\n\t_cue_data["inline_combat_probe"] = {"bus": "impacts", "layers": [{"s": "ui_click_switch"}]}\n';
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
+  a.sfx += '\nconst COND_BUS_CUE := {"bus": "ui" if legacy else "weapons", "layers": [{"s": "ui_click_switch"}]}\n' +
+    'func _install_cond_bus():\n\t_cue_data["cond_bus_probe"] = COND_BUS_CUE\n';
 }, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
 plant((c, i, a) => {
   a.sfx += '\nfunc _probe_combat_clip():\n\tvar p := AudioStreamPlayer3D.new()\n\tp.stream = clips["ui_click_switch"][0]\n\tp.bus = "weapons"\n';
 }, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
 plant((c, i, a) => {
+  a.sfx += '\nfunc _probe_single_quote_clip():\n\tvar p := AudioStreamPlayer3D.new()\n\tp.stream = clips[\'ui_click_switch\'][0]\n\tp.bus = "weapons"\n';
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
+  a.sfx += '\nfunc _probe_get_clip():\n\tvar p := AudioStreamPlayer3D.new()\n\tp.stream = clips.get("ui_click_switch", [])[0]\n\tp.bus = "weapons"\n';
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
+  a.sfx += '\nfunc _probe_get_clip_sq():\n\tvar p := AudioStreamPlayer3D.new()\n\tp.stream = clips.get(\'ui_click_switch\', [])[0]\n\tp.bus = "weapons"\n';
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
   a.sfx = a.sfx.replace('_amb.bus = "ambient"', '_amb.bus = "weapons"');
+}, /ambient\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
+  a.sfx = a.sfx.replace('_amb.bus = "ambient"', '_amb.bus = "ambient" if legacy else "weapons"');
 }, /ambient\[0\].*stereo clip not allowed in combat/);
 plant((c, i, a) => {
   a.sfx = a.sfx.replace('_amb = AudioStreamPlayer.new()', '_amb = AudioStreamPlayer3D.new()');
@@ -222,10 +243,11 @@ const monoCombatFiles = [...combatKeys].flatMap(k => liveIndex[k])
 assert.ok(monoCombatFiles.length > 200);
 for (const [key, idx, file] of order) {
   assert.ok(idx > 0 && liveIndex[key][idx] === file, `pin mismatch for ${key}[${idx}]`);
-  // Moved-index failure.
-  plant((c, i) => {
+  // Moved-index failure (inject stereo so each pin stays independent of disk mono conversion).
+  plant((c, i, a) => {
     const takes = i[key];
     [takes[0], takes[idx]] = [takes[idx], takes[0]];
+    mutateHeaders(a, { [file]: setCh(2) });
   }, /stereo clip not allowed/);
   // Mono-conversion pass.
   assert.doesNotThrow(() => audit(cloneInput((c, i, a) => mutateHeaders(a, { [file]: setCh(1) })), limits));
