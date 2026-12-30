@@ -57,6 +57,7 @@ func _run() -> void:
 	_purity()
 	_blocks()
 	_faction_tips()
+	_regen_cue_lock()
 	_hunter_live()
 	_forecast()
 	print("hud model 4093: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
@@ -123,6 +124,55 @@ func _faction_tips() -> void:
 	ship.flagship = false
 	R.B.legion.enemy.used = 1
 	check(HudModel.faction_tip(ship, R).is_empty(), "no revival forecast when the reserve is spent")
+	R.B = saved
+
+
+# Issue 5151: regenLock stops next round's passive hull repair (rules.gd:1505), so regen_cue must drop +N/rd
+# and its repair tip while keeping Eclipse RISES intact and leaving non-regen, dead, pyre and squadron hulls quiet.
+func _regen_cue_lock() -> void:
+	var saved = R.B
+	R.B = {"units": [], "legion": {"enemy": {"used": 0, "max": 1}}}
+	var cho := {"id": "e_cho", "side": "enemy", "fac": "chorus", "hullRegen": 4}
+	var ecl := {"id": "e_ecl", "side": "enemy", "fac": "eclipse", "hullRegen": 3, "t": {"reanimate": true}}
+	var c: Dictionary = HudModel.regen_cue(R, cho, {"id": "e_cho"})
+	check(int(c["hull_regen"]) == 4 and not bool(c["reassembly"]) and not bool(c["regen_locked"])
+		and str(c["tag"]) == "+4/rd" and str(c["tip"]).contains("restores 4 hull"), "unlocked Chorus regen: " + str(c))
+	c = HudModel.regen_cue(R, ecl, {"id": "e_ecl"})
+	check(int(c["hull_regen"]) == 3 and bool(c["reassembly"]) and not bool(c["regen_locked"])
+		and str(c["tag"]) == "+3/rd · RISES" and str(c["tip"]).contains("restores 3 hull")
+		and str(c["tip"]).contains("Eclipse reassembly"), "unlocked Eclipse regen + rises: " + str(c))
+	for pair: Array in [[cho.merged({"regenLock": 1}, true), {"id": "e_cho"}], [cho, {"id": "e_cho", "regenLock": true}]]:
+		var frozen := var_to_str(pair)
+		var u_dict: Dictionary = pair[1]
+		c = HudModel.regen_cue(R, pair[0], u_dict)
+		check(var_to_str(pair) == frozen and int(c["hull_regen"]) == 0 and not bool(c["reassembly"])
+			and bool(c["regen_locked"]) and str(c["tag"]) == "" and str(c["tip"]) == "",
+			"locked Chorus suppresses +N/rd promise: " + str(c))
+	for pair: Array in [[ecl.merged({"regenLock": 1}, true), {"id": "e_ecl"}], [ecl, {"id": "e_ecl", "regenLock": true}]]:
+		var u_dict: Dictionary = pair[1]
+		for rules_ref in [R, null]:
+			c = HudModel.regen_cue(rules_ref, pair[0], u_dict)
+			check(int(c["hull_regen"]) == 0 and bool(c["reassembly"]) and bool(c["regen_locked"])
+				and str(c["tag"]) == "RISES" and not str(c["tip"]).contains("restores")
+				and str(c["tip"]).contains("Eclipse reassembly"), "locked Eclipse keeps RISES: " + str(c))
+	R.B["legion"]["enemy"]["used"] = 1
+	c = HudModel.regen_cue(R, ecl.merged({"regenLock": 1}, true), {"id": "e_ecl"})
+	check(int(c["hull_regen"]) == 0 and not bool(c["reassembly"]) and bool(c["regen_locked"])
+		and str(c["tag"]) == "" and str(c["tip"]) == "", "locked Eclipse with spent reserve emits empty cue: " + str(c))
+	var plain := {"id": "e_mer", "side": "enemy", "fac": "meridian", "hullRegen": 0, "regenLock": 1}
+	c = HudModel.regen_cue(R, plain, {"id": "e_mer", "regenLock": true})
+	check(int(c["hull_regen"]) == 0 and not bool(c["reassembly"]) and not bool(c["regen_locked"])
+		and str(c["tag"]) == "" and str(c["tip"]) == "", "locked non-regen hull emits empty cue: " + str(c))
+	for guard: String in ["dead", "pyre", "isSq"]:
+		for lock_val in [null, 1]:
+			var guard_ru := cho.merged({"regenLock": lock_val}, true)
+			guard_ru[guard] = true
+			c = HudModel.regen_cue(R, guard_ru, {"id": "e_cho", "regenLock": lock_val != null})
+			check(int(c["hull_regen"]) == 0 and not bool(c["reassembly"]) and not bool(c["regen_locked"])
+				and str(c["tag"]) == "" and str(c["tip"]) == "", "%s guard keeps empty cue: %s" % [guard, str(c)])
+	c = HudModel.regen_cue(R, ecl.merged({"dead": true, "regenLock": 1}, true), {"id": "e_ecl", "rising": 2})
+	check(int(c["hull_regen"]) == 0 and bool(c["reassembly"]) and not bool(c["regen_locked"])
+		and str(c["tag"]) == "RISES", "dead rising Eclipse keeps RISES: " + str(c))
 	R.B = saved
 
 
@@ -350,6 +400,19 @@ func _blocks() -> void:
 	rocket_salvo["rockets"] = 1
 	check(not HudModel.gun_spec(R, ru, ord_torp)["stop"], "ordinary torpedo has stop == false")
 	check(HudModel.gun_spec(R, ru, rocket_salvo)["stop"], "rockets have stop == true")
+	# Issue 5151: ship_card_info and target_info honor regenLock without promising +N/rd.
+	var reg_me: Dictionary = (ru as Dictionary).merged({"hullRegen": 3}, true)
+	var reg_foe: Dictionary = (foe_r as Dictionary).merged({"hullRegen": 3}, true)
+	var unlocked_p: Dictionary = HudModel.ship_card_info(str(me["id"]), su, reg_me, {"hp": su["hp"], "sh": su["sh"]}, "CODE", sparts, TBL, R)
+	var locked_p: Dictionary = HudModel.ship_card_info(str(me["id"]), su, reg_me.merged({"regenLock": 1}, true), {"hp": su["hp"], "sh": su["sh"]}, "CODE", sparts, TBL, R)
+	var unlocked_e: Dictionary = HudModel.target_info(R, TBL, _aim(str(foe["id"]), su, tu, ru, reg_foe, guns, null, volley))
+	var locked_e: Dictionary = HudModel.target_info(R, TBL, _aim(str(foe["id"]), su, tu, ru, reg_foe.merged({"regenLock": 1}, true), guns, null, volley))
+	check(int(unlocked_p["hull_regen"]) == 3 and str(unlocked_p["regen_tag"]) == "+3/rd"
+		and int(locked_p["hull_regen"]) == 0 and bool(locked_p["regen_locked"]) and str(locked_p["regen_tag"]) == "" and str(locked_p["regen_tip"]) == "",
+		"ship_card_info honors regenLock: %s vs %s" % [str(unlocked_p["regen_tag"]), str(locked_p["regen_tag"])])
+	check(int(unlocked_e["hull_regen"]) == 3 and str(unlocked_e["regen_tag"]) == "+3/rd"
+		and int(locked_e["hull_regen"]) == 0 and bool(locked_e["regen_locked"]) and str(locked_e["regen_tag"]) == "" and str(locked_e["regen_tip"]) == "",
+		"target_info honors regenLock: %s vs %s" % [str(unlocked_e["regen_tag"]), str(locked_e["regen_tag"])])
 	check(_state() == before, "no read model call changed the battle, the run or the random stream")
 
 
