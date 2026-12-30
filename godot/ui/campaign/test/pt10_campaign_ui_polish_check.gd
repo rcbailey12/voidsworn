@@ -13,6 +13,7 @@ const Story := preload("res://story/story.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
 const Scale := preload("res://ui/ui_scale.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
+const HD := preload("res://ui/theme/help_diagrams.gd")
 
 const SIZES := [Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const SCALES := [1.0, 1.3]
@@ -115,6 +116,7 @@ func _run() -> void:
 
 	_check_danger_floor()
 	_check_help_copy()
+	await _check_field_manual()
 	await _check_layout_matrix()
 	await _check_hunter_pursuit_and_conditions()
 	await _check_orphans()
@@ -208,6 +210,46 @@ func _check_help_copy() -> void:
 	var hunter_text := " ".join(PackedStringArray(topics["Losing and the Hunter"])).to_lower()
 	check(hunter_text.contains("pursues") and hunter_text.contains("until destroyed") and hunter_text.contains("eclipse") and hunter_text.contains("rebuilds once"),
 		"HELP Hunter topic explains 6A persistent pursuit and Eclipse single rebuild")
+
+
+func _tap_key(code: Key, ctrl := false) -> void:
+	for down: bool in [true, false]:
+		var e := InputEventKey.new(); e.keycode = code; e.physical_keycode = code; e.ctrl_pressed = ctrl; e.pressed = down; root.push_input(e)
+	await _frames(2)
+
+func _check_field_manual() -> void:
+	await _resize(SIZES[0], 1.3); _new_run("sunward", "vex", 4907); C.titleScreen(); ui.render(); await _frames(3)
+	var snap := _snapshot(); C.helpScreen(); ui.render(); await _frames(4)
+	var topics: Dictionary = ui._help_topics(ui._help_bindings()); var tabs: Array = ui.page_box.find_children("Help_*", "Button", true, false)
+	var man: Control = ui.page_box.find_child("FieldManualUpper", true, false) as Control; var sc: ScrollContainer = ui._page_scroll
+	var caps: Array = ui.page_box.find_children("*", "Label", true, false).filter(func(l: Node) -> bool: return not l.is_queued_for_deletion() and l.has_meta("help_caption")).map(func(l: Node) -> String: return (l as Label).text)
+	check(ui._help_topic == HD.TOPIC and topics.size() == 13 and tabs.size() == 13 and str(topics.keys()[0]) == HD.TOPIC and str(topics.keys()[-1]) == "Rules reference", "fresh Help opens on Field manual with 13 topics")
+	check(caps == [HD.CAPTION_A1, HD.CAPTION_A2, HD.CAPTION_B1, HD.CAPTION_B2] and man != null and sc != null and man.get_global_rect().position.x >= sc.get_global_rect().position.x - 2.0 and man.get_global_rect().end.x <= sc.get_global_rect().end.x + 2.0 and not man.find_children("*", "Control", true, false).any(func(n: Node) -> bool: return (n as Control).focus_mode != Control.FOCUS_NONE or (n as Control).mouse_filter != Control.MOUSE_FILTER_IGNORE) and man.accessibility_description.contains("Flank weapons") and man.accessibility_description.contains("120 degree front cone") and man.accessibility_description.contains("Stern hits"), "Field manual renders 4 captions, quiet art in well, and accessibility copy")
+	check(str(UI.HELP[7][1]).contains("Stationary ships") and not str(UI.HELP[7][1]).contains("Flank weapons") and str(UI.HELP[8][1]).length() == 169 and str(UI.HELP[8][1]).contains("amber for torpedoes and rockets") and not str(UI.HELP[8][1]).contains("120 degree") and str(UI.HELP[13][1]).contains("Null weapons") and not str(UI.HELP[13][1]).contains("Stern hits"), "trimmed HELP cuts only the 3 duplicate sentences")
+	var mod_v := 0; var pd_v := 0; var end_v := 0; var pu_v := 0
+	await _tap_key(KEY_PAGEDOWN, true); mod_v = sc.scroll_vertical
+	await _tap_key(KEY_PAGEDOWN); pd_v = sc.scroll_vertical
+	await _tap_key(KEY_END); end_v = sc.scroll_vertical
+	var b2: Array = ui.page_box.find_children("*", "Label", true, false).filter(func(l: Node) -> bool: return not l.is_queued_for_deletion() and str(l.get_meta("help_caption", "")) == "B2")
+	var b2_ok: bool = b2.size() == 1 and sc.get_global_rect().grow(2.0).encloses((b2[0] as Control).get_global_rect())
+	await _tap_key(KEY_PAGEUP); pu_v = sc.scroll_vertical
+	await _tap_key(KEY_HOME)
+	check(mod_v == 0 and pd_v > 0 and end_v >= pd_v and pu_v < end_v and sc.scroll_vertical == 0 and b2_ok, "PageDown/End/PageUp/Home scroll manual cleanly and reach B2")
+	var last_tab: Button = ui.page_box.find_child("Help_Rules_reference", true, false) as Button; var rail: Control = ui.page_box.find_child("HelpTopics", true, false) as Control
+	if last_tab != null:
+		last_tab.grab_focus(); await _frames(2)
+	var tab_ok: bool = last_tab != null and rail != null and rail.get_global_rect().grow(2.0).encloses(last_tab.get_global_rect())
+	var scale_ok := false; var kept_keys := false; var deep_keys := false; var fb: Dictionary = {}
+	await _resize(SIZES[1], 1.0); ui.render(); await _frames(3); scale_ok = ui._help_topic == HD.TOPIC and ui.page_box.find_child("FieldManualUpper", true, false) != null
+	await _resize(Vector2i(800, 1080), 1.0); ui.render(); await _frames(3)
+	check(tab_ok and scale_ok and ui._help_topic == HD.TOPIC and ui.page_box.find_child("HelpTopics", true, false) == null and ui._page_scroll != null and ui._page_scroll.get_h_scroll_bar().max_value <= ui._page_scroll.size.x + 2.0, "last tab, scale change, and compact <880 flow keep manual overflow-free")
+	await _resize(SIZES[0], 1.0); ui._select_help("Keys"); ui.render(); await _frames(3); await _resize(SIZES[1], 1.3); ui.render(); await _frames(3); kept_keys = ui._help_topic == "Keys"
+	C.titleScreen(); ui.render(); await _frames(2); ui._help_topic = "Keys"; C.helpScreen(); ui.render(); await _frames(3); deep_keys = ui._help_topic == "Keys"
+	C.titleScreen(); ui.render(); await _frames(2); C.helpScreen(); ui.render(); await _frames(3)
+	check(kept_keys and deep_keys and ui._help_topic == HD.TOPIC and ui._page_scroll != null and ui._page_scroll.scroll_vertical == 0 and _snapshot() == snap, "resize retention, Keys deep link, and reopened fresh Help stay read-only")
+	UI.help_manual_disabled = true; ui._help_topic = HD.TOPIC; C.helpScreen(); ui.render(); await _frames(3); fb = ui._help_topics(ui._help_bindings())
+	check(ui._help_topic == "The run" and not fb.has(HD.TOPIC) and fb.size() == 12 and str(fb["Your turn"]).contains("Flank weapons deal 10%") and str(fb["Firing arcs"]).contains("120 degree front cone") and str(fb["Shields and flanking"]).contains("Stern hits halve armor"), "fallback omits manual, restores 3 sentences, resolves stale topic")
+	UI.help_manual_disabled = false; await _resize(SIZES[0], 1.0)
 
 
 # B + C + D layout checks at 1920x1080 and 2560x1440 at 1.0x and 1.3x UI scale.

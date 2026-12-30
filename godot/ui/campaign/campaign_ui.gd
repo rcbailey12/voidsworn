@@ -8,6 +8,8 @@ extends CanvasLayer
 
 const Rules = preload("res://rules/rules.gd")
 const RulesRef = preload("res://ui/theme/rules_reference.gd")   # issue 1454 REF-1: the rules reference topic in How to play
+const HelpDiagrams := preload("res://ui/theme/help_diagrams.gd")
+const HelpHazards := preload("res://ui/theme/help_hazards.gd")
 const CampaignTips = preload("res://ui/campaign/campaign_tips.gd")
 const RowHover = preload("res://ui/campaign/row_hover.gd")
 var teaching: Node
@@ -553,6 +555,7 @@ func render() -> void:
 		if focus != null and modal_box.is_ancestor_of(focus):
 			modal_focus_key = ModalFocus.focus_key(focus)
 			modal_focus_point = _scroll_focus_point(_modal_scroll, focus)
+	var fresh_help: bool = pg["kind"] == "help" and page_key != _page_key
 	_page_key = page_key
 	if modal_kind == "event" and _modal_kind != "event" and _modal_kind != "relic_pick":
 		Kit.play("ui_event_comm")
@@ -593,7 +596,7 @@ func render() -> void:
 			body = _battle_stub(pg["data"]) if (C.modal_d == null or C.modal_d["kind"] == "retreat") else Control.new()
 		"legacy": body = _kit_page(ProgressionSheet.build(self), 1440, [kbtn("Back", "title", "", "back")], true, null, ProgressionSheet.next_run(self), true)
 		"lineage": body = _lineage_page(pg["data"]["id"])
-		"help": body = _kit_page(_help(), 1120, [kbtn("Back", "title", "", "back")], false)
+		"help": body = _kit_page(_help(fresh_help), 1120, [kbtn("Back", "title", "", "back")], false)
 		"end": body = _end(pg["data"])
 		_: body = lbl("")
 	page_box.add_child(body)
@@ -2863,13 +2866,13 @@ const HELP := [
 	["", "Forward hexes cost 1 movement, and turning 60 degrees costs 1 movement and 1 turn charge. Press {turn_left} or {turn_right} to turn the ghost before you commit."],
 	["", "Sideslipping diagonally or reversing 1 hex without turning costs 2 movement, and crossing asteroids, wrecks, or enemy hulls costs +1 movement. These are base costs, and each faction bends a flight rule (check the flight readout)."],
 	["", "Click an enemy beyond range to plan a burn into range. Click the aimed enemy again with its card open, choose Burn and Fire, or press {confirm} to play the plan."],
-	["", "Stationary ships give enemies +10 aim, while moving 3+ hexes gives -5 to be hit. Flank weapons deal 10% more damage after moving 2+ hexes (45% for Sunward Crusade)."],
-	["Firing arcs", "Fore guns cover a 120 degree front cone, flank mounts cover 120 degrees to each side, and turrets track 360 degrees. Your ship's overview outlines show the gun type: red-orange for lances, ion and Corona arcs, amber for torpedoes and rockets, green for Null spears, orange for the rest."],
+	["", "Stationary ships give enemies +10 aim, while moving 3+ hexes gives -5 to be hit."],
+	["Firing arcs", "Your ship's overview outlines show the gun type: red-orange for lances, ion and Corona arcs, amber for torpedoes and rockets, green for Null spears, orange for the rest."],
 	["", "Click a target to aim every gun in arc from your ghost, or press {weapons} first to aim 1 gun alone. Nothing fires until you commit."],
 	["Priority sections", "Guns target the whole hull by default. Pick PROW, MID, or ENG on the target card to focus hull damage and crits there, or click it again to clear."],
 	["", "The card shows the hit and crit trade. Veteran enemies call Engines on fast runners and Weapons on your heaviest hitter."],
 	["Shields and flanking", "All 4 quadrants share 1 shield pool with fixed directional coverage: strongest at the bow and weakest at the stern. Shields recharge at turn start, and drop on all sides when empty."],
-	["", "Stern hits halve armor and raise critical odds. Lances and bombers pierce shields, ion cannons strip pools fast, and Null weapons pierce 60% of shields and half of armor."],
+	["", "Lances and bombers pierce shields, ion cannons strip pools fast, and Null weapons pierce 60% of shields and half of armor."],
 	["Different fights", "Engagement and Ambush end when 1 fleet breaks. Hold the station defends through round 6, Hunt kills a fleeing flagship before round 6 ends, and Intercept stops escaping transports."],
 	["", "Breakthrough moves half your fleet to the far jump edge, Relay holds the center beacon for 3 rounds, and Decapitation breaks the foe by killing its flagship. Reinforcements and solar flares always give 1 full round of warning."],
 	["Losing and the Hunter", "Losing the station, the relay or a Breakthrough forces a retreat. Your fleet lives. The run ends only when your last ship falls."],
@@ -2885,9 +2888,29 @@ const HELP := [
 	["Keys", "Click a blue hex to plan a move, {turn_left}/{turn_right} to turn, or an enemy to aim, then click again to commit. Esc cancels the plan and closes the card, empty space hides the card while keeping aim, clicking the aimed enemy will reopen its card, and {confirm} plays the whole plan even with the card closed."],
 	["", "With nothing planned, {end_ship} ends the ship (the turn in Classic), {next_ship} picks the next ship, and {weapons} arm 1 gun. {brace} braces, {firing_arcs} shows arcs, {command} opens Command, {ability} uses an ability, {ram} arms a ram, and {undo} undoes the last step or unspent move."],
 	["", "On campaign screens, Tab and arrow keys move focus, Enter or Space confirms, Esc closes dialogs, and 1 to 9 pick choices."]]
-# How to play: an index of the sections on the left (a link scrolls to its section), the text in one readable column.
-var _help_topic := "The run"
-
+const HELP_MANUAL_FALLBACK := {7: [false, "Flank weapons deal 10% more damage after moving 2+ hexes (45% for Sunward Crusade)."],
+	8: [true, "Fore guns cover a 120 degree front cone, flank mounts cover 120 degrees to each side, and turrets track 360 degrees."],
+	13: [true, "Stern hits halve armor and raise critical odds."]}
+static var help_manual_disabled: bool = false
+var _help_explicit: bool = false
+var _help_topic: String = "":
+	set(value):
+		_help_topic = value; _help_explicit = value != ""
+static func help_manual_available() -> bool: return not help_manual_disabled and HelpDiagrams != null and HelpHazards != null and HelpDiagrams.rules() != null
+static func build_help_manual(parent: Control, scale_k: float) -> VBoxContainer:
+	if not help_manual_available(): return null
+	var box: VBoxContainer = HelpDiagrams.build_topic(parent, scale_k, HelpHazards.build_lower)
+	if box == null or box.get_child_count() == 0: return null
+	var _lm: Dictionary = HelpDiagrams.apply_layout(box, 520.0 * scale_k, scale_k) if parent.size.x <= 1.0 else {}
+	var acc := PackedStringArray()
+	for idx: int in [7, 8, 13]: acc.append(str((HELP_MANUAL_FALLBACK[idx] as Array)[1]))
+	box.accessibility_description = " ".join(acc); return box
+static func scroll_help_key(sc: ScrollContainer, e: InputEventKey) -> bool:
+	if not is_instance_valid(sc) or not sc.is_visible_in_tree() or e.alt_pressed or e.ctrl_pressed or e.meta_pressed or e.shift_pressed: return false
+	var bar: VScrollBar = sc.get_v_scroll_bar(); var max_v: int = maxi(0, int(ceilf(bar.max_value - bar.page))); var step: int = maxi(1, int(roundf(sc.size.y * 0.85)))
+	var next: int = mini(max_v, sc.scroll_vertical + step) if e.keycode == KEY_PAGEDOWN else (maxi(0, sc.scroll_vertical - step) if e.keycode == KEY_PAGEUP else (0 if e.keycode == KEY_HOME else (max_v if e.keycode == KEY_END else -1)))
+	if next < 0: return false
+	sc.scroll_vertical = next; return true
 
 func _help_bindings() -> Dictionary:
 	# The map shares battle pan bindings. Menu navigation, map Home and
@@ -2899,20 +2922,27 @@ func _help_bindings() -> Dictionary:
 	keys["end_ship"] = KeyBindings.end_ship_keys()
 	return keys
 
-func _help_topics(keys: Dictionary) -> Dictionary:
-	var topics := {"The run": []}
-	var topic := "The run"
-	for entry in HELP:
-		if entry[0] != "":
-			topic = entry[0]
-			topics[topic] = []
-		topics[topic].append(str(entry[1]).format(keys))
-	topics[RulesRef.TOPIC] = []   # issue 1454 REF-1: built from the live rules tables, after Keys
-	return topics
+static func help_topics_data(keys: Dictionary, manual_first := true) -> Dictionary:
+	var has_m: bool = help_manual_available(); var topics: Dictionary = {}; var topic: String = "The run"
+	if has_m and manual_first: topics[HelpDiagrams.TOPIC] = []
+	topics[topic] = []
+	for i in HELP.size():
+		var entry: Array = HELP[i]; var text: String = str(entry[1])
+		if str(entry[0]) != "":
+			if topic == "The run" and has_m and not manual_first: topics[HelpDiagrams.TOPIC] = []
+			topic = str(entry[0]); topics[topic] = []
+		if not has_m and HELP_MANUAL_FALLBACK.has(i):
+			var fb: Array = HELP_MANUAL_FALLBACK[i]; text = (str(fb[1]) + " " + text) if bool(fb[0]) else (text + " " + str(fb[1]))
+		(topics[topic] as Array).append(text.format(keys))
+	topics[RulesRef.TOPIC] = []; return topics
+func _help_topics(keys: Dictionary) -> Dictionary: return help_topics_data(keys, true)
 
-func _help() -> Control:
+func _help(fresh_visit := false) -> Control:
 	# Issue 1454 run 1b (Neon look on PR 3824): the title and the topic rail stay fixed; the topic's text sits in one UI-F2
 	# bevelled panel with one recessed well, and only that well scrolls (the theme's textured thumb).
+	var keys: Dictionary = _help_bindings(); var topics: Dictionary = _help_topics(keys)
+	if (fresh_visit and not _help_explicit) or not topics.has(_help_topic): _help_topic = str(topics.keys()[0])
+	_help_explicit = false
 	var page := vbox(14)
 	page.add_child(_plain("HOW TO PLAY", "Help", "title", BONE, Kit.head_font()))
 	page.add_child(GS.rule(k))
@@ -2921,8 +2951,10 @@ func _help() -> Control:
 	outer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	page.add_child(outer)
 	var idx: Container = flow(6) if compact else vbox(4)
-	idx.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	outer.add_child(idx)
+	if compact: idx.size_flags_vertical = Control.SIZE_SHRINK_BEGIN; outer.add_child(idx)
+	else:
+		var tab_sc := ScrollContainer.new(); tab_sc.name = "HelpTopics"; tab_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; tab_sc.follow_focus = true; tab_sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		idx.size_flags_horizontal = Control.SIZE_EXPAND_FILL; tab_sc.add_child(idx); outer.add_child(tab_sc)
 	var frame := PanelContainer.new()
 	UiF2.style_panel(frame, UiF2.VAR_PANEL, k, 22.0, 18.0)
 	frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2944,8 +2976,6 @@ func _help() -> Control:
 	var v := vbox(10)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sc.add_child(v)
-	var keys := _help_bindings()
-	var topics := _help_topics(keys)
 	for name in topics:
 		var b := Kit.tab_button(name, k, name == _help_topic, GS.MAP_EMBER, _select_help.bind(str(name)))
 		b.name = _help_tab_name(str(name))
@@ -2953,6 +2983,9 @@ func _help() -> Control:
 		Kit.set_text_role(b, "Help", "heading", k, "action")
 		idx.add_child(b)
 	if _help_topic == "Keys": _help_keys(v, keys, topics["Keys"])
+	elif _help_topic == HelpDiagrams.TOPIC:
+		if build_help_manual(v, k) == null:
+			for paragraph: Variant in (topics.get("The run", []) as Array): Kit.append_text(v, str(paragraph), "Help", "body", k)
 	elif _help_topic == RulesRef.TOPIC: RulesRef.build(v, k)
 	else:
 		for paragraph in topics[_help_topic]: Kit.append_text(v, paragraph, "Help", "body", k)
@@ -4207,6 +4240,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if e.keycode == KEY_ESCAPE and esc_back(): get_viewport().set_input_as_handled(); return
+	if C.modal_d == null and C.page.get("kind") == "help" and _help_topic == HelpDiagrams.TOPIC and scroll_help_key(_page_scroll, e as InputEventKey): get_viewport().set_input_as_handled(); return
 	if C.modal_d == null and C.page.get("kind") == "fleet" and is_instance_valid(fleet_manifest):
 		if fleet_manifest.handle_key(e): _key_cue(e); get_viewport().set_input_as_handled(); return
 	if C.modal_d == null and C.page.get("kind") == "map":   # the map: Esc shuts a slide-over, 1 to 9 pick a route, Enter flies it

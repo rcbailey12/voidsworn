@@ -12,6 +12,7 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const KeyBindings := preload("res://ui/theme/key_bindings.gd")
 const KeyBindingsDrawer := preload("res://ui/theme/key_bindings_drawer.gd")
+const HelpDiagrams := preload("res://ui/theme/help_diagrams.gd")
 
 const LAYER := 60            # over the HUD, the campaign screens, their tips and the name dialog; under load and note boxes
 const SCRIM_A := 0.55
@@ -640,14 +641,8 @@ func _help_topics() -> Dictionary:
 		keys[action] = KeyBindings.key_label("vs_" + action)
 	keys["confirm"] = KeyBindings.confirm_keys()
 	keys["end_ship"] = KeyBindings.end_ship_keys()
-	var topic := RUN_TOPIC
-	out[topic] = []
-	for entry in load("res://ui/campaign/campaign_ui.gd").HELP:
-		if entry[0] != "":
-			topic = str(entry[0])
-			out[topic] = []
-		out[topic].append(str(entry[1]).format(keys))
-	out[load("res://ui/theme/rules_reference.gd").TOPIC] = []
+	var ui_s: Script = load("res://ui/campaign/campaign_ui.gd") as Script
+	out.merge(ui_s.call("help_topics_data", keys, battle_keys.is_valid()) as Dictionary, true)
 	return out
 
 
@@ -722,6 +717,8 @@ func open_help(topic := "") -> void:
 
 
 func _show_topic(topic: String) -> void:
+	var topics: Dictionary = _help_topics()
+	if not topics.has(topic): topic = str(topics.keys()[0])
 	help_topic = topic
 	for name in _help_tabs:
 		T3.wire_pick(_help_tabs[name], str(name) == topic, k, 18)
@@ -733,11 +730,16 @@ func _show_topic(topic: String) -> void:
 	var ref: Script = load("res://ui/theme/rules_reference.gd")
 	if topic == ref.TOPIC:
 		ref.build(_help_body, k)
+	elif topic == HelpDiagrams.TOPIC:
+		var ui_s: Script = load("res://ui/campaign/campaign_ui.gd") as Script
+		if ui_s == null or ui_s.call("build_help_manual", _help_body, k) == null:
+			var fallback_topic: String = str(topics.keys()[0])
+			if fallback_topic != topic: _show_topic(fallback_topic)
 	elif topic == BATTLE_TOPIC:
-		_help_body.add_child(_rich(_help_topics()[topic][0]))
+		_help_body.add_child(_rich(str((topics[topic] as Array)[0])))
 	else:
-		for paragraph in _help_topics()[topic]:
-			for block in _sentences(paragraph):
+		for paragraph: Variant in (topics[topic] as Array):
+			for block in _sentences(str(paragraph)):
 				_help_body.add_child(Kit.label(block, 18, k, GS.TEXT2, Kit.body_font(), true))
 
 
@@ -825,10 +827,19 @@ func _on_scrim(e: InputEvent) -> void:
 		back()   # a click beside a drawer closes it, as on the title; beside the menu it does nothing
 
 
+func _scroll_help_manual(e: InputEventKey) -> bool:
+	if not is_instance_valid(help_panel) or not help_panel.is_visible_in_tree() or is_instance_valid(key_bindings_drawer) or is_instance_valid(settings_panel): return false
+	if ModalFocus.covered(self) or KeyBindings.is_typing(self) or help_topic != HelpDiagrams.TOPIC: return false
+	var ui_s: Script = load("res://ui/campaign/campaign_ui.gd") as Script
+	return ui_s != null and bool(ui_s.call("scroll_help_key", _help_scroll, e))
+
+
 # The menu is the last child of main, so it hears an unhandled key before the screen behind it and lets none through.
 func _unhandled_input(e: InputEvent) -> void:
 	if not visible or not (e is InputEventKey):
 		return
+	var ke: InputEventKey = e as InputEventKey
+	if ke.pressed and not ke.echo and _scroll_help_manual(ke): get_viewport().set_input_as_handled(); return
 	get_viewport().set_input_as_handled()
 	if e.is_action_pressed("ui_cancel"):
 		back()
