@@ -2622,64 +2622,97 @@ func wave_tag_avoid() -> Array:
 
 
 var _visible_tag := ""
+var _visible_exp := ""; var _visible_exp_neutral := false
 var _arrival_rect := Rect2()
 const BLAST_ICON := 20.0
+const EXP_DIAMOND_R := 5.0
 
+static func _exp_fig(exp: Dictionary, has_warn: bool, compact := false) -> Dictionary:
+	if exp.is_empty() or bool(exp.get("pending", false)): return {}
+	var now: int = int(exp.get("now", 0)); var was: int = int(exp.get("was", 0)); var move: bool = bool(exp.get("move", false))
+	if now > 0: return {"text": "%d → %d" % [was, now] if move and not compact and was != now else str(now), "neutral": false}
+	return {"text": "0", "neutral": true} if now == 0 and move and was > 0 and not has_warn else {}
+
+func wave_tag_accessible() -> String:
+	if not wave_tag_rect.has_area(): return ""
+	var parts := PackedStringArray()
+	if _visible_exp != "":
+		var pair: PackedStringArray = _visible_exp.split(" → ")
+		parts.append("%s to %s enemies can fire" % [pair[0], pair[1]] if pair.size() == 2 else ("1 enemy can fire" if _visible_exp == "1" else "%s enemies can fire" % _visible_exp))
+	if bool(_wave.get("lethal", false)): parts.append("lethal")
+	var tag_clean: String = _visible_tag.strip_edges().trim_suffix(String.chr(183)).strip_edges()
+	var zone: String = str(_wave.get("blast", ""))
+	if tag_clean != "": parts.append(tag_clean)
+	if zone != "" and not tag_clean.contains(zone): parts.append(zone)
+	return ", ".join(parts)
 
 func place_wave_tag() -> void:
 	var r := Rect2()
 	var arrival := Rect2()
 	var tag := str(_wave.get("tag", ""))
+	var exp_text := ""; var exp_neutral := false
 	var ghost: Vector2 = _wave.get("ghost", Vector2.INF)
 	var rear: Vector2 = _wave.get("rear", Vector2.INF)
-	if (tag != "" and ghost.is_finite()) or rear.is_finite():
+	var zone: String = str(_wave.get("blast", "")); var warn: bool = bool(_wave.get("lethal", false))
+	var chips: PackedStringArray = PackedStringArray(_wave["chips"]) if _wave.has("chips") and _wave["chips"] != null else (PackedStringArray([tag]) if tag != "" else PackedStringArray())
+	var exp: Dictionary = _wave["exp"] if _wave.get("exp") is Dictionary else {}; var has_warn: bool = warn or zone != ""
+	for c: String in chips: has_warn = has_warn or c.contains("DEAD STAR")
+	var fig: Dictionary = _exp_fig(exp, has_warn, false); var has_badge: bool = ghost.is_finite() and (not fig.is_empty() or not chips.is_empty() or zone != "")
+	if has_badge or rear.is_finite():
 		var avoid := wave_tag_avoid()
 		if is_instance_valid(plates_root):
 			plates_root.append_hulls(avoid)
 			avoid.append_array(plates_root.visible_rects())
 		var keep := wave_ghost_box()
-		if tag != "" and ghost.is_finite():
-			var warn := bool(_wave.get("lethal", false))
-			var zone := str(_wave.get("blast", ""))
-			var chips: PackedStringArray = _wave.get("chips", PackedStringArray([tag])).duplicate()
-			while not chips.is_empty():
+		if has_badge:
+			exp_text = str(fig.get("text", "")); exp_neutral = bool(fig.get("neutral", false))
+			var compact_text: String = str(_exp_fig(exp, has_warn, true).get("text", "")) if exp_text != "" else ""
+			while exp_text != "" or not chips.is_empty() or zone != "":
 				tag = " · ".join(chips)
-				r = wave_tag_box(ghost, tag, warn, avoid, [], keep, zone != "")
+				r = wave_tag_box(ghost, tag, warn, avoid, [], keep, zone != "", exp_text)
 				if r.has_area(): break
-				if zone != "" and chips[-1] == zone:
+				if exp_text != "":
+					var drop := -1
+					for i in range(chips.size() - 1, -1, -1):
+						if not chips[i].begins_with("DEAD STAR") and (zone == "" or chips[i] != zone): drop = i; break
+					if drop >= 0: chips.remove_at(drop); continue
+					if compact_text != exp_text: exp_text = compact_text; continue
+				if zone != "" and not chips.is_empty() and chips[-1] == zone:
 					# Keep higher priority warnings and replace only the cannon word with its glyph.
 					tag = tag.trim_suffix(zone)
-					r = wave_tag_box(ghost, tag, warn, avoid, [], keep, true)
-					if not r.has_area() and tag != "":
-						tag = ""
-						r = wave_tag_box(ghost, tag, warn, avoid, [], keep, true)
+					r = wave_tag_box(ghost, tag, warn, avoid, [], keep, true, exp_text)
+					if not r.has_area() and tag != "": tag = ""; r = wave_tag_box(ghost, "", warn, avoid, [], keep, true, exp_text)
+					if not r.has_area() and exp_text != "": exp_text = ""; exp_neutral = false; r = wave_tag_box(ghost, "", warn, avoid, [], keep, true)
 					break
-				if warn and chips.size() == 2 and chips[0].begins_with("DEAD STAR"):
-					chips.remove_at(0)
-				else: chips.remove_at(chips.size() - 1)
+				if not chips.is_empty(): chips.remove_at(0 if exp_text == "" and warn and chips.size() == 2 and chips[0].begins_with("DEAD STAR") else chips.size() - 1)
+				elif exp_text != "" and zone != "": exp_text = ""; exp_neutral = false
+				else: break
 		if rear.is_finite() and Rect2(Vector2.ZERO, root.get_viewport_rect().size).has_point(rear):
 			if keep.has_area(): avoid.append(keep)
 			if r.has_area(): avoid.append(r)
 			arrival = wave_tag_box(rear, _wave.arrival, false, avoid)
-	if r != wave_tag_rect or tag != _visible_tag or arrival != _arrival_rect:
+	if not r.has_area(): tag = ""; exp_text = ""; exp_neutral = false
+	if r != wave_tag_rect or tag != _visible_tag or exp_text != _visible_exp or exp_neutral != _visible_exp_neutral or arrival != _arrival_rect:
 		_visible_tag = tag
+		_visible_exp = exp_text; _visible_exp_neutral = exp_neutral
 		_arrival_rect = arrival
 		wave_tag_rect = r
 		if is_instance_valid(_wave_layer): _wave_layer.queue_redraw()
 
 
-func _wave_tag_size(text: String, warn: bool, blast := false) -> Vector2:
+func _wave_tag_size(text: String, warn: bool, blast := false, exp_text := "") -> Vector2:
 	var fs := s(17)
 	var tw := font_semi.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var mark := float(s(Kit.MARK_SIZE)) + float(s(8)) if warn else 0.0
+	if not exp_text.is_empty(): mark += float(s(EXP_DIAMOND_R)) * 2.0 + float(s(6)) + font_num.get_string_size(exp_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + (float(s(10)) if blast or not text.is_empty() else 0.0)
 	var icon := float(s(BLAST_ICON)) if blast else 0.0
 	if blast: mark += icon + (0 if text.is_empty() or text.ends_with(" ") else s(6))
-	return Vector2(ceilf(tw + mark + float(s(10)) * 2.0), ceilf(maxf(font_semi.get_height(fs), icon)) + s(10))
+	return Vector2(ceilf(tw + mark + float(s(10)) * 2.0), ceilf(maxf(maxf(font_semi.get_height(fs), font_num.get_height(fs) if not exp_text.is_empty() else 0.0), icon)) + s(10))
 
 
 # Prefer the nearest clear position. Both panels and plate rectangles are hard exclusions.
-func wave_tag_box(at: Vector2, text: String, warn: bool, avoid: Array = [], soft: Array = [], spot := Rect2(), blast := false) -> Rect2:
-	var sz := _wave_tag_size(text, warn, blast)
+func wave_tag_box(at: Vector2, text: String, warn: bool, avoid: Array = [], soft: Array = [], spot := Rect2(), blast := false, exp_text := "") -> Rect2:
+	var sz := _wave_tag_size(text, warn, blast, exp_text)
 	var vs := get_viewport().get_visible_rect().size
 	var screen := Rect2(Vector2.ONE * float(s(M)), vs - Vector2.ONE * float(s(M)) * 2.0)
 	var keep := spot if spot.has_area() else Rect2(at, Vector2.ZERO).grow(float(s(22)))
@@ -2695,6 +2728,19 @@ func wave_tag_box(at: Vector2, text: String, warn: bool, avoid: Array = [], soft
 			if _tip_cover(r.grow(room), avoid) == 0 and _tip_cover(r.grow(room), soft) == 0:
 				return r
 	return Rect2()
+
+func _draw_dashed_arc(ci: CanvasItem, from: Vector2, to: Vector2, col: Color) -> Vector2:
+	var pts: PackedVector2Array = Kit.threat_arc_points(from, to, k)
+	if pts.size() < 2: return Vector2.INF
+	var tip: Vector2 = pts[pts.size() - 1]; var d: Vector2 = tip - pts[pts.size() - 2]; var chev := PackedVector2Array()
+	if d.length_squared() > 0.0001:
+		var a: Vector2 = d.normalized() * (Kit.ARC_CHEVRON * k)
+		chev = PackedVector2Array([tip - a + a.orthogonal() * 0.62, tip, tip - a - a.orthogonal() * 0.62])
+	for p in 2:
+		var lc: Color = Color(GS.INK, 0.72) if p == 0 else col; var lw: float = Kit._halo(k) if p == 0 else Kit.wave_stroke(k)
+		for i in range(0, pts.size() - 1, 2): ci.draw_line(pts[i], pts[i + 1], lc, lw, true)
+		if not chev.is_empty(): ci.draw_polyline(chev, lc, lw, true)
+	return pts[pts.size() >> 1]
 
 
 func _draw_blast_icon(ci: CanvasItem, center: Vector2, zone: String, col: Color) -> void:
@@ -2722,7 +2768,7 @@ func _draw_wave_marks() -> void:
 	if has_ghost:
 		for a: Dictionary in _wave.get("arcs", []):
 			var lethal := bool(a.get("lethal", false))
-			var mid := Kit.draw_threat_arc(ci, a.from, ghost, danger if lethal else steel, k)
+			var from_pt: Vector2 = a.get("from", Vector2.INF); var mid: Vector2 = _draw_dashed_arc(ci, from_pt, ghost, danger if lethal else steel) if from_pt.is_finite() else Vector2.INF
 			if lethal and mid.is_finite():
 				Kit.draw_warn(ci, mid, k)
 	var br: Rect2 = _wave.get("bracket", Rect2())
@@ -2736,7 +2782,7 @@ func _draw_wave_marks() -> void:
 		ci.draw_string(font_semi, Vector2(_arrival_rect.position.x + s(10), roundf(ay)), _wave.arrival, HORIZONTAL_ALIGNMENT_LEFT, -1, s(17), danger)
 	var tag := _visible_tag
 	var zone := str(_wave.get("blast", ""))
-	if has_ghost and (tag != "" or zone != "") and wave_tag_rect.has_area():
+	if has_ghost and (_visible_exp != "" or tag != "" or zone != "") and wave_tag_rect.has_area():
 		var warn := bool(_wave.get("lethal", false))
 		var r := wave_tag_rect
 		ci.draw_rect(r, Color(GS.INK, 0.92))
@@ -2744,6 +2790,14 @@ func _draw_wave_marks() -> void:
 		var fs := s(17)
 		var x := r.position.x + float(s(10))
 		var base := roundf(r.get_center().y - font_semi.get_height(fs) * 0.5 + font_semi.get_ascent(fs))
+		if _visible_exp != "":
+			var cy: float = r.get_center().y
+			if warn: Kit.draw_warn(ci, Vector2(x + float(s(Kit.MARK_SIZE)) * 0.5, cy), k); x += float(s(Kit.MARK_SIZE)) + float(s(8))
+			var da := Vector2(float(s(EXP_DIAMOND_R)), 0.0); var dc := Vector2(x + da.x, cy)
+			ci.draw_colored_polygon(PackedVector2Array([dc + da, dc + da.orthogonal(), dc - da, dc - da.orthogonal()]), Kit.colour(&"text_quiet") if _visible_exp_neutral else GS.FOE)
+			x += da.x * 2.0 + float(s(6))
+			ci.draw_string(font_num, Vector2(x, roundf(cy - font_num.get_height(fs) * 0.5 + font_num.get_ascent(fs))), _visible_exp, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, S_TEXT)
+			x += font_num.get_string_size(_visible_exp, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + (float(s(10)) if zone != "" or tag != "" else 0.0)
 		if zone != "":
 			var at := tag.find(zone)
 			var prefix := tag.left(at) if at >= 0 else tag
@@ -2751,7 +2805,8 @@ func _draw_wave_marks() -> void:
 				ci.draw_string(font_semi, Vector2(x, base), prefix, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, S_TEXT)
 				x += font_semi.get_string_size(prefix, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 				tag = tag.trim_prefix(prefix)
-		if warn:
+				if tag == "" and not prefix.ends_with(" "): x += float(s(6))
+		if warn and _visible_exp == "":
 			Kit.draw_warn(ci, Vector2(x + float(s(Kit.MARK_SIZE)) * 0.5, r.get_center().y), k)
 			x += float(s(Kit.MARK_SIZE)) + float(s(8))
 		if zone != "":
