@@ -38,6 +38,9 @@ static func perk_pool(known: Array, owned: Array, ship: Dictionary, _can_brace: 
 	if not launches_wings: available.erase("wing")
 	if not ship.weapons.any(func(w): return w.arc in ["P", "S"]): available.erase("broad")
 	if not ship.weapons.any(func(w): return w.k in ["lance", "torp"]): available.erase("lanceadept")
+	# Issue 5161: Steady hand shifts optimum range, so skip it unless a non-flak mount has falloff past optimum.
+	if not ship.weapons.any(func(w: Dictionary) -> bool: return w.get("k") != "flak" and float(w.get("r", 0)) > float(w.get("opt", 0)) and float(w.get("fall", 0)) > 0.0):
+		available.erase("steady")
 	return available
 
 

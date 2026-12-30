@@ -2,6 +2,7 @@ extends SceneTree
 
 const API = preload("res://rules/battle_api.gd")
 const Campaign = preload("res://campaign/campaign.gd")
+const CaptainData = preload("res://rules/captain_data.gd")
 const Rules = preload("res://rules/rules.gd")
 const SimBattle = preload("res://rules/sim/sim_battle.gd")
 const GUARD = preload("res://tools/ci/check_guard.gd")
@@ -24,6 +25,7 @@ func _init() -> void:
 	r = api.R
 	c.persist_on = false
 	_offers()
+	_steady_gate()
 	_warlord()
 	_wall()
 	_breach()
@@ -115,6 +117,141 @@ func _offers() -> void:
 		var adapt = c.hunterAdapt(true, hunter)
 		fit = fit and adapt not in ["pd", "shields"]
 	check(fit, "W6 the rival does not learn counters for missing weapons or shields")
+
+
+func _steady_ref_pool(sh: Dictionary) -> Array:
+	var hull: Dictionary = c.HULLS[sh["tpl"]]; var d: Dictionary = c.derive(sh)
+	var owned: Array = (sh["cap"] as Dictionary)["perks"]; var ab: Variant = hull.get("ab")
+	var ab_row: Dictionary = c.TB.ABILITIES[ab] if c.TB.ABILITIES.has(ab) else {}
+	var cd: float = float(ab_row.get("cd", 0)) - float(c.z0((d["fx"] as Dictionary).get("cdMod")))
+	if ab != "launch" and float(c.z0(c.runFx().get("coolant"))) > 0.0: cd -= 1.0
+	var ws: Array = d["weapons"]; var out: Array = []
+	for id in CaptainData.offer_ids(c.PERKS):
+		if owned.has(id) or (id == "rapid" and cd <= 1.0) or (id == "laststand" and c.hasBoon("L_iron")) or (id == "wing" and not (ab == "launch" and float(d["hangar"]) > 0.0)): continue
+		if id == "broad" and not ws.any(func(w: Dictionary) -> bool: return w["arc"] in ["P", "S"]): continue
+		if id == "lanceadept" and not ws.any(func(w: Dictionary) -> bool: return w["k"] in ["lance", "torp"]): continue
+		if id == "steady" and not ws.any(func(w: Dictionary) -> bool: return w["k"] != "flak" and float(w["r"]) > float(w["opt"]) and float(w["fall"]) > 0.0): continue
+		out.append(id)
+	return out
+
+
+func _steady_gate() -> void:
+	var prev_clock: bool = c.fixed_clock; var step: float = float(r.TB.RANGE_STEP)
+	c.fixed_clock = true; c.B = null; r.RUN = null; c.newRun("vex", "sunward", {})
+	c.RUN["relics"] = []; c.RUN["boons"] = []; c.RUN["aspect"] = null; c.RUN["reserve"] = []
+	var rcost := func(w: Dictionary, dist: int, la: float) -> float:
+		var best: float = float(w["opt"]) + la
+		return maxf(0.0, minf(float(dist), best) - 1.0) * step + maxf(0.0, float(dist) - best) * float(w["fall"])
+	var tpls: Array = c.HULLS.keys().filter(func(k): return not (c.HULLS[k] as Dictionary).has("sq") and not bool((c.HULLS[k] as Dictionary).get("boss", false)))
+	tpls.sort()
+	var mounts := 0; var dists := 0; var fall_ok := true; var pool_ok := true; var gain_ok := true; var ineligible: Array = []
+	for tpl in tpls:
+		var sh: Dictionary = c.newShip(tpl, false); var dws: Array = c.derive(sh)["weapons"]; var struct_ok := false; var range_gain := false
+		for w: Dictionary in dws:
+			if w["k"] == "flak": continue
+			var wr: int = int(w["r"]); var wo: float = float(w["opt"]); var wf: float = float(w["fall"]); mounts += 1; dists += wr
+			if float(wr) > wo and wf > 0.0: struct_ok = true; fall_ok = fall_ok and wf > step
+			for dist in range(1, wr + 1):
+				if float(rcost.call(w, dist, 2.0)) < float(rcost.call(w, dist, 0.0)): range_gain = true
+		var pool: Array = c._captain_perk_pool(sh)
+		pool_ok = pool_ok and pool == _steady_ref_pool(sh) and pool.has("steady") == struct_ok; gain_ok = gain_ok and struct_ok == range_gain
+		if not pool.has("steady"): ineligible.append(tpl)
+	check(tpls.size() == 43 and mounts == 97 and dists == 465 and fall_ok and pool_ok and gain_ok and ineligible == ["b_razor_s", "vs_harrow_t"],
+		"S1 43-hull sweep gates Steady hand on derived range and falloff > RANGE_STEP")
+	var w_ac: Dictionary = c.derive(c.newShip("warden", false))["weapons"][0]; var h_tur: Dictionary = c.derive(c.newShip("harrow", false))["weapons"][1]
+	var prow_sh: Dictionary = c.newShip("vs_harrow_t", false); c.RUN["flagUid"] = prow_sh["uid"]; c.RUN["aspect"] = "lancer"
+	var prow_w: Dictionary = c.derive(prow_sh)["weapons"][0]
+	var reach_ok: bool = int(prow_w["r"]) == 7 and int(prow_w["opt"]) == 7 and not c._captain_perk_pool(prow_sh).has("steady")
+	c.RUN["aspect"] = null; c.RUN["boons"] = [{"id": "a_long", "r": 2}]
+	var lance_sh: Dictionary = c.newShip("i_wisp_l", false); var lance_w: Dictionary = c.derive(lance_sh)["weapons"][0]
+	reach_ok = reach_ok and int(lance_w["r"]) == 7 and int(lance_w["opt"]) == 6 and c._captain_perk_pool(lance_sh).has("steady")
+	c.RUN["boons"] = []; c.RUN["flagUid"] = c.RUN["fleet"][0]["uid"]
+	var syn := func(ws: Array) -> bool: return CaptainData.perk_pool(["steady"], [], {"weapons": ws}, true, 3.0, false).has("steady")
+	check(is_equal_approx(float(rcost.call(w_ac, 3, 0.0)) - float(rcost.call(w_ac, 3, 2.0)), 2.0)
+		and is_equal_approx(float(rcost.call(w_ac, 4, 0.0)) - float(rcost.call(w_ac, 4, 2.0)), 4.0)
+		and is_equal_approx(float(rcost.call(h_tur, 5, 0.0)) - float(rcost.call(h_tur, 5, 2.0)), 4.0) and reach_ok
+		and not bool(syn.call([{"k": "flak", "arc": "T", "r": 4, "opt": 2, "fall": 10}]))
+		and not bool(syn.call([{"k": "battery", "arc": "F", "r": 5, "opt": 3, "fall": 0}, {"k": "battery", "arc": "F", "r": 5, "opt": 5, "fall": 8}]))
+		and bool(syn.call([{"k": "battery", "arc": "F", "r": 5, "opt": 4, "fall": 4}])), "S1 range gains, reach, and mount predicate")
+	var legal_by: Dictionary = {"vs_harrow_t": _steady_ref_pool(c.newShip("vs_harrow_t", false)), "b_razor_s": _steady_ref_pool(c.newShip("b_razor_s", false))}
+	var vet_ok := true; var saw_r := false; var saw_c := false
+	for sd in range(32):
+		for tpl in ["vs_harrow_t", "b_razor_s"]:
+			var legal: Array = legal_by[tpl]
+			r.rng.rnd_seed(sd); var rp: Array = r.newShip(tpl, true)["cap"]["perks"]
+			c.seed_rng(sd); var cp: Array = c.newShip(tpl, true)["cap"]["perks"]
+			var psh: Dictionary = c.newShip(tpl, false); psh["cap"]["pending"] = 1.0
+			var dealt: bool = c._offer_perks(psh); var poff: Array = psh["cap"]["offer"]
+			vet_ok = vet_ok and dealt and rp.size() == 1 and cp.size() == 1 and poff.size() == 2 and poff[0] != poff[1] and legal.has(rp[0]) and legal.has(cp[0]) and legal.has(poff[0]) and legal.has(poff[1])
+		r.rng.rnd_seed(sd)
+		if (r.newShip("harrow", true)["cap"]["perks"] as Array).has("steady"): saw_r = true
+		c.seed_rng(sd); var hsh: Dictionary = c.newShip("harrow", false); hsh["cap"]["pending"] = 1.0
+		if c._offer_perks(hsh) and (hsh["cap"]["offer"] as Array).has("steady"): saw_c = true
+	r.rng.rnd_seed(17); var rt1: Dictionary = r.newShip("vs_harrow_t", true); var rs1: int = r.rng.rng_u32()
+	r.rng.rnd_seed(17); var rt2: Dictionary = r.newShip("vs_harrow_t", true); var rs2: int = r.rng.rng_u32()
+	c.UID = 100; c.seed_rng(17); var ct1: Dictionary = c.newShip("b_razor_s", true); var cd1: bool = c._offer_perks(ct1); var cs1: int = c.rng.rng_u32()
+	c.UID = 100; c.seed_rng(17); var ct2: Dictionary = c.newShip("b_razor_s", true); var cd2: bool = c._offer_perks(ct2); var cs2: int = c.rng.rng_u32()
+	var uh: Dictionary = c.newShip("harrow", false); uh["cap"]["pending"] = 1.0
+	c.seed_rng(29); var ud: bool = c._offer_perks(uh); var unext: float = c.rnd()
+	c.seed_rng(29); var uref: Array = c.shuffle(_steady_ref_pool(uh)).slice(0, 2); var unext_ref: float = c.rnd()
+	check(vet_ok and saw_r and saw_c and rt1["cap"]["perks"] == rt2["cap"]["perks"] and rs1 == rs2
+		and cd1 and cd2 and ct1["cap"]["perks"] == ct2["cap"]["perks"] and ct1["cap"]["offer"] == ct2["cap"]["offer"] and cs1 == cs2
+		and ud and uh["cap"]["offer"] == uref and unext == unext_ref, "S2 veteran/promotion gates, twins, and unaffected RNG")
+	var s: Dictionary = c.newShip("vs_harrow_t", false); var scap: Dictionary = s["cap"]
+	c.RUN["fleet"] = [s]; c.RUN["flagUid"] = s["uid"]; c.promote_after = Callable(); scap["perks"] = ["flanker", "hunter"]
+	var owned_ok: bool = c._captain_perk_pool(s) == ["lanceadept", "laststand", "rapid"]
+	scap["perks"] = ["steady"]; owned_ok = owned_ok and c._captain_perk_pool(s) == ["flanker", "hunter", "lanceadept", "laststand", "rapid"]
+	scap["perks"] = []; scap["rank"] = 2.0; scap["pending"] = 1.0; scap["offer"] = ["rapid", "flanker"]; var rng0: int = c.rng.rng_u32()
+	var cache_ok: bool = not c._offer_perks(s) and scap["offer"] == ["rapid", "flanker"] and c.rng.rng_u32() == rng0
+	scap["offer"] = ["steady", "rapid"]
+	var stale_ok: bool = c._offer_perks(s) and (scap["offer"] as Array).size() == 2 and not (scap["offer"] as Array).has("steady")
+	scap["perks"] = ["flanker", "hunter", "lanceadept", "laststand"]; scap["offer"] = null; scap["pending"] = 1.0
+	var one_ok: bool = c._offer_perks(s) and scap["offer"] == ["rapid"]
+	c.ACT_takePerk(str(s["uid"]) + ":rapid")
+	one_ok = one_ok and (scap["perks"] as Array).has("rapid") and float(scap["pending"]) == 0.0 and scap["offer"] == null
+	scap["rank"] = 4.0; scap["pending"] = 1.0; scap["offer"] = ["steady"]; var rng_e: int = c.rng.rng_u32(); var moved := [false]
+	c.promoteModal(str(s["uid"]), func() -> void: moved[0] = true)
+	var empty_ok: bool = moved[0] and c.modal_d == null and c.rng.rng_u32() == rng_e and float(scap["pending"]) == 0.0 and int(scap["rank"]) == 4 and (scap["offer"] as Array).is_empty()
+	check(owned_ok and cache_ok and stale_ok and one_ok and empty_ok, "S3 owned, cached, stale, 1-choice, and empty-pool exit")
+	var tm_cap: Dictionary = CaptainData.make("captain:c18", "sunward", "Thessaly Morrow", c.RANK_XP[2], 2, ["steady"])
+	CaptainData.update_trait(tm_cap, c.PERKS); CaptainData.assign_portrait(tm_cap, {})
+	var buy_case := func(res: Array) -> Array:
+		c.UID = 200; c.seed_rng(77); c.newRun("vex", "sunward", {}); c.RUN["credits"] = 500.0; c.RUN["cpCap"] = 20.0; c.RUN["reserve"] = res
+		c.shipyardScreen({"id": "yard_5161", "type": "shipyard", "col": 1, "stock": {"hulls": ["vs_harrow_t"], "cap": [], "mods": [], "sold": []}})
+		c.seed_rng(42); c.ACT_buyHull("vs_harrow_t")
+		return [c.RUN["fleet"][-1], c.rng.rng_u32(), float(c.RUN["credits"])]
+	var ctrl: Array = buy_case.call([]); var rec: Array = buy_case.call([{"cap": tm_cap.duplicate(true), "from": "Harrow"}])
+	var bought: Dictionary = rec[0]; var bcap: Dictionary = bought["cap"]; bcap["pending"] = 1.0; bcap["offer"] = null
+	var p_dealt: bool = c._offer_perks(bought); var p_off: Array = bcap["offer"]
+	c.RUN["reserve"] = [{"cap": tm_cap.duplicate(true), "from": "Harrow"}]
+	var via_new: Dictionary = c.newShip("vs_harrow_t", false)
+	check(bcap["full_name"] == "Thessaly Morrow" and bcap["captain_id"] == "captain:c18" and bcap["callsign"] == tm_cap["callsign"]
+		and bcap["portrait_id"] == tm_cap["portrait_id"] and int(bcap["rank"]) == 2 and bcap["perks"] == ["steady"]
+		and bought["name"] == (ctrl[0] as Dictionary)["name"] and rec[1] == ctrl[1] and is_equal_approx(float(rec[2]), float(ctrl[2]))
+		and p_dealt and p_off.size() == 2 and not p_off.has("steady") and via_new["cap"]["perks"] == ["steady"],
+		"S4 reserve transfer onto vs_harrow_t keeps owned Steady hand, identity, cost and seeded draw")
+	var prop_ok := true; var all_ids: Array = CaptainData.offer_ids(c.PERKS); c.promote_after = func() -> void: pass
+	for s_idx in range(60):
+		c.seed_rng(5161 + s_idx)
+		var tpl: String = "vs_harrow_t" if s_idx % 7 == 0 else ("b_razor_s" if s_idx % 7 == 1 else str(tpls[(s_idx * 13) % tpls.size()]))
+		c.RUN["boons"] = [{"id": "L_iron", "r": 3}] if s_idx % 5 == 0 else []; c.RUN["relics"] = ["coolant"] if s_idx % 4 == 2 else []
+		c.RUN["aspect"] = "lancer" if s_idx % 4 == 0 else null; c.RUN["reserve"] = []
+		var sh: Dictionary = c.newShip(tpl, false); sh["mk"] = 1 + (s_idx % 3); c.RUN["fleet"] = [sh]; c.RUN["flagUid"] = sh["uid"]
+		var owned: Array = (["steady"] if s_idx % 3 == 0 else []) + (["stubborn"] if s_idx % 8 == 0 else [])
+		for id in c.shuffle(all_ids.duplicate()).slice(0, s_idx % 7):
+			if not owned.has(id): owned.append(id)
+		var cap: Dictionary = sh["cap"]; cap["perks"] = owned.duplicate(); cap["pending"] = 1.0; cap["offer"] = null
+		var pool: Array = c._captain_perk_pool(sh); var ref: Array = _steady_ref_pool(sh); var snap_rng: int = c.rng.rng_s
+		var dealt: bool = c._offer_perks(sh); var off1: Array = (cap["offer"] as Array).duplicate(); var rng1: int = c.rng.rng_u32()
+		cap["offer"] = null; cap["pending"] = 1.0; c.rng.rng_s = snap_rng; var dealt2: bool = c._offer_perks(sh)
+		prop_ok = prop_ok and pool == ref and dealt == dealt2 and cap["offer"] == off1 and c.rng.rng_u32() == rng1 and cap["perks"] == owned
+		if pool.is_empty(): prop_ok = prop_ok and not dealt and off1.is_empty() and float(cap["pending"]) == 0.0
+		else:
+			prop_ok = prop_ok and dealt and off1.size() == mini(2, pool.size()) and (off1.size() < 2 or off1[0] != off1[1]) and off1.all(func(p: String) -> bool: return pool.has(p) and not owned.has(p))
+			c.ACT_takePerk(str(sh["uid"]) + ":" + str(off1[0]))
+			prop_ok = prop_ok and (cap["perks"] as Array).has(off1[0]) and not c._captain_perk_pool(sh).has(off1[0]) and float(cap["pending"]) == 0.0
+	c.RUN["boons"] = []; c.RUN["relics"] = []; c.RUN["aspect"] = null; c.yard_node = null; c.promote_after = Callable(); c.fixed_clock = prev_clock
+	check(prop_ok, "S5 Tier 2 seeded property sequences preserve pool parity, owned perks, offers and determinism")
 
 
 func _warlord() -> void:
