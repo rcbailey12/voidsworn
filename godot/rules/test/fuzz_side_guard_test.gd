@@ -632,10 +632,15 @@ func c_battles() -> String:
 	for i in BURNING_LINES:
 		var eff: int = 36 + i % 12 + stride
 		hunt("battle", eff, [["burn", 0, 0]] + KIT.line(2000 + i + stride, KIT.BURNING, BURNING_STEPS))
-	return K.floors({"enemy shot": 56, "enemy move": 16, "enemy turn": 6, "enemy ram": 2, "wings launched, enemy": 3, "wings launched, player": 5, "your wing shot": 2, "enemy brace": 1, "enemy AI ability": 4, "your shot": 53, "your move": 19, "your ram": 4,
+	var floor_rows: Dictionary = ({"enemy shot": 56, "enemy move": 16, "enemy turn": 6, "enemy ram": 2, "wings launched, enemy": 3, "wings launched, player": 5, "your wing shot": 2, "enemy brace": 1, "enemy AI ability": 4, "your shot": 53, "your move": 19, "your ram": 4,
 		"your ability reload": 1, "your ability surge": 2, "your ability reclaim": 2, "your ability regrow": 1, "round": 64, "break": 13, "shots at a last point of hull": 7,
 		"boss set burning": 12, "burning boss without shields": 35, "enemy shots asked about": 540}.merged(each({"boss Command, ": 2, "steps on a burning boss, ": 24}, R.BOSS_CMD.keys()))
 		.merged(each({"your Command, ": 2}, commands())).merged(each({"enemy ability ": 1}, ["blink", "evasive", "focus", "frenzy", "nova", "overburn", "phase", "surge"])))
+	if _seed_offset != 0:
+		var note: String = K.floors(floor_rows)
+		print("info  fuzz_side_guard seed_offset=%d coverage (%s)" % [_seed_offset, "all default floors met" if note == "" else "below default floors: " + note])
+		return ""
+	return K.floors(floor_rows)
 
 func play_battle(_case: String, seed_n: int, ops: Array) -> String:
 	K.deal(K.battle(seed_n), seed_n % 48 >= 36); var was: Dictionary = K.photo()

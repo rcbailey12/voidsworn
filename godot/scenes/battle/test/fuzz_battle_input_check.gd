@@ -79,11 +79,14 @@ func _run() -> void:
 	var floors := FLOORS.duplicate()
 	for kind in KEYS.keys() + CLICKS + BUTTONS + ["gun", "right", "hold", "free", "late", "frame", "settle"]:
 		floors["op " + kind] = 1
-	var missing := kit.floors(floors)
-	var bad := not kit.fails.is_empty() or missing != ""
-	if missing != "" and kit.fails.is_empty():
+	var missing: String = kit.floors(floors)
+	var floor_fail: bool = off == 0 and missing != ""
+	var bad: bool = not kit.fails.is_empty() or floor_fail
+	if floor_fail and kit.fails.is_empty():
 		printerr("FAIL coverage: ", missing)
 		printerr("  repro: godot --headless --path godot --script %s -- --case=%s --seed=1 --ops=" % [SCRIPT, "wide" if wide else "sweep"])
+	elif off != 0:
+		print("info  fuzz_battle_input seed_offset=%d coverage (%s)" % [off, "all default floors met" if missing == "" else "below default floors: " + missing])
 	var totals := {}
 	for key in FLOORS:
 		totals[key] = kit.seen.get(key, 0)

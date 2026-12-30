@@ -86,6 +86,14 @@ async function run() {
   }));
   assert.deepEqual(mixedCommit.alerts.map(a => a.id), ['merge_bypass'], 'mixed Board-log + code landing is not exempt');
 
+  // 5b. Partial fixture omitting comments/reviews (undefined) does not false-flag missing receipt.
+  const partialFixture = probe.evaluate(baseData({
+    main_commits: [
+      { sha: SHA('f'), parents: [SHA('e')], message: 'Partial commit data (#5124)', files: ['godot/rules/rules.gd'] },
+    ],
+  }));
+  assert.deepEqual(partialFixture.alerts, [], 'omitted comments/reviews must not trigger false-positive merge_bypass');
+
   // 6. live() reads commits?sha=main&per_page=15 via GET only and wires comments/reviews cleanly.
   const asked = [];
   const mockGet = async (route, pages) => {

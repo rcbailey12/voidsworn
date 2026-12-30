@@ -178,7 +178,7 @@ function mergeBypasses(commits) {
     const parents = Array.isArray(commit.parents) ? commit.parents.length : Number(commit.parents || 0);
     const pr = Number.isInteger(commit.pr) ? commit.pr : prNumberOf(commit.message ?? commit.commit?.message);
     if (parents > 1) hits.push(`${pr ? `#${pr}@` : ''}${sha} (${parents} parents)`);
-    else if (pr && commit.comments !== null && commit.reviews !== null && !hasVerdictReceipt([...(commit.comments || []), ...(commit.reviews || [])])) {
+    else if (pr && Array.isArray(commit.comments) && Array.isArray(commit.reviews) && !hasVerdictReceipt([...commit.comments, ...commit.reviews])) {
       hits.push(`#${pr}@${sha} missing review_verdict.js receipt`);
     }
   }

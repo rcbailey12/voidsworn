@@ -103,9 +103,14 @@ func c_battles() -> String:
 	for seed_n in BATTLES:
 		var eff: int = seed_n + stride
 		K.hunt("battle", eff, KIT.line(eff + 200, ORDERS, STEPS), func(line: Array) -> String: return play("battle", eff, line))
-	return K.floors({"refused calls": 300, "prompts": 60, "stale answers": 40, "made-up answers": 20, "moves taken back": 40, "Classic turns": 60, "battles that ended": 12, "deaths of the acting ship": 30, "enemies that died while queued": 10,
+	var floor_rows: Dictionary = {"refused calls": 300, "prompts": 60, "stale answers": 40, "made-up answers": 20, "moves taken back": 40, "Classic turns": 60, "battles that ended": 12, "deaths of the acting ship": 30, "enemies that died while queued": 10,
 		"turns of a wreck with others behind it": 5, "Commands": 60, "late orders": 150, "calls for the other mode": 40, "orders after which nothing can be taken back": 200, "ships that ended with nothing left": 5,
-		"undos that were not allowed": 200, "may answers, taken": 20, "may answers, not offered": 15, "role answers, taken": 12, "role answers, not offered": 4, "rolechange answers, taken": 5})
+		"undos that were not allowed": 200, "may answers, taken": 20, "may answers, not offered": 15, "role answers, taken": 12, "role answers, not offered": 4, "rolechange answers, taken": 5}
+	if _seed_offset != 0:
+		var note: String = K.floors(floor_rows)
+		print("info  fuzz_turn_flow seed_offset=%d coverage (%s)" % [_seed_offset, "all default floors met" if note == "" else "below default floors: " + note])
+		return ""
+	return K.floors(floor_rows)
 
 func c_blocked() -> String:
 	for seed_n in HOLDERS.size(): K.hunt("blocked", seed_n, KIT.line(seed_n + 300, OPENING, 3) + [["starve", seed_n, 0]], func(line: Array) -> String: return play("blocked", seed_n, line))
