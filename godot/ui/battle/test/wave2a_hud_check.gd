@@ -716,12 +716,11 @@ func _check_deck(h) -> void:
 	h.hide_tipcard()
 
 
-# Issue 5236 (FH-01A): tipcard Got it uses the quiet secondary skin so End ship keeps the one Ember CTA.
+# Issue 5236 (FH-01A): tipcard Got it uses the quiet secondary skin while keeping row height and tip_ok callback.
 func _check_tipcard_got_it(h: PreviewHUD) -> void:
 	h.show_tipcard("ship_up", "Your ship is up", "Plan its move, then confirm.")
 	await _frames(1)
-	var got_it: Button = null
-	var off_btn: Button = null
+	var got_it: Button = null; var off_btn: Button = null
 	if h.tipcard != null:
 		for node: Node in h.tipcard.find_children("*", "Button", true, false):
 			var btn: Button = node as Button
@@ -736,20 +735,18 @@ func _check_tipcard_got_it(h: PreviewHUD) -> void:
 			if got_it.has_theme_stylebox_override(st): quiet_boxes = false
 		var got_box: StyleBox = got_it.get_theme_stylebox("normal")
 		var pri_box: StyleBox = pri_btn.get_theme_stylebox("normal")
-		var got_col: Color = got_it.get_theme_color("font_color")
-		var pri_col: Color = pri_btn.get_theme_color("font_color")
+		var tip_row: Control = got_it.get_parent() as Control
 		check(quiet_boxes and not got_it.has_theme_color_override("font_color") and not got_it.has_theme_font_override("font")
 			and got_box == off_btn.get_theme_stylebox("normal") and got_box is StyleBoxFlat
 			and pri_btn.has_theme_stylebox_override("normal") and pri_box is StyleBoxTexture and got_box != pri_box
-			and got_col == HUD.S_TEXT and got_col != pri_col,
+			and got_it.get_theme_color("font_color") == HUD.S_TEXT and got_it.get_theme_color("font_color") != pri_btn.get_theme_color("font_color"),
 			"tipcard: Got it uses quiet secondary style distinct from primary Ember CTA (%s vs %s)" % [got_box.get_class(), pri_box.get_class()])
-		h.root.remove_child(pri_btn)
-		pri_btn.free()
+		check(tip_row != null and is_equal_approx(tip_row.get_combined_minimum_size().y, pri_btn.get_combined_minimum_size().y),
+			"tipcard: button row preserves primary CTA height (%.1f vs %.1f)" % [tip_row.get_combined_minimum_size().y if tip_row != null else -1.0, pri_btn.get_combined_minimum_size().y])
+		h.root.remove_child(pri_btn); pri_btn.free()
 		var tip_acts: Array = []
 		var on_tip_act: Callable = func(act: String, arg: Variant) -> void: tip_acts.append([act, arg])
-		h.action.connect(on_tip_act)
-		got_it.pressed.emit()
-		h.action.disconnect(on_tip_act)
+		h.action.connect(on_tip_act); got_it.pressed.emit(); h.action.disconnect(on_tip_act)
 		check(tip_acts == [["tip_ok", "ship_up"]], "tipcard: pressing Got it emits tip_ok with tip id (%s)" % str(tip_acts))
 	h.hide_tipcard()
 	await _frames(1)
