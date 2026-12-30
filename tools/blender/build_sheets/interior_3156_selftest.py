@@ -25,6 +25,13 @@ FACTIONS = ('hegemony', 'corsair', 'deathless', 'ithar')
 SUNWARD = ('voidsworn_S10', 'voidsworn_S8', 'voidsworn_S9O', 'voidsworn_S11', 'voidsworn_V17', 'voidsworn_V18')
 LAMPS = {'hegemony': 'directorate_lens', 'hullbreakers': 'work_lamp', 'eclipse': 'violet_bus',
          'voidsworn': 'vigil_lamp', 'ithar': 'gw_in_light'}
+# Approved V16-HYBRID watch-bridge forward (+X) embrasure faces on voidsworn_S10.
+# Only these two objects may miss a +X exterior ray hit, in these exact face counts;
+# every other axis (-X, +Y, -Y, +Z, -Z) and every other interior object must stay 0.
+V16_WATCH_EMBRASURE = {
+    'in_rb_watch_frame': 113,
+    'in_rb_watch_embar': 70,
+}
 
 
 def snapshot(scene):
@@ -385,6 +392,8 @@ def check(root, scene, ship, banks=0):
         faces.extend(tuple(offset+i for i in f.vertices) for f in ob.data.polygons)
     tree = BVHTree.FromPolygons(verts, faces)
     axes = [Vector(v) for v in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))]
+    watch_embrasure = V16_WATCH_EMBRASURE if ship['ship'] == 'voidsworn_S10' else {}
+    embrasure_counts = {}
     outside = degenerate = triangles = 0
     volume = 0.0
     zones, bays, ribs = {}, {}, []
@@ -397,17 +406,35 @@ def check(root, scene, ship, banks=0):
         assert vol > 0, (ob.name, 'non-positive signed volume', vol)
         volume += vol
         points = [ob.matrix_world @ v.co for v in mesh.vertices]
+        is_embrasure = (not banks) and (ob.name in watch_embrasure)
         if not banks:
-            hidden = [all(tree.ray_cast(p, axis)[0] is not None for axis in axes) for p in points]
+            if is_embrasure:
+                hidden_other = [all(tree.ray_cast(p, axis)[0] is not None for axis in axes[1:]) for p in points]
+                hidden_fwd = [tree.ray_cast(p, axes[0])[0] is not None for p in points]
+            else:
+                hidden = [all(tree.ray_cast(p, axis)[0] is not None for axis in axes) for p in points]
         before = outside, degenerate
+        fwd_open = 0
         for face in mesh.loop_triangles:
             triangles += 1
             a, b, c = face.vertices
             degenerate += int(face.area <= 0.0)
             centre = (points[a] + points[b] + points[c]) / 3
             if not banks:
-                outside += int(not (hidden[a] and hidden[b] and hidden[c] and
-                                   all(tree.ray_cast(centre, axis)[0] is not None for axis in axes)))
+                if is_embrasure:
+                    other_ok = (hidden_other[a] and hidden_other[b] and hidden_other[c]
+                                and all(tree.ray_cast(centre, axis)[0] is not None for axis in axes[1:]))
+                    fwd_ok = (hidden_fwd[a] and hidden_fwd[b] and hidden_fwd[c]
+                              and tree.ray_cast(centre, axes[0])[0] is not None)
+                    if not other_ok:
+                        outside += 1
+                    elif not fwd_ok:
+                        fwd_open += 1
+                else:
+                    outside += int(not (hidden[a] and hidden[b] and hidden[c] and
+                                       all(tree.ray_cast(centre, axis)[0] is not None for axis in axes)))
+        if is_embrasure:
+            embrasure_counts[ob.name] = fwd_open
         if before != (outside, degenerate):
             print('MESH', ob.name, 'outside', outside-before[0], 'degenerate', degenerate-before[1], flush=True)
         for mat in mesh.materials:
@@ -420,6 +447,10 @@ def check(root, scene, ship, banks=0):
                 points, [tuple(p.vertices) for p in mesh.polygons]))
         if ob.get('bay_member') in ('frame', 'truss') or mesh.materials[0].name in ('frame', 'gw_in_frame', 'cd5_frame'):
             ribs.extend((points[e.vertices[0]], points[e.vertices[1]]) for e in mesh.edges)
+    if not banks and watch_embrasure:
+        assert embrasure_counts == watch_embrasure, (
+            f'voidsworn_S10 watch embrasure +X-only face counts mismatch: '
+            f'got {embrasure_counts}, expected {watch_embrasure}')
     faction = ship['faction']
     if faction in LAMPS:
         print('Recessed lenses', check_lenses(inside, faction, ship['ship']), flush=True)
@@ -430,8 +461,11 @@ def check(root, scene, ship, banks=0):
             if ship['ship'] == 'voidsworn_V17':
                 assert {'in_fire_control_port', 'in_fire_control_stbd'} <= bays
                 assert 'in_deck_fire_control' not in scene.objects
-        return dict(triangles=triangles, outside_hull=outside, degenerate=degenerate, volume=volume,
-                    ratio=ratio, open_bays=banks or len(bays), missed=[], palette=zones)
+        result = dict(triangles=triangles, outside_hull=outside, degenerate=degenerate, volume=volume,
+                      ratio=ratio, open_bays=banks or len(bays), missed=[], palette=zones)
+        if watch_embrasure:
+            result['watch_embrasure'] = embrasure_counts
+        return result
     assert bays and ribs
     # A frame has to occupy both sides of the opening and leave a clear
     # central throat. The upper and lower courses must be distinct.
@@ -557,6 +591,15 @@ def check_trim_maps():
     print('PASS interior trim recipes', flush=True)
 
 
+def row_ok(name, ref, row):
+    parity = ref['hardpoints'] == row['hardpoints']
+    embrasure_ok = (row.get('watch_embrasure') == V16_WATCH_EMBRASURE
+                    if name == 'voidsworn_S10' else True)
+    ok = (parity and embrasure_ok and row['open_bays'] and row['volume'] > 0
+          and not row['outside_hull'] and not row['degenerate'] and not row['missed'])
+    return parity, ok
+
+
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('blender')
@@ -598,9 +641,7 @@ def run():
                     results.append(json.loads(path.read_bytes()))
             if len(results) == 2:
                 ref, row = results
-                parity = ref['hardpoints'] == row['hardpoints']
-                ok = (parity and row['open_bays'] and row['volume'] > 0 and not row['outside_hull']
-                      and not row['degenerate'] and not row['missed'])
+                parity, ok = row_ok(name, ref, row)
                 print('PASS' if ok else 'FAIL', name, 'parity', parity,
                       {k: v for k, v in row.items() if k not in ('palette', 'hardpoints')}, flush=True)
                 if ok:
