@@ -79,6 +79,18 @@ vec3 apply_outer_cap(vec3 col, float r, vec3 cap, out float fade_out) {
 	float peak = max(col.r, max(col.g, col.b));
 	return col * mix(1.0, peak > 1e-4 ? min(1.0, cap.z / peak) : 1.0, enter) * fade_out;
 }
+vec3 apply_rim_cap(vec3 col, float r, float dop, vec4 cap) {
+	if (cap.z <= 0.0 || cap.y <= cap.x) { return col; }
+	float east = smoothstep(0.15, 0.75, dop);
+	float t = smoothstep(cap.x, cap.y, r + east * (cap.y - cap.x) * 0.35);
+	float lim = max(mix(cap.z, cap.w, t), 1e-4);
+	col *= mix(1.0, mix(0.62, 0.30, east), t);
+	float pk = max(col.r, max(col.g, col.b));
+	float knee = lim * 0.55;
+	if (pk <= knee) { return col; }
+	float span = max(lim - knee, 1e-4);
+	return col * ((knee + span * ((pk - knee) / (pk - knee + span))) / pk);
+}
 """
 
 # Map-only Hollow Sun crown stage profile shared by LENS (High/Max) and map3d_shaders.gd BH_LENSED (Low/Compatibility).
@@ -150,19 +162,50 @@ uniform float front_only = 0.0;
 uniform vec3 hole_center = vec3(0.0);
 uniform float inner = 0.0;     // 1: draw only the inner, dense part (the outer part is DISC_SOFT)
 uniform vec3 outer_cap = vec3(0.0);
+uniform vec4 rim_cap = vec4(0.0);
+uniform sampler2D disc_tex : filter_linear_mipmap, repeat_enable;
+uniform float has_disc_tex = 0.0;
 """ + RING_NOISE + """
 varying vec3 vL;
 varying vec3 vW;
 void vertex() { vL = VERTEX; vW = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
-vec3 disc_col(vec2 q, out float dens) {
+vec3 disc_tex_phase(float phi, float log_r, float u, float lod, float lod2) {
+	float orbit = phi * (1.0 / 6.28318530718);
+	vec4 t1 = textureLod(disc_tex, vec2(orbit + log_r * 0.24, u), lod);
+	vec2 warp = vec2(t1.g - 0.5, t1.g - t1.a);
+	vec4 t2 = textureLod(disc_tex, vec2(orbit + log_r * 0.37 + 0.31, u * 1.4 + 0.17) + warp * vec2(0.035, 0.075), lod2);
+	return vec3(clamp(0.02 + 0.92 * mix(t1.g, t2.g, 0.30), 0.0, 1.0),
+		clamp(0.18 + 1.05 * mix(t1.r, t2.r, 0.38), 0.0, 1.0),
+		smoothstep(0.22, 0.72, t1.b * (0.50 + t2.g * 0.40) + t2.b * 0.46));
+}
+vec3 disc_tex_flow(vec2 q, float r, float u, float ang, float omega, float flow_t, out float tex_w) {
+	tex_w = 0.0;
+	if (has_disc_tex < 0.5) { return vec3(0.5, 0.5, 0.0); }
+	vec2 rd = q / max(r, 1e-4); vec2 td = vec2(-rd.y, rd.x);
+	vec2 inv_s = vec2(1.0 / (6.28318530718 * max(r, 1e-4)), 1.0 / max(r_out - r_in, 1e-4)) * vec2(textureSize(disc_tex, 0));
+	vec2 dqx = dFdx(q); vec2 dqy = dFdy(q);
+	float fp = max(length(vec2(dot(dqx, td), dot(dqx, rd)) * inv_s), length(vec2(dot(dqy, td), dot(dqy, rd)) * inv_s));
+	tex_w = smoothstep(0.95, 2.8, fp);
+	if (tex_w < 0.001) { return vec3(0.5, 0.5, 0.0); }
+	float log_r = log(max(r / max(r_in, 1e-4), 1.0));
+	float lod = log2(max(fp, 1.0)); float lod2 = log2(max(fp * 1.4, 1.0));
+	vec3 ph = disc_flow_phases(flow_t);
+	if (1.0 - ph.z < 0.001) { return disc_tex_phase(ang + ph.y * omega + DISC_FLOW_PHASE_B_PHI, log_r, u, lod, lod2); }
+	if (ph.z < 0.001) { return disc_tex_phase(ang + ph.x * omega, log_r, u, lod, lod2); }
+	return mix(disc_tex_phase(ang + ph.x * omega, log_r, u, lod, lod2), disc_tex_phase(ang + ph.y * omega + DISC_FLOW_PHASE_B_PHI, log_r, u, lod, lod2), ph.z);
+}
+vec3 disc_col(vec2 q, out float dens, out vec3 tex_s, out float tex_w) {
 	float r = length(q);
 	float u = clamp((r - r_in) / (r_out - r_in), 0.0, 1.0);
-	float ang = atan(q.y, q.x);
+	float ang = r > 1e-5 ? atan(q.y, q.x) : 0.0;
 	float omega = 1.0 / pow(max(r / r_in, 1.0), 1.5);
 	float t = use_local_t > 0.5 ? local_t : scene_t;
 	float flow_t = mod(spin_phase + t * spin, 6.28318530718);
 	float sp = ring_fbm_flow(ang + log(r) * 2.0, omega, flow_t, 3.0, r * 1.5);
 	float sp2 = ring_fbm_flow(ang - log(r) * (4.0 / 7.0), omega, flow_t, 7.0, r * 4.0 + 3.0);
+	tex_s = disc_tex_flow(q, r, u, ang, omega, flow_t, tex_w);
+	sp = mix(sp, tex_s.x, tex_w * 0.80);
+	sp2 = mix(sp2, tex_s.y, tex_w * 0.70);
 	dens = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.7, 1.0, u)) * (0.55 + 0.7 * sp) * (0.75 + 0.45 * sp2);
 	vec3 c = mix(hot, warm, smoothstep(0.0, 0.3, u));
 	c = mix(c, cool, smoothstep(0.3, 1.0, u));
@@ -170,8 +213,8 @@ vec3 disc_col(vec2 q, out float dens) {
 }
 void fragment() {
 	vec2 q = vL.xz;
-	float dens;
-	vec3 c = disc_col(q, dens);
+	float dens; vec3 tex_s; float tex_w;
+	vec3 c = disc_col(q, dens, tex_s, tex_w);
 	// Doppler beaming: the gas moving toward the camera brightens and blues
 	vec3 tang = normalize((MODEL_MATRIX * vec4(-q.y, 0.0, q.x, 0.0)).xyz);
 	vec3 V = normalize(CAMERA_POSITION_WORLD - vW);
@@ -190,9 +233,9 @@ void fragment() {
 	float t = use_local_t > 0.5 ? local_t : scene_t;
 	float omega_f = 1.0 / pow(max(rr / r_in, 1.0), 1.5);
 	float flow_f = mod(spin_phase + t * spin, 6.28318530718);
-	float aa = atan(q.y, q.x);
-	float fil = ring_fbm_flow(aa + log(rr) * (30.0 / 22.0), omega_f, flow_f, 22.0, rr * 9.0);
-	float lane = smoothstep(0.62, 0.8, ring_fbm_flow(aa - log(rr) * 2.25, omega_f, flow_f, 4.0, rr * 2.2 + 7.0));
+	float aa = rr > 1e-5 ? atan(q.y, q.x) : 0.0;
+	float fil = mix(ring_fbm_flow(aa + log(rr) * (30.0 / 22.0), omega_f, flow_f, 22.0, rr * 9.0), tex_s.y, tex_w * 0.45);
+	float lane = mix(smoothstep(0.62, 0.8, ring_fbm_flow(aa - log(rr) * 2.25, omega_f, flow_f, 4.0, rr * 2.2 + 7.0)), tex_s.z, tex_w * 0.75);
 	c *= (0.85 + 0.3 * fil) * (1.0 - 0.5 * lane);
 	vec3 Nw = normalize((MODEL_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 	float graz = 1.0 - abs(dot(Nw, V));
@@ -206,13 +249,13 @@ void fragment() {
 	if (u0 < 0.6) { discard; }
 	float body = dens / max(ramp, 1e-3);
 	float cap_fade = 1.0;
-	ALBEDO = apply_outer_cap(c * body * gain, rr, outer_cap, cap_fade);
+	ALBEDO = apply_outer_cap(apply_rim_cap(c * body * gain, rr, dop, rim_cap), rr, outer_cap, cap_fade);
 	ALPHA = clamp(ramp * smoothstep(0.04, 0.5, body), 0.0, 1.0) * cap_fade;
 #else
 	if (inner > 0.5 && u0 > 0.64) { discard; }
 	if (dens < 0.035) { discard; }
 	float cap_fade = 1.0;
-	ALBEDO = apply_outer_cap(c * dens * gain, rr, outer_cap, cap_fade);
+	ALBEDO = apply_outer_cap(apply_rim_cap(c * dens * gain, rr, dop, rim_cap), rr, outer_cap, cap_fade);
 #endif
 }
 """
@@ -242,6 +285,7 @@ uniform vec3 hot = vec3(1.0, 0.85, 0.65);
 """ + RING_NOISE + """
 uniform vec3 cool = vec3(0.6, 0.16, 0.05);
 uniform vec3 outer_cap = vec3(0.0);
+uniform vec4 rim_cap = vec4(0.0);
 varying vec3 vL;
 varying vec3 vW;
 void vertex() { vL = VERTEX; vW = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
@@ -262,7 +306,7 @@ void fragment() {
 	vec3 tang = normalize((MODEL_MATRIX * vec4(-q.y, 0.0, q.x, 0.0)).xyz);
 	c *= 1.0 + 0.6 * dot(tang, V);
 	float cap_fade = 1.0;
-	ALBEDO = apply_outer_cap(plasma_color(c) * dens * gain * (0.35 + 0.65 * graz), r, outer_cap, cap_fade);
+	ALBEDO = apply_outer_cap(apply_rim_cap(plasma_color(c) * dens * gain * (0.35 + 0.65 * graz), r, dot(tang, V), rim_cap), r, outer_cap, cap_fade);
 }
 """
 
@@ -296,6 +340,8 @@ uniform float local_t = 0.0;
 uniform float disc_r_solid = 2.9;
 uniform int map_stage = 0;
 uniform float calm = 0.0;
+uniform bool crown_arch = false;
+uniform vec2 crown_caps = vec2(1.65, 2.15);
 """ + RING_NOISE + MAP_CROWN_LIB + """
 varying vec2 vUv;
 varying vec4 vCenterClip;
@@ -488,7 +534,9 @@ void fragment() {
 	// F4: a smooth change from the upper arc to the lower one (a hard step drew a seam at top-dead-centre, Argon 4.1)
 	vec2 arch_up = map_stage > 0 ? vec2(ax2.y, -ax2.x) : up2;
 	float up = smoothstep(-0.35, 0.35, dot(pd, arch_up));
-	float w_out = mix(1.4, 1.62, up);
+	vec2 crown_up = crown_arch ? vec2(ax2.y, -ax2.x) : arch_up;
+	float up_w = crown_arch ? smoothstep(-0.35, 0.35, dot(pd, crown_up)) : up;
+	float w_out = mix(1.4, 1.62, up_w);
 	float band = smoothstep(1.035, 1.07, ts) * (1.0 - smoothstep(w_out - 0.12, w_out, ts));
 	float u = clamp((ts - 1.05) / (w_out - 1.05), 0.0, 1.0);
 	float ang = atan(pd.y, pd.x);
@@ -497,7 +545,7 @@ void fragment() {
 	float sp = ring_fbm(ang + arc_ang + log(max(ts, 1.0)) * (8.0 / 12.0), 12.0, ts * 7.0);
 	vec3 c = mix(vec3(1.0, 0.92, 0.8), vec3(1.0, 0.55, 0.2), smoothstep(0.0, 0.35, u));
 	c = mix(c, vec3(0.55, 0.12, 0.04), smoothstep(0.35, 1.0, u)) * (2.2 - 1.6 * u);
-	float arc = band * pow(across, 0.7) * (0.55 + 0.7 * sp) * mix(0.8, 1.0, up);
+	float arc = band * pow(across, 0.7) * (0.55 + 0.7 * sp) * mix(0.8, 1.0, up_w);
 	// which end of the long axis turns toward the camera
 	vec3 endp = H + A * disc_r_mid;
 	vec3 qE = transpose(disc_basis) * (endp - H);
@@ -513,6 +561,9 @@ void fragment() {
 	if (map_stage > 0) {
 		float side_s = clamp(dot(pd, ax2), -1.0, 1.0) * (dopR < 0.0 ? -1.0 : 1.0);
 		arc_col = plasma_color(hs_map_crown_rgb(map_stage, c, u, side_s, clamp(dot(pd, arch_up), -1.0, 1.0), sp, band)) * arc_gain;
+	} else if (crown_arch) {
+		float side_s = clamp(dot(pd, ax2), -1.0, 1.0) * (dopR < 0.0 ? -1.0 : 1.0);
+		arc_col = plasma_color(hs_map_crown_rgb(3, c, u, side_s, clamp(dot(pd, crown_up), -1.0, 1.0), sp, band)) * arc_gain;
 	}
 	// the shadow and the photon ring: thin, sharp, hugging the shadow, a little brighter on the approaching side
 	float sh = 1.0 - smoothstep(0.98, 1.02, ts);
@@ -520,7 +571,15 @@ void fragment() {
 	float r2 = (ts - 1.06) / 0.05;
 	float ring = (exp(-r1 * r1) * 3.2 * (1.0 + 0.25 * beam) + exp(-r2 * r2) * 0.35) * photon;
 	float breath = calm > 0.5 ? 0.95 : (0.95 + 0.05 * sin(t * 0.7));
-	vec3 lensed = mix(col, vec3(0.0), sh) + (arc_col + ring_col * ring) * breath;
+	vec3 arc_rgb = arc_col * breath; vec3 ring_rgb = ring_col * ring * breath;
+	if (crown_arch) {
+		float px_ts = max(length(vec2(dFdx(ts), dFdy(ts))), 1e-5);
+		float rc = (ts - 1.031) / max(px_ts, 0.004);
+		ring_rgb += ring_col * (exp(-rc * rc) * 0.38 * smoothstep(1.5, 2.2, 0.011 / px_ts) * photon * breath);
+		arc_rgb *= min(1.0, crown_caps.x / max(max(arc_rgb.r, max(arc_rgb.g, arc_rgb.b)), 1e-4));
+		ring_rgb *= min(1.0, crown_caps.y / max(max(ring_rgb.r, max(ring_rgb.g, ring_rgb.b)), 1e-4));
+	}
+	vec3 lensed = mix(col, vec3(0.0), sh) + arc_rgb + ring_rgb;
 	col = mix(lensed, col, front);
 	ALBEDO = col;
 	// issue 3217: fade out well inside the quad (r = 1 is its inscribed circle) so no edge of it can show
