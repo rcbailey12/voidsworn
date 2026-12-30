@@ -391,7 +391,7 @@ func _check_shaders_and_assets() -> void:
 		"ST-B keeps round pinpoints with a faint majority and very small bright-star shoulders")
 	var prod_uniforms := _shader_uniforms(SKY.SKY)
 	var preview_uniforms := _shader_uniforms(SKY.SKY_PREVIEW)
-	for pname in ["hs_enabled", "gal_tex", "gas_detail_k", "nebula_bank_dir", "star_style", "cubemap_probe_encode", "cubemap_probe_rev"]:
+	for pname in ["hs_enabled", "hs_crown", "gal_tex", "gas_detail_k", "nebula_bank_dir", "star_style", "cubemap_probe_encode", "cubemap_probe_rev"]:
 		_check(not prod_uniforms.has(pname) and preview_uniforms.has(pname), pname + " is preview-only")
 	_check(SKY.SKY_PREVIEW.contains("uniform float cubemap_probe_encode = 0.0;")
 		and SKY.SKY_PREVIEW.contains("uniform float cubemap_probe_rev = 0.0;")
@@ -1265,6 +1265,104 @@ func _check_capture_pitch() -> void:
 	camera.queue_free()
 
 
+func _sky_crown_mirror(st: int, b_norm: float, side: float, elev: float, fil: float) -> Vector2:
+	var u := clampf((b_norm - 1.05) * 2.0, 0.0, 1.0)
+	var up_e := smoothstep(0.08, 0.58, elev)
+	var inner_win := smoothstep(1.01, 1.07, b_norm)
+	if st <= 1:
+		var d_hi := (u - 0.16) / 0.11
+		var crest := exp(-d_hi * d_hi) * up_e * inner_win * (1.0 - smoothstep(1.22, 1.38, b_norm)) * (0.85 + 0.45 * fil)
+		return Vector2(crest * 1.35, clampf(crest * 0.72, 0.0, 0.68))
+	if st == 2:
+		var arch_u := 0.16 + 0.30 * (1.0 - side * side)
+		var d_arch := (u - arch_u) / (0.15 + 0.07 * (1.0 - side * side))
+		var outer_win := 1.0 - smoothstep(1.36, 1.54, b_norm)
+		var bent := exp(-d_arch * d_arch) * up_e * inner_win * outer_win
+		var fill := (1.0 - smoothstep(0.08, arch_u + 0.08, u)) * up_e * inner_win * outer_win * 0.34
+		return Vector2((bent * 1.24 + fill) * (0.68 + 0.56 * fil), clampf(bent * 0.38, 0.0, 0.38))
+	var d_base := (u - 0.18) / 0.15; var gap_x := (side - 0.04) / 0.22
+	var la := (side + 0.46) / 0.26; var lr := (u - (0.56 + 0.12 * fil)) / 0.20
+	var ra := (side - 0.42) / 0.21; var rr_s := (u - (0.44 + 0.10 * fil)) / 0.17
+	var outer_win := 1.0 - smoothstep(1.44, 1.64, b_norm)
+	var sh_gate := smoothstep(0.18, 0.54, elev) * inner_win * outer_win
+	var shoulders := (exp(-la * la - lr * lr) * 1.36 + exp(-ra * ra - rr_s * rr_s) * 1.12) * sh_gate * (0.56 + 0.80 * fil)
+	var base_arch := exp(-d_base * d_base) * up_e * inner_win * outer_win * (1.0 - 0.48 * exp(-gap_x * gap_x)) * (0.62 + 0.62 * fil)
+	return Vector2(base_arch + shoulders * 1.08, clampf(shoulders * 0.42, 0.0, 0.54))
+
+
+func _check_broken_crown_sky() -> void:
+	var desc_rx := RegEx.create_from_string("smoothstep\\(\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)\\s*,")
+	var bad_ss: Array[String] = []
+	for m in desc_rx.search_all(HS.SKY_HOLLOW_SUN):
+		if float(m.get_string(1)) >= float(m.get_string(2)): bad_ss.append(m.get_string(0))
+	_check(bad_ss.is_empty(), "HS.SKY_HOLLOW_SUN has zero descending smoothstep pairs (%s)" % str(bad_ss))
+	_check(HS.SKY_HOLLOW_SUN.contains("uniform bool hs_crown = false;")
+		and HS.SKY_HOLLOW_SUN.contains("bool crown_upper = !for_cubemap && hs_crown && elev > 0.0;")
+		and HS.SKY_HOLLOW_SUN.contains("if (hs_crown && p_hit.z >= 0.0 && b_vec.y > 0.0)")
+		and HS.SKY_HOLLOW_SUN.contains("int march_steps = hs_fine_march ? 36 : 28;")
+		and not HS.shared_disc_shader(WS.DISC).contains("hs_crown") and not HS.shared_lens_shader(WS.LENS).contains("hs_crown"),
+		"broken crown gates geodesic p_hit.z>=0 and analytic !for_cubemap while preserving 28/36 steps and shared 3D anchors")
+	var s1_in := _sky_crown_mirror(1, 1.13, 0.0, 1.0, 0.5); var s1_out := _sky_crown_mirror(1, 1.38, 0.0, 1.0, 0.5)
+	var s2_top := _sky_crown_mirror(2, 1.28, 0.0, 1.0, 0.5); var s2_fl := _sky_crown_mirror(2, 1.28, 0.78, 0.626, 0.5)
+	var s3_l := _sky_crown_mirror(3, 1.36, -0.46, 0.888, 0.5); var s3_r := _sky_crown_mirror(3, 1.28, 0.42, 0.908, 0.5)
+	var s3_gap := _sky_crown_mirror(3, 1.28, 0.04, 0.999, 0.5); var s3_rim := _sky_crown_mirror(3, 1.13, 0.04, 0.999, 0.5)
+	var s3_lrim := _sky_crown_mirror(3, 1.13, -0.46, 0.888, 0.5); var s3_far := _sky_crown_mirror(3, 1.65, -0.46, 0.888, 0.5)
+	_check(s1_in.x > 1.2 and s1_in.y > 0.6 and is_zero_approx(s1_out.x) and s2_top.x > s2_fl.x * 2.0 and is_zero_approx(_sky_crown_mirror(2, 1.54, 0.0, 1.0, 0.5).x)
+		and s3_l.x > s3_gap.x * 10.0 and s3_r.x > s3_gap.x * 10.0 and s3_rim.x < s3_lrim.x * 0.6 and is_zero_approx(s3_far.x)
+		and is_zero_approx(smoothstep(0.22, 0.58, 0.20)),
+		"sky crown separates S1 hairline, S2 bent far edge, S3 uneven shoulders/notch, dark outer sky and untouched wings")
+	var fits_hud := true
+	for pair in [[1, 1.38], [2, 1.54], [3, 1.64]]:
+		fits_hud = fits_hud and float(pair[1]) < HS.DISC_EXTENT.y * float(HS.stage_spec(int(pair[0]))["r_out"])
+	_check(fits_hud, "broken crown outer bounds stay inside HS.DISC_EXTENT for all stages so HUD clearance holds")
+	var hw := func(q: int, r: int) -> Vector3: return Vector3(float(q) * 20.0, 0.0, float(r) * 20.0)
+	var base_view := {"round": 1, "map": {}, "terrain": {"0,0": "neb"}, "units": [{"q": 0, "r": 0}]}
+	var ds_view := {"round": 1, "map": {"deadstar": {"q": 0, "r": 0}}, "terrain": {}, "units": [{"q": 4, "r": 0}]}
+	var env := Environment.new(); var w = WORLD.new(); root.add_child(w)
+	await w.build(base_view, {"biome": {"rock": "stone", "planet": 4}, "fac": "sunward", "seed": 2662, "hex_world": hw, "environment": env, "quality": "max", "sky_stage": 3})
+	_check(bool(w._sky_mat.get_shader_parameter("hs_crown")) and w.has_player_sky() and int(w._sky_mat.get_shader_parameter("hs_quality")) == 2
+		and bool(w._sky_mat.get_shader_parameter("studio_enabled")), "player battle Max sky opts into broken crown with studio reflections")
+	w.set_sky_accessibility(true, true, 12.0)
+	_check(bool(w._sky_mat.get_shader_parameter("hs_crown")) and is_zero_approx(_pf(w._sky_mat, "hs_spin_speed")), "accessibility preserves battle hs_crown while freezing motion")
+	w.apply_sky_preview({"stage": 3, "companion": "P1", "star_style": "STB"})
+	_check(not bool(w._sky_mat.get_shader_parameter("hs_crown")), "diagnostics apply_sky_preview defaults hs_crown off")
+	w.apply_sky_preview({"stage": 3, "companion": "P1", "star_style": "STB", "hs_crown": true})
+	_check(bool(w._sky_mat.get_shader_parameter("hs_crown")), "explicit preview hs_crown opt-in toggles cleanly")
+	await w.build(base_view, {"biome": {"rock": "stone", "planet": 4}, "fac": "sunward", "seed": 2662, "hex_world": hw, "environment": env, "quality": "low", "sky_stage": 3})
+	_check(bool(w._sky_mat.get_shader_parameter("hs_crown")) and int(w._sky_mat.get_shader_parameter("hs_quality")) == 0, "player battle Low sky opts into analytic broken crown")
+	await w.build(ds_view, {"biome": {"rock": "stone", "planet": 4}, "fac": "sunward", "seed": 4110, "hex_world": hw, "environment": env, "quality": "high", "sky_stage": 2})
+	var s2_mats: Dictionary = w._dead_star_body.get("materials", {})
+	_check(is_equal_approx(_pf(w._sky_mat, "hs_enabled"), 1.0) and bool(w._sky_mat.get_shader_parameter("hs_crown"))
+		and is_equal_approx(w.well_radius(), 27.0) and bool((s2_mats["disc"] as ShaderMaterial).get_shader_parameter("remnant")),
+		"S2 deadstar keeps blue local remnant and broken crown distant battle sky")
+	await w.build(ds_view, {"biome": {"rock": "stone", "planet": 4}, "fac": "sunward", "seed": 4110, "hex_world": hw, "environment": env, "quality": "high", "sky_stage": 3})
+	_check(is_zero_approx(_pf(w._sky_mat, "hs_enabled")) and not bool(w._sky_mat.get_shader_parameter("hs_crown")) and is_equal_approx(w.well_radius(), 42.0),
+		"S3 deadstar suppresses distant sky twin and disables hs_crown above local well")
+	w.build_bay_sky(env, {"sector": 3}, Vector3(0.4, 0.2, -0.9).normalized(), 1080.0, "high")
+	_check(not bool(w._sky_mat.get_shader_parameter("hs_crown")), "Shipyard Bay sky defaults hs_crown off")
+	w.build_campaign_map_sky(env, {"sector": 3}, {"bake": false, "prime_planet": false, "quality": "high"})
+	_check(not bool(w._sky_mat.get_shader_parameter("hs_crown")), "Campaign Map sky defaults hs_crown off")
+	await w.build(base_view, {"biome": {"rock": "stone", "planet": 4}, "fac": "sunward", "seed": 2662, "hex_world": hw, "environment": env, "quality": "high", "title_backdrop": true})
+	_check(w._sky_mat.shader.code == SKY.SKY, "title_backdrop stays on production SKY without hs_crown")
+	var parity_ok := true
+	var svp := SubViewport.new(); svp.size = Vector2i(1280, 720); root.add_child(svp)
+	var vp_rect := Rect2(Vector2.ZERO, Vector2(svp.size))
+	var cam := CAMERA_RIG.new(); cam.input_enabled = false; cam.home = Vector3.ZERO; cam.home_r = 170.0; svp.add_child(cam)
+	for sd in range(2500, 2800):
+		var stg := SKY.setting({"rock": "stone", "planet": sd % 8}, "eclipse", "storm", false, sd)
+		var lm := SKY.place_landmarks(sd, stg, stg["yaw"])
+		var sun_w: Vector3 = lm["hs_world"]
+		cam.reset_view(); cam.snap()
+		var far_h := cam.global_position + sun_w * 1000.0
+		var off_home := cam.is_position_behind(far_h) or not vp_rect.has_point(cam.unproject_position(far_h))
+		cam.a = atan2(sun_w.z, -sun_w.x); cam.b = CAMERA_RIG.MAX_ORBIT_PITCH; cam.snap()
+		var far_o := cam.global_position + sun_w * 1000.0
+		var in_orbit := not cam.is_position_behind(far_o) and vp_rect.has_point(cam.unproject_position(far_o))
+		parity_ok = parity_ok and off_home and in_orbit and lm == SKY.place_landmarks(sd, stg, stg["yaw"]) and LOOK.sun_direction(sun_w).is_equal_approx(sun_w)
+	_check(parity_ok, "Home vs orbit keeps seeded Sun off Home, visible on legal orbit, with fixed bearing/size/key across 300 seeds")
+	svp.queue_free(); w.queue_free(); await process_frame; WORLD.clear_static(); BAKE.clear_static()
+
+
 func _run() -> void:
 	OS.add_logger(_shader_log)
 	if "--invalid-shader-control" in OS.get_cmdline_user_args():
@@ -1287,6 +1385,7 @@ func _run() -> void:
 	_check_banding_1502()
 	_check_shaders_and_assets()
 	await _check_world_preview()
+	await _check_broken_crown_sky()
 	OS.remove_logger(_shader_log)
 	if not _shader_log.lines.is_empty():
 		for line in _shader_log.lines:

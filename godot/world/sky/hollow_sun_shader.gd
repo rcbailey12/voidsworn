@@ -179,6 +179,7 @@ uniform float hs_spin_offset = 0.0;
 uniform int hs_quality = 2;
 uniform float hs_lensing = 1.0;
 uniform bool hs_fine_march = false; // Ray diagnostic only. The player path keeps the existing march.
+uniform bool hs_crown = false; // Opt-in player battle sky broken crown arch (default off elsewhere).
 uniform sampler2D hs_dither_tex : filter_nearest, repeat_enable;
 uniform vec2 hs_dither_tiles = vec2(60.0, 33.75);
 uniform sampler2D hs_disc_tex : filter_linear_mipmap, repeat_enable;
@@ -423,6 +424,44 @@ float hs_ring_filament(float phi, float disc_t, float pixel_r, bool use_texture)
 		* (1.0 - smoothstep(0.18, 0.45, pixel_r));
 }
 
+// Opt-in player battle sky broken crown arch profile (P1-04 Slice 2, outside cubemap).
+vec2 hs_sky_crown_profile(int st, float b_norm, float side, float elev, float fil) {
+	float u = clamp((b_norm - 1.05) * 2.0, 0.0, 1.0);
+	float up_e = smoothstep(0.08, 0.58, elev);
+	float inner_win = smoothstep(1.01, 1.07, b_norm);
+	if (st <= 1) {
+		float d_hi = (u - 0.16) / 0.11;
+		float outer_win = 1.0 - smoothstep(1.22, 1.38, b_norm);
+		float crest = exp(-d_hi * d_hi) * up_e * inner_win * outer_win * (0.85 + 0.45 * fil);
+		return vec2(crest * 1.35, clamp(crest * 0.72, 0.0, 0.68));
+	}
+	if (st == 2) {
+		float arch_u = 0.16 + 0.30 * (1.0 - side * side);
+		float d_arch = (u - arch_u) / (0.15 + 0.07 * (1.0 - side * side));
+		float outer_win = 1.0 - smoothstep(1.36, 1.54, b_norm);
+		float bent = exp(-d_arch * d_arch) * up_e * inner_win * outer_win;
+		float fill = (1.0 - smoothstep(0.08, arch_u + 0.08, u)) * up_e * inner_win * outer_win * 0.34;
+		return vec2((bent * 1.24 + fill) * (0.68 + 0.56 * fil), clamp(bent * 0.38, 0.0, 0.38));
+	}
+	float d_base = (u - 0.18) / 0.15; float gap_x = (side - 0.04) / 0.22;
+	float la = (side + 0.46) / 0.26; float lr = (u - (0.56 + 0.12 * fil)) / 0.20;
+	float ra = (side - 0.42) / 0.21; float rr_s = (u - (0.44 + 0.10 * fil)) / 0.17;
+	float outer_win = 1.0 - smoothstep(1.44, 1.64, b_norm);
+	float sh_gate = smoothstep(0.18, 0.54, elev) * inner_win * outer_win;
+	float shoulders = (exp(-la * la - lr * lr) * 1.36 + exp(-ra * ra - rr_s * rr_s) * 1.12) * sh_gate * (0.56 + 0.80 * fil);
+	float base_arch = exp(-d_base * d_base) * up_e * inner_win * outer_win * (1.0 - 0.48 * exp(-gap_x * gap_x)) * (0.62 + 0.62 * fil);
+	return vec2(base_arch + shoulders * 1.08, clamp(shoulders * 0.42, 0.0, 0.54));
+}
+
+vec3 hs_sky_crown_color(int st, vec3 base_col, float b_norm, vec2 crown, bool is_geodesic) {
+	float u = clamp((b_norm - 1.05) * 2.0, 0.0, 1.0);
+	vec3 hot_tint = st <= 1 ? vec3(1.0, 0.96, 0.90) * 1.45 : vec3(1.0, 0.88, 0.66) * (1.65 - 0.45 * u);
+	float energy = max(base_col.r, max(base_col.g, base_col.b));
+	vec3 rgb = mix(base_col, hot_tint * energy, crown.y) * crown.x;
+	float cap = is_geodesic ? (st <= 1 ? 1.35 : (st == 2 ? 1.60 : 1.65)) : 1.28;
+	return rgb * min(1.0, cap / max(max(rgb.r, max(rgb.g, rgb.b)), 1e-4));
+}
+
 // Fast analytic Hollow Sun for Low quality and the static cubemap reflection pass.
 void hs_eval_analytic(vec2 q, float theta_shadow, float spx, float disc_t, bool for_cubemap,
 		out vec3 sun_col_out, out float bg_trans_out) {
@@ -452,17 +491,26 @@ void hs_eval_analytic(vec2 q, float theta_shadow, float spx, float disc_t, bool 
 	trans *= (1.0 - sh_mask);
 
 	// Lensed upper & lower arches hugging the shadow (from campaign map BH_LENSED geometry)
-	float across = abs(sin(ang));
-	float up = step(0.0, sin(ang));
-	float w_out = mix(1.28, 1.46, up);
+	float elev = sin(ang);
+	float across = abs(elev);
+	float up = step(0.0, elev);
+	bool crown_upper = !for_cubemap && hs_crown && elev > 0.0;
+	float w_out = crown_upper ? 1.60 : mix(1.28, 1.46, up);
+	float ring_fil = hs_ring_filament(ang, disc_t, px_norm, false);
 	if (b_norm > 1.01 && b_norm < w_out + 0.15) {
 		float arc_env = smoothstep(1.01, 1.05, b_norm) * (1.0 - smoothstep(w_out - 0.10, w_out + 0.04, b_norm));
 		float u_arc = clamp((b_norm - 1.02) / max(w_out - 1.02, 0.05), 0.0, 1.0);
 		vec3 ac = hs_blackbody_color(u_arc) * mix(1.15, 0.18, u_arc);
 		ac = hs_apply_doppler(ac, dop_x, hs_doppler);
 		float arc_w = arc_env * pow(across, 0.72) * mix(0.75, 1.0, up) * 0.78 * hs_gain;
-		acc += trans * ac * arc_w;
-		trans *= (1.0 - clamp(arc_w * 0.65, 0.0, 0.85));
+		if (crown_upper) {
+			vec2 crown = hs_sky_crown_profile(hs_stage, b_norm, dop_x, elev, ring_fil);
+			acc += trans * hs_sky_crown_color(hs_stage, ac * (0.78 * hs_gain), b_norm, crown, false);
+			trans *= (1.0 - clamp(crown.x * 0.55 * hs_gain, 0.0, 0.85));
+		} else {
+			acc += trans * ac * arc_w;
+			trans *= (1.0 - clamp(arc_w * 0.65, 0.0, 0.85));
+		}
 	}
 
 	// Back half of equatorial disc
@@ -476,7 +524,7 @@ void hs_eval_analytic(vec2 q, float theta_shadow, float spx, float disc_t, bool 
 	// Razor photon ring
 	float rw = max(px_norm * 0.55, 0.0032);
 	float ring = hs_photon_ring_profile(b_norm - 1.015, rw, max(rw * 4.0, 0.06));
-	ring *= smoothstep(1.0, 1.0 + px_norm * 0.5, b_norm) * hs_ring_structure(hs_ring_filament(ang, disc_t, px_norm, false));
+	ring *= smoothstep(1.0, 1.0 + px_norm * 0.5, b_norm) * hs_ring_structure(ring_fil);
 	float ring_dop = 0.70 + 0.50 * hs_doppler * dop_x;
 	vec3 ring_col = mix(vec3(1.0, 0.88, 0.66), vec3(1.0, 0.96, 0.90), clamp(dop_x * 0.5 + 0.5, 0.0, 1.0));
 	// Front disc naturally occludes the ring where dense; shadow never hides the ring outside 1.0
@@ -525,6 +573,7 @@ void hs_eval_geodesic(vec2 q, float theta_shadow, float spx, float disc_t,
 	float trans = 1.0;
 	float y_prev = dot(pos, disc_n);
 	float front_occlude = 1.0;
+	float ring_fil = hs_ring_filament(b > 1e-5 ? atan(q.y, q.x) : 0.0, disc_t, px_b / B_CRIT, true);
 
 	// 28 adaptive velocity-Verlet / midpoint steps through the gravitational potential
 	int march_steps = hs_fine_march ? 36 : 28;
@@ -564,6 +613,16 @@ void hs_eval_geodesic(vec2 q, float theta_shadow, float spx, float disc_t,
 				float graz = 1.0 - clamp(abs(dot(disc_n, vel_mid)) * inversesqrt(max(dot(vel_mid, vel_mid), 1e-5)), 0.0, 1.0);
 				vec3 de; float da;
 				hs_eval_disc_sample(r_hit, r_isco, r_disc_outer, phi_h, dop, graz, disc_t, hs_quality, disc_px, de, da);
+				if (hs_crown && p_hit.z >= 0.0 && b_vec.y > 0.0) {
+					float elev = b_vec.y / max(b, 1e-5);
+					float arch_blend = smoothstep(0.22, 0.58, elev);
+					if (arch_blend > 0.001) {
+						float b_norm = b / B_CRIT;
+						vec2 crown = hs_sky_crown_profile(hs_stage, b_norm, dop_dir_x, elev, ring_fil);
+						de = mix(de, hs_sky_crown_color(hs_stage, de, b_norm, crown, true), arch_blend);
+						da = mix(da, clamp(da * min(crown.x, 1.35), 0.0, 0.96), arch_blend);
+					}
+				}
 				acc += trans * de;
 				trans *= (1.0 - da);
 				if (p_hit.z < 0.0) {
@@ -588,8 +647,7 @@ void hs_eval_geodesic(vec2 q, float theta_shadow, float spx, float disc_t,
 	float rw = max(px_b * 0.55, B_CRIT * 0.0032);
 	float rh = max(px_b * 3.5, B_CRIT * 0.047);
 	float ring = hs_photon_ring_profile(b - B_CRIT * 1.013, rw, rh);
-	ring *= smoothstep(B_CRIT - 0.20 * rw, B_CRIT + 0.65 * rw, b)
-		* hs_ring_structure(hs_ring_filament(atan(q.y, q.x), disc_t, px_b / B_CRIT, true));
+	ring *= smoothstep(B_CRIT - 0.20 * rw, B_CRIT + 0.65 * rw, b) * hs_ring_structure(ring_fil);
 	float ring_dop = 0.75 + 0.66 * hs_doppler * dop_dir_x;
 	vec3 ring_col = mix(vec3(1.0, 0.87, 0.64), vec3(1.0, 0.97, 0.91), clamp(dop_dir_x * 0.5 + 0.5, 0.0, 1.0));
 	// Bloom discipline: tiny 1.5 px peak crosses glow threshold cleanly without screen wash
