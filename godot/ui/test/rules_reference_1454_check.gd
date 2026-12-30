@@ -13,6 +13,8 @@
 extends SceneTree
 
 const RR := preload("res://ui/theme/rules_reference.gd")
+const HD := preload("res://ui/theme/help_diagrams.gd")
+const DeckParts := preload("res://ui/battle/deck_parts.gd")
 const Rules := preload("res://rules/rules.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
 const API := preload("res://rules/battle_api.gd")
@@ -255,5 +257,51 @@ func _init() -> void:
 		if (l as Label).text.length() > int(cap[0]): over.append("%s: %s" % [role, (l as Label).text.left(40)])
 	_check(over.is_empty(), "every text block fits its Help role cap (%s)" % [over])
 	box.free()
+	_check_help_diagrams(r)
 	print("rules_reference_1454: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
+
+func _check_help_diagrams(r: RefCounted) -> void:
+	var rng0: int = int(r.rng.rng_s); var uid0: int = int(r.UID); var ev0: int = (r.events as Array).size(); var offline0: bool = r.B == null and r.RUN == null
+	var m: Dictionary = HD.upper_model(r); var caps: Dictionary = m.get("captions", {}) as Dictionary
+	_check(HD.TOPIC == "Field manual" and str(m.get("topic", "")) == HD.TOPIC and HD.CAPTION_A1 == "Guns fire within the shaded arcs." and str(caps.get("A1", "")) == HD.CAPTION_A1 and HD.CAPTION_A2 == "Moving 2+ hexes boosts flank guns." and str(caps.get("A2", "")) == HD.CAPTION_A2, "help diagrams expose Field manual topic and exact A1/A2 captions")
+	var arcs: Array = m.get("arcs", []) as Array; var arc_ok: bool = arcs.size() == 4
+	var want_arcs: Array = [["F", "FORE", 0.0, 120, -60.5, 60.5], ["P", "PORT", -90.0, 120, -150.5, -29.5], ["S", "STBD", 90.0, 120, 29.5, 150.5], ["T", "TURRET", 180.0, 360, -180.0, 180.0]]
+	for i in mini(arcs.size(), want_arcs.size()):
+		var a: Dictionary = arcs[i] as Dictionary; var w: Array = want_arcs[i] as Array; var sp: Array = (DeckParts.arc_spans(str(w[0])) as Array)[0] as Array
+		var dm: Array = DeckParts.dial_marks(Vector2(60.0, 60.0), 40.0, HD.HULL_CODE, str(w[0]), float(w[2]), &"aim", 1.0)
+		var has_tgt: bool = dm.any(func(x: Dictionary) -> bool: return str(x.get("kind", "")) == "target") and not dm.any(func(x: Dictionary) -> bool: return str(x.get("kind", "")) == "cross")
+		arc_ok = arc_ok and has_tgt and str(a["code"]) == str(w[0]) and str(a["label"]) == str(w[1]) and is_equal_approx(float(a["bearing"]), float(w[2])) and int(a["nominal"]) == int(w[3]) and is_equal_approx(float(a["lo"]), float(w[4])) and is_equal_approx(float(a["hi"]), float(w[5])) and is_equal_approx(float(a["lo"]), float(sp[0])) and is_equal_approx(float(a["hi"]), float(sp[1]))
+	for e: Array in [["F", 60.5, true], ["F", 60.6, false], ["F", -60.5, true], ["F", -60.6, false], ["P", -150.5, true], ["P", -29.5, true], ["P", -150.6, false], ["P", -29.4, false], ["S", 29.5, true], ["S", 150.5, true], ["S", 29.4, false], ["S", 150.6, false], ["T", 180.0, true], ["T", -180.0, true], ["F", 45.0, true], ["S", 45.0, true], ["F", -45.0, true], ["P", -45.0, true]]:
+		arc_ok = arc_ok and HD.in_arc(r, float(e[1]), str(e[0])) == bool(e[2]) and HD.in_arc(r, float(e[1]), str(e[0])) == bool(r._in_arc_angle(float(e[1]), str(e[0])))
+	_check(arc_ok, "help diagrams match all 4 mount bearings, dials, overlaps and 0.5-deg boundaries")
+	var fl: Dictionary = m.get("flank", {}) as Dictionary; var turn_only: float = float(r.rakeBonus({"fac": "sunward", "facing": 3, "hexMoved": 0, "turnsLeft": 1, "fx": {}}, {"arc": "P"}))
+	var flank_ok: bool = int(fl.get("min_hexes", 0)) == 2 and int(fl.get("base_pct", 0)) == 10 and int(fl.get("sunward_pct", 0)) == 45 and bool(fl.get("still_exception", false)) and is_equal_approx(turn_only, 0.0)
+	flank_ok = flank_ok and is_equal_approx(HD.flank_bonus(r, "meridian", "P", 0), 0.0) and is_equal_approx(HD.flank_bonus(r, "meridian", "P", 1), 0.0) and is_equal_approx(HD.flank_bonus(r, "meridian", "P", 2), 0.1) and is_equal_approx(HD.flank_bonus(r, "meridian", "S", 2), 0.1)
+	flank_ok = flank_ok and is_equal_approx(HD.flank_bonus(r, "sunward", "P", 0), 0.0) and is_equal_approx(HD.flank_bonus(r, "sunward", "P", 1), 0.0) and is_equal_approx(HD.flank_bonus(r, "sunward", "P", 2), 0.45) and is_equal_approx(HD.flank_bonus(r, "sunward", "S", 2), 0.45) and not is_equal_approx(HD.flank_bonus(r, "sunward", "P", 2), 0.55)
+	flank_ok = flank_ok and is_equal_approx(HD.flank_bonus(r, "sunward", "F", 2), 0.0) and is_equal_approx(HD.flank_bonus(r, "sunward", "T", 2), 0.0) and is_equal_approx(HD.flank_bonus(r, "sunward", "P", 2, true), 0.0) and is_equal_approx(HD.flank_bonus(r, "meridian", "P", 0, false, true), 0.1) and is_equal_approx(HD.flank_bonus(r, "sunward", "P", 0, false, true), 0.45) and is_equal_approx(HD.flank_bonus(r, "sunward", "P", 1, false, true), 0.0)
+	_check(flank_ok, "help diagrams flank bonus covers 0/1/2 hexes, turn-only, Sunward 45%, excluded mounts/wings and stillPct")
+	var st: Dictionary = m.get("stern", {}) as Dictionary; var stern_ok: bool = is_equal_approx(float(st.get("edge_deg", 0.0)), 130.0) and int(st.get("sector_deg", 0)) == 100 and is_equal_approx(float(st.get("armor_mult", 0.0)), 0.5) and int(st.get("crit_pp", 0)) == 15 and not HD.is_stern(r, 130.0) and not HD.is_stern(r, -130.0) and int(r._quad_at(130.0)) == 1 and HD.is_stern(r, 130.1) and HD.is_stern(r, -130.1) and HD.is_stern(r, 180.0) and is_equal_approx(float(r._expected_hull(100.0, 0.0, 0.4, true, 1.0, 1.0)), 80.0)
+	_check(stern_ok, "help diagrams stern boundary: 130.0 side vs 130.1/180.0 stern half armor and +15 crit")
+	var rng := RandomNumberGenerator.new(); rng.seed = 5170; var sweep_ok: bool = true; var facs: Array = (r.FACTIONS as Dictionary).keys(); var codes: Array = ["F", "P", "S", "T"]
+	for _i in 200:
+		var ang: float = rng.randf_range(-180.0, 180.0); var ac: String = str(codes[rng.randi_range(0, 3)]); var fc: String = str(facs[rng.randi_range(0, facs.size() - 1)]); var mv: int = rng.randi_range(0, 4); var sq: bool = rng.randi_range(0, 1) == 1; var sp: bool = rng.randi_range(0, 1) == 1
+		var got_fb: float = HD.flank_bonus(r, fc, ac, mv, sq, sp); var ref_fb: float = float(r.rakeBonus({"fac": fc, "hexMoved": mv, "isSq": sq, "fx": {"stillPct": 0.1} if sp else {}}, {"arc": ac}))
+		sweep_ok = sweep_ok and HD.in_arc(r, ang, ac) == bool(r._in_arc_angle(ang, ac)) and HD.is_stern(r, ang) == (int(r._quad_at(ang)) == 2) and is_equal_approx(got_fb, ref_fb) and got_fb <= 0.451
+	_check(sweep_ok, "help diagrams seeded sweep (200 cases) matches rules.gd arcs, rakeBonus and stern quad")
+	var host := VBoxContainer.new(); var hook: Array = [false]
+	var cb: Callable = func(_p: Control, _k: float, _r: RefCounted) -> void: hook[0] = true
+	var ui: VBoxContainer = HD.build_topic(host, 1.0, cb, r)
+	var dials := 0; var pills := 0; var crest := false; var seen_caps: Array = []; var bad_ui := 0; var nodes: Array = [ui]; nodes.append_array(ui.find_children("*", "Control", true, false))
+	for n in nodes:
+		var c: Control = n as Control
+		if c.focus_mode != Control.FOCUS_NONE or c.mouse_filter != Control.MOUSE_FILTER_IGNORE: bad_ui += 1
+		if c.has_meta("help_dial"): dials += 1
+		if c.has_meta("t3_e3_pill"): pills += 1
+		if str(c.get_meta("help_crest", "")) == "sunward" and c is TextureRect and (c as TextureRect).texture != null: crest = true
+		if c is Label and c.has_meta("help_caption"):
+			var lb: Label = c as Label; seen_caps.append(lb.text); bad_ui += int(lb.clip_text or lb.custom_minimum_size.y < 26.0)
+	var lw: Dictionary = HD.apply_layout(ui, 800.0, 1.0); var lm: Dictionary = HD.apply_layout(ui, 520.0, 1.0); var ls: Dictionary = HD.apply_layout(ui, 320.0, 1.0)
+	_check(bool(hook[0]) and dials == 4 and pills == 5 and crest and bad_ui == 0 and seen_caps == [HD.CAPTION_A1, HD.CAPTION_A2] and int(lw["dial_cols"]) == 4 and int(lm["dial_cols"]) == 2 and int(lm["damage_cols"]) == 1 and not bool(lm["stack_facts"]) and bool(ls["stack_facts"]) and bool(ls["tight"]), "help diagrams build offline with non-focusable art, exact A1/A2 captions, crest, pills and responsive modes")
+	_check(offline0 and r.B == null and r.RUN == null and int(r.rng.rng_s) == rng0 and int(r.UID) == uid0 and (r.events as Array).size() == ev0, "help diagrams stay offline with zero run, state or RNG mutation")
+	host.free()
