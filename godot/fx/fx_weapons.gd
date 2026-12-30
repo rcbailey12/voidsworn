@@ -1658,7 +1658,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 		fx.round_log = null
 	if tend < ti:
 		tend = ti
-	var surface_at := ti - hull_delay
+	var surface_at: float = float(ti) - hull_delay
 	if not bool(hd.get("pd", false)):
 		if not bool(tg.get("miss", false)):
 			surface_at = _impact(fx, lk, w, Tg, tg, ti - hull_delay, col, dir, hd, kt, tend - ti, hero_torp, beam)

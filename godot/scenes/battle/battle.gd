@@ -6079,7 +6079,7 @@ func _aim_off(land: Dictionary) -> void:
 
 
 func _acid_break_bite(afac: String, tfac: String, wid: String, tier: WeaponWeight.Severity, p: Vector3) -> void:
-	var bite: String = sfx.weapon_variant("hit_acid", afac, wid) if sfx != null and sfx.has_method("weapon_variant") else ""
+	var bite: String = str(sfx.weapon_variant("hit_acid", afac, wid)) if sfx != null and sfx.has_method("weapon_variant") else ""
 	if not bite.is_empty():
 		sfx.play("hit_acid", {"pos": p, "variant": bite, "gain": 0.5, "weight": WeaponWeight.hit(WeaponWeight.fire(wid), tier),
 			"body_fac": tfac, "impact_volley": sfx._impact_volley("hit_acid", p), "impact_kill": false})
