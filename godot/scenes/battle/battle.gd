@@ -8506,10 +8506,8 @@ func _raw_gun_ceiling(id: String) -> float:
 
 func _rest_exposure_ok(u: Dictionary, ability_mode: bool) -> bool:
 	return _usable(u) and not ability_mode and mode == "" and wing_sel == "" and armed < 0 and inspect == "" and target == "" and aims.is_empty() and _pinned_uid == "" and not _hud_is_target_pinned() and not busy and not thinking and not ended and not bot and not showcase and not _cinematic_mode and api != null and api.phase == "player"
-
 func _rest_threat_for(u: Dictionary) -> Dictionary:
 	return {} if u.is_empty() or board == null or api == null else _ghost_threat_for(u, {"q": int(u["q"]), "r": int(u["r"]), "f": int(u.get("facing", 0)), "move_hexes": 0}, true)
-
 func _ghost_threat_for(u: Dictionary, st, at_rest := false) -> Dictionary:
 	if u.is_empty() or board == null or (not at_rest and st == null): return {}
 	var foot: Array = u.get("foot", [u]) if at_rest else _pose_foot(u, st)
@@ -10311,11 +10309,7 @@ func _on_click() -> void:
 				_close_pin_only()
 			return
 		if _fire_ready(uid):
-			var prev_i := inspect
-			_pinned_uid = uid
-			target = uid
-			inspect = uid
-			_note_aim_inspect(uid, prev_i, true)
+			var prev_i := inspect; _pinned_uid = uid; target = uid; inspect = uid; _note_aim_inspect(uid, prev_i, true)
 			sfx.play("ui_click")
 			_refresh_ui()
 			return
@@ -10364,7 +10358,7 @@ func _close_pin_only() -> bool:
 	_pinned_uid = ""
 	if inspect == was:
 		inspect = ""   # as the card's own close button does
-		if _aim_inspect == was: _aim_inspect = ""; _aim_inspect_prev = "" if aims.is_empty() and atk == null else _aim_inspect_prev
+		if _aim_inspect == was: _aim_inspect = ""; _sync_aim_inspect()
 	_hud_unpin_target()
 	sfx.play("ui_cancel")
 	_refresh_ui()
@@ -10376,6 +10370,12 @@ func _close_pin_only() -> bool:
 # takes the guns still free. An enemy no gun reaches from here, with nothing planned yet, plans a Burn and fire instead.
 func _note_aim_inspect(tid: String, prev: String, had_aim := false) -> void:
 	_aim_inspect_prev = prev if not had_aim or (prev != "" and prev != _aim_inspect) else _aim_inspect_prev; _aim_inspect = tid
+func _sync_aim_inspect() -> void:
+	var has_aim := not aims.is_empty() or atk != null
+	if _aim_inspect != "" and not (_aimed(_aim_inspect) or (atk != null and target == _aim_inspect)):
+		if inspect == _aim_inspect: inspect = target if has_aim and target != "" else _aim_inspect_prev
+		_aim_inspect = target if has_aim and target != "" else ""
+	if not has_aim: _aim_inspect = ""; _aim_inspect_prev = ""
 
 
 func _target(tid: String) -> void:
@@ -10513,10 +10513,10 @@ func _plan_back() -> void:
 	aims = s["aims"]
 	armed = int(s["armed"])
 	_pinned_uid = str(s.get("pinned", ""))
-	var next_ai := str(s.get("aim_i", ""))
+	var next_ai := str(s.get("aim_i", "")); var next_ap := str(s.get("aim_p", ""))
 	if _aim_inspect != "" and inspect == _aim_inspect: inspect = str(s.get("inspect", "")) if next_ai != "" else _aim_inspect_prev
-	elif inspect == "" and next_ai != "": inspect = str(s.get("inspect", ""))
-	_aim_inspect = next_ai; _aim_inspect_prev = str(s.get("aim_p", ""))
+	elif (inspect == "" or inspect == next_ap) and next_ai != "": inspect = str(s.get("inspect", ""))
+	_aim_inspect = next_ai; _aim_inspect_prev = next_ap; _sync_aim_inspect()
 	if _pinned_uid == "":
 		_hud_unpin_target()
 	_sync_input_state()
@@ -10529,8 +10529,6 @@ func _plan_back() -> void:
 func _plan_clear() -> void:
 	if (not _ghost_threat.is_empty() or not _rest_threat.is_empty()) and is_instance_valid(hud) and hud.has_method("set_wave_marks"): hud.set_wave_marks({})
 	_ghost_threat = {}; _rest_threat = {}
-	if _aim_inspect != "" and inspect == _aim_inspect: inspect = _aim_inspect_prev
-	_aim_inspect = ""; _aim_inspect_prev = ""
 	_reset_tactics()
 	plan = null
 	plan_k = ""
@@ -10539,14 +10537,14 @@ func _plan_clear() -> void:
 	atk = null
 	aims = []
 	plan_steps = []
+	_sync_aim_inspect()
 	_hud_unpin_target()
 	_sync_input_state()
 
 
 # after the ghost moves or turns: keep each pick's guns that still bear from it, and say which picks fell away
 func _aims_check() -> void:
-	if aims.is_empty():
-		return
+	if aims.is_empty(): _sync_aim_inspect(); return
 	var keep: Array = []
 	var lost := PackedStringArray()
 	var taken: Array = []
@@ -10567,10 +10565,7 @@ func _aims_check() -> void:
 		_pinned_uid = target
 		if _pinned_uid == "":
 			_hud_unpin_target()
-	if _aim_inspect != "" and not _aimed(_aim_inspect):
-		if inspect == _aim_inspect: inspect = target if target != "" else _aim_inspect_prev
-		_aim_inspect = target
-	if aims.is_empty() and atk == null: _aim_inspect_prev = ""
+	_sync_aim_inspect()
 	_sync_input_state()
 	if not lost.is_empty():
 		hud.toast("No gun bears on %s from here: that pick is dropped." % ", ".join(lost))
@@ -10716,8 +10711,7 @@ func _after_batches() -> void:
 			_tip_retire_seen("fired", "activation_complete")
 			plog.close("rules")
 	if target != "" and (not VU.has(target) or VU[target]["dead"]):
-		target = ""
-		atk = null
+		target = ""; atk = null; _sync_aim_inspect()
 	if active != "":
 		if sel != active:
 			sel = active
@@ -11534,7 +11528,8 @@ func _on_action(name: String, arg) -> void:
 			_pinned_uid = ""
 			if inspect == cid:
 				inspect = ""
-				if _aim_inspect == cid: _aim_inspect = ""; _aim_inspect_prev = "" if aims.is_empty() and atk == null else _aim_inspect_prev
+				if _aim_inspect == cid: _aim_inspect = ""
+			_sync_aim_inspect()
 			_hud_unpin_target()
 			_sync_input_state()
 			if sfx != null:
