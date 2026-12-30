@@ -130,6 +130,79 @@ func _pool() -> void:
 		var expected := ["d_hunter", "d_ironbrood", "d_deadlock", "d_arcflash", "d_burnrun"]
 		if c.fleetKit().has("lance"): expected.append_array(["L_star", "d_ionlance", "d_solarlance"])
 		check(ids.size() == 3 and ids.all(func(id): return id in expected), "%s: %s, kit %s" % [adm, ids, c.fleetKit()])
+	# Issue 5129 (P3-04): ordinary One Clean Line also excludes Ion Lance across offers, rerolls and short pools.
+	var sig := func(offer): return offer.map(func(o): return "%s:%d" % [o["id"], int(o["r"])])
+	_launch("vorn")
+	c._set_aspect("admiral")
+	c.RUN.sector = 2
+	check(c.ensureHunter() != null, "vorn sector 2 hunter ready")
+	c.RUN.patrons = ["star", "storm", "ember", "iron"]
+	c.META.favour = {"star": 8, "iron": 2}
+	c.RUN.boons = [{"id": "a_aim", "r": 0}, {"id": "a_lance", "r": 0}, {"id": "d_deadlock", "r": 1}]
+	c.RUN.keystone = "d_deadlock"
+	check(c.boonOfferDuos("storm") == ["d_ionlance"], "vorn stock Storm Duo is Ion Lance")
+	c.seed_rng(87)
+	var control := c.rollBoonOffer("storm", 0)
+	check(sig.call(control) == ["s_cap:0", "s_regen:0", "d_ionlance:0"] and c.rng.rng_u32() == 0x695bcfff,
+		"seed 87 without L_star draws Ion Lance in slot three")
+	c.RUN.boons.append({"id": "d_ionlance", "r": 0})
+	check(c.legendaryFor("star", 1) == "L_star", "ordinary Ion Lance still allows One Clean Line")
+	c.RUN.keystone = "d_ionlance"
+	check(c.legendaryFor("star", 1) == null, "Keystone Ion Lance blocks One Clean Line")
+	c.RUN.boons.remove_at(c.RUN.boons.size() - 1)
+	c.RUN.keystone = "L_star"
+	check(not c.hasBoon("L_star") and not c.boonUseful("d_ionlance", c.fleetKit()) and c.boonOfferDuos("storm").is_empty(),
+		"Keystone L_star excludes Ion Lance without a cached boon")
+	c.RUN.keystone = "d_deadlock"
+	c.RUN.boons.append({"id": "L_star", "r": 3})
+	check(c.boonOfferDuos("storm").is_empty() and "d_ionlance" not in c.boonOfferCan("star", 1)
+		and "d_ionlance" not in c.boonOfferCan("storm", 0), "ordinary L_star excludes Ion Lance from offers")
+	c.RUN.boons.append({"id": "i_plate", "r": 0})
+	check(c.boonOfferDuos("storm") == ["d_bastion"], "ordinary L_star still allows Storm to offer Fortress")
+	c.RUN.boons.remove_at(c.RUN.boons.size() - 1)
+	c.seed_rng(87)
+	var guarded := c.rollBoonOffer("storm", 0)
+	check(sig.call(guarded) == ["s_cap:0", "s_regen:0", "i_plate:0"] and c.rng.rng_u32() == 0x8f04dc15,
+		"seed 87 with ordinary L_star keeps the third ordinary slot")
+	c.RUN.credits = 100
+	c.RUN.boonRerolls = 0
+	c.RUN.reward = {"kind": "battle", "stage": "pick", "rw": {"k": "boon", "p": "storm", "min": 0}, "boonOffer": guarded.duplicate(true)}
+	check(c.resumeReward() and sig.call(c.modal_d.data.offer) == ["s_cap:0", "s_regen:0", "i_plate:0"], "resumed guarded Storm offer")
+	c.ACT_boonReroll("storm:0")
+	var paid := ["s_ion:0", "s_regen:1", "s_arc:0"]
+	check(sig.call(c.modal_d.data.offer) == paid and c.rng.rng_u32() == 0x1e09b7d3
+		and c.hullFunds() == 75.0 and c.RUN.reward.get("rerolled") == true and not c.boonRerollOk("storm", 0),
+		"paid Storm reroll spends 25 credits, matches seeded hand and locks second reroll")
+	_reload()
+	check(sig.call(c.modal_d.data.offer) == paid and c.hullFunds() == 75.0 and c.RUN.reward.get("rerolled") == true
+		and not c.boonRerollOk("storm", 0) and c.screen_acts().any(func(a): return a[0] == "boonReroll" and a[2] == 0),
+		"Continue keeps paid hand and disables another reroll")
+	c.RUN.reward = {"kind": "battle", "stage": "pick", "rw": {"k": "boon", "p": "storm", "min": 0}, "boonOffer": control.duplicate(true)}
+	c.saveRun()
+	_reload()
+	check(sig.call(c.modal_d.data.offer) == ["s_cap:0", "s_regen:0", "d_ionlance:0"],
+		"Continue preserves an already saved legacy Ion Lance offer")
+	c.RUN.patrons = ["star", "storm"]
+	for id in c.boonOfferPool("storm"):
+		if id not in ["s_cap", "s_regen"]: c.RUN.boons.append({"id": id, "r": 0})
+	check("d_ionlance" not in c.boonOfferCan("star", 1) and c.boonOfferCan("storm", 0) == ["s_cap", "s_regen"],
+		"short Storm pool excludes Ion Lance and leaves only two ordinary cards")
+	c.RUN.credits = 100
+	c.RUN.boonRerolls = 0
+	var funds := c.hullFunds()
+	c.RUN.reward = {"kind": "battle", "stage": "pick", "rw": {"k": "boon", "p": "storm", "min": 0}, "boonOffer": null}
+	check(c.resumeReward(), "resume fresh short Storm reward")
+	var short_ids := c._offer_ids(c.modal_d.data.offer)
+	short_ids.sort()
+	var short_sig: Array = sig.call(c.modal_d.data.offer)
+	var rng_word := c.rng.rng_u32()
+	check(short_ids == ["s_cap", "s_regen"] and c.hullFunds() == funds + 60.0
+		and c.boonReroll("storm", 0) == null and c.rng.rng_u32() == rng_word and c.hullFunds() == funds + 60.0,
+		"short Storm offer pays +60 once and refuses reroll without touching RNG")
+	_reload()
+	check(sig.call(c.modal_d.data.offer) == short_sig and c.hullFunds() == funds + 60.0
+		and c.boonReroll("storm", 0) == null and c.rng.rng_u32() == rng_word,
+		"Continue keeps short Storm offer without a second payout or reroll")
 
 func _depleted() -> void:
 	# A surviving drone with nine of its eleven usable powers cannot fill a third slot.

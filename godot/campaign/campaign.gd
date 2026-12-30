@@ -1422,7 +1422,7 @@ func _boon_has_room(derived: Dictionary, fx: Dictionary) -> bool:
 	return false
 
 func boonUseful(id, kit: Dictionary, min_r: int = 0) -> bool:
-	if id == "d_ionlance" and RUN != null and RUN.get("keystone") == "L_star": return false
+	if id == "d_ionlance" and RUN != null and (RUN.get("keystone") == "L_star" or hasBoon("L_star")): return false
 	if id == "L_star" and RUN != null and RUN.get("keystone") == "d_ionlance": return false
 	if id in ["i_brace", "i_wall", "d_bastion"] and not kit.has("brace"): return false
 	var n = BOON_NEED.get(id)
