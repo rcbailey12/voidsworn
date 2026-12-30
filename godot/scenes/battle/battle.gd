@@ -149,7 +149,7 @@ var _blast_shooter := {}   # novaDamage inputs copied while indexing this view, 
 var _blast_rim: MeshInstance3D
 var _rim_hexes := []
 var _blast_lock_sig := ""   # issue 5244: shooter|q,r|due_round of the Daybreak lock already seen
-var _batch_skipped := false
+var _batch_skipped := false; var _announce_sync_lock := false
 var _nova_empty := false
 var disp := {}             # id -> {hp, sh} as drawn (changes as hits land)
 var regen_unlocks := {}    # id -> number of lock expiries played, so a late hit cannot restore an expired lock
@@ -1099,7 +1099,7 @@ func _begin(a) -> void:
 	_watch_last = {}
 	_plan_last = {}
 	_watch_hold = false
-	_blast_lock_sig = ""; _batch_skipped = false; _nova_empty = false
+	_blast_lock_sig = ""; _batch_skipped = false; _announce_sync_lock = false; _nova_empty = false
 	fx.clear()
 	hud.hide_end()
 	sel = ""
@@ -2891,7 +2891,7 @@ func _display_snapshot(u: Dictionary) -> Dictionary:
 		"shp": float(_z0(u.get("shp"))), "regenLock": bool(u.get("regenLock", false))}
 
 
-func _sync(v: Dictionary, announce_lock := false) -> void:
+func _sync(v: Dictionary) -> void:
 	LOOK.battle_ssr(env, str(args.get("quality", "max")), v.get("units", []), _cinema_enabled(), _ssr_close)
 	V = v
 	_v_rev += 1
@@ -2926,7 +2926,10 @@ func _sync(v: Dictionary, announce_lock := false) -> void:
 		_link_guard(wing, u)
 		var wing_target: Dictionary = VU.get(u.get("wing_target", ""), {})
 		wing.guard_has_target = not wing_target.is_empty() and not bool(wing_target.get("dead", false))
-	_note_blast_lock(announce_lock and not _batch_skipped); _batch_skipped = false
+	_note_blast_lock(_announce_sync_lock and not _batch_skipped); _announce_sync_lock = false; _batch_skipped = false
+
+func _sync_batch(v: Dictionary) -> void:
+	_announce_sync_lock = true; _sync(v); _announce_sync_lock = false
 
 
 # A wing still on its way (_wing_due) has no carrier to circle yet: its craft are flying to its own hex.
@@ -3039,7 +3042,7 @@ func _runner() -> void:
 		_acting = ""
 		if _clock_opening: LoadClock.mark("opening_sync")
 		var live_us := _live_cpu_start()
-		_sync(bt["view"], true)
+		_sync_batch(bt["view"])
 		_watch_hold = false
 		_live_cpu_end(live_us, "batch.sync")
 		live_us = _live_cpu_start()
@@ -4156,11 +4159,10 @@ func _mend_follows(evs: Array, i: int) -> bool:
 			return float(_z0(e.get("amount"))) > 0.0 and is_instance_valid(views.get(str(e.get("unit", ""))))
 	return false
 
-
 const NOVA_ACTION_STOPS := ["ability", "activation", "blink", "blast_cancel", "command", "command_warning", "fire", "move", "order", "ram", "round", "side"]
 
 static func _nova_hits_follow(evs: Array, i: int) -> bool:
-	var shooter := str((evs[i] as Dictionary).get("unit", ""))
+	var ev0: Dictionary = evs[i]; var shooter := str(ev0.get("unit", ""))
 	if shooter.is_empty(): return true
 	for k in range(i + 1, evs.size()):
 		var ev: Dictionary = evs[k]
@@ -4184,7 +4186,6 @@ func _note_blast_lock(allow_sound := true) -> void:
 	_blast_lock_sig = key
 	if allow_sound and not skip and not showcase and sfx != null:
 		sfx.play("ui_module_install", {"pri": 3})
-
 
 # story hook: every rules event reaches battle voice exactly once, including a volley's fire and its grouped hits,
 # which _play_batch plays through _play_fire and never hands to _play_event (Artoo on PR 1552, issue 1551)

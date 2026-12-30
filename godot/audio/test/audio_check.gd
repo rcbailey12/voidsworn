@@ -1075,7 +1075,7 @@ func _daybreak_3beat_5244(s: Sfx, b: PolishBattle, log_events: Array) -> void:
 	for k: int in 4: s.last.clear(); s.play("gun_sq" if k < 3 else "gun_shell", {"pos": Vector3.ZERO})
 	log_events.clear()
 	await b._play_batch({"events": [cmd_ev], "view": {"round": 1, "units": units, "locked_blast": lock_a}})
-	b._sync({"round": 1, "units": units, "locked_blast": lock_a}, true)
+	b._sync_batch({"round": 1, "units": units, "locked_blast": lock_a})
 	var clicks: Array = _cues_named(log_events, "ui_module_install")
 	_ok(clicks.size() == 1 and int((clicks[0] as Dictionary)["pri"]) == 3 and int((s.cues["ui_module_install"] as Dictionary)["pri"]) == 1 and int((s.cues["ui_alert"] as Dictionary)["pri"]) == 4 and _cues_named(log_events, "ui_alert").size() == 1 and not (s.by_cue.get("ui_alert", []) as Array).is_empty() and _cues_named(log_events, "brace_lock").is_empty(), "5244 lock click plays once at pri 3 (< Command 4) under full volley, keeping yard pri 1 and Command intact")
 	s.stop_all(); s.max_voices = 4
@@ -1083,19 +1083,19 @@ func _daybreak_3beat_5244(s: Sfx, b: PolishBattle, log_events: Array) -> void:
 	log_events.clear()
 	await b._play_batch({"events": [cmd_ev], "view": {"round": 1, "units": units, "locked_blast": lock_b}})
 	var drop_ok: bool = _cues_named(log_events, "ui_module_install").is_empty() and _cues_named(log_events, "ui_alert").size() == 1 and not (s.by_cue.get("ui_alert", []) as Array).is_empty()
-	s.stop_all(); s.max_voices = orig_max; log_events.clear(); b._sync({"round": 1, "units": units, "locked_blast": lock_b}, true)
+	s.stop_all(); s.max_voices = orig_max; log_events.clear(); b._sync_batch({"round": 1, "units": units, "locked_blast": lock_b})
 	_ok(drop_ok and _cues_named(log_events, "ui_module_install").is_empty(), "5244 pri 4 pool drops lock without delayed sync replay")
-	s.stop_all(); b._blast_lock_sig = ""; log_events.clear(); b._sync({"round": 1, "units": units, "locked_blast": lock_a}); b._sync({"round": 1, "units": units, "locked_blast": lock_a}, true); b._overlay()
+	s.stop_all(); b._blast_lock_sig = ""; log_events.clear(); b._sync({"round": 1, "units": units, "locked_blast": lock_a}); b._sync_batch({"round": 1, "units": units, "locked_blast": lock_a}); b._overlay()
 	_ok(_cues_named(log_events, "ui_module_install").is_empty(), "5244 restore and redraw suppress lock replay")
 	b._retire_blast(); log_events.clear(); b.skip = true
 	await b._play_batch({"events": [], "view": {"round": 1, "units": units, "locked_blast": lock_a}})
-	b._sync({"round": 1, "units": units, "locked_blast": lock_a}, true); b._sync({"round": 1, "units": units, "locked_blast": lock_a}, true)
+	b._sync_batch({"round": 1, "units": units, "locked_blast": lock_a}); b._sync_batch({"round": 1, "units": units, "locked_blast": lock_a})
 	_ok(_cues_named(log_events, "ui_module_install").is_empty(), "5244 skip suppresses lock click with no delayed sync replay")
 	log_events.clear()
 	await b._play_batch({"events": [{"t": "blast_cancel", "unit": "db", "reason": "escort"}], "view": {"round": 1, "units": units, "locked_blast": {}}})
-	b._sync({"round": 1, "units": units, "locked_blast": {}}, true); var cancel_ok: bool = log_events.is_empty()
+	b._sync_batch({"round": 1, "units": units, "locked_blast": {}}); var cancel_ok: bool = log_events.is_empty()
 	await b._play_batch({"events": [], "view": {"round": 2, "units": units, "locked_blast": lock_c}})
-	b._sync({"round": 2, "units": units, "locked_blast": lock_c}, true); b._overlay(); b._sync({"round": 2, "units": units, "locked_blast": lock_c}, true)
+	b._sync_batch({"round": 2, "units": units, "locked_blast": lock_c}); b._overlay(); b._sync_batch({"round": 2, "units": units, "locked_blast": lock_c})
 	_ok(cancel_ok and _cues_named(log_events, "ui_module_install").size() == 1 and _cues_named(log_events, "brace_lock").is_empty(), "5244 cancel is silent and re-aiming a new lock plays ui_module_install once")
 	# Beats 2 & 3: recoil crack + empty dodge vs hull, shield, multi-victim, unrelated hit, unknown, other user, pace, stale.
 	var nfx: LaterFxStub = LaterFxStub.new(); b.add_child(nfx); b.gfx = nfx
