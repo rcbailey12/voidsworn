@@ -20,6 +20,7 @@ const IDLE := preload("res://fx/fx_idle.gd")
 const STATUS_TICK := preload("res://fx/fx_status_tick.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const PHASE_FOLD := preload("res://fx/layers/phase_fold.gd")
+const BURN_STATE := preload("res://fx/layers/burn_state.gd")
 const SHIP_VIEW := preload("res://render/ship_view.gd")
 const FactionIds := preload("res://rules/faction_ids.gd")
 const HT := preload("res://render/hull_table.gd")
@@ -64,6 +65,7 @@ var dead = false:
 			_stop_drive_light()
 			_shed_intact_skin()   # issue 4355: before the death reads any surface
 			_fold.retire()
+			_want_burning = false; _burning = false; _burn.retire()
 		dead = value
 var gone = false
 var death_fx_done := false
@@ -210,6 +212,8 @@ var _squad_smoke := false
 var _wing_smoke: MeshInstance3D
 var _emitter_key := ""
 var _burning = false
+var _want_burning := false
+var _burn := BURN_STATE.new()
 var _dmg_root: Node3D
 var _seed = 0
 var _anchors = {}          # where each section's damage sits (stays put as the stage grows)
@@ -621,6 +625,7 @@ func _hide_attachments() -> void:
 	for n in _burn_nodes:
 		if n is Dictionary:
 			n["on"] = false
+	_burn.hide()
 
 
 func _hide_meshes() -> void:
@@ -692,6 +697,7 @@ func teardown(fx) -> void:
 	clear_rift_pose()
 	gone = true
 	_fold.retire()
+	_want_burning = false; _burning = false; _burn.retire()
 	end_brownout()
 	_clear_recoil_jets()
 	if is_instance_valid(root) and root.get("fx_clock") == fx:
@@ -1069,6 +1075,7 @@ func update(fx, dt: float) -> void:
 	_step_recoil_jets(dt)
 	_power_step(fx)
 	_status_step(fx)
+	_burn.apply(fx, self, _burning, dt)
 	_fold.step(fx, self)
 	var pos := _motion_position()
 	var moved = pos.distance_to(_last_pos) if _last_pos != Vector3.INF else 0.0
@@ -3174,11 +3181,17 @@ func sync(fx, u: Dictionary) -> void:
 	if squadron:
 		want = [0, 0, 0]
 		_squad_smoke = hpf < 0.5 and not fx.compat
+	if u.get("dead") == true or u.get("fled") == true: _want_burning = false; _burning = false; _burn.retire()
+	elif u.has("fire"): _want_burning = u["fire"] != null and float(u["fire"]) > 0.0
+	elif status is Dictionary and (status as Dictionary).has("fire"): _want_burning = (status as Dictionary)["fire"] != null and float((status as Dictionary)["fire"]) > 0.0
+	elif u.has("burning"): _want_burning = u["burning"] == true
 	if fx.now < busy_until:
 		if marks_changed:
 			_dmg_request(fx)
 		var w = want.duplicate()
-		fx.later(busy_until + 0.05, func l_stages() -> void: _apply_stages(fx, w))
+		fx.later(busy_until + 0.05, func l_stages() -> void:
+			_apply_stages(fx, w)
+			if not dead and not gone and _want_burning != _burning: _set_burning(fx, _want_burning))
 	else:
 		_apply_stages(fx, want, marks_changed)
 	# shields: a rise means regen
@@ -3190,10 +3203,9 @@ func sync(fx, u: Dictionary) -> void:
 	if _last_sh >= 0.0 and shs > _last_sh + 0.5:
 		_regen(fx)
 	_last_sh = shs
-	var burn = u.get("burning") == true
-	if burn != _burning:
-		_burning = burn
-		_set_burning(fx, burn)
+	if fx.now >= busy_until:
+		if _want_burning != _burning: _set_burning(fx, _want_burning)
+		else: _burn.apply(fx, self, _burning, 0.0)
 
 
 func set_regen_lock(active: bool) -> void:
@@ -3835,6 +3847,7 @@ func flush_damage(fx) -> void:
 		if BREACH.apply(fx, self, _dmg_job):
 			_dmg_drawn_surfs = work.out["surfs"]
 		_push_impact_heat(fx)
+		if _burning: _burn._clk.w = -1.0; _burn.apply(fx, self, true, 0.0)
 		fx.pend("breach_apply", t_ap)
 		mark_ms.append([(_dmg_job["ents"] as Array).size(), int(work.out.get("ms", -1)), (Time.get_ticks_usec() - t_ap) / 1000.0])
 	_cut_stale = true
@@ -4361,8 +4374,49 @@ func _shed(fx, p: Vector3, axis: Vector3, reach: float, life: float, draws: int,
 
 
 func _set_burning(fx, on: bool) -> void:
-	_burning = on
-	_refresh_damage_emitters(fx)
+	_want_burning = on; _burning = on; _refresh_damage_emitters(fx); _burn.apply(fx, self, on, 0.0)
+func _burn_eligible(fx) -> int:
+	if fx == null or fx.passive or dead or gone or squadron or hull == null or not is_instance_valid(root) or not is_instance_valid(_dmg_root) or str(hull.fx_class).to_lower() in ["squadron", "station", "relay", "beacon", "hulk", "asteroid", "planet"]: return 0
+	if is_instance_valid(_view): return 0 if (_view.dead or _view.wreck or _view.fleeing > 0.0 or _view.campaign_map or not _view.squad_kind.is_empty()) else (1 if not _view.visible else 2)
+	return 2 if root.visible else 1
+func _burn_spare_slot(fx) -> bool:
+	var n := 0
+	for e in _damage_emitters + _fading_emitters:
+		var raw_n: Variant = e.get("node")
+		if str(e.get("kind", "")) == "fire" and is_instance_valid(raw_n) and raw_n is Node and not (raw_n as Node).is_queued_for_deletion(): n += 1
+	return n < damage_caps(fx.cap_k).x
+func _burn_site_ok(site: Dictionary, mouths: Array, pad: float) -> bool:
+	if site.is_empty(): return false
+	var p: Vector3 = site["p"]; var n: Vector3 = site["n"]
+	if not p.is_finite() or not n.is_finite() or n.y < 0.35 or not _clear_spot(p, pad): return false
+	for mo_v in mouths:
+		var mo: Dictionary = mo_v
+		if p.distance_to(mo["c"] as Vector3) < float(mo["R"]) * 1.15: return false
+	return true
+func _burn_site(prev: Dictionary) -> Dictionary:
+	if hull == null or hull.tm == null: return {}
+	var mouths: Array = BREACH.open_mouths(self); var pad := maxf(float(hull.L) * 0.0115, 0.05)
+	if _burn_site_ok(prev, mouths, pad): return prev
+	var y_top := float(hull.box.end.y) + 1.0; var bc := hull.box.get_center(); var wz := float(hull.box.size.z); var bx := float(hull.box.size.x); var lim_z := wz * 0.28
+	var a1: Dictionary = _anchors.get("a1", {})
+	if _burn_site_ok(a1, mouths, pad) and absf((a1["p"] as Vector3).z - bc.z) <= lim_z and (a1["p"] as Vector3).y >= bc.y and (a1["n"] as Vector3).y >= 0.55: return {"p": a1["p"], "n": a1["n"]}
+	for mo_v in mouths:
+		var mo: Dictionary = mo_v; var mc: Vector3 = mo["c"]; var step := float(mo["R"]) * 1.30
+		if (mo["n"] as Vector3).y < 0.35 or absf(mc.z - bc.z) > lim_z: continue
+		for d: Vector3 in [Vector3.RIGHT, Vector3.LEFT, Vector3.BACK, Vector3.FORWARD]:
+			var h := hull.ray(Vector3(mc.x + d.x * step, y_top, mc.z + d.z * step), Vector3.DOWN)
+			if _burn_site_ok(h, mouths, pad) and absf((h["p"] as Vector3).z - bc.z) <= lim_z: return h
+	for ux in [0.50, 0.44, 0.56, 0.38, 0.62, 0.30, 0.70, 0.22, 0.78]:
+		var px := float(hull.box.position.x) + float(ux) * bx
+		for uz in [0.0, 0.12, -0.12, 0.24, -0.24]:
+			var h := hull.ray(Vector3(px, y_top, bc.z + float(uz) * wz), Vector3.DOWN)
+			if _burn_site_ok(h, mouths, pad) and (h["p"] as Vector3).y >= bc.y: return h
+	if _burn_site_ok(a1, mouths, pad): return {"p": a1["p"], "n": a1["n"]}
+	for sec in [1, 2, 0]:
+		for key in [11, 29, 47]:
+			var h := hull.site_sample(sec, key, Vector2(0.35, 1.05), 1.5)
+			if _burn_site_ok(h, mouths, pad): return h
+	return {}
 
 
 # Issue 232 E12/E13: the caps are now the 4x step measured on the #207 gate scene (the old EVE-derived 1x caps are in
@@ -4380,6 +4434,7 @@ func damage_counts() -> Dictionary:
 			continue
 		counts[e.kind] += 1
 		counts.particles += e.particles
+	if _burn.shown(): counts["fire"] = int(counts["fire"]) + 1; counts["particles"] = int(counts["particles"]) + 1
 	return counts
 
 

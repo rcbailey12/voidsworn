@@ -2843,6 +2843,7 @@ static func collect_production_shaders() -> Dictionary:
 	var rupture_layer = load("res://fx/layers/rupture.gd")
 	var shield_layer = load("res://fx/layers/shield.gd")
 	var sparks_layer = load("res://fx/layers/sparks.gd")
+	var burn_layer = load("res://fx/layers/burn_state.gd")
 	var conduit = load("res://render/fx_conduit.gd")
 	var silhouette = load("res://render/ship_silhouette.gd")
 
@@ -2963,6 +2964,7 @@ static func collect_production_shaders() -> Dictionary:
 		[weap_script.STAR_BODY, "fx:weap_star_body"],
 		[debris_layer.PLATE_SHADER, "fx_layers:debris_plate"],
 		[sparks_layer.SHADER, "fx_layers:sparks"],
+		[burn_layer.SHADER, "fx_layers:burn_state"],
 		[conduit.SHADER, "render:fx_conduit"],
 		[silhouette.WRITER_SHADER, "render:ship_silhouette_writer"],
 		[silhouette.READER_SHADER, "render:ship_silhouette_reader"],
