@@ -3897,12 +3897,45 @@ func _has_available_relic() -> bool:
 	if C == null or C.RUN == null: return true
 	return not C.relicPool().is_empty()
 
+func _hp_order() -> Array:
+	var fleet = C.RUN.get("fleet") if C != null and C.RUN is Dictionary else null
+	if not (fleet is Array) or fleet.is_empty(): return []
+	return C.ssort((fleet as Array).duplicate(), func(a: Dictionary, b: Dictionary) -> float: return float(a["hp"]) / maxf(1.0, float(C.derive(a)["maxHp"])) - float(b["hp"]) / maxf(1.0, float(C.derive(b)["maxHp"])))
 func _upgrade_one_gains_mk() -> bool:
-	if C == null or C.RUN == null: return true
-	var fleet = C.RUN.get("fleet")
-	if not (fleet is Array) or fleet.is_empty(): return false
-	var srt: Array = C.ssort(fleet.duplicate(), func(a, b): return float(a["hp"]) / maxf(1.0, float(C.derive(a)["maxHp"])) - float(b["hp"]) / maxf(1.0, float(C.derive(b)["maxHp"])))
-	return float(srt[0].get("mk", 1)) < 3.0
+	var srt: Array = _hp_order()
+	return C == null or C.RUN == null or (not srt.is_empty() and float((srt[0] as Dictionary).get("mk", 1)) < 3.0)
+func _xp_field(top: bool, r: Dictionary, fleet_n: int, fig: String) -> Dictionary:
+	var f := {"side": "gain", "icon": "xp_award", "fig": fig}
+	if fleet_n > 1: f["rank"] = "top" if top else "low"
+	if fleet_n == 0 or (top and ["xpLow", "ship", "payXp"].any(func(key: String) -> bool: return C.jt(r.get(key)))): return f
+	var fleet: Array = (C.RUN["fleet"] as Array).duplicate()
+	if fleet.any(func(sh) -> bool: return not (sh is Dictionary) or not (sh.get("cap") is Dictionary) or not C.HULLS.has(sh.get("tpl", ""))): return f
+	var srt: Array = C.ssort(fleet, func(a: Dictionary, b: Dictionary) -> float: return (float(b["cap"].get("xp", 0.0)) - float(a["cap"].get("xp", 0.0))) if top else (float(a["cap"].get("xp", 0.0)) - float(b["cap"].get("xp", 0.0))))
+	f["hull"] = Equation.code(C, str((srt[0] as Dictionary)["tpl"])); return f
+func _rep_field(r: Dictionary, repair_one: bool, word := "") -> Dictionary:
+	var f := {"side": "gain", "icon": "repair", "fig": "100%"}
+	if word != "": f["word"] = word
+	var bad: Array = ["dmgOne", "dmgAll", "ship", "relic", "loseMod"] + (["healAll", "gamble", "payRelic"] if repair_one else [])
+	var srt: Array = [] if bad.any(func(key: String) -> bool: return C.jt(r.get(key))) else _hp_order()
+	var idx := 1 if (repair_one and C.jt(r.get("upgradeOne")) and srt.size() > 1 and C.jt((srt[0] as Dictionary).get("uid"))) else 0
+	if idx < srt.size() and C.HULLS.has((srt[idx] as Dictionary).get("tpl", "")): f["hull"] = Equation.code(C, str((srt[idx] as Dictionary)["tpl"]))
+	else: f["count"] = "x1"
+	return f
+func _event_fight_win(cash: String) -> Array:
+	var ev = C.cur_event if C != null else null
+	if C == null or not (C.RUN is Dictionary) or (ev is Dictionary and C.jt(ev.get("arc"))): return []
+	var node = C.findNode(C.RUN.get("curNode")) if C.RUN.get("curNode") != null and C.RUN.get("map") is Dictionary else null
+	var ev_id := str(ev.get("id", "")) if ev is Dictionary else ""
+	var queued: bool = node is Dictionary and node.get("queuedEv") is Dictionary and ev_id != "" and str(node["queuedEv"].get("evId", "")) == ev_id
+	var icons: Array = [cash]
+	if node is Dictionary and not queued and C.jt(node.get("rw")) and node["rw"] is Dictionary:
+		var mapped: String = {"boon": "command", "mod": "refit", "repair": "repair"}.get(str(node["rw"].get("k", "")), "")
+		if mapped != "": icons.append(mapped)
+	else: icons.append("command")
+	var relics = C.RUN.get("relics"); var fleet = C.RUN.get("fleet")
+	var kept: bool = relics is Array and node is Dictionary and not queued and node.get("relicOffer") is Array and (node["relicOffer"] as Array).any(func(rid) -> bool: return C.RELICS.has(rid) and not C.RETIRED_DROP_RELICS.has(rid) and not C.jt(C.RELICS[rid].get("boss")) and not (relics as Array).has(rid))
+	if relics is Array and fleet is Array and (kept or not C.relicPool(fleet).is_empty()): icons.append("crate")
+	return icons
 
 func _sector_conditions_strip(enemy_fac: String, F: Dictionary, cond, intro: bool, is_ch: bool) -> PanelContainer:
 	return SectorBriefing.conditions_strip(self, enemy_fac, F, cond, intro, is_ch)
@@ -3970,19 +4003,20 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 				out.append([trade["chip"], EMBER, EMBER, trade["detail"], {"side": "cost", "icon": "refit", "fig": "-1"} if trade["chip"].begins_with("-") else {"side": "flat"}])
 		if C.jt(r.get("payXp")): out.append(["Flagship loses up to " + C.numstr(r["payXp"]) + " XP", BLOOD, BLOOD, "The flagship keeps its current rank.", {"side": "cost", "icon": "xp_award", "flag": 1, "fig": "-" + C.numstr(r["payXp"]), "hover": "The flagship loses up to %s XP and keeps its current rank." % C.numstr(r["payXp"])}])
 		if C.jt(r.get("cred")): out.append(["+" + C.numstr(r["cred"]) + " " + cur, VERD, VERD, funds, {"side": "gain", "icon": cash, "tone": &"money", "fig": "+" + C.numstr(r["cred"])}])
-		if C.jt(r.get("xp")): out.append(["+" + C.numstr(r["xp"]) + (" XP bio-fleet" if is_ch else " XP fleet"), VERD, VERD, "Every ship gains experience toward its next rank.", {"side": "gain", "icon": "xp_award", "fig": "+" + C.numstr(r["xp"])}])
-		if C.jt(r.get("xpLow")): out.append(["+" + C.numstr(r["xpLow"]) + " XP lowest", VERD, VERD, "The ship with the least experience gets the whole award.", {"side": "gain", "icon": "xp_award", "fig": "+" + C.numstr(r["xpLow"])}])
-		if C.jt(r.get("xpTop")): out.append(["+" + C.numstr(r["xpTop"]) + " XP senior", VERD, VERD, "The ship with the most experience gets the whole award.", {"side": "gain", "icon": "xp_award", "fig": "+" + C.numstr(r["xpTop"])}])
+		var fleet_n: int = (C.RUN["fleet"] as Array).size() if C != null and C.RUN is Dictionary and C.RUN.get("fleet") is Array else 0
+		if C.jt(r.get("xp")): out.append(["+" + C.numstr(r["xp"]) + (" XP bio-fleet" if is_ch else " XP fleet"), VERD, VERD, "Every ship gains experience toward its next rank.", {"side": "gain", "icon": "xp_award", "fig": "+" + C.numstr(r["xp"])}.merged({"fleet": fleet_n} if fleet_n > 0 else {})])
+		if C.jt(r.get("xpLow")): out.append(["+" + C.numstr(r["xpLow"]) + " XP lowest", VERD, VERD, "The ship with the least experience gets the whole award.", _xp_field(false, r, fleet_n, "+" + C.numstr(r["xpLow"]))])
+		if C.jt(r.get("xpTop")): out.append(["+" + C.numstr(r["xpTop"]) + " XP senior", VERD, VERD, "The ship with the most experience gets the whole award.", _xp_field(true, r, fleet_n, "+" + C.numstr(r["xpTop"]))])
 		if C.jt(r.get("healAll")):
 			var h_lbl: String = ("Full regrowth" if is_ch else "Full repair") if float(r["healAll"]) >= 1.0 else ("+" + str(C.pct(r["healAll"])) + (" regrowth" if is_ch else " repair"))
 			out.append([h_lbl, VERD, VERD, "Each damaged ship recovers up to its own maximum.", {"side": "gain", "icon": "repair", "fig": C.pct(minf(1.0, r["healAll"]))}])
-		if C.jt(r.get("repairOne")): out.append(["Full regrowth (1)" if is_ch else "Full repair (1)", VERD, VERD, "The most damaged ship gets priority. A separate upgrade goes first.", {"side": "gain", "icon": "repair", "count": "x1", "fig": "100%"}])
+		if C.jt(r.get("repairOne")): out.append(["Full regrowth (1)" if is_ch else "Full repair (1)", VERD, VERD, "The most damaged ship gets priority. A separate upgrade goes first.", _rep_field(r, true)])
 		if C.jt(r.get("upgradeOne")):
 			if _upgrade_one_gains_mk():
-				out.append(["Mk upgrade + regrowth" if is_ch else "Mk upgrade + repair", VERD, VERD, "The ship with the lowest fraction of health gains a Mark and recovers fully.", {"side": "gain", "icon": "repair", "count": "x1", "fig": "100%", "word": "+1 Mk"}])
+				out.append(["Mk upgrade + regrowth" if is_ch else "Mk upgrade + repair", VERD, VERD, "The ship with the lowest fraction of health gains a Mark and recovers fully.", _rep_field(r, false, "+1 Mk")])
 			else:
-				out.append(["Full regrowth (Mk III)" if is_ch else "Full repair (Mk III)", VERD, VERD, "The most damaged ship is already at the highest Mark.", {"side": "gain", "icon": "repair", "count": "x1", "fig": "100%"}])
-		if C.jt(r.get("gamble")): out.append(["50% +30% " + ("regrowth" if is_ch else "repair"), EMBER, EMBER, "If the gamble fails, no ship recovers damage.", {"side": "gain", "odds": "50%", "icon": "repair", "fig": "30%"}])
+				out.append(["Full regrowth (Mk III)" if is_ch else "Full repair (Mk III)", VERD, VERD, "The most damaged ship is already at the highest Mark.", _rep_field(r, false)])
+		if C.jt(r.get("gamble")): out.append(["50% +30% " + ("regrowth" if is_ch else "repair"), EMBER, EMBER, "If the gamble fails, no ship recovers damage.", {"side": "gain", "odds": "50%", "icon": "repair", "fig": "30%"}.merged({"fleet": fleet_n} if fleet_n > 0 else {})])
 		if C.jt(r.get("mod")): out.append(["+1 Refit", VERD, VERD, "A random refit goes into the hold. Fit it later from Fleet and refits.", {"side": "gain", "icon": "refit", "fig": "+1"}])
 		if C.jt(r.get("modId")) and C.MODULES.has(r["modId"]): out.append(["Refit: " + T3.title_case(C.modName(r["modId"])), VERD, VERD, str(C.MODULES[r["modId"]]["d"]), {"side": "gain", "icon": "refit", "fig": "+1", "hover": "You gain the refit %s. %s" % [T3.title_case(C.modName(r["modId"])), C.MODULES[r["modId"]]["d"]]}])
 		if C.jt(r.get("relic")):
@@ -4023,11 +4057,12 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 		if C.jt(r.get("dmgAll")): out.append([("Each bio-ship loses up to " if is_ch else "Each ship loses up to ") + C.pct(r["dmgAll"]) + (" carapace" if is_ch else " hull"), BLOOD, BLOOD, "Each ship takes damage based on its own maximum health. All survive.", {"side": "cost", "hull": Equation.outline(C), "lose": r["dmgAll"], "count": "x%d" % C.RUN["fleet"].size(), "fig": "-" + C.pct(r["dmgAll"])}])
 		if C.jt(r.get("ambush")): out.append(["Next ordinary patrol: elite ambush", BLOOD, BLOOD, "The next ordinary patrol becomes an elite fight.", {"side": "cost", "icon": "war_banner", "word": "Later"}])
 		if C.jt(r.get("fight")):
+			var win: Array = _event_fight_win(cash); var wf: Dictionary = {"win": win} if not win.is_empty() else {}
 			if str(r.get("fightGrade", "")) == "boss":
-				out.append(["Boss-grade battle", BLOOD, BLOOD, "This choice starts a fight against a fleet as strong as a sector boss.", {"side": "cost", "icon": "gate_skull", "word": "Boss"}])
+				out.append(["Boss-grade battle", BLOOD, BLOOD, "This choice starts a fight against a fleet as strong as a sector boss.", {"side": "cost", "icon": "gate_skull", "word": "Boss"}.merged(wf)])
 				if C.eventFightWeakened(r): out.append(["Guard weakened", VERD, VERD, "Your earlier choice reduces the strength of the defending fleet.", {"side": "cost", "tone": &"good", "icon": "gate_skull", "word": "Weaker"}])
 			else:
-				out.append(["Elite battle", BLOOD, BLOOD, "This choice starts a fight against a veteran fleet.", {"side": "cost", "icon": "war_banner", "word": "Elite"}])
+				out.append(["Elite battle", BLOOD, BLOOD, "This choice starts a fight against a veteran fleet.", {"side": "cost", "icon": "war_banner", "word": "Elite"}.merged(wf)])
 			if C.jt(r.get("winCred")): out.append(["Win: salvage +" + C.numstr(r["winCred"]) + " " + cur, VERD, VERD, "You receive this payment only if you win the fight.", {"side": "then", "icon": cash, "tone": &"money", "fig": "+" + C.numstr(r["winCred"])}])
 			if C.jt(r.get("winMod")): out.append(["Win: salvage + refit", VERD, VERD, "You receive the refit only if you win the fight.", {"side": "then", "icon": "refit", "fig": "+1"}])
 			if r.get("winQueue") is Dictionary:
