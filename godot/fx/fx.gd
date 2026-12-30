@@ -20,6 +20,7 @@ const RENDER_LOOK := preload("res://render/look.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
+const BRACE := preload("res://fx/layers/brace_stance.gd")
 const EVENT_PATHS := preload("res://fx/fx_event_paths.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const DIRECTOR := preload("res://fx/fx_director.gd")   # issue 3063
@@ -344,6 +345,7 @@ var probe_setup := false   # the bench's (issue 4958): make the renderer do its 
 var _probe_us := 0         # what those took this step, left out of the step's own timers
 var _pose_windows := 0
 var ships = {}
+var _brace := BRACE.new()
 var wrecks: Array = []
 var phys_root: Node3D
 var notes: PackedStringArray = []
@@ -523,6 +525,7 @@ func _on_child_leaving(node: Node) -> void:
 
 
 func release(wait := true) -> void:
+	_brace.clear()
 	set_shove_limit(0)
 	keep_surface_paint(self)   # the whole battle is about to be deleted
 	released = true
@@ -995,6 +998,7 @@ func _reclaim_attached_pics() -> void:
 
 # The battle's ships and jobs, as release() drops them, without freeing the pools or shaders. deadline 0: never waits.
 func _drop_encounter(deadline: int) -> void:
+	_brace.clear()
 	set_shove_limit(0)
 	_clear_opening_cuts()
 	var tids: Array = []
@@ -1561,6 +1565,7 @@ func step(delta: float) -> void:
 	_update_dim()
 	for id in ships:
 		(ships[id] as SHIP).update(self, dt)
+	_brace.step(self)
 	event_paths.step(now)
 	t0 = pend("ships", t0)
 	WEAP.update(self, dt)
@@ -5970,6 +5975,7 @@ func attach_report(say := false, only := "") -> Dictionary:
 
 
 func remove_ship(id: String, wait_for_damage := false) -> void:
+	_brace.drop(id)
 	if not ships.has(id):
 		return
 	attach_report(true, id)
@@ -6025,6 +6031,9 @@ func sync_ship(id: String, u: Dictionary) -> void:
 	if not ships.has(id):
 		return
 	(ships[id] as SHIP).sync(self, u)
+	_brace.feed(id, ships[id] as SHIP, u)
+func finish_sync() -> void:
+	_brace.step(self)
 
 
 func hull_point(id: String, section: String, toward: Vector3) -> Dictionary:
