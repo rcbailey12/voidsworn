@@ -59,10 +59,10 @@ func _run() -> void:
 	if args.size() == 2 and args[0] == "--shots":
 		await _shots(args[1])
 	else:
-		for part in [_header, _build_strip, _captains, _auto_scrap, _change, _wreck_picks, _tow, _chorus, _edges, _resume, _defeat, _no_orphans, _fits, _real_names]:
+		for part in [_header, _build_strip, _captains, _auto_scrap, _preview_refit, _change, _wreck_picks, _tow, _chorus, _edges, _resume, _defeat, _no_orphans, _fits, _real_names]:
 			await part.call()
 			done += 1
-		check(done == 14, "every part finished (%d)" % done)
+		check(done == 15, "every part finished (%d)" % done)
 	Scale.set_player(1.0)
 	ui.queue_free()
 	await _frames()
@@ -266,7 +266,7 @@ func _auto_scrap() -> void:
 	check(_words(l.line) == ["AUTO-SCRAP", "Meridian Picket", "+52", "cr", "Credits", C.numstr(C.RUN.credits), C.numstr(C.RUN.credits + 52)], "the line gives the wreck, its pay and the purse: %s" % str(_words(l.line)))
 	check(l.change.is_visible_in_tree() and l.change.text == "Change" and l.said.text == "Fleet purse: %s cr" % C.numstr(C.RUN.credits + 52), "Change is offered and the footer agrees")
 	check(_go() == "Continue to Protocols" and l.confirm.has_focus(), "the button names the next screen and holds the focus")
-	check(l.rows.size() == 3 and l.rows.map(func(b): return _words(b)) == [["1"], ["2"], ["3"]], "three wrecks, three number chips")
+	check(l.rows.size() == 3 and l.rows.map(func(b): return _words(b)) == [["1"], ["2"], ["3"]] and not l.preview_refit.is_visible_in_tree() and l.change.icon == null, "three wrecks, three number chips, no single-wreck preview")
 	check(_state() == before, "opening the card writes nothing")
 	var purse: float = C.RUN.credits
 	await _click(l.confirm)
@@ -280,6 +280,61 @@ func _auto_scrap() -> void:
 	purse = C.RUN.credits
 	await _key(KEY_ENTER)
 	check(C.RUN.credits == purse + 40 and _find("WreckLedger") == null, "Enter settles the shown choice")
+
+
+func _preview_refit() -> void:
+	await _win(3, {"wrecks": [["crystal", 109.0, null]]})
+	var l = ui._wreck_ledger
+	var before: Array = _state()
+	var refit_name: String = l.T3.title_case(C.modName("crystal"))
+	var icon_id: String = str(l.RewardCard.RewardFace.of(C, "refit", "crystal").get("icon", ""))
+	var p: Button = l.preview_refit
+	var bar_r: Rect2 = l.find_child("SalvageBar", true, false).get_global_rect()
+	var lr: Rect2 = l.line.get_global_rect(); var pr: Rect2 = p.get_global_rect(); var cr: Rect2 = l.change.get_global_rect()
+	var p_fs: int = p.get_theme_font_size("font_size")
+	var p_need: float = p.get_theme_font("font").get_string_size(p.text, HORIZONTAL_ALIGNMENT_LEFT, -1, p_fs).x + p.get_theme_stylebox("normal").get_minimum_size().x + float(p.get_theme_constant("icon_max_width")) + float(p.get_theme_constant("h_separation"))
+	check(p.is_visible_in_tree() and p.name == "PreviewRefit" and p.text == refit_name and p.icon == Keel.glyph(icon_id, true) and p.tooltip_text == "%s (R)" % refit_name and not p.get_meta("commit", false) and not p.get_meta("finish", false) and l.change.icon == null and l.change.tooltip_text == "", "collapsed 1-wreck bar shows 2A PreviewRefit cleanly")
+	check(l.line.get_line_count() == 1 and bar_r.encloses(lr) and bar_r.encloses(pr) and bar_r.encloses(cr) and absf(lr.get_center().y - pr.get_center().y) <= 2.0 and absf(pr.get_center().y - cr.get_center().y) <= 2.0 and lr.end.x <= pr.position.x + 0.5 and pr.end.x <= cr.position.x + 0.5 and p_fs >= ui.px(17) and p_need <= p.size.x + 1.0 and p.get_combined_minimum_size().x <= p.size.x + 1.0 and not p.clip_text and p.text_overrun_behavior == TextServer.OVERRUN_NO_TRIMMING, "2A sits on one row with zero overlap or clipping")
+	await _click(p)
+	check(l.open and l.pick == "mod" and l.dest == "" and not p.is_visible_in_tree() and l.change.text == "Hide" and l.change.icon == null and _words(l.line) == ["SALVAGE REFIT:", refit_name] and _go() == "Send to Hold" and l.confirm.has_focus() and _state() == before, "clicking PreviewRefit previews once without mutating state")
+	await _key(KEY_C); await _click(l.change)
+	check(not l.open and l.pick == "cred" and p.is_visible_in_tree() and _state() == before, "collapsing scrap restores 2A")
+	for accept_key: Key in [KEY_ENTER, KEY_SPACE]:
+		p.grab_focus(); await _frames(2); await _key(accept_key)
+		check(l.open and l.pick == "mod" and _go() == "Send to Hold" and l.confirm.has_focus() and _state() == before, "focused %s previews once without committing" % OS.get_keycode_string(accept_key))
+		if accept_key == KEY_ENTER: await _key(KEY_C); await _click(l.change)
+	var fit_uid: String = str(l.fit_ships("crystal")[0]["uid"]); var fit_name: String = str(l.fit_ships("crystal")[0]["name"])
+	await _click(l.dest_cards[fit_uid]); await _key(KEY_C); await _click(l.change); await _click(p)
+	check(l.open and l.pick == "mod" and l.dest == fit_uid and _words(l.line) == ["SALVAGE REFIT:", refit_name, "for " + fit_name] and _go() == "Fit on " + fit_name and _state() == before, "PreviewRefit preserves valid prior destination")
+	await _click(l.dest_cards[""]); await _key(KEY_ENTER)
+	check(C.RUN.inventory == ["crystal"] and _find("WreckLedger") == null, "second Enter commits refit to Hold")
+	await _win(1, {"fac": "chorus", "wrecks": [["regen", 38.0, null]]})
+	l = ui._wreck_ledger
+	var ch_icon: String = str(l.RewardCard.RewardFace.of(C, "refit", "regen").get("icon", ""))
+	check(l.preview_refit.is_visible_in_tree() and l.change.icon == null and l.line.get_line_count() == 1, "Chorus single wreck starts in 2A")
+	var sc_w: float = ui._modal_scroll.custom_minimum_size.x
+	ui._modal_scroll.custom_minimum_size.x = sc_w - float(ui.px(190)); await _frames(4)
+	check(not l.preview_refit.is_visible_in_tree() and l.change.icon == Keel.glyph(ch_icon, true) and l.line.get_line_count() == 1, "shrinking width falls back live to 2B")
+	ui._modal_scroll.custom_minimum_size.x = sc_w; await _frames(4)
+	check(l.preview_refit.is_visible_in_tree() and l.change.icon == null and l.line.get_line_count() == 1, "widening width restores 2A live")
+	for _s in 16:
+		if not l.preview_refit.visible: break
+		l.wrecks[0]["name"] = str(l.wrecks[0]["name"]) + " Spore"; l._refresh(); await _frames(2)
+	check(not l.preview_refit.is_visible_in_tree() and l.change.icon == Keel.glyph(ch_icon, true) and l.change.text == "Change" and l.change.tooltip_text.contains(l.T3.title_case(C.modName("regen"))) and l.line.get_line_count() == 1, "long Chorus name falls back to 2B")
+	for _s in 24:
+		if l.change.icon == null: break
+		l.wrecks[0]["name"] = str(l.wrecks[0]["name"]) + " a"; l._refresh(); await _frames(2)
+	check(not l.preview_refit.is_visible_in_tree() and l.change.icon == null and l.change.tooltip_text == "" and l.change.text == "Change" and l.line.get_line_count() == 1, "extra-long Chorus name falls back to 2C")
+	l.wrecks[0]["name"] = "The Unfinished"; l._refresh(); await _frames(2)
+	check(l.preview_refit.is_visible_in_tree() and l.change.icon == null and l.change.tooltip_text == "" and l.line.get_line_count() == 1, "shortening Chorus name restores 2A")
+	await _win(2, {"wrecks": [[null, 44.0, null]]})
+	check(not ui._wreck_ledger.preview_refit.is_visible_in_tree() and ui._wreck_ledger.change.icon == null, "cash-only wreck hides PreviewRefit")
+	await _win(2, {"fac": "hullbreakers", "wreck_fac": "hullbreakers", "tpl": "c_reaver", "wrecks": [[null, 31.0, true]]})
+	ui._find(C.modal_d["acts"], "takeSalvage", "0:cred")[2] = 0; ui.render(); await _frames()
+	check(ui._wreck_ledger.options(0) == ["tow"] and not ui._wreck_ledger.preview_refit.is_visible_in_tree() and ui._wreck_ledger.change.icon == null, "tow-only wreck hides PreviewRefit")
+	await _win(2, {"wrecks": [["crystal", 60.0, null]]})
+	ui._find(C.modal_d["acts"], "takeSalvage", "0:mod")[2] = 0; ui.render(); await _frames()
+	check(not ("mod" in ui._wreck_ledger.options(0)) and not ui._wreck_ledger.preview_refit.is_visible_in_tree() and ui._wreck_ledger.change.icon == null, "disabled refit hides PreviewRefit")
 
 
 # ---------------------------------------------------------------- 4A: the prize cards
@@ -303,18 +358,18 @@ func _change() -> void:
 	check(l.dest_cards.size() == fits.size() + 1 and not fits.is_empty(), "the Hold and every ship that can mount it")
 	var uid: String = fits[0].uid
 	await _click(l.dest_cards[uid])
-	check(l.pick == "mod" and l.dest == uid and _go() == "Fit on " + fits[0].name and _words(l.line).slice(0, 2) == ["KEEP", l.T3.title_case(C.modName("crystal"))], "a ship pill picks the refit and the ship in one click")
+	check(l.pick == "mod" and l.dest == uid and _go() == "Fit on " + fits[0].name and _words(l.line) == ["SALVAGE REFIT:", l.T3.title_case(C.modName("crystal")), "for " + fits[0].name], "a ship pill picks the refit and the ship in one click")
 	await _click(l.dest_cards[""])
-	check(l.pick == "mod" and l.dest == "" and _go() == "Keep in Hold", "the Hold pill does the same")
+	check(l.pick == "mod" and l.dest == "" and _go() == "Send to Hold" and _words(l.line) == ["SALVAGE REFIT:", l.T3.title_case(C.modName("crystal"))], "the Hold pill does the same")
 	await _click(cards[1])
 	check(l.pick == "cred" and _go() == "Continue", "the Scrap card takes the pick back")
 	await _click(cards[0])
 	check(l.pick == "mod" and l.said.text == "Fleet purse: %s cr" % C.numstr(C.RUN.credits), "keeping the refit pays nothing")
 	await _click(l.change)
-	check(not l.detail.is_visible_in_tree() and l.pick == "mod" and _go() == "Keep in Hold", "Hide folds the cards and keeps the pick on the line")
+	check(not l.detail.is_visible_in_tree() and l.pick == "mod" and _go() == "Send to Hold", "Hide folds the cards and keeps the pick on the line")
 	check(_state() == before, "every pick is a preview")
 	await _key(KEY_F)
-	check(l.dest != "" and _words(l.line).back() == "to " + C._ship(l.dest).name, "F picks the next ship and the line names it")
+	check(l.dest != "" and _words(l.line).back() == "for " + C._ship(l.dest).name, "F picks the next ship and the line names it")
 	var ship: Dictionary = C._ship(l.dest)
 	var purse: float = C.RUN.credits
 	await _click(l.confirm)
@@ -408,7 +463,7 @@ func _edges() -> void:
 	await _click(l.change)
 	check(l.fit_ships("crystal").is_empty() and l.dest_cards.is_empty(), "no ship pills when no ship can mount it")
 	await _click(l.find_child("Pick_mod", true, false))
-	check(_words(l.consequence).has("No free refit slot in the fleet now") and _go() == "Keep in Hold", "the card says why, and the Hold takes it")
+	check(_words(l.consequence).has("No free refit slot in the fleet now") and _go() == "Send to Hold", "the card says why, and the Hold takes it")
 	check(_words(l.consequence.find_child("ConsequenceTop", true, false)) == ["Hold", "8", "9"], "the Hold count rises by one")
 	await _click(l.confirm)
 	check(C.RUN.inventory.size() == 9 and C.RUN.inventory.count("crystal") == 5, "the ninth refit is kept")

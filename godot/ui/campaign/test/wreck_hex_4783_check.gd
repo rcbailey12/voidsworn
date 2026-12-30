@@ -81,7 +81,7 @@ func check_list(count: int) -> void:
 	var list := l.find_child("WreckList", true, false)
 	check(list.get_child_count() == (count if count > 1 else 0), "one chip per wreck, and none for a single wreck (%d)" % count)
 	if count == 1:
-		check(l.pick == "cred" and l.options(0) == ["mod", "cred", "tow"] and l.confirm.has_focus(), "a single wreck starts on its scrap")
+		check(l.pick == "cred" and l.options(0) == ["mod", "cred", "tow"] and l.confirm.has_focus() and l.preview_refit.is_visible_in_tree(), "a single wreck starts on its scrap")
 		return
 	if list.get_child_count() != count: return
 	for i in count:
@@ -148,7 +148,7 @@ func check_keys() -> void:
 	await push_key(KEY_T)
 	check(l.pick == "tow" and l.confirm.get_meta("go_text", "") == "Tow It Home", "T previews a tow at the cap")
 	await push_key(KEY_R)
-	check(l.pick == "mod" and l.confirm.get_meta("go_text", "") == "Keep in Hold", "R previews the hold")
+	check(l.pick == "mod" and l.confirm.get_meta("go_text", "") == "Send to Hold", "R previews the hold")
 	await push_key(KEY_F)
 	check(l.confirm.get_meta("go_text", "") == "Fit on Bright Censure" and l.commit_act()[0] == "fitWreckRefit", "F previews a fit")
 	await push_key(KEY_C)

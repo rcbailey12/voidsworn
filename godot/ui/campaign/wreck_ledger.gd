@@ -29,7 +29,9 @@ var rows: Array = []
 var best := 0        # the wreck that pays the most scrap
 var open := false    # the prize cards show under the line
 var line: HFlowContainer
+var preview_refit: Button
 var change: Button
+var _across: HBoxContainer
 var bodies := {}     # prize -> the body of its card, for the picked wreck
 var detail: VBoxContainer
 var confirm: Button
@@ -56,6 +58,7 @@ func build(owner_ui, wreck_list: Array, modal_acts: Array) -> void:
 	var edge: Array = Dialog.accent(T3.colour(&"money"), ui.k)
 	bar.add_child(edge[0])
 	var across := ui.hbox(12) as HBoxContainer
+	_across = across; across.resized.connect(_fit_refit_action)
 	edge[1].add_child(across)
 	line = ui.flow(10)
 	line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -63,15 +66,22 @@ func build(owner_ui, wreck_list: Array, modal_acts: Array) -> void:
 	across.add_child(line)
 	var list := ui.hbox(8) as HBoxContainer
 	list.name = "WreckList"
+	list.visible = wrecks.size() > 1
 	across.add_child(list)
 	var most := -1.0
 	for i in range(wrecks.size()):
 		if wrecks.size() > 1: rows.append(_row(i)); list.add_child(rows[i])
 		if "cred" in options(i) and float(wrecks[i]["yield"]["cred"]) > most: most = float(wrecks[i]["yield"]["cred"]); best = i
+	preview_refit = T3.button(Kit.button("", ui.k, "quiet", choose.bind("mod")), ui.k)
+	preview_refit.name = "PreviewRefit"; preview_refit.mouse_filter = Control.MOUSE_FILTER_STOP; preview_refit.visible = false
+	across.add_child(preview_refit)
 	change = T3.button(Kit.button("", ui.k, "quiet", func(): open = not open; _refresh()), ui.k)
 	change.name = "ChangeSalvage"
 	change.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	across.add_child(change)
+	for b: Button in [preview_refit, change]:
+		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER; b.add_theme_color_override("icon_normal_color", ui.BONE)
+		b.add_theme_constant_override("icon_max_width", ui.px(18)); b.add_theme_constant_override("h_separation", ui.px(6))
 	detail = ui.vbox(8)
 	detail.name = "WreckDetail"
 	add_child(detail)
@@ -166,7 +176,7 @@ func handle_key(e: InputEventKey) -> bool:
 func confirm_words(kind: String) -> String:
 	if kind == "mod":
 		var ship = C._ship(dest) if dest != "" else null
-		if ship == null: return "Keep in Hold"
+		if ship == null: return "Send to Hold"
 		return "Fit on " + (str(ship["name"]) if str(ship["name"]).length() <= NAME_LIMIT else "This Ship")
 	if kind != "cred": return "Tow It Home" if kind == "tow" else "Choose Salvage"   # disabled: the summary says why
 	var next = C.modal_d["data"].get("rw") if C.modal_d != null else null   # scrap is the shown default: name the next screen
@@ -296,6 +306,7 @@ func _refresh() -> void:
 	if aside != null: aside.visible = not open or (ui.get_viewport().get_visible_rect().size.y >= ui.px(1000) and aside.get_child(0).get_child_count() <= 6)
 	change.text = "Hide" if open else "Change"
 	_dress_line()
+	_fit_refit_action()
 	said.text = summary()
 	_dress_confirm()
 	# Enter always confirms: a clicked row or choice would otherwise keep the focus and take Enter for itself.
@@ -306,19 +317,70 @@ func _refresh() -> void:
 func _dress_line() -> void:
 	for child in line.get_children(): child.free()
 	var y: Dictionary = wrecks[selected]["yield"]
-	var verb: String = {"mod": "KEEP", "tow": "TOW", "": "SALVAGE"}.get(pick, "DIGEST" if C._is_chorus() else "SCRAP")
+	var verb: String = {"mod": "SALVAGE REFIT:", "tow": "TOW", "": "SALVAGE"}.get(pick, "DIGEST" if C._is_chorus() else "SCRAP")
 	if pick == "cred" and selected == best: verb = "AUTO-" + verb
 	line.add_child(ui.lbl(verb, 17, T3.colour(&"money"), GS.sheet_medium(), false))
 	var title := ui.lbl(T3.title_case(C.modName(y["mod"])) if pick == "mod" else str(wrecks[selected]["name"]), 20, ui.BONE, ui.font_semi, false) as Label
 	title.name = "WreckTitle"
 	line.add_child(title)
 	if pick == "cred": line.add_child(_pay(y))
+	if pick == "mod" and dest == "": return
 	var after := _line_row()
 	line.add_child(after)
 	match pick:
 		"cred": _cred_preview(y, after, null)
-		"mod": _word(after, "to Hold" if dest == "" else "to " + str(C._ship(dest)["name"]), ui.BONE2)
+		"mod": _word(after, "for " + str(C._ship(dest)["name"]), ui.BONE2)
 		"tow": _word(after, "35% hull", ui.BONE2)
+
+
+func _hide_preview() -> void:
+	if preview_refit.has_focus():
+		preview_refit.release_focus()
+		if is_instance_valid(confirm) and not confirm.disabled: _focus_confirm.call_deferred()
+	preview_refit.visible = false; preview_refit.text = ""; preview_refit.icon = null; preview_refit.tooltip_text = ""
+
+func _btn_width(b: Button, text_str: String, tex: Texture2D) -> float:
+	var style: StyleBox = b.get_theme_stylebox("normal"); var font: Font = b.get_theme_font("font")
+	var w: float = (style.get_minimum_size().x if style != null else 0.0) + (ceilf(font.get_string_size(text_str, HORIZONTAL_ALIGNMENT_LEFT, -1, b.get_theme_font_size("font_size")).x) if font != null and text_str != "" else 0.0)
+	if tex != null:
+		var max_icon: float = float(b.get_theme_constant("icon_max_width"))
+		w += (minf(tex.get_size().x, max_icon) if max_icon > 0.0 else tex.get_size().x) + (float(b.get_theme_constant("h_separation")) if text_str != "" else 0.0)
+	return w
+
+func _across_room() -> float:
+	var edge_row: HBoxContainer = _across.get_parent().get_parent() as HBoxContainer
+	var bar_sb: StyleBox = (edge_row.get_parent() as PanelContainer).get_theme_stylebox("panel")
+	var inset: float = (bar_sb.get_minimum_size().x if bar_sb != null else float(ui.px(32))) + (edge_row.get_child(0) as Control).custom_minimum_size.x + float(edge_row.get_theme_constant("separation"))
+	var cap: float = 0.0
+	if is_instance_valid(ui._modal_scroll):
+		var sc: ScrollContainer = ui._modal_scroll; var lane: float = sc.get_v_scroll_bar().get_combined_minimum_size().x
+		var sc_w: float = sc.size.x if sc.size.x > 1.0 else sc.custom_minimum_size.x
+		if sc_w > lane + 1.0: cap = sc_w - lane - inset
+	return (minf(_across.size.x, cap) if cap > 1.0 else _across.size.x) if _across.size.x > 1.0 else cap
+
+func _fit_refit_action() -> void:
+	if wrecks.is_empty() or not is_instance_valid(_across) or not _across.is_inside_tree() or not is_instance_valid(preview_refit) or not is_instance_valid(change): return
+	var want_icon: Texture2D = null; var want_tip: String = ""
+	if wrecks.size() == 1 and not open and pick == "cred" and "mod" in options(selected):
+		var y: Dictionary = wrecks[selected]["yield"]
+		var refit_name: String = T3.title_case(C.modName(y["mod"]))
+		var icon_id: String = str(RewardCard.RewardFace.of(C, "refit", str(y["mod"])).get("icon", ""))
+		var icon_tex: Texture2D = RewardCard.Icons.glyph(icon_id, true) if icon_id != "" else null
+		var room: float = _across_room(); var sep: float = float(_across.get_theme_constant("separation"))
+		var hsep: float = float(line.get_theme_constant("h_separation")); var line_w: float = 0.0; var seen: int = 0
+		for child: Node in line.get_children():
+			if child is Control and (child as Control).visible:
+				line_w += (hsep if seen > 0 else 0.0) + ceilf((child as Control).get_combined_minimum_size().x); seen += 1
+		var list_node: Control = _across.get_node("WreckList") as Control
+		var base_w: float = line_w + ((list_node.get_combined_minimum_size().x + sep) if list_node.visible else 0.0) + maxf(4.0, float(ui.px(4)))
+		if room > 1.0 and base_w + sep + _btn_width(preview_refit, refit_name, icon_tex) + sep + _btn_width(change, "Change", null) <= room:
+			preview_refit.text = refit_name; preview_refit.icon = icon_tex; preview_refit.tooltip_text = "%s (R)" % refit_name; preview_refit.visible = true
+		else:
+			_hide_preview()
+			if room > 1.0 and icon_tex != null and base_w + sep + _btn_width(change, "Change", icon_tex) <= room:
+				want_icon = icon_tex; want_tip = "Refit available: %s (R)" % refit_name
+	else: _hide_preview()
+	change.icon = want_icon; change.tooltip_text = want_tip
 
 
 # The scrap a wreck pays for its hull. Never a price for its refit.

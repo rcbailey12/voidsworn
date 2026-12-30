@@ -159,8 +159,8 @@ func run() -> void:
 		"battle pay and the node's spoils read as one total, the split on hover (%s)" % (tally.tooltip_text if tally != null else "none"))
 	check(l.selected == 0 and l.pick == "mod", "the first wreck and its refit are picked by the two presses")
 	var keep: Button = l.footer.find_child("ConfirmSalvage", true, false)
-	check(not texts(l.footer).contains("goes to the hold.") and keep != null and keep.get_meta("go_text", "") == "Keep in Hold" and keep.get_meta("go_key", "") == "Enter",
-		"the confirm says where the refit goes (Keep in Hold, issue 4077: the label is the verb); no extra hold line (R3)")
+	check(not texts(l.footer).contains("goes to the hold.") and keep != null and keep.get_meta("go_text", "") == "Send to Hold" and keep.get_meta("go_key", "") == "Enter",
+		"the confirm says where the refit goes (Send to Hold, issue 4077: the label is the verb); no extra hold line (R3)")
 	var faction = C.RUN["fac"]
 	C.RUN["fac"] = "chorus"
 	check(l.pick_words("cred") == "Digest " + l.wrecks[0]["name"] and l.summary().ends_with(" biomass"), "the Chorus card and purse name the actual resource")
@@ -189,6 +189,7 @@ func run() -> void:
 	await missing_row_check()
 	await real_input_check()
 	await blocked_tow_check()
+	await preview_refit_check()
 	print("Wreck ledger 1402: " + ("PASS" if failures == 0 else "FAIL (%d)" % failures))
 	quit(1 if failures > 0 else 0)
 
@@ -314,3 +315,26 @@ func blocked_tow_check() -> void:
 	var l := ledger()
 	check(not "tow" in l.options(0) and not l.choose("tow"), "a tow over the command-point cap cannot be picked")
 	check(texts(l).contains("No command points left to tow this wreck."), "the ledger still says why the tow is blocked")
+
+
+func preview_refit_check() -> void:
+	if not setup(): failures += 1; return
+	victory(1); C.W["wrecks"][0]["yield"]["mod"] = "crystal"; C.victoryCard(); await frames()
+	var before: String = JSON.stringify(C.RUN)
+	var l: Control = ledger(); var p: Button = l.preview_refit
+	check(p != null and p.is_visible_in_tree() and p.text == l.T3.title_case(C.modName("crystal")) and p.icon != null and not p.get_meta("commit", false) and not p.get_meta("finish", false), "single collapsed wreck shows PreviewRefit")
+	var ear := Ear.new(); var old_sound = Kit.sound; Kit.sound = ear
+	for down: bool in [true, false]:
+		var m := InputEventMouseButton.new()
+		m.button_index = MOUSE_BUTTON_LEFT; m.pressed = down; m.position = p.get_global_rect().get_center(); m.global_position = m.position
+		root.push_input(m, true)
+	await frames(); Kit.sound = old_sound
+	check(ear.heard.filter(func(c): return c != "ui_hover") == ["ui_click"], "PreviewRefit plays one quiet click")
+	ear.free()
+	check(l.open and l.pick == "mod" and not p.is_visible_in_tree() and p.icon == null and l.change.text == "Hide" and l.change.icon == null and l.confirm.get_meta("go_text", "") == "Send to Hold" and l.confirm.has_focus() and JSON.stringify(C.RUN) == before, "PreviewRefit opens chooser without committing")
+	await click(l.find_child("Pick_cred", true, false))
+	l.change.pressed.emit(); await frames()
+	check(not l.open and l.pick == "cred" and p.is_visible_in_tree() and l.change.icon == null and l.confirm.get_meta("go_text", "") == "Continue" and JSON.stringify(C.RUN) == before, "toggling back restores 2A and clears stale state")
+	var credits: float = float(C.RUN["credits"]); var paid: float = float(C.W["wrecks"][0]["yield"]["cred"])
+	l.confirm.pressed.emit(); await frames()
+	check(C.RUN["credits"] == credits + paid and C.RUN["inventory"].is_empty() and ledger() == null, "1-click scrap confirm still pays once")
