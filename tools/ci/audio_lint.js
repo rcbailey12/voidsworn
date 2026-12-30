@@ -10,12 +10,11 @@ const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const entries = Object.entries;
 const own = Object.hasOwn;
 const BASELINE = { short: 44, synth: 263, pj: 101, idleTail: 92, unknown: 0 };
-const LIT_2D = /^\s*(["'])(?:ui|ambient)\1\s*$/;
+const LIT_2D = /^\s*&?(["'])(?:ui|ambient)\1\s*$/;
 // 13 shipped 2D UI/ambient stereo clip sets (15 files). Combat usage overrides this allowlist.
 const STEREO_2D = new Set([
-  'ambient', 'ui_reward_vault', 'ui_confirm_latch', 'ui_turn_start', 'ui_enemy_turn',
-  'ui_boss_arrival_long', 'evt_gravity_well', 'map_fleet_jump', 'ui_module_install',
-  'ui_click_switch', 'evt_nebula_bed_f2', 'ui_rank_up_f2', 'battle_ambient_bed_waveh',
+  'ambient', 'ui_reward_vault', 'ui_confirm_latch', 'ui_turn_start', 'ui_enemy_turn', 'ui_boss_arrival_long',
+  'evt_gravity_well', 'map_fleet_jump', 'ui_module_install', 'ui_click_switch', 'evt_nebula_bed_f2', 'ui_rank_up_f2', 'battle_ambient_bed_waveh',
 ]);
 // 22 temporary pinned legacy combat stereo triples (clip_set, zero_based_index, filename).
 const STEREO_PINS = new Set([
@@ -63,8 +62,9 @@ function sfxFn2D(sfx, pos) {
   let start = 0, end = sfx.length;
   for (const fn of sfx.matchAll(/^(?:static\s+)?func\b/gm))
     if (fn.index <= pos) start = fn.index; else { end = fn.index; break; }
-  const body = sfx.slice(start, end), assigned = [...body.matchAll(/\.bus\s*=(?!=)([^;\r\n]+)/g)];
-  return !/\bAudioStreamPlayer3D\b/.test(body) && assigned.length > 0 && assigned.every(m => LIT_2D.test(m[1]));
+  const body = sfx.slice(start, end), cont = /^\s*(?:(?:else|and|or)\b|if\b(?![^\r\n]*:\s*$)|[+\-*/%&|^?:,.])/;
+  const assigned = [...body.matchAll(/\.bus\s*=(?!=)([^;\r\n]+)(?=(?:\r?\n[ \t]*)*([^\r\n]*))/g)];
+  return !/\bAudioStreamPlayer3D\b|\.set\s*\(\s*&?["']bus["']/.test(body) && assigned.length > 0 && assigned.every(m => LIT_2D.test(m[1]) && !cont.test(m[2]));
 }
 
 function need(ok, message) {
@@ -170,18 +170,18 @@ function inspect({ references, calls, sfx, music, layout, cues, index, files, st
 
   // Extra cues installed by _read_data must not shadow JSON ids.
   const sfx2D = [];
-  for (const m of sfx.matchAll(/_cue_data\[["'](\w+)["']\]\s*=(?:\s*(\{|\w+))?/g)) {
+  for (const m of sfx.matchAll(/_cue_data\[\s*&?["'](\w+)["']\s*\]\s*=(?:\s*(\{|\w+(?=\s*(?:[;\r\n]|$))))?/g)) {
     need(!ids.has(m[1]), 'duplicate runtime cue ' + m[1]);
     ids.add(m[1]);
     const def = m[2] && m[2] !== '{' && new RegExp(`\\b(?:const|var)\\s+${m[2]}\\s*(?::\\s*\\w+\\s*)?:?=\\s*\\{`).exec(sfx);
     const open = m[2] === '{' ? m.index + m[0].length - 1 : def ? def.index + def[0].length - 1 : -1;
     const end = open >= 0 ? braceEnd(sfx, open) : -1;
-    const bs = end > open ? [...sfx.slice(open, end).matchAll(/["']bus["']\s*:\s*([^,}\r\n]+)/g)] : [];
+    const bs = end > open ? [...sfx.slice(open, end).matchAll(/&?["']bus["']\s*:\s*([^,}]+)(?=[,}])/g)] : [];
     if (bs.length && bs.every(b => LIT_2D.test(b[1]))) sfx2D.push([open, end]);
   }
-  for (const m of sfx.matchAll(/["']s["']\s*:\s*["']([^"']+)["']/g)) clips(m[1], 'sfx.gd', !sfx2D.some(([a, b]) => m.index >= a && m.index < b));
-  for (const [, bus] of sfx.matchAll(/["']bus["']\s*:\s*["']([^"']+)["']/g)) need(names.has(bus), 'sfx.gd: invalid bus ' + bus);
-  for (const m of sfx.matchAll(/\bclips(?:\s*\[\s*|\s*\.get\(\s*)["']([^"']+)["']/g)) clips(m[1], 'sfx.gd', !sfxFn2D(sfx, m.index));
+  for (const m of sfx.matchAll(/&?["']s["']\s*:\s*&?["']([^"']+)["']/g)) clips(m[1], 'sfx.gd', !sfx2D.some(([a, b]) => m.index >= a && m.index < b));
+  for (const [, bus] of sfx.matchAll(/&?["']bus["']\s*:\s*&?["']([^"']+)["']/g)) need(names.has(bus), 'sfx.gd: invalid bus ' + bus);
+  for (const m of sfx.matchAll(/\bclips(?:\s*\[\s*|\s*\.\s*get\s*\(\s*)&?["']([^"']+)["']/g)) clips(m[1], 'sfx.gd', !sfxFn2D(sfx, m.index));
   for (const { file, id } of calls) need(ids.has(id), file + ': unknown play cue ' + id);
 
   const short = [], debt = { synth: [], pj: [], idleTail: [], unknown: [] };

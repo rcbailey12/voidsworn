@@ -171,11 +171,22 @@ plant((c, i, a) => {
   a.sfx = a.sfx.replace('"s": "evt_pass_by_slug"', '"s": "evt_pass_by_slug"}, {"s": \'ui_click_switch\'');
 }, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
 plant((c, i, a) => {
+  a.sfx = a.sfx.replace('"s": "evt_pass_by_slug"', '"s": "evt_pass_by_slug"}, {"s": &"ui_click_switch"');
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
   a.sfx += '\nfunc _install_inline_combat():\n\t_cue_data["inline_combat_probe"] = {"bus": "impacts", "layers": [{"s": "ui_click_switch"}]}\n';
 }, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
 plant((c, i, a) => {
   a.sfx += '\nconst COND_BUS_CUE := {"bus": "ui" if legacy else "weapons", "layers": [{"s": "ui_click_switch"}]}\n' +
     'func _install_cond_bus():\n\t_cue_data["cond_bus_probe"] = COND_BUS_CUE\n';
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
+  a.sfx += '\nconst ML_BUS_CUE := {\n\t"bus": "ui"\n\tif OS.is_debug_build() else "weapons",\n\t"layers": [{"s": "ui_click_switch"}]\n}\n' +
+    'func _install_ml_bus():\n\t_cue_data["ml_bus_probe"] = ML_BUS_CUE\n';
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
+  a.sfx += '\nconst UI_BASE := {"bus": "ui", "layers": [{"s": "ui_click_switch"}]}\n' +
+    'func _install_merged():\n\t_cue_data["merged_probe"] = UI_BASE.merged({"bus": "weapons"})\n';
 }, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
 plant((c, i, a) => {
   a.sfx += '\nfunc _probe_combat_clip():\n\tvar p := AudioStreamPlayer3D.new()\n\tp.stream = clips["ui_click_switch"][0]\n\tp.bus = "weapons"\n';
@@ -184,16 +195,37 @@ plant((c, i, a) => {
   a.sfx += '\nfunc _probe_single_quote_clip():\n\tvar p := AudioStreamPlayer3D.new()\n\tp.stream = clips[\'ui_click_switch\'][0]\n\tp.bus = "weapons"\n';
 }, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
 plant((c, i, a) => {
+  a.sfx += '\nfunc _probe_sn_clip():\n\tvar p := AudioStreamPlayer3D.new()\n\tp.stream = clips[&"ui_click_switch"][0]\n\tp.bus = "weapons"\n';
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
+  a.sfx += '\nfunc _probe_sn_clip_sq():\n\tvar p := AudioStreamPlayer3D.new()\n\tp.stream = clips[&\'ui_click_switch\'][0]\n\tp.bus = "weapons"\n';
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
   a.sfx += '\nfunc _probe_get_clip():\n\tvar p := AudioStreamPlayer3D.new()\n\tp.stream = clips.get("ui_click_switch", [])[0]\n\tp.bus = "weapons"\n';
 }, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
 plant((c, i, a) => {
   a.sfx += '\nfunc _probe_get_clip_sq():\n\tvar p := AudioStreamPlayer3D.new()\n\tp.stream = clips.get(\'ui_click_switch\', [])[0]\n\tp.bus = "weapons"\n';
 }, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
 plant((c, i, a) => {
+  a.sfx += '\nfunc _probe_get_clip_sn():\n\tvar p := AudioStreamPlayer3D.new()\n\tp.stream = clips.get(&"ui_click_switch", [])[0]\n\tp.bus = "weapons"\n';
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
+  a.sfx += '\nfunc _probe_get_clip_sn_sq():\n\tvar p := AudioStreamPlayer3D.new()\n\tp.stream = clips.get(&\'ui_click_switch\', [])[0]\n\tp.bus = "weapons"\n';
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
   a.sfx = a.sfx.replace('_amb.bus = "ambient"', '_amb.bus = "weapons"');
 }, /ambient\[0\].*stereo clip not allowed in combat/);
 plant((c, i, a) => {
   a.sfx = a.sfx.replace('_amb.bus = "ambient"', '_amb.bus = "ambient" if legacy else "weapons"');
+}, /ambient\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
+  a.sfx = a.sfx.replace('_amb.bus = "ambient"', '_amb.bus = "ambient" \\\n\tif legacy else "weapons"');
+}, /ambient\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
+  a.sfx = a.sfx.replace('_amb.bus = "ambient"', '_amb.bus = "ambient"\n\tif legacy else "weapons"');
+}, /ambient\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
+  a.sfx = a.sfx.replace('_amb.bus = "ambient"', '_amb.bus = (\n\t"ambient"\n\tif legacy else "weapons"\n)');
 }, /ambient\[0\].*stereo clip not allowed in combat/);
 plant((c, i, a) => {
   a.sfx = a.sfx.replace('_amb = AudioStreamPlayer.new()', '_amb = AudioStreamPlayer3D.new()');
@@ -211,8 +243,9 @@ assert.doesNotThrow(() => audit(cloneInput((c, i, a) => {
   mutateHeaders(a, edits);
 }), limits));
 assert.doesNotThrow(() => audit(cloneInput((c, i, a) => {
-  a.sfx += '\nconst UI_PROBE := {"bus": "ui", "layers": [{"s": "ui_click_switch", "d": 0.0, "g": 1.0, "r": 1.0, "pj": null}]}\n' +
-    'func _install_ui_probe():\n\t_cue_data["ui_probe_builtin"] = UI_PROBE\n';
+  a.sfx += '\nconst UI_PROBE := {\n\t"layers": [{"s": "ui_click_switch", "d": 0.0, "g": 1.0, "r": 1.0, "pj": null}],\n\t"bus": "ui"\n}\n' +
+    'func _install_ui_probe():\n\t_cue_data["ui_probe_builtin"] = UI_PROBE\n' +
+    'func _probe_2d_with_if():\n\tvar p := AudioStreamPlayer.new()\n\tp.stream = clips.get(&"ui_click_switch", [])[0]\n\tp.bus = "ui"\n\tif legacy:\n\t\tpass\n';
 }), limits));
 let headerRead = false;
 plant((c, i, a) => {
