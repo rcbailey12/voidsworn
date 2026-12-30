@@ -614,10 +614,11 @@ void hs_eval_geodesic(vec2 q, float theta_shadow, float spx, float disc_t,
 				vec3 de; float da;
 				hs_eval_disc_sample(r_hit, r_isco, r_disc_outer, phi_h, dop, graz, disc_t, hs_quality, disc_px, de, da);
 				if (hs_crown && p_hit.z >= 0.0 && b_vec.y > 0.0) {
-					float elev = b_vec.y / max(b, 1e-5);
-					float arch_blend = smoothstep(0.22, 0.58, elev);
+					float flat_r = length(vec2(b_vec.x * 0.85, b_vec.y / max(st, 0.12))) / (B_CRIT * hs_r_out);
+					float arch_blend = smoothstep(0.88, 1.10, flat_r);
 					if (arch_blend > 0.001) {
 						float b_norm = b / B_CRIT;
+						float elev = b_vec.y / max(b, 1e-5);
 						vec2 crown = hs_sky_crown_profile(hs_stage, b_norm, dop_dir_x, elev, ring_fil);
 						de = mix(de, hs_sky_crown_color(hs_stage, de, b_norm, crown, true), arch_blend);
 						da = mix(da, clamp(da * min(crown.x, 1.35), 0.0, 0.96), arch_blend);
