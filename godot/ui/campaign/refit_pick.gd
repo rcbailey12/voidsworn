@@ -101,8 +101,10 @@ func _build_footer() -> void:
 	fit = Button.new()
 	fit.name = "FitRefit"
 	fit.set_meta("commit", true)
-	fit.pressed.connect(func(): if module == "": confirm() else: fit_refit())
-	Kit.wire_sound(fit, ui.cue_role("fitRewardRefit", "primary"))
+	Kit.wire_sound(fit, "tab")
+	fit.pressed.connect(func() -> void:
+		if module == "": confirm(true)
+		else: fit_refit())
 	footer.add_child(fit)
 
 
@@ -125,13 +127,19 @@ func _card(i: int) -> Control:
 	return card
 
 
-func pick_refit(i: int) -> void:
+func _is_live() -> bool:
+	return is_inside_tree() and is_same(C.modal_d, md) and (not is_instance_valid(ui._dialog_keys) or is_same(ui._dialog_keys, self))
+
+
+func pick_refit(i: int, already_voiced := false) -> void:
+	if not _is_live(): return
 	if i < 0 or i >= opts.size(): return
 	var id := str(opts[i])
 	if module == id: return
 	module = id
 	ui._pick_kept = [id, md]
 	_show()
+	if not already_voiced: Kit.play("ui_select")
 
 
 func pick_ship(ship: Dictionary) -> void:
@@ -190,6 +198,7 @@ func _show() -> void:
 	else:   # she cannot take it: keeping it is what Enter does
 		Dialog.order_words(fit, on, k, "")
 		Dialog.go(keep, "Keep in Hold", k)
+	Kit.wire_sound(fit, "tab" if module == "" else ui.cue_role("fitBoughtRefit" if bought else "fitRewardRefit", "primary"))
 	fit.set_meta("finish", fits)
 	keep.set_meta("finish", module != "" and not fits)
 	for b in [fit, keep]:
@@ -216,12 +225,15 @@ func _act(act: String, arg: String) -> void:
 	if is_inside_tree() and is_same(C.modal_d, md): ui._campaign_action(act, arg)
 
 
-func confirm() -> void:
+func confirm(already_voiced := false) -> void:
+	if not _is_live(): return
 	if module == "":
-		pick_refit(0)
+		if opts.is_empty(): return
+		pick_refit(0, already_voiced)
 		cards[str(opts[0])].grab_focus()   # off the button: the same Enter coming up must not fit what it only selected
 	else:
 		var go := fit if can_fit() else keep
+		if go.has_focus(): go.release_focus()   # off the button: the same Enter coming up must not press it twice
 		go.pressed.emit()
 
 
@@ -230,12 +242,12 @@ func first_focus() -> Control:
 
 
 func handle_key(e: InputEventKey) -> bool:
+	if not _is_live(): return false
 	var n := e.keycode - KEY_1
 	if n < 0 or n >= 9: n = e.keycode - KEY_KP_1
 	if n >= 0 and n < 9:
 		if n < opts.size():
 			pick_refit(n)
-			Kit.play("ui_click")
 			cards[str(opts[n])].grab_focus()   # off Keep or Fit: the next Enter does what the footer now says (reward_pick.gd)
 		return true
 	match e.keycode:
