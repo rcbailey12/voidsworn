@@ -8,6 +8,7 @@ extends SceneTree
 ##   godot --headless --path godot --script res://rules/test/text_playtest_test.gd
 
 const PLAYTEST_SCRIPT := "res://rules/sim/text_playtest.gd"
+const Playtest := preload("res://rules/sim/text_playtest.gd")
 const REQUIRED_DECISION_KEYS := [
 	"record_type", "step_num", "phase", "screen_kind", "options_count", "option_labels",
 	"picked_idx", "picked_label", "why", "alts", "confusion",
@@ -21,6 +22,14 @@ var _failures: Array = []
 var _sample_battle_frame := ""
 
 
+class FrameAPISpy extends RefCounted:
+	var view_calls := 0; var threat_calls := 0
+	var fallback_view: Dictionary = {"round": 1, "units": []}
+	var fallback_threat: Dictionary = {"dmg": {"1,1": 5.0}, "n": {}}
+	func view() -> Dictionary: view_calls += 1; return fallback_view
+	func threat_both() -> Dictionary: threat_calls += 1; return fallback_threat
+
+
 func _init() -> void:
 	_godot_exe = OS.get_executable_path()
 	_project_dir = ProjectSettings.globalize_path("res://")
@@ -28,6 +37,7 @@ func _init() -> void:
 	DirAccess.make_dir_recursive_absolute(_tmp_dir)
 
 	var t0 := Time.get_ticks_msec()
+	_test_frame_accessors()
 	_test_full_e2e_flow()
 	_test_multi_round_and_auto_battle_and_errors()
 	_cleanup_tmp()
@@ -134,6 +144,26 @@ func _find_opt(opts: Array, contains_text: String) -> int:
 		if str(o["label"]).to_lower().contains(contains_text.to_lower()):
 			return int(o["idx"])
 	return -1
+
+
+func _test_frame_accessors() -> void:
+	var cases: Array = [[{"round": 2}, {"dmg": {"2,2": 9.0}}, "populated"], [{}, {}, "empty"]]
+	for row: Array in cases:
+		var v_in: Dictionary = row[0]; var t_in: Dictionary = row[1]; var tag: String = row[2]
+		var combos: Array = [
+			[{"view": v_in, "threat": t_in}, 0, 0, true, true, "both"], [{"view": v_in}, 0, 1, true, false, "view-only"],
+			[{"threat": t_in}, 1, 0, false, true, "threat-only"], [{}, 1, 1, false, false, "neither"],
+		]
+		for c: Array in combos:
+			var spy := FrameAPISpy.new(); var frame: Dictionary = c[0]
+			var exp_v: Dictionary = v_in if bool(c[3]) else spy.fallback_view
+			var exp_t: Dictionary = t_in if bool(c[4]) else spy.fallback_threat
+			var got_v: Dictionary = Playtest._board_view(frame, spy)
+			if spy.view_calls != int(c[1]) or spy.threat_calls != 0 or not is_same(got_v, exp_v):
+				_fail("view spy %s/%s mismatch (%d,%d)" % [tag, str(c[5]), spy.view_calls, spy.threat_calls])
+			var got_t: Dictionary = Playtest._board_threat(frame, spy)
+			if spy.view_calls != int(c[1]) or spy.threat_calls != int(c[2]) or not is_same(got_t, exp_t):
+				_fail("threat spy %s/%s mismatch (%d,%d)" % [tag, str(c[5]), spy.view_calls, spy.threat_calls])
 
 
 func _test_full_e2e_flow() -> void:
