@@ -446,23 +446,30 @@ func _check_eclipse_reassembly_with_fold() -> void:
 		var ev: Dictionary = ev_v as Dictionary
 		return str(ev.get("t", "")) == "risen" and str(ev.get("unit", "")) == jid
 	)
+	var want_rise_hp: float = float(maxi(1, int(R.JSM.jsround(float(jackal["maxHp"]) * float(R.TB.LEGION_HP)))))
+	var want_turn_regen: float = minf(float(jackal["maxHp"]) - want_rise_hp, float(R.z0(jackal.get("hullRegen"))))
+	var want_post_turn_hp: float = want_rise_hp + want_turn_regen
 	var saw_rean: bool = se_r2.any(func(ev_v: Variant) -> bool:
 		var ev: Dictionary = ev_v as Dictionary
-		return str(ev.get("t", "")) == "death_save" and str(ev.get("kind", "")) == "reanimate" and str(ev.get("unit", "")) == jid
+		return str(ev.get("t", "")) == "death_save" and str(ev.get("kind", "")) == "reanimate" \
+			and str(ev.get("unit", "")) == jid and is_equal_approx(float(ev.get("hp", -1.0)), want_rise_hp)
 	)
-	var want_rise_hp: float = float(maxi(1, int(R.JSM.jsround(float(jackal["maxHp"]) * float(R.TB.LEGION_HP)))))
 	var all_fired: bool = (jackal["weapons"] as Array).all(func(w_v: Variant) -> bool:
 		return R.jt((w_v as Dictionary).get("fired"))
 	)
 	_check(
 		not R.jt(jackal.get("dead")) and jackal.get("riseAt") == null
 		and int(jackal["risen"]) == 2
-		and is_equal_approx(float(jackal["hp"]), want_rise_hp)
+		and is_equal_approx(float(jackal["hp"]), want_post_turn_hp)
 		and not R.jt(jackal.get("fold"))
 		and is_equal_approx(float(jackal["abCd"]), 3.0)
 		and bool(R.unitDisarmed(jackal)) and all_fired and not bool(R.canAbility(jackal))
 		and saw_risen and saw_rean,
-		"reassembly case A rise (R2): rises at %.0f HP, abCd=3, disarmed & phase locked, emits risen+reanimate" % want_rise_hp
+		"reassembly case A rise (R2): rises at %.0f + %.0f regen = %.0f HP (got %.0f), abCd=%.0f, disarmed=%s/%s, phase_locked=%s, ev=%s/%s" % [
+			want_rise_hp, want_turn_regen, want_post_turn_hp, float(jackal["hp"]), float(jackal["abCd"]),
+			str(bool(R.unitDisarmed(jackal))), str(all_fired), str(not bool(R.canAbility(jackal))),
+			str(saw_risen), str(saw_rean)
+		]
 	)
 
 	# Even if abCd were manually 0 on the rise round, risen == round still blocks Phase Fold.
