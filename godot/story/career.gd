@@ -282,20 +282,20 @@ func _migrate(d: Dictionary, renamed: Array = []) -> Dictionary:
 		for title in a["titles"]: a["titles"][title] = _number(a["titles"][title])
 		for key in ["runs", "wins", "best", "battles", "kills", "lost"]: a[key] = _number(a.get(key))
 	var live: Dictionary = d["live"]
-	var live_key: Variant = live.get("key")
-	if not (live_key is String) or (live_key as String).is_empty():
-		d["live"] = {}
-	else:
-		live["key"] = _norm_live_key(live_key)
-		if live.get("fight") is String: live["fight"] = _id_text(live["fight"])
-		for key in ["arc_choices", "arc_labels"]:
-			if live.has(key) and not live[key] is Dictionary: live[key] = {}
-		for key in ["kind", "fire", "ord", "ab", "boons"]:
+	if live.has("key"):
+		if live["key"] is String and not (live["key"] as String).is_empty(): live["key"] = _norm_live_key(live["key"])
+		else: live.erase("key")
+	if live.get("fight") is String: live["fight"] = _id_text(live["fight"])
+	for key in ["arc_choices", "arc_labels"]:
+		if live.has(key) and not live[key] is Dictionary: live[key] = {}
+	for key in ["kind", "fire", "ord", "ab", "boons"]:
+		if live.has(key) or live.has("key"):
 			if not live.get(key) is Dictionary: live[key] = {}
 			for id in live[key]: live[key][id] = _number(live[key][id])
-		for key in ["sector", "sector_lost", "sector_battles", "battles", "kills", "lost", "unscarred", "aim", "ram", "cmd"]:
+	for key in ["sector", "sector_lost", "sector_battles", "battles", "kills", "lost", "unscarred", "aim", "ram", "cmd"]:
+		if live.has(key) or live.has("key"):
 			live[key] = _number(live.get(key))
-		if live.has("new_medals"): live["new_medals"] = _ids(live["new_medals"])
+	if live.has("new_medals"): live["new_medals"] = _ids(live["new_medals"])
 	for kind in base["seals"]:
 		if not d["seals"].get(kind) is Dictionary: d["seals"][kind] = {}
 	d["v"] = VERSION

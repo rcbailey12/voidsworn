@@ -45,6 +45,9 @@ func _load_career(text: String, bak: String = "") -> Career:
 func _refuse_snap(api: API, cp: Dictionary, fp: String, p0: String, why: String) -> void:
 	var pk := Snap.pack(cp); var err := api.restore_round(pk["bytes"] as PackedByteArray, int(pk["size"]), fp)
 	_check(err != "" and api.halted == "" and api.phase == p0, why)
+func _block_all(r: Dictionary, api: API) -> void:
+	r["cut"] = {}
+	for h in r["hexes"]: r["cut"][api.R.hkey(h["q"], h["r"])] = true
 
 func _test_regressions() -> void:
 	# BUG-A3-02: _migrate_ledger with ledger2 and missing / non-numeric / non-finite cpCap.
@@ -56,14 +59,13 @@ func _test_regressions() -> void:
 		_check((same_nan or (typeof(run["cpCap"]) == typeof(bad_cap) and run["cpCap"] == bad_cap)) and run.get("ledgerBaseCap") == true, "BUG-A3-02: bad cpCap %s" % str(bad_cap))
 	var ok_run: Dictionary = {"relics": ["ledger2"], "cpCap": 12}; c._migrate_ledger(ok_run); c._migrate_ledger(ok_run)
 	_check(is_equal_approx(float(ok_run["cpCap"]), 11.0) and ok_run.get("ledgerBaseCap") == true, "BUG-A3-02: valid cpCap decrements once")
-	# BUG-A3-03: Career._migrate clears unkeyed/bad-key live; _sum/title_stats/title_for guard corrupt live payloads.
-	for bad_live: Dictionary in [{"kind": "corrupt"}, {"key": 99, "kind": "corrupt", "battles": "bad"}, {"key": "", "kind": "corrupt"}]:
+	# BUG-A3-03: Career._migrate sanitizes live without dropping valid metadata; _sum/title_stats/title_for guard corrupt payloads.
+	for bad_live: Dictionary in [{"kind": "corrupt", "first_lost": "hegemony"}, {"key": 99, "kind": "corrupt", "battles": "bad"}, {"key": "", "kind": "corrupt"}]:
 		var cr := _load_career(JSON.stringify({"v": Career.VERSION, "live": bad_live}))
-		_check(cr.P["live"].is_empty() and _stats_ok(Career.title_stats(cr.P["live"])) and str(cr.title_for(cr.P["live"], "sunward")["id"]) == "steadfast", "BUG-A3-03: cleared %s" % JSON.stringify(bad_live))
+		_check(not cr.P["live"].has("key") and cr.P["live"].get("kind") is Dictionary and (not bad_live.has("first_lost") or str(cr.P["live"].get("first_lost", "")) == "hegemony") and _stats_ok(Career.title_stats(cr.P["live"])) and str(cr.title_for(cr.P["live"], "sunward")["id"]) == "steadfast", "BUG-A3-03: sanitized %s" % JSON.stringify(bad_live))
 	var cr_ok := _load_career(JSON.stringify({"v": Career.VERSION, "live": {"key": "7:vex", "battles": 6, "kills": 12, "kind": {"lance": 30, "gauss": 5, "battery": 20}, "fire": {"Prow": 25}}}))
 	_check(str(cr_ok.P["live"].get("key", "")) == "7:vex" and str(cr_ok.title_for(cr_ok.P["live"], "sunward")["id"]) == "lancer", "BUG-A3-03: valid live earns lancer")
-	for raw_live: Dictionary in [{"kind": "corrupt", "fire": null, "ord": 7, "ab": ["x"], "battles": "bad", "ram": [], "aim": {}, "unscarred": NAN, "kills": INF},
-			{"kind": {"lance": "bad", "gauss": null, "torp": [], "sq": {}, "battery": NAN}, "fire": {"Port flank": INF}, "ord": {"brace": "x"}, "ab": {"evasive": []}, "battles": 4},
+	for raw_live: Dictionary in [{"kind": "corrupt", "fire": null, "ord": 7, "ab": ["x"], "battles": "bad", "ram": [], "aim": {}, "unscarred": NAN, "kills": INF}, {"kind": {"lance": "bad", "gauss": null, "torp": [], "sq": {}, "battery": NAN}, "fire": {"Port flank": INF}, "ord": {"brace": "x"}, "ab": {"evasive": []}, "battles": 4},
 			{"kind": {"lance": 1e308, "gauss": 1e308}, "fire": {"Port flank": 1e308, "Starboard flank": 1e308}, "ab": {"a": 1e308, "b": 1e308}, "battles": 4}]:
 		_check(_stats_ok(Career.title_stats(raw_live)) and is_finite(Career._sum(raw_live.get("kind"))) and str(cr_ok.title_for(raw_live, "sunward")["id"]) == "steadfast", "BUG-A3-03: direct title_stats/_sum")
 
@@ -78,15 +80,13 @@ func _test_campaign_corrupt() -> String:
 	var enc: Dictionary = JSON.parse_string(good_txt); enc["run"]["fleet"][0]["hp"] = "not_a_number"; enc["run"]["fleet"].append({"uid": "bad99", "tpl": "ghost_hull_999", "mk": "three", "hp": -50, "mods": ["ghost_mod"]})
 	enc["run"]["boons"] = [{"id": "ghost_boon", "r": 2}]; enc["run"]["relics"] = ["ghost_relic"]; enc["run"]["cpCap"] = "twenty"; enc["run"]["credits"] = {"oops": true}; enc["run"].erase("stats")
 	var m = KIT.fresh(); m.load_save_text(JSON.stringify(enc)); m.titleScreen(); m.act("continueRun")
-	_check(m.RUN != null and m.RUN["boons"].is_empty() and m.RUN["relics"].is_empty() and is_finite(float(m.RUN["cpCap"])) and is_finite(float(m.RUN["credits"]))
-		and m.RUN["fleet"].all(func(s): return m.HULLS.has(s["tpl"]) and is_finite(float(s["hp"])) and float(s["hp"]) >= 1.0), "campaign sanitizer repaired IDs and stats")
+	_check(m.RUN != null and m.RUN["boons"].is_empty() and m.RUN["relics"].is_empty() and is_finite(float(m.RUN["cpCap"])) and is_finite(float(m.RUN["credits"])) and m.RUN["fleet"].all(func(s): return m.HULLS.has(s["tpl"]) and is_finite(float(s["hp"])) and float(s["hp"]) >= 1.0), "campaign sanitizer repaired IDs and stats")
 	return good_txt
 
 func _test_round_snapshot_corrupt() -> Dictionary:
 	var api := API.new(); _check(api.load_rules() == "", "battle rules load"); api.round_saves = true
 	api.new_battle_scenario({"seed": 5143, "sector": 1, "admiral": "vex", "fleet": ["warden", "penitent"], "fac": "sunward", "enemies": ["ascendant", "harrow"], "kind": "boss", "obj": "rout", "shape": "open", "map": "open", "dep": "line"})
-	var snap := api.take_round_snapshot(); var fp: String = str(snap["fp"]); var sb: PackedByteArray = snap["bytes"]; var sz: int = int(snap["size"])
-	var raw_ok := Snap.unpack(sb, sz); _check(raw_ok.has("root"), "baseline round snapshot unpacks")
+	var snap := api.take_round_snapshot(); var fp: String = str(snap["fp"]); var sb: PackedByteArray = snap["bytes"]; var sz: int = int(snap["size"]); var raw_ok := Snap.unpack(sb, sz); _check(raw_ok.has("root"), "baseline round snapshot unpacks")
 	var r0: int = int(api.R.B["round"]); var p0: String = api.phase; var boss_id := ""; var u0_id: String = str(raw_ok["root"]["B"]["units"][0]["id"])
 	for u in raw_ok["root"]["B"]["units"]:
 		if api.R.daybreakBoss(u, raw_ok["root"]["B"]["cfg"]): boss_id = str(u["id"])
@@ -95,20 +95,17 @@ func _test_round_snapshot_corrupt() -> Dictionary:
 		var err := api.restore_round(row[1] as PackedByteArray, int(row[2]), str(row[3]))
 		_check(err != "" and api.halted == "" and api.phase == p0 and int(api.R.B["round"]) == r0, "snapshot refused (%s)" % row[0])
 	for b_val: Variant in ["bad", {"shooter": "ghost", "due_round": 2, "center": {"q": 5, "r": 5}}, {"shooter": u0_id, "due_round": 2, "center": {"q": 5, "r": 5}},
-			{"shooter": boss_id, "due_round": "2", "center": {"q": 5, "r": 5}}, {"shooter": boss_id, "due_round": 2, "center": {"q": NAN, "r": 5}}]:
+			{"shooter": boss_id, "due_round": "2", "center": {"q": 5, "r": 5}}, {"shooter": boss_id, "due_round": 2, "center": {"q": NAN, "r": 5}}, {"shooter": boss_id, "due_round": 2, "center": {"q": 9999, "r": 9999}}]:
 		var cp: Dictionary = Snap.unpack(sb, sz)["root"]; cp["B"]["locked_blast"] = b_val; _refuse_snap(api, cp, fp, p0, "locked_blast refused (%s)" % str(b_val).left(32))
-	for mut: Array in [["missing B", func(r: Dictionary) -> void: r.erase("B")], ["bad c", func(r: Dictionary) -> void: r["c"] = [1]],
-			["bad unit q", func(r: Dictionary) -> void: r["B"]["units"][0]["q"] = "far"],
-			["2-hex oob", func(r: Dictionary) -> void: r["B"]["units"].filter(func(u): return u["id"] == boss_id)[0].merge({"q": 9999, "r": 9999}, true)]]:
+	for mut: Array in [["missing B", func(r: Dictionary) -> void: r.erase("B")], ["bad c", func(r: Dictionary) -> void: r["c"] = [1]], ["bad unit q", func(r: Dictionary) -> void: r["B"]["units"][0]["q"] = "far"],
+			["2-hex bad facing", func(r: Dictionary) -> void: r["B"]["units"].filter(func(u): return u["id"] == boss_id)[0]["facing"] = NAN], ["2-hex blocked", func(r: Dictionary) -> void: _block_all(r, api)]]:
 		var cp2: Dictionary = Snap.unpack(sb, sz)["root"]; (mut[1] as Callable).call(cp2); _refuse_snap(api, cp2, fp, p0, "mutated snapshot refused (%s)" % mut[0])
 	return {"api": api, "sb": sb, "sz": sz, "fp": fp, "p0": p0}
 
 func _test_career_settings_and_fuzz(good_txt: String, ctx: Dictionary) -> void:
 	var cr := Career.new(); cr.save_path = TMP[1]; cr.persist = true; cr.P["totals"]["runs"] = 4; cr.P["history"].append({"fac": "sunward", "t": 1700000000, "sector": 2, "victory": true}); cr.save_profile()
-	var good_c := FileAccess.get_file_as_string(TMP[1]); var cr2 := _load_career(good_c.left(good_c.length() >> 1), good_c)
-	_check(int(cr2.P["totals"]["runs"]) == 4 and cr2.P["history"].size() == 1, "career recovered from .bak")
-	var cr3 := _load_career(JSON.stringify({"v": Career.VERSION, "totals": {"runs": "bad"}, "history": [{"fac": "sunward", "t": 1700000000, "sector": 1, "victory": true}, {"fac": 123, "t": -5}]}), "{broken")
-	_check(cr3.P["history"].size() == 1 and int(cr3.P["totals"]["runs"]) == 0, "career salvaged valid history row")
+	var good_c := FileAccess.get_file_as_string(TMP[1]); var cr2 := _load_career(good_c.left(good_c.length() >> 1), good_c); _check(int(cr2.P["totals"]["runs"]) == 4 and cr2.P["history"].size() == 1, "career recovered from .bak")
+	var cr3 := _load_career(JSON.stringify({"v": Career.VERSION, "totals": {"runs": "bad"}, "history": [{"fac": "sunward", "t": 1700000000, "sector": 1, "victory": true}, {"fac": 123, "t": -5}]}), "{broken"); _check(cr3.P["history"].size() == 1 and int(cr3.P["totals"]["runs"]) == 0, "career salvaged valid history row")
 	_check(PlayerSettings.save_file(TMP[2], {"volume": 0.5, "ui_scale": 1.15, "sound": true}), "settings saved")
 	var good_set := FileAccess.get_file_as_string(TMP[2]); _write_str(TMP[2] + ".bak", good_set); _write_str(TMP[2], "{\"volume\": 99, \"ui_scale\": \"huge\"")
 	var got := PlayerSettings.read_saved(TMP[2]); _check(is_equal_approx(float(got.get("volume", -1.0)), 0.5) and is_equal_approx(float(got.get("ui_scale", -1.0)), 1.15), "settings recovered from .bak")
@@ -127,12 +124,10 @@ func _test_career_settings_and_fuzz(good_txt: String, ctx: Dictionary) -> void:
 			var enc: Dictionary = JSON.parse_string(good_txt); enc["run"][["cpCap", "credits", "relics", "boons", "stats"][_rand(5)]] = vj; mut_txt = JSON.stringify(enc)
 		camp.load_save_text(mut_txt, good_txt if i % 2 == 0 else "{bad")
 		_check(camp.SAVED_RUN == null or (is_finite(float(camp.SAVED_RUN["cpCap"])) and is_finite(float(camp.SAVED_RUN["credits"]))), "fuzz[%d] campaign" % i)
-		var lm: Dictionary = {"kind": v, "fire": vj, "ord": v, "ab": vj, "battles": v, "ram": v, "kills": v}
-		var lj: Dictionary = {"kind": {"lance": vj} if i % 3 == 2 else vj, "fire": vj, "ord": vj, "ab": vj, "battles": vj}
+		var lm: Dictionary = {"kind": v, "fire": vj, "ord": v, "ab": vj, "battles": v, "ram": v, "kills": v}; var lj: Dictionary = {"kind": {"lance": vj} if i % 3 == 2 else vj, "fire": vj, "ord": vj, "ab": vj, "battles": vj}
 		if i % 3 > 0: lm["key"] = vj if i % 3 == 1 else "9:vex"; lj["key"] = lm["key"]
 		_check(_stats_ok(Career.title_stats(lm)) and str(cr2.title_for(lm, "sunward")["id"]) != "", "fuzz[%d] title_stats" % i)
-		var pl: Dictionary = _load_career(JSON.stringify({"v": Career.VERSION, "live": lj})).P["live"]
-		_check(pl.is_empty() or (pl.get("key") is String and not (pl["key"] as String).is_empty() and pl.get("kind") is Dictionary), "fuzz[%d] career" % i)
+		var pl: Dictionary = _load_career(JSON.stringify({"v": Career.VERSION, "live": lj})).P["live"]; _check((not pl.has("key") or (pl["key"] is String and not (pl["key"] as String).is_empty())) and pl.get("kind") is Dictionary and _stats_ok(Career.title_stats(pl)), "fuzz[%d] career" % i)
 		if i % 2 == 0: _check(api.restore_round(sb.slice(0, _rand(maxi(1, sb.size() - 1))), sz, fp) != "" and api.halted == "" and api.phase == str(ctx["p0"]), "fuzz[%d] snap cut" % i)
 		else:
 			var cp: Dictionary = Snap.unpack(sb, sz)["root"]; cp["B"]["round"] = vj
