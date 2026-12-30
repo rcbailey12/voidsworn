@@ -108,7 +108,7 @@ var backdrop := false:        # true: drawn behind another page (no labels, no h
 var _sig := ""
 var _nodes := {}              # id -> {n, pos, obj, ring, rmat, mats, top, rival, theta, r}
 var _lanes := {}              # "a>b" -> {a, b, mi, mat, hazard}
-var _patrols: Array = []      # [node, center, radius, speed, phase, light, fac]
+var _patrols: Array = []      # [node, center, radius, speed, phase, stop_id]
 var _sync_lights: Array = []  # lights that pulse in step (the Hegemony look)
 var _debris: Node3D = null
 var _hot := ""
@@ -1692,24 +1692,71 @@ func _shipyard(obj: Node3D, fac: String) -> Node3D:
 		yard.add_child(hull)
 	return yard
 
+static func _solid_pieces(root: Node3D, base_xf := Transform3D.IDENTITY) -> Array:
+	var out: Array = []
+	var stack: Array = [[root, base_xf]]
+	while not stack.is_empty():
+		var item: Array = stack.pop_back()
+		var nd: Node = item[0]
+		var xf: Transform3D = item[1]
+		if nd != root and nd is Node3D and not (nd as Node3D).visible: continue
+		for ch in nd.get_children():
+			stack.append([ch, xf * (ch as Node3D).transform if ch is Node3D else xf])
+		if nd is MeshInstance3D and nd.mesh != null:
+			var m = nd.material_override
+			if m is ShaderMaterial and m.shader != null and m.shader.code.contains("blend_add"): continue
+			out.append([xf, nd.get_aabb()])
+		elif nd is MultiMeshInstance3D and nd.multimesh != null and nd.multimesh.mesh != null:
+			var mm: MultiMesh = nd.multimesh
+			var mbb: AABB = mm.mesh.get_aabb()
+			if nd.has_meta("instance_transforms") and nd.get_meta("instance_transforms") is Array:
+				for ixf in (nd.get_meta("instance_transforms") as Array):
+					out.append([xf * (ixf as Transform3D), mbb])
+			else:
+				var cnt: int = mm.instance_count if mm.visible_instance_count < 0 else mini(mm.instance_count, mm.visible_instance_count)
+				for i in cnt:
+					out.append([xf * mm.get_instance_transform(i), mbb])
+	return out
+
+static func _guard_clear(pieces: Array, guard_bb: AABB, cand: Vector3, heading: float, margin := 0.2) -> bool:
+	var inv_g := Transform3D(Basis(Vector3.UP, heading), cand).affine_inverse()
+	var gbb := guard_bb.grow(margin)
+	for pc in pieces:
+		if gbb.intersects((inv_g * (pc[0] as Transform3D)) * (pc[1] as AABB)):
+			return false
+	return true
+
 func _add_hunter_guard(obj: Node3D, n: Dictionary, p: Vector3, fac: String) -> void:
 	if _code_for(fac, "Cruiser") == "": return
-	var ap := _approach_heading(n)
-	var fwd: Vector3 = ap["toward"]
-	var side := Vector3.UP.cross(fwd).normalized()
-	var sun_r := float(sys.sun_core_radius(SUN_R)) * float(sys.approach["disc_outer"]) + 2.0
-	var off := Vector3.INF
-	for sign_s: float in [1.0, -1.0]:
-		var cand := fwd * 1.4 + side * (3.5 * sign_s) + Vector3(0.0, 1.8, 0.0)
-		if (p + cand).distance_to(sys.sun_pos) >= sun_r:
-			off = cand
-			break
-	if not off.is_finite(): return
 	var guard := _hull(fac, "Cruiser", GUARD_LEN)
 	if guard == null: return
+	var ap := _approach_heading(n)
+	var fwd: Vector3 = ap["toward"]
+	var heading := float(ap["heading"])
+	var side := Vector3.UP.cross(fwd).normalized()
+	var sun_r := float(sys.sun_core_radius(SUN_R)) * float(sys.approach["disc_outer"]) + GUARD_LEN * 0.5 + 1.0
+	var pieces := _solid_pieces(obj)
+	var guard_bb := AABB()
+	for pc in _solid_pieces(guard, Transform3D(Basis.from_scale(guard.scale), Vector3.ZERO)):
+		var bb: AABB = (pc[0] as Transform3D) * (pc[1] as AABB)
+		guard_bb = bb if guard_bb.size == Vector3.ZERO else guard_bb.merge(bb)
+	if guard_bb.size == Vector3.ZERO:
+		guard_bb = AABB(Vector3(-GUARD_LEN * 0.5, -0.5, -0.75), Vector3(GUARD_LEN, 1.0, 1.5))
+	var off := Vector3.INF
+	for dist: float in [5.0, 5.6]:
+		if off.is_finite(): break
+		for sign_s: float in [1.0, -1.0]:
+			var cand := fwd * 1.4 + side * (dist * sign_s) + Vector3(0.0, 1.8, 0.0)
+			if (p + cand).distance_to(sys.sun_pos) < sun_r: continue
+			if _guard_clear(pieces, guard_bb, cand, heading):
+				off = cand
+				break
+	if not off.is_finite():
+		guard.free()
+		return
 	guard.name = "HunterGuard"
 	guard.position = off
-	guard.rotation.y = float(ap["heading"])
+	guard.rotation.y = heading
 	obj.add_child(guard)
 	_map_ship_rim(guard)
 

@@ -306,6 +306,7 @@ func _card(id: String, tag: String) -> void:
 			var vis_nodes: Array = guard.find_children("*", "VisualInstance3D", true, false).filter(func(v): return not (v is Light3D))
 			_check(chart._nodes[id].has("parts") and vis_nodes.all(func(v): return chart._nodes[id]["parts"]["vis"].has(v)),
 				where + ": HunterGuard is cached in _parts for tier layer and dimming")
+			_check(_guard_clears(obj as Node3D, guard as Node3D), where + ": HunterGuard clears service and docked hull meshes")
 	if n["type"] == "boss": flagships[tag] = _marks()
 	_check(_marks() == earned["marks"], where + ": the marks are what the victory pays (%s, %s)" % [_marks(), earned["marks"]])
 	_check(words.has("Keystone") == earned.get("keystone", false), where + ": only a Keystone pick bears its name")
@@ -569,12 +570,32 @@ func _hunter_fork_cases() -> void:
 	_check(chart._nodes[c4_id]["obj"].get_node_or_null("HunterGuard") != null, "suspended return after retreat restores HunterGuard on %s" % c4_id)
 	await _hover(c4_id)
 	_card(c4_id, "retreat suspend yard")
+	# Blocked clearance omits the 3D guard while keeping intact service, filled diamond, and card estimate.
+	var saved_sun: Vector3 = chart.sys.sun_pos
+	chart.sys.sun_pos = chart._pos(c4_stop)
+	chart._remake_stop(c4_id)
+	await _frames(2)
+	var blocked_obj: Node3D = chart._nodes[c4_id]["obj"]
+	var blocked_ships: Array = chart._card_ships(c4_stop)
+	_check(blocked_obj.get_node_or_null("HunterGuard") == null and blocked_obj.find_child("MapShipyard", false, false) != null
+			and bool(chart._nodes[c4_id].get("hunter_certain", false)) and blocked_ships.size() == 1
+			and is_equal_approx(float(blocked_ships[0]["length"]), Map3D.GUARD_LEN),
+		"blocked clearance omits 3D HunterGuard while keeping intact service, filled diamond, and card estimate")
+	chart.sys.sun_pos = saved_sun
+	chart._remake_stop(c4_id)
+	await _frames(2)
+	var restored_guard: Node3D = chart._nodes[c4_id]["obj"].get_node_or_null("HunterGuard") as Node3D
+	_check(restored_guard != null and _guard_clears(chart._nodes[c4_id]["obj"] as Node3D, restored_guard),
+		"restored clearance re-attaches clear HunterGuard on %s" % c4_id)
 	alt_h["met"] = float(c.RUN["sector"])
 	chart._remake_stop(c4_id)
 	await _frames(2)
 	_check(chart._nodes[c4_id]["obj"].get_node_or_null("HunterGuard") == null, "late remake after Hunter is gone drops HunterGuard")
 	c4_stop["type"] = c4_kind
 	if c4_rw != null: c4_stop["rw"] = c4_rw
+
+	# 5) 3D clearance across Eclipse S1 4-1 repro and all 6 yards + drydock + event across Sectors 1-3 and column-4 rows (2, 3, 4).
+	_check_guard_clearance_matrix()
 
 	# Restore run state cleanly.
 	await _hover("")
@@ -588,6 +609,98 @@ func _hunter_fork_cases() -> void:
 	await _refresh()
 	_check(_facts() == before, "hunter fork checks restore run, profile and dice")
 	finished += 1
+
+
+func _guard_bounds(obj: Node3D, guard: Node3D) -> Array:
+	var pieces: Array = []
+	for ch in obj.get_children():
+		if ch == guard or not (ch is Node3D): continue
+		pieces.append_array(Map3D._solid_pieces(ch as Node3D, (ch as Node3D).transform))
+	var gbb := AABB()
+	for pc in Map3D._solid_pieces(guard, Transform3D(Basis.from_scale(guard.scale), Vector3.ZERO)):
+		var bb: AABB = (pc[0] as Transform3D) * (pc[1] as AABB)
+		gbb = bb if gbb.size == Vector3.ZERO else gbb.merge(bb)
+	return [pieces, gbb]
+
+
+func _guard_clears(obj: Node3D, guard: Node3D) -> bool:
+	if obj == null or guard == null: return false
+	var pair := _guard_bounds(obj, guard)
+	var pieces: Array = pair[0]
+	var gbb: AABB = pair[1]
+	if pieces.is_empty() or gbb.size == Vector3.ZERO: return false
+	return Map3D._guard_clear(pieces, gbb, guard.position, guard.rotation.y, 0.0)
+
+
+func _drop_probe_stop(pid: String) -> void:
+	if not chart._nodes.has(pid): return
+	var old: Node3D = chart._nodes[pid]["obj"]
+	var stays := func(part): return is_instance_valid(part[0]) and not old.is_ancestor_of(part[0])
+	chart._drones = chart._drones.filter(stays)
+	if chart.props != null: chart.props.blinkers = chart.props.blinkers.filter(stays)
+	if old.get_parent() == chart.root3: chart.root3.remove_child(old)
+	old.free()
+	chart._nodes.erase(pid)
+
+
+func _check_guard_clearance_matrix() -> void:
+	var saved_fac: String = str(c.RUN["fac"])
+	var saved_sector: int = int(c.RUN["sector"])
+	var pid := "__p6_01_clear"
+	# Exact R1 repro: Eclipse player, Sector 1, Sunward Hunter, Shipyard at 4-1 in a 4-stop column 4.
+	c.RUN["fac"] = "eclipse"; c.RUN["sector"] = 1; chart.sys.set_sector(1)
+	var e_node := {"id": pid, "col": 4, "row": 1, "n": 4, "y": 1.5 / 4.0, "type": "shipyard", "done": false}
+	var e_desc := {"type": "shipyard", "role": "hunter_guard", "certainty": "certain", "fac": "sunward", "base_fac": "eclipse", "danger": 0, "done": false}
+	chart._add_node(e_node, e_desc)
+	var e_obj: Node3D = chart._nodes[pid]["obj"]
+	var e_guard: Node3D = e_obj.get_node_or_null("HunterGuard") as Node3D
+	_check(e_obj.find_child("MapShipyard", false, false) != null and e_guard != null and _guard_clears(e_obj, e_guard),
+		"Eclipse S1 4-1 Shipyard places HunterGuard clear of monolith pillars and docked hull")
+	if e_guard != null:
+		var e_pair := _guard_bounds(e_obj, e_guard)
+		var ap: Dictionary = chart._approach_heading(e_node)
+		var fwd: Vector3 = ap["toward"]
+		var side := Vector3.UP.cross(fwd).normalized()
+		var old_cand := fwd * 1.4 + side * 3.5 + Vector3(0.0, 1.8, 0.0)
+		_check(not Map3D._guard_clear(e_pair[0] as Array, e_pair[1] as AABB, old_cand, float(ap["heading"]), 0.0),
+			"Eclipse S1 4-1 clearance test rejects old 3.5-unit offset collision")
+	_drop_probe_stop(pid)
+
+	# Full column-4 sweep: all 3 sectors, 2/3/4-stop column-4 rows, all 6 player yards + drydock + event.
+	var facs: Array[String] = ["sunward", "meridian", "hullbreakers", "chorus", "eclipse", "glasswrights"]
+	var checked := 0
+	var bad: Array[String] = []
+	for sec: int in [1, 2, 3]:
+		c.RUN["sector"] = sec
+		chart.sys.set_sector(sec)
+		var sun_r: float = float(chart.sys.sun_core_radius(Map3D.SUN_R)) * float(chart.sys.approach["disc_outer"]) + float(Map3D.GUARD_LEN) * 0.5 + 1.0
+		for rows: int in [2, 3, 4]:
+			for ri: int in range(rows):
+				var y_val := (float(ri) + 0.5) / float(rows)
+				for slot: int in range(8):
+					var kind := "shipyard" if slot < 6 else ("drydock" if slot == 6 else "event")
+					var pfac := facs[slot] if slot < 6 else facs[(sec + rows + ri) % facs.size()]
+					var hfac := "sunward" if pfac == "eclipse" else facs[(slot + sec + ri) % facs.size()]
+					c.RUN["fac"] = pfac
+					var pn := {"id": pid, "col": 4, "row": ri, "n": rows, "y": y_val, "type": kind, "done": false}
+					var pdesc := {"type": kind, "role": "hunter_guard", "certainty": "certain", "fac": hfac, "base_fac": pfac, "danger": 0, "done": false}
+					chart._add_node(pn, pdesc)
+					var pobj: Node3D = chart._nodes[pid]["obj"]
+					var pg: Node3D = pobj.get_node_or_null("HunterGuard") as Node3D
+					var ppos: Vector3 = chart._pos(pn)
+					var sun_pos: Vector3 = chart.sys.sun_pos
+					var has_yard: bool = kind != "shipyard" or pobj.find_child("MapShipyard", false, false) != null
+					var clear_ok: bool = pg != null and has_yard and _guard_clears(pobj, pg) \
+						and (ppos + pg.position).distance_to(sun_pos) >= sun_r
+					if not clear_ok:
+						bad.append("S%d %d-%d %s/%s/%s" % [sec, rows, ri, kind, pfac, hfac])
+					_drop_probe_stop(pid)
+					checked += 1
+	_check(checked == 216 and bad.is_empty(),
+		"HunterGuard clears all 216 column-4 stops (6 yards + drydock + event x 3 sectors x 2/3/4 rows); bad=%s" % str(bad.slice(0, 6)))
+	c.RUN["fac"] = saved_fac
+	c.RUN["sector"] = saved_sector
+	chart.sys.set_sector(saved_sector)
 
 
 # ---------------------------------------------------------------- D: done, an old save, biomass
