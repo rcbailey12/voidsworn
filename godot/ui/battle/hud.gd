@@ -2968,7 +2968,7 @@ func show_tipcard(id: String, title: String, body: String) -> void:
 	dtip.visible = false   # issue 4030: a deck button's hover tip never sits over a teaching card
 	_last["show_tipcard"] = [id, title, body]
 	# the orders sheet's one kind of box besides the action (R191, screens.md 2): a near-black square with a hairline edge;
-	# the name in Big Shoulders, the sentences in the second strength, "Got it" the one ember action box. No frame marks.
+	# the name in Big Shoulders, the sentences in the second strength, "Got it" a quiet secondary button so End ship keeps the one ember CTA (issue 5236). No frame marks.
 	tipcard = PanelContainer.new()
 	tipcard.name = "tipcard"
 	tipcard.add_theme_stylebox_override("panel", _tipbox(20, 16))
@@ -2997,12 +2997,16 @@ func show_tipcard(id: String, title: String, body: String) -> void:
 	v.add_child(b)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", s(12))
-	row.add_child(_button("Got it", "tip_ok", id, true))
+	var ok: Button = _button("Got it", "tip_ok", id, false)
+	row.add_child(ok)
 	var off := _button("Disable Tips", "tip_off")   # issue 3999 (R177, from Arm B): the full words moved to its tip
 	off.tooltip_text = "Turn off all teaching tips."
 	off.add_theme_color_override("font_color", S_TEXT2)
 	row.add_child(off)
 	v.add_child(row)
+	# Issue 5236: keep the button row at its pre-change CTA height so tipcard placement stays unchanged at tight scales.
+	var cta_min_y: float = root.theme.get_stylebox("normal", UiF2.VAR_BTN_CTA).get_minimum_size().y
+	row.custom_minimum_size.y = ok.get_minimum_size().y + maxf(0.0, cta_min_y - ok.get_theme_stylebox("normal").get_minimum_size().y)
 	_sync_tipcard()
 	if tipcard.visible:
 		H5.panel_arrive(tipcard, k, comms_still, false)
