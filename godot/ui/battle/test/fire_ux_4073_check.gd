@@ -679,11 +679,13 @@ func _check_live() -> void:
 	# Inject only UI offers, never issue a ram.
 	var offers: Dictionary = b._ui(sid)
 	var saved := offers.duplicate()
+	var off_id := str(enemies[1]["id"])
 	offers.ram = {"target": foe_id}
 	for special in ["ram", "blink", "nova"]:
 		b.mode = special
 		var verb: String = special.capitalize() if special in ["ram"] else ""
-		check(b._click_verb(foe_id) == verb and b._click_verb(sid).is_empty(), special + " never offers an ordinary shot")
+		check(b._click_verb(foe_id) == verb and b._click_verb(off_id).is_empty() and b._click_verb(sid).is_empty(),
+			special + " never offers an ordinary shot")
 	b.mode = ""
 	offers.clear()
 	offers.merge(saved)
@@ -744,7 +746,7 @@ func _rmb(p: Vector2, pressed: bool) -> InputEventMouseButton:
 	return e
 
 
-func _check_track_1c_regressions(b, shooter: Dictionary, foe: Dictionary, _enemies: Array) -> void:
+func _check_track_1c_regressions(b, shooter: Dictionary, foe: Dictionary, enemies: Array) -> void:
 	var sid := str(shooter["id"])
 	var foe_id := str(foe["id"])
 	var fq := int(foe["q"])
@@ -909,6 +911,143 @@ func _check_track_1c_regressions(b, shooter: Dictionary, foe: Dictionary, _enemi
 		check(b.mode == "" and b.plan == null and b.aims.is_empty() and b.batches.is_empty(),
 			"4128 FSM: off-target click during mode == 'ram' cancels ram and returns without fallthrough")
 		offers.ram = old_ram
+
+	# 6b. Issue 5147 (Tier 2 property sequence): vary hover order, relay placement (on/adjacent/away/none),
+	# off-target kinds (ready/burn/no_burn) and click-cancel order across 21 deterministic seeded trials.
+	check(enemies.size() >= 3, "5147 ram hint: scenario has armed target, ready off-target, and burn off-target")
+	if enemies.size() >= 3:
+		var ready_foe: Dictionary = enemies[1]
+		var burn_foe: Dictionary = enemies[2]
+		var b_pos0 := Vector2i(int(burn_foe["q"]), int(burn_foe["r"]))
+		var dir: Array = b.api.R.DIRS[int(shooter["facing"])]
+		var dir_v := Vector2i(int(dir[0]), int(dir[1]))
+		var max_r := 0
+		for w in shooter["weapons"]:
+			if str(w.get("k", "")) != "flak":
+				max_r = maxi(max_r, int(w["r"]))
+		burn_foe.merge({"q": int(shooter["q"]) + (max_r + 1) * dir_v.x, "r": int(shooter["r"]) + (max_r + 1) * dir_v.y}, true)
+		b._ui_cache.clear()
+		b._sync(b.api.view())
+		var ram_rules := JSON.stringify(b.api.view())
+		var move_was = b.VU[sid].get("moveLeft")
+		check(not b._firing_set(str(ready_foe["id"])).is_empty() and b._firing_set(str(burn_foe["id"])).is_empty()
+			and b._attack_move(str(burn_foe["id"])) != null and int(move_was) > 0,
+			"5147 ram hint: fixtures cover ready-guns, burn-only, and no-burn off-target branches")
+		var ready_hex := Vector2i(int(ready_foe["q"]), int(ready_foe["r"]))
+		var burn_hex := Vector2i(int(burn_foe["q"]), int(burn_foe["r"]))
+		var away_hex := Vector2i(int(shooter["q"]), int(shooter["r"]))
+		for c in b.board.cells:
+			var cq := int(c.q)
+			var cr := int(c.r)
+			if (Battle._hex_d(cq, cr, fq, fr) >= 3 and Battle._hex_d(cq, cr, ready_hex.x, ready_hex.y) >= 3
+				and Battle._hex_d(cq, cr, burn_hex.x, burn_hex.y) >= 3):
+				away_hex = Vector2i(cq, cr)
+				break
+		var relay_cases: Array = [null, away_hex, Vector2i(fq, fr), ready_hex, ready_hex - dir_v, burn_hex, burn_hex - dir_v]
+		var no_other := func(t: String) -> bool:
+			return (not t.contains("Click to aim") and not t.contains("Click again to fire")
+				and not t.contains("Click to reopen") and not t.contains("Click to plan a burn"))
+		var footer_ok := func(t: String, rhex: Variant, u_hex: Vector2i, anchor: String) -> bool:
+			var dist := -1 if rhex == null else Battle._hex_d(u_hex.x, u_hex.y, (rhex as Vector2i).x, (rhex as Vector2i).y)
+			if dist == 0:
+				return (t.contains("[color=%s]Relay[/color]" % Battle.RELAY_COL) and t.contains(Battle.RELAY_RULE)
+					and not t.contains("Next to the relay") and (anchor == "" or t.find(anchor) < t.find(Battle.RELAY_RULE)))
+			if dist == 1:
+				return (t.contains("Next to the relay") and t.contains(Battle.RELAY_RULE)
+					and (anchor == "" or t.find(anchor) < t.find(Battle.RELAY_RULE)))
+			return not t.contains("Relay") and not t.contains("Next to the relay") and not t.contains(Battle.RELAY_RULE)
+		var eval_hover := func(kind: String, ram_on: bool, rhex: Variant) -> String:
+			var u: Dictionary = foe if kind == "target" else (ready_foe if kind == "ready" else burn_foe)
+			var uid := str(u["id"])
+			var u_hex := Vector2i(int(u["q"]), int(u["r"]))
+			b.VU[sid]["moveLeft"] = 0 if kind == "no_burn" else move_was
+			b.hover = u_hex
+			var tip := str(b._tip())
+			var verb := str(b._click_verb(uid))
+			b.VU[sid]["moveLeft"] = move_was
+			var ok := false
+			if ram_on:
+				if kind == "target":
+					ok = (tip.contains("recoil") and tip.contains("Click the target or press")
+						and not tip.contains("Click to cancel Ram.") and no_other.call(tip) and verb == "Ram")
+				else:
+					var lead_ok := tip.begins_with("[b]About ") if kind == "ready" else tip.begins_with("[b]0 damage[/b]")
+					ok = (lead_ok and tip.count("Click to cancel Ram.") == 1
+						and tip.find(str(u["name"])) >= 0 and tip.find(str(u["name"])) < tip.find("Click to cancel Ram.")
+						and no_other.call(tip) and footer_ok.call(tip, rhex, u_hex, "Click to cancel Ram.") and verb.is_empty())
+			elif kind in ["target", "ready"]:
+				ok = (tip.contains("Click to aim") and not tip.contains("Click to cancel Ram.")
+					and footer_ok.call(tip, rhex, u_hex, "Click to aim") and verb == "Aim")
+			elif kind == "burn":
+				ok = (tip.contains("Click to plan a burn") and not tip.contains("Click to cancel Ram.")
+					and footer_ok.call(tip, rhex, u_hex, "Click to plan a burn") and verb == "Burn and aim")
+			else:
+				ok = (tip.begins_with("[b]0 damage[/b]") and no_other.call(tip)
+					and not tip.contains("Click to cancel Ram.") and footer_ok.call(tip, rhex, u_hex, "") and verb == "Pin")
+			return "" if ok else "kind=%s ram=%s rhex=%s verb=%s tip=%s" % [kind, str(ram_on), str(rhex), verb, tip]
+		var ram_offers: Dictionary = b._ui(sid)
+		var prev_ram = ram_offers.get("ram")
+		ram_offers["ram"] = {"target": foe_id, "path": [], "dmg": 5, "soak": 1, "recoil": 3, "section": "prow"}
+		var old_obj = b.V.get("obj")
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 5147
+		var shuffle := func(arr: Array) -> Array:
+			var out := arr.duplicate()
+			for i in range(out.size() - 1, 0, -1):
+				var j := rng.randi_range(0, i)
+				var tmp = out[i]
+				out[i] = out[j]
+				out[j] = tmp
+			return out
+		var off_kinds := ["ready", "burn", "no_burn"]
+		var click_plan: Array = []
+		for _blk in 7:
+			click_plan.append_array(shuffle.call(off_kinds))
+		var ram_hover_bad := ""
+		var click_bad := ""
+		var plain_hover_bad := ""
+		var ram_checks := 0
+		var plain_checks := 0
+		var click_checks := 0
+		for trial in range(21):
+			var rhex: Variant = relay_cases[trial % relay_cases.size()]
+			b.V["obj"] = {"type": "rout"} if rhex == null else {"type": "hold", "hex": {"q": (rhex as Vector2i).x, "r": (rhex as Vector2i).y}, "score": 1, "escore": 2}
+			b._ram_press()
+			await _frames(1)
+			if b.mode != "ram" and click_bad == "":
+				click_bad = "trial %d failed to arm ram" % trial
+			for rk in shuffle.call(["target", "ready", "burn", "no_burn"]):
+				ram_checks += 1
+				var rerr := str(eval_hover.call(str(rk), true, rhex))
+				if rerr != "" and ram_hover_bad == "":
+					ram_hover_bad = "trial %d %s" % [trial, rerr]
+			var ckind := str(click_plan[trial])
+			var cu: Dictionary = ready_foe if ckind == "ready" else burn_foe
+			b.VU[sid]["moveLeft"] = 0 if ckind == "no_burn" else move_was
+			_click_hex(b, int(cu["q"]), int(cu["r"]))
+			await _frames(1)
+			b.VU[sid]["moveLeft"] = move_was
+			click_checks += 1
+			if not (b.mode == "" and b.sel == sid and b.plan == null and b.atk == null and b.aims.is_empty()
+				and b.target == "" and b._pinned_uid == "" and not b.hud.is_target_pinned()
+				and b.batches.is_empty() and JSON.stringify(b.api.view()) == ram_rules) and click_bad == "":
+				click_bad = "trial %d click=%s mode=%s sel=%s pin=%s" % [trial, ckind, b.mode, b.sel, b._pinned_uid]
+			for pk in shuffle.call(["target", "ready", "burn", "no_burn"]):
+				plain_checks += 1
+				var perr := str(eval_hover.call(str(pk), false, rhex))
+				if perr != "" and plain_hover_bad == "":
+					plain_hover_bad = "trial %d %s" % [trial, perr]
+		b.V["obj"] = old_obj
+		ram_offers["ram"] = prev_ram
+		burn_foe.merge({"q": b_pos0.x, "r": b_pos0.y}, true)
+		b._ui_cache.clear()
+		b._sync(b.api.view())
+		check(ram_checks == 84 and ram_hover_bad == "",
+			"5147 property: %d Ram-armed hovers across varied order, off-target kinds and relay positions passed (%s)" % [ram_checks, ram_hover_bad])
+		check(click_checks == 21 and click_bad == "",
+			"5147 property: %d off-target clicks across ready/burn/no_burn cancelled Ram cleanly without mutating rules (%s)" % [click_checks, click_bad])
+		check(plain_checks == 84 and plain_hover_bad == "",
+			"5147 property: %d non-Ram hovers kept exact aim, burn, no-burn and relay prompts intact (%s)" % [plain_checks, plain_hover_bad])
 
 	# 7. Nova & e_spread float dedup + zero "-0" float suppression (#003)
 	var nova_evs := [

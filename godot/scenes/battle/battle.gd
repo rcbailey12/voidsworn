@@ -11279,7 +11279,11 @@ func _attack_tip(t_id: String) -> String:
 	if n > 0 and rear:
 		t += " [color=#ffb23e]Rear arc: armor halved, +15% crit.[/color]"
 	t += "\n" + rows
-	if n > 0:
+	# Issue 5147: an off-target enemy click while Ram is armed cancels Ram rather than aiming or planning a burn.
+	var rm = _ui(sel).get("ram") if mode == "ram" else null
+	if mode == "ram" and not (rm is Dictionary and str(rm.get("target", "")) == t_id):
+		t += "[color=#ff8a3a]Click to cancel Ram.[/color]"
+	elif n > 0:
 		var action: String = "Click to aim (nothing fires yet)."
 		if _fire_ready(t_id):
 			var k_fire := KeyBindings.confirm_keys()
