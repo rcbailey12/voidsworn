@@ -619,22 +619,32 @@ func _check_hull_offers() -> void:
 		_pick(ship["uid"])
 		await _frames()
 		var was := PreviewOp.compare_stats(C, ship)
+		var rest_hull: String = yard._tracks["hull"]["rest"]
 		for i in yard._hull_cards.size():
 			var card: ShipOfferCard = yard._hull_cards[i]
-			if str(orders[i].get_meta("press_act", "")) != "buyHull":
+			var act := str(orders[i].get_meta("press_act", ""))
+			if act not in Yard.HULL_OFFERS:
 				continue
 			card.mouse_entered.emit()
 			check(card.inspected and yard._hull_cards.filter(func(c): return c.inspected).size() == 1, card.title.text + ": pointing at the row lights it alone")
-			var now := PreviewOp.offer_stats(C, card.offer)   # issue 4212: as bought (no offer here takes the flag)
-			for pair in [["hull", "hull"], ["shield_pool", "shield"], ["volley", "volley"], ["speed", "speed"]]:
+			var now := PreviewOp.compare_stats(C, card.offer) if act == "restoreCore" else PreviewOp.offer_stats(C, card.offer)
+			for pair in [["max_hull", "hull"], ["shield_pool", "shield"], ["volley", "volley"], ["speed", "speed"]]:
 				var track: Dictionary = yard._tracks[pair[1]]
 				var new_text := ShipOfferCard.figure_text(C, pair[0], float(now[pair[0]]))
 				var moved: bool = track["mark"].visible
 				var text := "" if not moved else ("+" if now[pair[0]] > was[pair[0]] else "\u2212") + ShipOfferCard.change_text(C, pair[0], float(was[pair[0]]), float(now[pair[0]]))
-				check((track["now"].text == new_text or pair[0] == "hull" and not moved) and moved == not is_equal_approx(float(now[pair[0]]), float(was[pair[0]]))
+				check(track["now"].text == new_text and moved == not is_equal_approx(float(now[pair[0]]), float(was[pair[0]]))
 					and (not moved or track["mark"].text == text), "%s %s reads against %s on the bench (%s %s)" % [card.title.text, pair[0], ship["name"], track["now"].text, track["mark"].text])
+			var hbar: Control = yard._tracks["hull"]["bar"]
+			var hull_moved: bool = not is_equal_approx(float(now["max_hull"]), float(was["max_hull"]))
+			check(is_equal_approx(float(hbar.get_meta("override", -1.0)), float(was["max_hull"])) and hbar.has_meta("next") == hull_moved
+				and (not hull_moved or is_equal_approx(float(hbar.get_meta("next", -1.0)), float(now["max_hull"]))),
+				"%s hull bar anchors on max_hull (%s vs %s)" % [card.title.text, hbar.get_meta("override", -1.0), hbar.get_meta("next", -1.0)])
+			check(not _has_hp_tip(yard._delta_stats.tooltip_text),
+				"%s incoming compare tooltip drops current-hp noise (%s)" % [card.title.text, yard._delta_stats.tooltip_text])
 			card.mouse_exited.emit()
-			check(not card.inspected and yard._tracks.values().all(func(t): return t["col"].get_meta("track_state", "") == "rest"), card.title.text + ": leaving the row puts the bench back")
+			check(not card.inspected and yard._tracks["hull"]["now"].text == rest_hull and not hbar.has_meta("override") and not hbar.has_meta("next")
+				and yard._tracks.values().all(func(t): return t["col"].get_meta("track_state", "") == "rest"), card.title.text + ": leaving the row puts the bench back")
 	yard.toggle_compare()
 	yard._hull_cards[0].mouse_entered.emit()
 	check(yard._tracks.values().all(func(t): return t["col"].get_meta("track_state", "") == "alone" and not t["mark"].visible), "with C Compare off the figures stand alone")
@@ -653,6 +663,72 @@ func _check_hull_offers() -> void:
 	check(yard._hull_cards[1].inspected and not yard._hull_cards[2].inspected, "and returns to it after another row was looked at")
 	orders[1].release_focus()
 	check(yard._preview_args.is_empty(), "leaving the picked offer clears the bench")
+	# Issue 5145: lower max_hull despite higher current hp, low-hull tint restore, repair current-hp, and interrupted roll.
+	var flag: Dictionary = C.RUN["fleet"][0]
+	var kept_hp := float(flag["hp"])
+	var flag_max := float(C.derive(flag)["maxHp"])
+	flag["hp"] = 40.0
+	yard.state["uid"] = flag["uid"]
+	yard.state.erase("figures_at")
+	ui.render()
+	await _frames()
+	yard = _yard()
+	var hull_t: Dictionary = yard._tracks["hull"]
+	var harrow_card: ShipOfferCard = yard._hull_cards[1]
+	var penitent_card: ShipOfferCard = yard._hull_cards[2]
+	var core_card: ShipOfferCard = yard._hull_cards[4]
+	check(float(C.derive(harrow_card.offer)["maxHp"]) > float(flag["hp"]) and float(C.derive(harrow_card.offer)["maxHp"]) < flag_max,
+		"fixture sets harrow max_hull between damaged hp and flagship max_hull")
+	harrow_card.mouse_entered.emit()
+	check(hull_t["col"].get_meta("track_state", "") == "loss" and hull_t["now"].text == "85" and hull_t["mark"].text == "\u221250"
+		and is_equal_approx(float(hull_t["bar"].get_meta("override", -1.0)), flag_max)
+		and is_equal_approx(float(hull_t["bar"].get_meta("next", -1.0)), 85.0)
+		and yard._delta_stats.tooltip_text.split("\n").has("Hull capacity 135 to 85 (-50)")
+		and not _has_hp_tip(yard._delta_stats.tooltip_text),
+		"lower max_hull despite higher current hp reads as loss on track, bar and tooltip")
+	harrow_card.mouse_exited.emit()
+	check(hull_t["now"].text == "40 / 135" and hull_t["now"].get_theme_color("font_color").is_equal_approx(SYTheme.HULL_LOW_BENCH)
+		and not hull_t["bar"].has_meta("override") and not hull_t["bar"].has_meta("next"),
+		"blurring lower max_hull restores damaged hp and low-hull tint")
+	core_card.mouse_entered.emit()
+	check(hull_t["col"].get_meta("track_state", "") == "loss" and hull_t["now"].text == "50" and hull_t["mark"].text == "\u221285"
+		and is_equal_approx(float(hull_t["bar"].get_meta("override", -1.0)), flag_max)
+		and yard._delta_stats.tooltip_text.split("\n").has("Hull capacity 135 to 50 (-85)")
+		and not _has_hp_tip(yard._delta_stats.tooltip_text),
+		"restoreCore with lower max_hull despite higher current hp reads as loss")
+	core_card.mouse_exited.emit()
+	penitent_card.mouse_entered.emit()
+	check(hull_t["col"].get_meta("track_state", "") == "rest" and hull_t["now"].text == "135" and not hull_t["mark"].visible
+		and hull_t["now"].get_theme_color("font_color").is_equal_approx(SYTheme.HULL_BONE)
+		and is_equal_approx(float(hull_t["bar"].get_meta("override", -1.0)), flag_max) and not hull_t["bar"].has_meta("next")
+		and yard._delta_stats.tooltip_text == "No stats change.",
+		"equal max_hull on critically damaged ship shows capacity with no change pin or hp noise")
+	penitent_card.mouse_exited.emit()
+	yard._preview("t5145_rep", "repair", flag["uid"], -1, "Repair", true)
+	check(hull_t["col"].get_meta("track_state", "") == "gain" and hull_t["mark"].text == "+95"
+		and not hull_t["bar"].has_meta("override") and is_equal_approx(float(hull_t["bar"].get_meta("next", -1.0)), flag_max)
+		and yard._delta_stats.tooltip_text.split("\n").has("Hull 40 to 135 (+95)")
+		and _has_hp_tip(yard._delta_stats.tooltip_text),
+		"repair preview still uses actual damaged hp without overriding the base fill")
+	yard._clear_preview("t5145_rep")
+	# Interrupted rolling count: partial mend rolls 40 to 94, and equal max_hull must settle it and hold "135".
+	flag["hp"] = kept_hp
+	ui.render()
+	await process_frame
+	yard = _yard()
+	hull_t = yard._tracks["hull"]
+	var hull_now: Label = hull_t["now"]
+	check(hull_now.has_meta("t3_roll") and hull_now.has_meta("t3_roll_end"), "partial hull change starts a rolling count")
+	yard._hull_cards[2].mouse_entered.emit()
+	check(not hull_now.has_meta("t3_roll") and not hull_now.has_meta("t3_roll_end") and hull_now.text == "135"
+		and not hull_t["mark"].visible and is_equal_approx(float(hull_t["bar"].get_meta("override", -1.0)), flag_max)
+		and not hull_t["bar"].has_meta("next"), "equal max_hull settles an active rolling count immediately")
+	await _frames()
+	await process_frame
+	check(hull_now.text == "135" and not hull_now.has_meta("t3_roll"), "no late roll step writes over equal max_hull")
+	yard._hull_cards[2].mouse_exited.emit()
+	check(hull_now.text == "94 / 135" and not hull_t["bar"].has_meta("override")
+		and hull_t["col"].get_meta("track_state", "") == "rest", "exiting after settled roll restores damaged hp")
 
 
 # ---------------------------------------------------------------- 5: the flag
@@ -712,6 +788,9 @@ func _check_flag_offer() -> void:
 	var was: float = PreviewOp.compare_stats(C, warden)["shield_pool"]
 	var plain: float = PreviewOp.compare_stats(C, incoming)["shield_pool"]
 	var bought: float = PreviewOp.offer_stats(C, incoming)["shield_pool"]
+	var was_hull: float = float(PreviewOp.compare_stats(C, warden)["max_hull"])
+	var plain_hull: float = float(PreviewOp.compare_stats(C, incoming)["max_hull"])
+	var bought_hull: float = float(PreviewOp.offer_stats(C, incoming)["max_hull"])
 	C.RUN["flagUid"] = null
 	var bare: float = PreviewOp.compare_stats(C, warden)["shield_pool"]
 	C.RUN["flagUid"] = warden["uid"]
@@ -728,6 +807,31 @@ func _check_flag_offer() -> void:
 	check(yard._tracks["shield"]["now"].text == yard._track_text("shield", bought) and yard._tracks["shield"]["col"].get_meta("track_state", "") == "gain",
 		"the bench shield track lands on the Penitent's shields as bought (%s)" % yard._tracks["shield"]["now"].text)
 	check(_snapshot() == before and C.RUN["flagUid"] == warden["uid"], "and reading it changes nothing")
+	# Issue 5145: damaged Aspect flagship compares derived max_hull on both sides using after_derive for incoming flagship.
+	yard._clear_preview("t4212")
+	warden["hp"] = 40.0
+	yard.state.erase("figures_at")
+	ui.render()
+	await _frames()
+	yard = _yard()
+	var dmg_before := _snapshot()
+	var fhull: Dictionary = yard._tracks["hull"]
+	yard._preview("t5145_flag", "buyHull", "penitent", -1, "Penitent", true)
+	check(bought_hull > plain_hull and fhull["now"].text == yard._track_text("hull", bought_hull)
+		and fhull["col"].get_meta("track_state", "") == "gain"
+		and fhull["mark"].text == "+" + ShipOfferCard.change_text(C, "max_hull", was_hull, bought_hull)
+		and is_equal_approx(float(fhull["bar"].get_meta("override", -1.0)), was_hull),
+		"damaged Bulwark flagship compares derived max_hull against incoming flagship (%s %s)" % [fhull["now"].text, fhull["mark"].text])
+	yard._preview("t5145_core", "restoreCore", "harrow", 0, "Harrow", true)
+	check(is_equal_approx(float(C.derive(C.incoming_ship("harrow"))["maxHp"]), was_hull)
+		and fhull["now"].text == yard._track_text("hull", was_hull) and not fhull["mark"].visible
+		and fhull["col"].get_meta("track_state", "") == "rest"
+		and is_equal_approx(float(fhull["bar"].get_meta("override", -1.0)), was_hull) and not fhull["bar"].has_meta("next"),
+		"damaged Bulwark flagship vs equal-max_hull restoreCore shows capacity with no gain pin")
+	yard._clear_preview("t5145_core")
+	check(fhull["now"].text == "%s / %s" % [C.hull_text(40.0), C.hull_text(was_hull)] and not fhull["bar"].has_meta("override")
+		and _snapshot() == dmg_before and C.RUN["flagUid"] == warden["uid"],
+		"clearing Aspect flagship compare restores damaged hp and changes nothing")
 	C.RUN.erase("flagFallback")
 	for key: String in kept:
 		C.RUN[key] = kept[key]
@@ -847,6 +951,10 @@ func _resize(size: Vector2i, scale: float) -> void:
 func _frames() -> void:
 	for i in 4:
 		await process_frame
+
+
+func _has_hp_tip(tooltip: String) -> bool:
+	return Array(tooltip.split("\n")).any(func(l): return str(l).begins_with("Hull ") and not str(l).begins_with("Hull capacity ") and not str(l).begins_with("Hull repair "))
 
 
 func _snapshot() -> String:

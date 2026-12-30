@@ -2352,11 +2352,15 @@ func _preview(id: String, action: String, key: String, slot: int, label: String,
 	_sync_compare_words()
 	var plan := _order_plan(action, key, slot)
 	var changes: Array = plan["rows"].filter(func(r): return not is_zero_approx(float(r["delta"])))
+	var incoming_compare: bool = action in HULL_OFFERS and not str(plan["baseline_uid"]).is_empty()
 	var tags := PackedStringArray()
 	var full := PackedStringArray()
 	for row: Dictionary in changes:
-		full.append(_stat_name(row, plan) + " " + _change_text(row))
 		var sk := str(row["stat_key"])
+		# Issue 5145: incoming hull comparisons read derived max_hull, so drop current-hp noise from the visible list.
+		if incoming_compare and sk == "hull":
+			continue
+		full.append(_stat_name(row, plan) + " " + _change_text(row))
 		if sk not in SHOWN_ELSEWHERE or (_plan_on and sk == "turns"):
 			var tag_lbl := str(TAG_NAMES.get(sk, _stat_name(row, plan)))
 			var delta_val := float(row["delta"])
@@ -3026,6 +3030,7 @@ func _meter(value: float, full: float, tint: Color, height: float, meaning: Stri
 	bar.custom_minimum_size.y = px(height)
 	var track_sb := sy_theme.bar_track_box(k)
 	var fill_sb := sy_theme.bar_fill_box(tint)
+	var base_sb := sy_theme.bar_fill_box(SYTheme.HULL_BONE) if meaning == &"hull" and tint != SYTheme.HULL_BONE else fill_sb
 	bar.set_meta("authored_meter", true)
 	bar.set_meta("meaning", meaning)
 	bar.draw.connect(func():
@@ -3036,7 +3041,7 @@ func _meter(value: float, full: float, tint: Color, height: float, meaning: Stri
 		var was := clampf(shown / denom, 0.0, 1.0)
 		bar.draw_style_box(track_sb, Rect2(Vector2.ZERO, bar.size))
 		if was * inner.size.x > 0.5:
-			bar.draw_style_box(fill_sb, Rect2(inner.position, Vector2(was * inner.size.x, inner.size.y)))
+			bar.draw_style_box(base_sb if bar.has_meta("override") else fill_sb, Rect2(inner.position, Vector2(was * inner.size.x, inner.size.y)))
 		if not bar.has_meta("next"):
 			return
 		var now := clampf(float(bar.get_meta("next")) / denom, 0.0, 1.0)
@@ -3231,7 +3236,8 @@ func _add_track(parent: VBoxContainer, key: String, caption: String, rest: Strin
 
 # New bright with its signed change; only a changed stat moves (old == new stays quiet); the bar's ghost shows the old.
 # alone: an offer without a baseline (C Compare off) shows its own figure and bar, with no delta. null, null: at rest.
-func _set_track(key: String, old, new, denom := 0.0, alone := false) -> void:
+# override_base: anchor base fill and equal readout on old (issue 5145: incoming hull offers compare derived max_hull).
+func _set_track(key: String, old, new, denom := 0.0, alone := false, override_base := false) -> void:
 	var t: Dictionary = _tracks.get(key, {})
 	if t.is_empty():
 		return
@@ -3252,7 +3258,7 @@ func _set_track(key: String, old, new, denom := 0.0, alone := false) -> void:
 	var o := float(old)
 	var n := float(new)
 	var bright: Color = SYTheme.GLACIER if key == "shield" else SYTheme.TEXT
-	if alone or not is_equal_approx(o, n):
+	if alone or override_base or not is_equal_approx(o, n):
 		T3.settle(now)   # a preview is newer than the count: end it first, or its next step writes over the preview
 	if alone:
 		now.text = _track_text(key, n)
@@ -3261,7 +3267,13 @@ func _set_track(key: String, old, new, denom := 0.0, alone := false) -> void:
 		bar.set_meta("denom", maxf(denom, 1.0))
 		t["col"].set_meta("track_state", "alone")
 		return
+	if override_base:
+		bar.set_meta("override", o)
+		bar.set_meta("denom", maxf(denom, 1.0))
 	if is_equal_approx(o, n):
+		if override_base:
+			now.text = _track_text(key, n)
+			now.add_theme_color_override("font_color", SYTheme.HULL_BONE if key == "hull" else t["ink"])
 		return
 	mark.set_dir(n > o, n > o, ShipOfferCard.change_text(C, "volley", o, n) if key == "volley" else _track_text(key, absf(n - o)))
 	mark.show()
@@ -3315,7 +3327,9 @@ func _project(plan: Dictionary, action: String) -> void:
 		var after_d: Dictionary = plan.get("after_derive", {}) if incoming else {}
 		var was := _track_values(selected)
 		var now := _track_values(after, after_d)
-		_set_track("hull", was["hull"], now["hull"], maxf(was["max_hull"], now["max_hull"]), alone)
+		var hull_was: float = float(was["max_hull"] if incoming else was["hull"])
+		var hull_now: float = float(now["max_hull"] if incoming else now["hull"])
+		_set_track("hull", hull_was, hull_now, maxf(was["max_hull"], now["max_hull"]), alone, incoming)
 		_set_track("shield", was["shield"], now["shield"], maxf(was["shield"], now["shield"]), alone)
 		_set_track("volley", was["volley"], now["volley"], maxf(float(_tracks["volley"]["full"]), now["volley"]), alone)
 		_set_track("speed", was["speed"], now["speed"], maxf(float(_tracks["speed"]["full"]), now["speed"]), alone)
