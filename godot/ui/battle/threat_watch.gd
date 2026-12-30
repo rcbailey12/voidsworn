@@ -169,8 +169,20 @@ static func _command(R, foe: Dictionary, ship, alternating: bool) -> Dictionary:
 	var out := {"kind": &"command", "unit": str(foe["id"]), "name": str(order["n"]), "icon": look[0], "fact": look[1], "raw": 0,
 		"when": &"in" if rounds > 0 else &"now", "rounds": rounds, "counter": look[2], "cut": 0, "counter_icon": look[3],
 		"say": say + ".", "when_tip": ""}
+	if str(order["id"]) == "hunt" and not _enemy_has_torp(R):
+		out["icon"] = "focus"
+		out["fact"] = "WEAPONS +%d%%" % _percent(float(R.cmdPow("hunt", 1)))
 	if look[2] == "": out.merge(_brace(R, ship, rounds, alternating), true)
 	return out
+
+
+static func _enemy_has_torp(R) -> bool:
+	for u_v: Variant in R.alive("enemy"):
+		var ws_v: Variant = (u_v as Dictionary).get("weapons") if u_v is Dictionary else null
+		if ws_v is Array:
+			for w_v: Variant in (ws_v as Array):
+				if w_v is Dictionary and str((w_v as Dictionary).get("k", "")) == "torp": return true
+	return false
 
 
 static func _brace(R, ship, rounds: int, alternating: bool) -> Dictionary:
