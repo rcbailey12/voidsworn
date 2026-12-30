@@ -87,7 +87,7 @@ static func _caption(parent: Control, text: String, key: String, k: float) -> La
 	var l: Label = Kit.role_label(text, "Help", "label", k, GS.TEXT, Kit.medium_font()); l.custom_minimum_size = Vector2(0.0, float(Kit.px(26.0, k)))
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL; l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; l.clip_text = false; l.set_meta("help_caption", key); parent.add_child(l); return l
 static func apply_layout(root: Control, width_px: float, k: float) -> Dictionary:
-	var mode: Dictionary = layout_mode(width_px, k); var dials: GridContainer = root.get_meta("help_dials", null) as GridContainer; var dmg: GridContainer = root.get_meta("help_damage", null) as GridContainer; var low: GridContainer = root.get_meta("help_lower", null) as GridContainer
+	var mode: Dictionary = layout_mode(width_px, k); var dials: GridContainer = (root.get_meta("help_dials") if root.has_meta("help_dials") else null) as GridContainer; var dmg: GridContainer = (root.get_meta("help_damage") if root.has_meta("help_damage") else null) as GridContainer; var low: GridContainer = (root.get_meta("help_lower") if root.has_meta("help_lower") else null) as GridContainer
 	if dials != null: dials.columns = int(mode["dial_cols"])
 	if dmg != null: dmg.columns = int(mode["damage_cols"])
 	if low != null: low.columns = int(mode["damage_cols"])
