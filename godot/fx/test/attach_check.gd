@@ -166,6 +166,7 @@ func _run() -> void:
 	fx.setup({"quality": "low", "shake": 0.0})
 	_stand_ins()
 	_scaled_radius()
+	_brace_stance()
 	var only: Array = str(args.get("only", "")).split(",", false) if args.has("only") else []
 	var n_real := _real_hulls(only)
 	print("[attach] real hulls walked: %d%s" % [n_real, "" if n_real > 0 else " (no real hull scenes or GLBs loaded: stand-ins only)"])
@@ -578,3 +579,61 @@ func _real_hulls(only: Array) -> int:
 		root3.queue_free()
 		n += 1
 	return n
+
+func _brace_stance() -> void:
+	var pic := SubViewport.new(); pic.size = Vector2i(1920, 1080); root.add_child(pic); var cam := Camera3D.new(); cam.fov = 45.0; pic.add_child(cam)
+	cam.look_at_from_position(Vector3(0.0, cos(0.98), sin(0.98)) * 170.0, Vector3.ZERO); fx.camera = cam; var made: Array[Node] = []; var ids: Array[String] = []
+	var mk := func(id: String, fac: String, pos: Vector3, h := 0, two := false, cls := "Cruiser", sq := false) -> SV:
+		var sv := SV.new(); world.add_child(sv); made.append(sv); sv.set_process(false); sv.hull = Node3D.new(); sv.add_child(sv.hull)
+		var b := BoxMesh.new(); b.size = Vector3(14.0, 3.0, 5.0); var m := _mesh_of(b); sv.hull.add_child(m); sv.meshes = [m]; sv.fac = fac; sv.L = 29.0 if two else 17.3
+		sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0) if two else Vector3.ZERO; sv._ring(); sv.set_marker(true); sv.step_board_mark_alpha(0.0, 1.0); sv.set_mark_visibility(true, false); sv.position = pos; sv.rotation.y = SV.yaw_of(h)
+		fx.add_ship(id, sv, {"faction": fac, "cls": cls, "meshes": [m], "shielded": false, "squadron": sq}); ids.append(id); return sv
+	var marks := func(sv: SV) -> int:
+		var n := sv.get_node_or_null("fx_brace_stance") as MeshInstance3D
+		if n == null or not n.visible or n.mesh == null or n.mesh.get_surface_count() < 2: return 0
+		var v := (n.mesh.surface_get_arrays(1)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size(); return 4 if v == 48 else (2 if v == 24 else -1)
+	var pts := func(mi: MeshInstance3D) -> Array:
+		var out: Array = []
+		for si in mi.mesh.get_surface_count():
+			var vs: PackedVector3Array = mi.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]
+			for i in range(0, vs.size(), 6): out.append([cam.unproject_position(mi.global_transform * ((vs[i] + vs[i + 5]) * 0.5)), cam.unproject_position(mi.global_transform * ((vs[i + 1] + vs[i + 2]) * 0.5))])
+		return out
+	var clear_px := func(sv: SV) -> float:
+		var bm := sv.get_node_or_null("fx_brace_stance") as MeshInstance3D; var fa := sv.get_node_or_null("fx_phase_fold_a") as MeshInstance3D; var fb := sv.get_node_or_null("fx_phase_fold_b") as MeshInstance3D
+		if bm == null or fa == null or fb == null: return -1.0
+		var fsegs: Array = (pts.call(fa) as Array) + (pts.call(fb) as Array); var best := INF
+		for s1_v in pts.call(bm):
+			for s2_v in fsegs:
+				var cp := Geometry2D.get_closest_points_between_segments((s1_v as Array)[0] as Vector2, (s1_v as Array)[1] as Vector2, (s2_v as Array)[0] as Vector2, (s2_v as Array)[1] as Vector2)
+				best = minf(best, cp[0].distance_to(cp[1]) - 3.5)
+		return best
+	var sw: SV = mk.call("bs_sw", "sunward", Vector3.ZERO, 0); var gw: SV = mk.call("bs_gw", "glasswrights", Vector3(0.0, 0.0, HT.HEX_ACROSS), 0)
+	fx.sync_ship("bs_gw", {"braced": true, "covered": null}); fx.sync_ship("bs_sw", {"braced": false, "covered": "bs_gw"}); fx.finish_sync(); check(marks.call(gw) == 0 and marks.call(sw) == 0, "glasswright alone cannot brace or cover")
+	fx.sync_ship("bs_gw", {"braced": true, "covered": "bs_sw", "fold": true}); fx.sync_ship("bs_sw", {"braced": true, "covered": null}); fx.finish_sync(); var rf_ok: bool = marks.call(sw) == 4 and marks.call(gw) == 2
+	fx.sync_ship("bs_sw", {"braced": false}); fx.sync_ship("bs_gw", {"covered": null}); fx.finish_sync(); fx.sync_ship("bs_sw", {"braced": true}); fx.sync_ship("bs_gw", {"covered": "bs_sw", "fold": true}); fx.finish_sync()
+	check(rf_ok and marks.call(sw) == 4 and marks.call(gw) == 2, "both sync orders match; covered glasswright gets 2 tabs and 0 hooks")
+	var gw_mi := gw.get_node("fx_brace_stance") as MeshInstance3D; var xf_fold := gw_mi.global_transform; fx.sync_ship("bs_gw", {"fold": false}); fx.step(0.016); check(gw_mi.global_transform.is_equal_approx(xf_fold), "cover tabs stay fixed on fold spend")
+	fx.sync_ship("bs_gw", {"fold": true}); fx.step(0.016); var lock_ok := true; var min_clear := INF
+	for h in 6:
+		gw.rotation.y = SV.yaw_of(h); sw.rotation.y = SV.yaw_of(h); gw.set_selected(h == 1); gw.set_mark_visibility(h != 1, h == 1); cam.look_at_from_position(Vector3(sin(float(h) * 0.4) * sin(0.98), cos(0.98), cos(float(h) * 0.4) * sin(0.98)) * 170.0, Vector3.ZERO); fx.step(0.016)
+		var rx := Vector3(cam.global_basis.x.x, 0.0, cam.global_basis.x.z).normalized(); var want_b := Basis(rx, Vector3.UP, Vector3(-rx.z, 0.0, rx.x))
+		if not gw_mi.global_transform.basis.is_equal_approx(want_b) or not (sw.get_node("fx_brace_stance") as MeshInstance3D).global_transform.basis.is_equal_approx(want_b): lock_ok = false
+		min_clear = minf(min_clear, float(clear_px.call(gw)))
+	check(lock_ok and min_clear >= 2.0, "camera-axis lock across 6 headings/orbit/selection and fold clearance >= 2 px (%.2f)" % min_clear)
+	gw.set_selected(false); gw.set_mark_visibility(true, false); cam.look_at_from_position(Vector3(0.0, cos(0.98), sin(0.98)) * 170.0, Vector3.ZERO); var d2: SV = mk.call("bs_d2", "sunward", Vector3(-35.0, 0.0, 0.0), 1, true); var g2: SV = mk.call("bs_g2", "glasswrights", Vector3(35.0, 0.0, 0.0), 4, true)
+	fx.sync_ship("bs_d2", {"braced": true}); fx.sync_ship("bs_g2", {"covered": "bs_d2", "fold": true}); fx.step(0.016); var d2_c := d2.mark_cells(); var d2_mi := d2.get_node("fx_brace_stance") as MeshInstance3D
+	check(marks.call(d2) == 4 and d2.find_children("fx_brace*", "", true, false).size() == 1 and d2_mi.global_position.is_equal_approx(Vector3((d2_c[0].x + d2_c[1].x) * 0.5, d2_mi.global_position.y, (d2_c[0].y + d2_c[1].y) * 0.5)) and marks.call(g2) == 2 and float(clear_px.call(g2)) >= 2.0, "2-cell mark_cells shoulders at 60/240 deg and fold clearance")
+	fx.sync_ship("bs_sw", {"hp": 80}); fx.sync_ship("bs_gw", {"hp": 80}); fx.finish_sync(); check(marks.call(sw) == 4 and marks.call(gw) == 2, "partial updates preserve brace/cover")
+	var m1: SV = mk.call("bs_m1", "meridian", Vector3(18.0, 0.0, 0.0), 2); var m2: SV = mk.call("bs_m2", "meridian", Vector3(36.0, 0.0, 18.0), 3); var m3: SV = mk.call("bs_m3", "meridian", Vector3(-18.0, 0.0, 18.0), 0); fx.sync_ship("bs_m1", {"covered": "bs_sw"}); fx.sync_ship("bs_m2", {"covered": "bs_m1"}); fx.sync_ship("bs_m3", {"relayBy": {"id": "bs_sw", "v": 0.25}}); fx.finish_sync()
+	check(marks.call(m1) == 2 and marks.call(m2) == 0 and marks.call(m3) == 0, "wall brace multi-cover; no chain; relay alone gets no tabs")
+	fx.sync_ship("bs_m1", {"braced": true}); fx.finish_sync(); var mid_b: bool = marks.call(m1) == 4; fx.sync_ship("bs_m1", {"braced": false}); fx.finish_sync(); check(mid_b and marks.call(m1) == 2, "cover -> own Brace -> cover")
+	sw.set_mark_visibility(false, false); fx.step(0.016); var h_ring: bool = marks.call(sw) == 0; sw.set_mark_visibility(true, false); sw.set_cut_overlay_alpha(0.0); fx.step(0.016); var h_cut: bool = marks.call(sw) == 0; sw.set_cut_overlay_alpha(1.0); sw.step_board_mark_alpha(0.0, 0.0); fx.step(0.016); var h_zoom: bool = marks.call(sw) == 0
+	sw.step_board_mark_alpha(0.0, 1.0); sw.set_mark_visibility(false, true); fx.reduce_flashing = true; fx.reduce_motion = true; sw.ring.scale = Vector3(1.07, 1.0, 1.07); fx.step(0.016); var sw_mi := sw.get_node("fx_brace_stance") as MeshInstance3D; var rf_f := float((sw_mi.mesh.surface_get_material(1) as ShaderMaterial).get_shader_parameter("fade")); var rm_v := (sw_mi.mesh.surface_get_arrays(1)[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
+	sw.ring.scale = Vector3(0.93, 1.0, 0.93); fx.step(0.016); check(h_ring and h_cut and h_zoom and is_equal_approx(rf_f, 0.60) and rm_v == (sw_mi.mesh.surface_get_arrays(1)[Mesh.ARRAY_VERTEX] as PackedVector3Array), "hide on rings-off/cinema/zoom, 60% reduce flashing, still reduce motion")
+	fx.reduce_flashing = false; fx.reduce_motion = false; sw.ring.scale = Vector3.ONE; sw.set_mark_visibility(true, false); fx.sync_ship("bs_sw", {"braced": false}); fx.finish_sync(); var rel_z: bool = marks.call(gw) == 0 and marks.call(m1) == 0
+	fx.sync_ship("bs_sw", {"braced": true}); fx.finish_sync(); fx.remove_ship("bs_sw"); fx.sync_ship("bs_gw", {"hp": 70}); fx.finish_sync(); var rem_z: bool = marks.call(gw) == 0 and marks.call(m1) == 0 and sw.find_children("fx_brace*", "", true, false).is_empty()
+	var sw2: SV = mk.call("bs_sw", "sunward", Vector3.ZERO, 0); fx.sync_ship("bs_sw", {"braced": true}); fx.finish_sync(); check(rel_z and rem_z and marks.call(sw2) == 4 and marks.call(gw) == 0, "protector release/removal clears recipients; ID reuse evicts stale cover")
+	var sq: SV = mk.call("bs_sq", "sunward", Vector3(0.0, 0.0, -18.0), 0, false, "Squadron", true); var st: SV = mk.call("bs_st", "sunward", Vector3(0.0, 0.0, -36.0), 0, false, "Station", false); fx.sync_ship("bs_sq", {"braced": true, "covered": "bs_sw"}); fx.sync_ship("bs_st", {"braced": true, "covered": "bs_sw"}); fx.sync_ship("bs_m2", {"covered": "bs_sq"}); fx.finish_sync(); check(marks.call(sq) == 0 and marks.call(st) == 0 and marks.call(m2) == 0, "non-ships get no marks and cannot cover")
+	for id in ids: fx.remove_ship(id)
+	for n in made: n.queue_free()
+	fx.camera = null; pic.queue_free()
