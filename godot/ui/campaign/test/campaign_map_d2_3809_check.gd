@@ -286,11 +286,11 @@ func _tap_key(code: Key, settle := 4) -> void:
 	await _frames(settle)
 
 
-func _tap_pad(btn: JoyButton, settle := 4) -> void:
+func _tap_action(action: String, settle := 4) -> void:
 	for down: bool in [true, false]:
-		var e := InputEventJoypadButton.new()
-		e.button_index = btn; e.pressed = down
-		root.push_input(e, true)
+		var e := InputEventAction.new()
+		e.action = action; e.pressed = down
+		root.push_input(e)
 		await process_frame
 	await _frames(settle)
 
@@ -490,8 +490,9 @@ func _hunter_strip_and_bevel_cases() -> void:
 	dossier = ui._rail_host.find_child("Dossier", true, false)
 	dossier.grab_focus()
 	await _frames(2)
-	await _tap_pad(JOY_BUTTON_A)
-	_check(ui._overlay == "dossier", "P6-01 controller A on Dossier opens overlay")
+	_check(ui._overlay == "" and root.gui_get_focus_owner() == dossier, "P6-01 Dossier holds focus before ui_accept")
+	await _tap_action("ui_accept")
+	_check(ui._overlay == "dossier" and not ui.map3d._flying, "P6-01 ui_accept action on Dossier opens overlay without jumping")
 	ui._close_overlay()
 	await _frames(4)
 	var reset_m := InputEventMouseMotion.new(); reset_m.position = Vector2(1, 1); reset_m.global_position = Vector2(1, 1)

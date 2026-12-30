@@ -630,12 +630,13 @@ func _without(path: String) -> bool:   # _late, for a part being made: the stop 
 
 func _live_node(id: String) -> Dictionary:
 	var C = _C()
-	if C != null and C.RUN is Dictionary:
+	if C is Object and C.has_method("findNode") and C.RUN is Dictionary:
 		var found = C.findNode(id)
 		if found is Dictionary: return found
 	return _nodes[id]["n"] if _nodes.has(id) else {}
 
 func _base_rival(C, n: Dictionary) -> String:
+	if not (C is Object) or not C.has_method("nodeFaction") or not (C.RUN is Dictionary): return ""
 	if str(n.get("type", "")) != "battle" or C.RUN.get("foes") == null: return ""
 	var f := str(C.nodeFaction(n))
 	return f if f != str(C.RUN["map"]["fac"]) and C.FACTIONS.has(f) else ""
@@ -643,20 +644,23 @@ func _base_rival(C, n: Dictionary) -> String:
 # One read-only stop description shared across _sector_files, _add_node, _refresh, and _card_ships.
 func _stop_desc(n: Dictionary, level_override := -1) -> Dictionary:
 	var C = _C()
+	var is_c: bool = C is Object and C.has_method("hunterRead")
 	var kind := str(n.get("type", ""))
-	var done := bool(C.jt(n.get("done")))
-	var cleared := bool(C.jt(n.get("hunterCleared")))
+	var done: bool = View._jt(n.get("done"))
+	var cleared: bool = View._jt(n.get("hunterCleared"))
 	var is_fight := kind in ["battle", "elite", "boss"]
 	var is_service := kind in ["shipyard", "drydock", "event"]
-	var theirs := str(C.RUN["map"].get("fac", "meridian"))
-	var base_fac := str(C.nodeFaction(n)) if is_fight else ""
+	var run_d: Dictionary = C.RUN if is_c and C.RUN is Dictionary else (C["RUN"] if C is Dictionary and C.get("RUN") is Dictionary else {})
+	var map_d: Dictionary = run_d["map"] if run_d.get("map") is Dictionary else {}
+	var theirs := str(map_d.get("fac", "meridian"))
+	var base_fac := str(C.nodeFaction(n)) if is_fight and is_c else ""
 	if base_fac == "": base_fac = theirs
-	var N = View.hunter_read(C)
-	var certainty := "" if done else View.hunter_node_certainty(C, n, N)
+	var N = View.hunter_read(C) if is_c else null
+	var certainty: String = "" if done or not is_c else View.hunter_node_certainty(C, n, N)
 	var hfac := ""
-	if not done and not cleared and kind != "boss" and certainty == "certain" and N is Dictionary:
+	if is_c and not done and not cleared and kind != "boss" and certainty == "certain" and N is Dictionary:
 		var cand := str(N.get("fac", ""))
-		if not C.jt(N.get("dead")) and float(C.z0(N.get("met"))) < float(C.RUN.get("sector", 1)) and not C.hunterBossOnly(N) and C.FACTIONS.has(cand):
+		if not View._jt(N.get("dead")) and float(C.z0(N.get("met"))) < float(run_d.get("sector", 1)) and not C.hunterBossOnly(N) and C.FACTIONS.has(cand):
 			hfac = cand
 	var role := ("hunter_fight" if hfac != "" else "fight") if is_fight else ("hunter_guard" if is_service and hfac != "" else "service")
 	var danger_lv := 0
@@ -2031,11 +2035,10 @@ func _stop_changed(d: Dictionary, desc: Dictionary) -> bool:
 	return false
 
 func _refresh_patrols() -> void:
-	var C = _C()
 	for pt in _patrols:
 		if pt.size() > 5 and str(pt[5]) != "" and is_instance_valid(pt[0]):
 			var pid := str(pt[5])
-			pt[0].visible = _nodes.has(pid) and _nodes[pid]["rival"] != null and not C.jt(_nodes[pid]["n"].get("done"))
+			pt[0].visible = _nodes.has(pid) and _nodes[pid]["rival"] != null and not View._jt(_nodes[pid]["n"].get("done"))
 
 func _refresh() -> void:
 	var C = _C(); var av = _avail(); _card_key = ""
