@@ -108,6 +108,36 @@ class Wave4PrebakeParityTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'abort'): PS.bake_self_light(MagicMock(), [], None, sources, [gv, gh], 8)
         self.assertEqual((gv.hide_render, gh.hide_render, lamp.hide_render), (False, True, False))
 
+    def test_bake_engine_glow_sets_extend_margin_type(self):
+        bpy, calls, baked = PS.bpy, [], []
+        rb = NS(use_selected_to_active=True, margin=0, target='', margin_type='ADJACENT_FACES')
+        orig_bake = PS.bake
+        def spy_bake(*a, **k):
+            calls.append((a, k))
+            return orig_bake(*a, **k)
+        with patch.object(bpy.context.scene.render, 'bake', rb), \
+             patch.object(bpy.ops.object, 'bake', side_effect=lambda **k: baked.append((k, rb.margin, rb.margin_type))):
+            PS.bake(MagicMock(), 'EMIT', 4, extend=False)
+            self.assertEqual(baked[-1], ({'type': 'EMIT'}, 4, 'ADJACENT_FACES'))
+            PS.bake(MagicMock(), 'EMIT', 4, extend=True)
+            self.assertEqual(baked[-1], ({'type': 'EMIT'}, 4, 'EXTEND'))
+            rb.margin_type = 'ADJACENT_FACES'
+            e = _Obj('e0_disc', 'part', 'glow', part_kind='engine')
+            e.matrix_world = type('_Id', (), {'__matmul__': lambda _s, v: v})()
+            e.data.vertices = [NS(co=NS(x=0.0, y=1.0, z=0.0)), NS(co=NS(x=1.0, y=-1.0, z=0.0))]
+            e.data.color_attributes = {'ps_glow': NS(data=[NS(color=None), NS(color=None)]),
+                                       'ps_glow_pos': NS(data=[NS(color=None), NS(color=None)])}
+            J = MagicMock(material_slots=[NS(material=None)])
+            S = NS(ENGINE_GLOW={'kind': 'engine', 'strength': 2.0}, engine_glow_nodes=lambda *_a: MagicMock())
+            noop = lambda *_a, **_k: None
+            PS.INFO.clear()
+            with patch.multiple(PS, unwrap=noop, bake_copy=lambda *_a: J, new_image=lambda n, *_a, **_k: NS(name=n),
+                                _target=noop, save=noop, bake=spy_bake):
+                PS.bake_engine_glow(S, [e], '/tmp', 'cell', 256, 16)
+        self.assertEqual(calls, [((J, 'EMIT', 4), {'extend': True})])
+        self.assertEqual(baked, [({'type': 'EMIT'}, 4, 'ADJACENT_FACES'), ({'type': 'EMIT'}, 4, 'EXTEND'), ({'type': 'EMIT'}, 4, 'EXTEND')])
+        self.assertEqual((e.hide_render, PS.INFO['engine_glow']), (False, {'engines': 1, 'map': 'cell_engine_emission.png', 'res': 256}))
+
     def test_wave4_variant_guards_and_anchor_isolation(self):
         clean, leaks = dict(R209_LOOK_VARIANT='', R209_PAINT_VARIANT='', R209_STAGE1=''), []
         for faction, (pairs, anchor, is_w4) in WAVE4.items():
