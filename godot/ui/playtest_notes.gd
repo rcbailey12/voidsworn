@@ -6,6 +6,7 @@ extends CanvasLayer
 const UiScale := preload("res://ui/ui_scale.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
+const Kit := preload("res://ui/theme/orders_kit.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const Provenance := preload("res://tools/picture_provenance.gd")
@@ -578,24 +579,14 @@ func _build_modal_ui(vs: Vector2) -> void:
 	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(head)
 
-	_title_lbl = Label.new()
+	_title_lbl = Kit.label("Playtest Note", 24.0, _k, T3.colour(&"text"), GS.sheet_medium(), false)
 	_title_lbl.name = "TitleLabel"
-	_title_lbl.text = "Playtest Note"
-	_title_lbl.add_theme_font_override("font", GS.sheet_medium())
-	_title_lbl.add_theme_font_size_override("font_size", px(24.0))
-	_title_lbl.add_theme_color_override("font_color", T3.colour(&"text"))
-	_title_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	head.add_child(_title_lbl)
 
-	_subtitle_lbl = Label.new()
+	_subtitle_lbl = Kit.label("", 17.0, _k, T3.colour(&"text_quiet"), GS.num(), false)
 	_subtitle_lbl.name = "ContextSubtitle"
-	_subtitle_lbl.text = ""
 	_subtitle_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_subtitle_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_subtitle_lbl.add_theme_font_override("font", GS.num())
-	_subtitle_lbl.add_theme_font_size_override("font_size", px(17.0))
-	_subtitle_lbl.add_theme_color_override("font_color", T3.colour(&"text_quiet"))
-	_subtitle_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	head.add_child(_subtitle_lbl)
 
 	col.add_child(T3.tick_divider(_k, T3.UTILITY, true))
@@ -628,8 +619,7 @@ func _build_modal_ui(vs: Vector2) -> void:
 	_text_edit.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var edit_h := clampf(float(px(136.0)), float(px(88.0)), maxf(float(px(88.0)), max_h * 0.42))
 	_text_edit.custom_minimum_size = Vector2(0.0, edit_h)
-	_text_edit.add_theme_font_override("font", GS.sheet_body())
-	_text_edit.add_theme_font_size_override("font_size", px(18.0))
+	Kit.set_text_role(_text_edit, "Modals", "body", _k)
 	_text_edit.add_theme_color_override("font_color", UiF2.TEXT_PRIMARY)
 	_text_edit.add_theme_color_override("font_placeholder_color", UiF2.TEXT_MUTED)
 	_text_edit.add_theme_color_override("caret_color", UiF2.EMBER)
@@ -638,16 +628,11 @@ func _build_modal_ui(vs: Vector2) -> void:
 	_text_edit.add_theme_stylebox_override("focus", UiF2.focus_box(_k))
 	col.add_child(_text_edit)
 
-	_error_lbl = Label.new()
+	_error_lbl = Kit.label("", 17.0, _k, T3.colour(&"danger"), GS.sheet_body(), false)
 	_error_lbl.name = "ErrorLabel"
-	_error_lbl.text = ""
 	_error_lbl.visible = false
 	_error_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_error_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_error_lbl.add_theme_font_override("font", GS.sheet_body())
-	_error_lbl.add_theme_font_size_override("font_size", px(17.0))
-	_error_lbl.add_theme_color_override("font_color", T3.colour(&"danger"))
-	_error_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(_error_lbl)
 
 	var footer := HBoxContainer.new()
@@ -754,18 +739,12 @@ func _ensure_toast_ui() -> void:
 	v.add_theme_constant_override("separation", px(2.0))
 	_toast_panel.add_child(v)
 
-	_toast_title = Label.new()
+	_toast_title = Kit.label("", 18.0, _k, UiF2.EMBER_CORE, GS.sheet_medium(), false)
 	_toast_title.name = "ToastTitle"
-	_toast_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast_title.add_theme_font_override("font", GS.sheet_medium())
-	_toast_title.add_theme_color_override("font_color", UiF2.EMBER_CORE)
 	v.add_child(_toast_title)
 
-	_toast_hint = Label.new()
+	_toast_hint = Kit.label("", 17.0, _k, T3.colour(&"text_quiet"), GS.num(), false)
 	_toast_hint.name = "ToastHint"
-	_toast_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast_hint.add_theme_font_override("font", GS.num())
-	_toast_hint.add_theme_color_override("font_color", T3.colour(&"text_quiet"))
 	v.add_child(_toast_hint)
 
 	_rebuild_toast_layout()
@@ -792,9 +771,9 @@ func _rebuild_toast_layout() -> void:
 	_toast_panel.offset_top = margin
 	_toast_panel.offset_bottom = margin
 	if _toast_title != null and is_instance_valid(_toast_title):
-		_toast_title.add_theme_font_size_override("font_size", px(18.0))
+		Kit.set_text_role(_toast_title, "Modals", "label", _k)
 	if _toast_hint != null and is_instance_valid(_toast_hint):
-		_toast_hint.add_theme_font_size_override("font_size", px(17.0))
+		Kit.set_text_role(_toast_hint, "Modals", "hint", _k)
 
 
 func _show_toast(title_text: String, hint_text: String) -> void:
@@ -1144,7 +1123,7 @@ func _append_markdown_entry(md_path: String, record: Dictionary, subtitle: Strin
 	var shot := str(record.get("screenshot", ""))
 	var lines: Array[String] = []
 	lines.append("")
-	lines.append("## %s | %s" % [note_id, str(record.get("timestamp_local", ""))])
+	lines.append("## %s (%s)" % [note_id, str(record.get("timestamp_local", ""))])
 	lines.append("")
 	lines.append("- Screen: %s" % str(record.get("screen", "unknown")))
 	if not subtitle.is_empty():

@@ -295,7 +295,7 @@ func _make_row(action: StringName, text: String, hairline: bool) -> PanelContain
 func _style_bind_button(btn: Button, listening: bool) -> void:
 	T3.wire_pick(btn, listening, k, 17.0)
 	btn.add_theme_font_override("font", GS.num())
-	btn.add_theme_font_size_override("font_size", _s(17))
+	Kit.set_text_role(btn, "Modals", "key", k)
 	if listening:
 		btn.add_theme_color_override("font_color", T3.colour(&"act"))
 		btn.add_theme_color_override("font_hover_color", T3.colour(&"act"))
