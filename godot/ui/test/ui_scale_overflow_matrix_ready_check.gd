@@ -113,6 +113,9 @@ func _init() -> void:
 
 func _finalize() -> void:
 	_restore_globals()
+	ModalFocus.clear_static()
+	T3.clear_static()
+	StaticCaches.clear_all()
 	_remove_tree(_scratch)
 
 
@@ -121,8 +124,9 @@ func _restore_globals() -> void:
 	UiScale.set_player(_saved_ui_scale)
 	T3.force_reduce_motion = _saved_rm
 	paused = false
-	root.content_scale_size = Vector2i.ZERO
-	root.size = Vector2i(1920, 1080)
+	if is_instance_valid(root):
+		root.content_scale_size = Vector2i.ZERO
+		root.size = Vector2i(1920, 1080)
 
 
 func _check(ok: bool, what: String) -> void:
@@ -244,7 +248,9 @@ func _assert_primary_on_screen(ctrl: Control, sz: Vector2i, tag: String, what: S
 	var view_r: Rect2 = Rect2(Vector2.ZERO, Vector2(sz)).grow(EPS)
 	var ok: bool = ctrl != null and is_instance_valid(ctrl) and ctrl.is_visible_in_tree()
 	var r: Rect2 = ctrl.get_global_rect() if ok else Rect2()
-	ok = ok and r.size.x >= 18.0 and r.size.y >= 18.0 and view_r.encloses(r)
+	# Single-line 17-design-px labels (e.g. PlaytestNotice) scale down below 18 px tall at 1280x800 (k=0.74..0.85).
+	var min_h: float = maxf(12.0, float(UiScale.px(float(UiScale.MIN_TEXT), UiScale.k_for(Vector2(sz))))) if ctrl is Label else 18.0
+	ok = ok and r.size.x >= 18.0 and r.size.y >= min_h and view_r.encloses(r)
 	_check(ok, "%s: primary control %s visible and on-screen (%s in %dx%d)" % [tag, what, str(r), sz.x, sz.y])
 
 
@@ -577,7 +583,7 @@ func _audit_career(story: Story, sz: Vector2i, cell_tag: String) -> void:
 	var scr: CareerScreen = story.open_career() as CareerScreen
 	await _frames(4)
 	_check(scr != null and is_instance_valid(scr), tag + ": Career opened")
-	if scr == null:
+	if not is_instance_valid(scr):
 		return
 	for tab_id: String in ["records", "history"]:
 		if scr.tab != tab_id:

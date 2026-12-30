@@ -115,6 +115,9 @@ func _init() -> void:
 
 func _finalize() -> void:
 	_restore_globals()
+	ModalFocus.clear_static()
+	T3.clear_static()
+	StaticCaches.clear_all()
 	_remove_tree(_scratch)
 
 
@@ -881,7 +884,7 @@ func _stage_career_history(story: Story) -> void:
 	var scr: CareerScreen = story.open_career() as CareerScreen
 	await _frames(5)
 	_check(scr != null and is_instance_valid(scr), "career #5106: opens cleanly")
-	if scr == null:
+	if not is_instance_valid(scr):
 		return
 
 	var sc: ScrollContainer = scr.scroll
