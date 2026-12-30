@@ -299,6 +299,9 @@ static func status_apply_cue(fx, ship, status_kind: String) -> void:
 					ship.fac.damage_glow, 1.15 * calm, n * 0.65 * k * fx.unit, 0.92 if sooty else 0.85, 14.0, anchor, false)
 			fx.rng.randf()   # the retired ring's draw
 			fx.light(p + n * 0.9 * k, t, 0.56, 2.5 * calm, ship.fac.damage_glow, 1, 11.0 * k)
+		"fold":
+			if BOOK.has("lw_muzzle_ring"): fx.rng.randf()
+			ship._fold.spend(fx, ship)
 		_:
 			var fallback_col := FLOOK.core(fac_id)
 			BOOK.draw_attached(fx, "lw_muzzle_ring", ship, p + n * 0.12 * k * fx.unit, n, t, 1.5 * k, 0.42, fallback_col, 1.25 * calm, 0.85, 1.0, 14.0)

@@ -364,7 +364,7 @@ func _i_view() -> Dictionary:
 			"cov": u["cov"].duplicate() if u.get("cov") is Array else null,   # issue 1446: shield coverage for the HUD and the bubble
 			"regenLock": R.jt(u.get("regenLock")), "st": {"acid": R.z0(u["st"].get("acid"))},
 			"sec": u.get("sec").duplicate(true) if u.get("sec") != null else null, "dead": R.jt(u.get("dead")), "fled": R.jt(u.get("fled")),
-			"activated": R.jt(u.get("activated")), "active": B.get("activeUnit") != null and is_same(B["activeUnit"], u), "braced": R.jt(u.get("braced")), "brace_blocks_fire": R.braceBlocksFire(u), "mp": u["mp"], "turnsLeft": u["turnsLeft"],
+			"activated": R.jt(u.get("activated")), "active": B.get("activeUnit") != null and is_same(B["activeUnit"], u), "braced": R.jt(u.get("braced")), "fold": R.jt(u.get("fold")), "brace_blocks_fire": R.braceBlocksFire(u), "mp": u["mp"], "turnsLeft": u["turnsLeft"],
 			"ab": u.get("ab"), "abCd": u["abCd"], "abReady": R.canAbility(u) if not R.jt(u.get("dead")) else false, "burning": R.z0(u["st"].get("fire")) > 0,
 			"fire": R.z0(u["st"].get("fire")), "fireDmg": u["st"]["fireDmg"] if R.jt(u["st"].get("fireDmg")) else 6,
 			"engHit": R.z0(u["st"].get("engine")) > 0, "shieldOff": R.z0(u["st"].get("shieldOff")) > 0, "flagship": R.jt(u.get("flagship")) or R.jt(u.get("pflag")) or R.jt(u.get("boss")), "weapons": ws,

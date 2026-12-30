@@ -7469,6 +7469,9 @@ func _warm_hull_mesh(tmp: Node3D, sh: SHIP, smi: MeshInstance3D, hk: int, sig: S
 			_warm_seen[fmt_key] = true
 		overlays.append(mat(SH.MELT_GLOW, 1))
 		stats["melt_warm_draws"] = int(stats.get("melt_warm_draws", 0)) + 1
+	for fmt_key in _new_format_keys("fold_warm_", formats, _warm_seen):
+		_warm_seen[fmt_key] = true
+		if not (SHIP.PHASE_FOLD.LOOK in overlays): overlays.append(SHIP.PHASE_FOLD.LOOK)
 	for ov in overlays:
 		var wm := MeshInstance3D.new()
 		wm.mesh = smi.mesh

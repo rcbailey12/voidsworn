@@ -19,6 +19,7 @@ const WOUNDS := preload("res://fx/fx_wounds_flag.gd")
 const IDLE := preload("res://fx/fx_idle.gd")
 const STATUS_TICK := preload("res://fx/fx_status_tick.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
+const PHASE_FOLD := preload("res://fx/layers/phase_fold.gd")
 const SHIP_VIEW := preload("res://render/ship_view.gd")
 const FactionIds := preload("res://rules/faction_ids.gd")
 const HT := preload("res://render/hull_table.gd")
@@ -62,6 +63,7 @@ var dead = false:
 		if value and not dead:
 			_stop_drive_light()
 			_shed_intact_skin()   # issue 4355: before the death reads any surface
+			_fold.retire()
 		dead = value
 var gone = false
 var death_fx_done := false
@@ -180,6 +182,7 @@ var _shield_fraction := -1.0
 var _ion_locked := false
 var _ion_next := 0.0
 var _ion_until := -1.0
+var _fold := PHASE_FOLD.new()
 const ACID_MIST_LIFE := 2.0
 const ACID_MIST_TAIL := 0.25
 var _acid_active := false
@@ -454,6 +457,9 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 			_seed_campaign_scars(fx, kinds)
 	if idle_on:
 		_idle_refresh(fx)
+	var fold_u: Dictionary = info if info.has("fold") else (_view.u if _view != null and not _view.has_meta("fx_fold_seen") and _view.u is Dictionary else {})
+	if _view != null: _view.set_meta("fx_fold_seen", true)
+	_fold.sync(fx, self, fold_u)
 
 
 static func lossless_perf_enabled() -> bool:
@@ -685,6 +691,7 @@ func _clear_recoil_jets() -> void:
 func teardown(fx) -> void:
 	clear_rift_pose()
 	gone = true
+	_fold.retire()
 	end_brownout()
 	_clear_recoil_jets()
 	if is_instance_valid(root) and root.get("fx_clock") == fx:
@@ -1062,6 +1069,7 @@ func update(fx, dt: float) -> void:
 	_step_recoil_jets(dt)
 	_power_step(fx)
 	_status_step(fx)
+	_fold.step(fx, self)
 	var pos := _motion_position()
 	var moved = pos.distance_to(_last_pos) if _last_pos != Vector3.INF else 0.0
 	_last_pos = pos
@@ -3132,6 +3140,7 @@ func _list_step(dt: float) -> void:
 func sync(fx, u: Dictionary) -> void:
 	if dead or gone:
 		return
+	_fold.sync(fx, self, u)
 	var status = u.get("st")
 	_acid_active = status is Dictionary and status.get("acid") != null and float(status["acid"]) > 0.0
 	set_regen_lock(u.get("regenLock") != null and float(u["regenLock"]) > 0.0)

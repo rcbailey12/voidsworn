@@ -228,9 +228,313 @@ func _check_structured_playback() -> void:
 	# 14. Runtime verification of the 3 P0 stale-Esc copy fixes (no source-text file reads).
 	_check_stale_esc_copy(b, p_id)
 	_check_readouts(b, p_id)
+	await _check_phase_fold(b, p_id, e_id)
 
 	b.queue_free()
 	await process_frame
+
+
+func _fold_miss(b, e_id: String) -> void:
+	b._reset_batch_callouts()
+	await b._play_event({"t": "death_save", "unit": e_id, "kind": "fold_miss", "hp": 16.0})
+
+
+func _check_phase_fold(b, p_id: String, e_id: String) -> void:
+	if b.gfx == null: return
+	var e_ship = b.gfx.ship(e_id)
+	var sv = b.views.get(e_id)
+	var eu = b.api.unit(e_id)
+	var f = e_ship._fold
+	_check(b.api.view()["units"].all(func(u): return u.has("fold") and u["fold"] == false), "fold view export defaults false")
+	eu["fold"] = true
+	_check(b.api.view()["units"].any(func(u): return str(u["id"]) == e_id and u.get("fold") == true), "fold view export reflects true")
+	e_ship.wait_damage(b.gfx, Time.get_ticks_msec() + 2000)
+	b.gfx.manual = true
+	b.gfx.sync_ship(e_id, {"hp": eu["maxHp"], "maxHp": eu["maxHp"]})
+	for _i in 3: b.gfx.step(1.0)
+	var mat_sig := func(m): return [m.material_override, m.material_overlay, range(m.get_surface_override_material_count()).map(func(i): return m.get_surface_override_material(i))]
+	var snap: Array = e_ship.meshes.map(mat_sig)
+	sv.step_board_mark_alpha(0.0, 1.0)
+	sv.set_mark_visibility(true, false)
+	var lev0: int = b.gfx._lev.size()
+	var lsrc0: int = b.gfx._lsrc.size()
+	var mark_on := func() -> bool: return f._pairs.size() == 2 and is_instance_valid(f._pairs[0]) and f._pairs[0].visible
+	var mark_fade := func() -> float: return -1.0 if f._pairs.is_empty() or not is_instance_valid(f._pairs[0]) else float((f._pairs[0].mesh.surface_get_material(1) as ShaderMaterial).get_shader_parameter("fade"))
+	var fold_cues := func() -> int: return (b.gfx.dstate.get("hit_log", []) as Array).filter(func(r): return r.get("status") == "fold").size()
+	b.cam.t = sv.global_position
+	b.cam.r = 210.0
+	b.cam.snap()
+	b.gfx.sync_ship(e_id, {"fold": true})
+	var stroke_col: Color = Color.BLACK if f._pairs.is_empty() else (f._pairs[0].mesh.surface_get_material(1) as ShaderMaterial).get_shader_parameter("col")
+	_check(f._armed and f._rel_t0 < 0.0 and mark_on.call() and stroke_col.is_equal_approx(Color("#e2cfff")) and f._proxy == null and b.gfx._lev.size() == lev0 and b.gfx._lsrc.size() == lsrc0, "fold 3B rest: #e2cfff slashes only, quiet restore, no hull veil or wash light")
+	sv.set_mark_visibility(false, false)
+	f.step(b.gfx, e_ship)
+	var rings_off_ok: bool = not mark_on.call() and f._proxy == null
+	sv.step_board_mark_alpha(0.0, 0.0)
+	sv.set_mark_visibility(true, false)
+	f.step(b.gfx, e_ship)
+	_check(rings_off_ok and not mark_on.call() and f._proxy == null, "fold 3B rings off and close zoom fade slashes and keep armor clean")
+	sv.step_board_mark_alpha(0.0, 1.0)
+	sv.set_mark_visibility(true, false)
+	f.step(b.gfx, e_ship)
+	b.gfx.sync_ship(e_id, {"hp": eu["maxHp"], "maxHp": eu["maxHp"]})
+	_check(f._armed and mark_on.call(), "fold partial sync without fold key preserves armed state")
+	b.gfx.sync_ship(e_id, {"fold": null})
+	var null_ok: bool = not f._armed and f._rel_t0 < 0.0 and not mark_on.call()
+	b.gfx.sync_ship(e_id, {"fold": true})
+	b.gfx.sync_ship(e_id, {"fold": false})
+	_check(null_ok and not f._armed and f._rel_t0 < 0.0, "fold explicit null and false expiry are quiet")
+	b.gfx.sync_ship(e_id, {"fold": true})
+	b._reset_batch_callouts()
+	var org := {"q": int(b.VU[p_id]["q"]), "r": int(b.VU[p_id]["r"])}
+	for kind in ["ram_splash", "pyre_nova", "ionpulse"]:
+		await b._play_event({"t": "aoe_blast", "kind": kind, "origin": org, "faction": "meridian", "targets": [{"unit": e_id, "hull": 2.0, "shield": 0.0}]})
+	await b._play_event({"t": "status_apply", "unit": e_id, "kind": "fire", "turns": 1, "value": 4.0})
+	_check(eu.get("fold") == true and f._armed and f._rel_t0 < 0.0, "fold bypasses (ram, nova, ionpulse, burn) keep fold armed")
+	b.gfx.step(1.5)
+	lev0 = b.gfx._lev.size()
+	b.gfx.dstate["hit_log"] = []
+	await _fold_miss(b, e_id)
+	var t_first: float = f._rel_t0
+	_check(not f._armed and not mark_on.call() and t_first >= 0.0 and f._rel_pearl and is_instance_valid(f._proxy) and b.gfx._lev.size() == lev0 and fold_cues.call() == 1, "fold_miss drops slashes, books pearl proxy, retires light, logs 1 cue (armed=%s mark=%s t0=%.2f pearl=%s proxy=%s lev=%d/%d cues=%d)" % [f._armed, mark_on.call(), t_first, f._rel_pearl, is_instance_valid(f._proxy), b.gfx._lev.size(), lev0, fold_cues.call()])
+	b.gfx.step(0.05)
+	f.spend(b.gfx, e_ship)
+	_check(is_equal_approx(f._rel_t0, t_first), "fold duplicate spend guard preserves active release clock")
+	b.gfx.sync_ship(e_id, {"fold": false})
+	b.gfx.step(0.07)
+	var mid_fade: float = float(f._proxy_mat.get_shader_parameter("fade")) if f._proxy_mat != null else -1.0
+	b.gfx.step(0.35)
+	_check(mid_fade > 0.5 and f._rel_t0 < 0.0 and f._proxy == null, "fold false sync lets release finish (mid_fade=%.2f)" % mid_fade)
+	b.gfx.step(1.5)
+	await _fold_miss(b, e_id)
+	sv.step_board_mark_alpha(0.0, 1.0)
+	sv.set_mark_visibility(true, false)
+	b.gfx.sync_ship(e_id, {"fold": true})
+	_check(f._armed and f._rel_t0 < 0.0 and f._proxy == null and mark_on.call(), "fold rearm cancels active release")
+	b.gfx.step(1.5)
+	b.cam.r = 60.0
+	b.cam.snap()
+	await _fold_miss(b, e_id)
+	_check(f._rel_t0 >= 0.0 and not f._rel_pearl and f._proxy == null, "fold_miss refuses pearl on close WCAG area and takes soft release")
+	b.gfx.step(0.45)
+	b.cam.r = 210.0
+	b.cam.snap()
+	b.gfx.reduce_flashing = true
+	await _fold_miss(b, e_id)
+	sv.step_board_mark_alpha(0.0, 1.0)
+	sv.set_mark_visibility(true, false)
+	b.gfx.step(0.12)
+	var rf: float = mark_fade.call()
+	_check(not f._rel_pearl and f._proxy == null and rf > 0.0 and rf <= 0.61, "fold Reduce Flashing 60% mark-only release")
+	b.gfx.step(0.35)
+	b.gfx.reduce_flashing = false
+	b.gfx.reduce_motion = true
+	await _fold_miss(b, e_id)
+	sv.step_board_mark_alpha(0.0, 1.0)
+	sv.set_mark_visibility(true, false)
+	b.gfx.step(0.05)
+	var rm0: float = mark_fade.call()
+	b.gfx.step(0.20)
+	_check(not f._rel_pearl and f._proxy == null and is_equal_approx(rm0, float(mark_fade.call())) and rm0 > 0.0, "fold Reduce Motion stays static")
+	b.gfx.step(0.30)
+	b.gfx.reduce_motion = false
+	b.gfx.step(1.5)
+	await _fold_miss(b, e_id)
+	var t0: float = f._rel_t0
+	var had_pearl: bool = f._rel_pearl and is_instance_valid(f._proxy)
+	b.gfx.reduce_flashing = true
+	b.gfx.step(0.06)
+	_check(had_pearl and is_equal_approx(f._rel_t0, t0) and not f._rel_pearl and f._proxy == null, "fold live comfort toggle drops pearl without restarting")
+	b.gfx.step(0.40)
+	b.gfx.reduce_flashing = false
+	_check_phase_fold_sequences(b, e_id, float(eu["maxHp"]))
+	var mats_ok: bool = e_ship.meshes.map(mat_sig) == snap
+	sv.u["fold"] = true
+	b.gfx.sync_ship(e_id, {"fold": false, "hp": eu["maxHp"], "maxHp": eu["maxHp"]})
+	await b._play_event({"t": "risen", "unit": e_id, "q": int(b.VU[e_id]["q"]), "r": int(b.VU[e_id]["r"])})
+	b.gfx.step(0.1)
+	var r_fold = b.gfx.ship(e_id)._fold
+	var reused_clean: bool = not r_fold._armed and r_fold._rel_t0 < 0.0 and (r_fold._pairs.is_empty() or not r_fold._pairs[0].visible)
+	sv.remove_meta("fx_fold_seen")
+	b.gfx.remove_ship(e_id)
+	b._register_fx_ship(b.VU[e_id], sv)
+	var first_arms: bool = b.gfx.ship(e_id)._fold._armed
+	sv.u["fold"] = false
+	_check(reused_clean and first_arms, "fold reassembly on reused view stays clean before full sync while first registration honors snapshot (reused=%s first=%s)" % [reused_clean, first_arms])
+	b.gfx.sync_ship(e_id, {"fold": true})
+	b.gfx.remove_ship(e_id)
+	_check(mats_ok and sv.find_children("fx_phase_fold*", "", true, false).is_empty(), "fold keeps hull materials untouched and tears down cleanly")
+	b.gfx.manual = false
+
+
+func _check_phase_fold_sequences(b, e_id: String, max_hp: float) -> void:
+	var ship = b.gfx.ship(e_id)
+	var sv = b.views.get(e_id)
+	var api := preload("res://rules/battle_api.gd").new()
+	api.load_rules()
+	api.structured_events = true
+	var seq_fails := 0
+	var first_err := ""
+	var covered := {"open": 0, "arm": 0, "direct": 0, "second": 0, "decoy": 0, "intercept": 0, "torp_decoy": 0, "torp": 0, "expire": 0, "partial": 0}
+	var prefix: Array[int] = [1, 2, 4, 5, 3, 9, 0, 5, 0, 6, 8, 7]
+	for seed_i in 3:
+		api.new_battle_scenario({
+			"seed": 5148 + seed_i, "admiral": "thorne", "fac_player": "eclipse",
+			"fleet": ["d_scythe"], "fac": "meridian", "enemies": ["h_interdictor"],
+			"relics": ["b_unsetting"],
+			"lineage": {"id": "thorne", "capstone": 1, "mastery": 3},
+			"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1,
+		})
+		var R = api.R
+		R.B["terrain"] = {}
+		var pu: Dictionary = {}
+		var au: Dictionary = {}
+		for u in R.B["units"]:
+			if u["side"] == "player" and not R.jt(u.get("isSq")):
+				pu = u
+			elif u["side"] == "enemy" and not R.jt(u.get("isSq")):
+				au = u
+		pu["q"] = 4
+		pu["r"] = 3
+		pu["facing"] = 3
+		pu["maxHp"] = 5000.0
+		pu["hp"] = 5000.0
+		au["q"] = 2
+		au["r"] = 3
+		au["facing"] = 0
+		au["maxHp"] = 5000.0
+		au["hp"] = 5000.0
+		api.take_events()
+		b.gfx.dstate["hit_log"] = []
+		var ref_armed: bool = true
+		var ref_cues: int = 0
+		var ref_fh_direct: int = 0
+		var ref_fh_torp_r: int = -1
+		var ref_surge_r: int = -1
+		var p_id_r: String = str(pu["id"])
+		var init_view: Dictionary = (api.view()["units"] as Array).filter(func(u): return str(u["id"]) == p_id_r)[0]
+		b.gfx.sync_ship(e_id, {"fold": init_view["fold"], "hp": max_hp, "maxHp": max_hp})
+		if bool(init_view.get("fold")) and ship._fold._armed:
+			covered["open"] = int(covered["open"]) + 1
+		else:
+			seq_fails += 1
+			if first_err.is_empty():
+				first_err = "seed %d init fold mismatch" % seed_i
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 51480 + seed_i
+		for step_i in 30:
+			for u0 in [pu, au]:
+				u0["hp"] = u0["maxHp"]
+				u0["st"] = {"fire": 0, "shieldOff": 0, "engine": 0}
+				u0["braced"] = false
+				u0["postFire"] = false
+				if u0.get("sec") is Dictionary:
+					for sk in (u0["sec"] as Dictionary):
+						u0["sec"][sk]["hp"] = u0["sec"][sk]["max"]
+						u0["sec"][sk]["broken"] = false
+			pu["abCd"] = 0
+			for w in au["weapons"]:
+				w["fired"] = false
+				w["cdLeft"] = 0
+				w["off"] = 0
+			var op: int = prefix[step_i] if step_i < prefix.size() else rng.randi_range(0, 9)
+			var step_cues: int = 0
+			var rnd_n: int = int(R.B["round"])
+			match op:
+				0:
+					var ok_ab: bool = R.useAbility(pu)
+					if not ref_armed:
+						ref_armed = true
+						covered["arm"] = int(covered["arm"]) + 1
+					elif ok_ab:
+						seq_fails += 1
+						if first_err.is_empty():
+							first_err = "seed %d step %d double phase arm" % [seed_i, step_i]
+				1:
+					R.B["cmd"] = {"id": "surge", "side": "player", "round": rnd_n, "tier": 0}
+					ref_surge_r = rnd_n
+				2, 3:
+					var wi: int = 0 if op == 2 else 1
+					var fired: bool = R.fireWeapon(au, wi, pu, {})
+					if not fired:
+						seq_fails += 1
+						if first_err.is_empty():
+							first_err = "seed %d step %d direct fire refused" % [seed_i, step_i]
+					elif ref_surge_r == rnd_n and ref_fh_direct < 2:
+						ref_fh_direct += 1
+						covered["decoy"] = int(covered["decoy"]) + 1
+					elif ref_armed:
+						ref_armed = false
+						step_cues = 1
+						covered["direct"] = int(covered["direct"]) + 1
+					else:
+						covered["second"] = int(covered["second"]) + 1
+				4:
+					R.fireWeapon(au, 0, pu, {"intercept": true})
+					covered["intercept"] = int(covered["intercept"]) + 1
+				5:
+					var fired_t: bool = R.fireWeapon(au, 2, pu, {})
+					if not fired_t:
+						seq_fails += 1
+						if first_err.is_empty():
+							first_err = "seed %d step %d torp fire refused" % [seed_i, step_i]
+					elif ref_surge_r == rnd_n and ref_fh_torp_r != rnd_n:
+						ref_fh_torp_r = rnd_n
+						covered["torp_decoy"] = int(covered["torp_decoy"]) + 1
+					elif ref_armed:
+						ref_armed = false
+						step_cues = 1
+						covered["torp"] = int(covered["torp"]) + 1
+				6:
+					R.startSideTurn("enemy")
+				7:
+					R.B["round"] = rnd_n + 1
+					R.startSideTurn("player")
+					if ref_armed:
+						covered["expire"] = int(covered["expire"]) + 1
+					ref_armed = false
+				8:
+					b.gfx.sync_ship(e_id, {"hp": max_hp, "maxHp": max_hp})
+					sv.set_mark_visibility(rng.randi_range(0, 1) == 1, false)
+					b.gfx.reduce_flashing = rng.randi_range(0, 1) == 1
+					covered["partial"] = int(covered["partial"]) + 1
+				9:
+					for wi in [0, 1]:
+						var f2: bool = R.fireWeapon(au, wi, pu, {})
+						if not f2:
+							seq_fails += 1
+							if first_err.is_empty():
+								first_err = "seed %d step %d burst w%d refused" % [seed_i, step_i, wi]
+						elif ref_surge_r == rnd_n and ref_fh_direct < 2:
+							ref_fh_direct += 1
+							covered["decoy"] = int(covered["decoy"]) + 1
+						elif ref_armed:
+							ref_armed = false
+							step_cues += 1
+							covered["direct"] = int(covered["direct"]) + 1
+						else:
+							covered["second"] = int(covered["second"]) + 1
+			var evs: Array = api.take_events()
+			var fold_evs: int = evs.filter(func(ev): return str(ev.get("t", "")) == "death_save" and str(ev.get("kind", "")) == "fold_miss").size()
+			for _fi in fold_evs:
+				BattleScript.STATUS_FX.status_apply_cue(b.gfx, ship, "fold")
+			var pu_view: Dictionary = (api.view()["units"] as Array).filter(func(u): return str(u["id"]) == p_id_r)[0]
+			if op != 8:
+				b.gfx.sync_ship(e_id, {"fold": pu_view["fold"], "hp": max_hp, "maxHp": max_hp})
+			b.gfx.step(0.08)
+			ref_cues += step_cues
+			var got_cues: int = (b.gfx.dstate.get("hit_log", []) as Array).filter(func(r): return r.get("status") == "fold").size()
+			var step_ok: bool = (fold_evs == step_cues) and (bool(pu_view.get("fold")) == ref_armed) and (ship._fold._armed == ref_armed) and (got_cues == ref_cues) and (not ref_armed or (ship._fold._rel_t0 < 0.0 and ship._fold._proxy == null)) and (step_cues == 0 or ship._fold._rel_t0 >= 0.0)
+			if not step_ok:
+				seq_fails += 1
+				if first_err.is_empty():
+					first_err = "seed=%d step=%d op=%d ev=%d/%d view=%s fx=%s ref=%s cues=%d/%d t0=%.2f" % [seed_i, step_i, op, fold_evs, step_cues, pu_view.get("fold"), ship._fold._armed, ref_armed, got_cues, ref_cues, ship._fold._rel_t0]
+		b.gfx.reduce_flashing = false
+		sv.step_board_mark_alpha(0.0, 1.0)
+		sv.set_mark_visibility(true, false)
+		b.gfx.step(0.5)
+	var all_cov: bool = covered.values().all(func(v): return int(v) > 0)
+	_check(seq_fails == 0 and all_cov, "fold Tier 2 generated sequences (90 steps across 3 seeds): fails=%d err='%s' cov=%s" % [seq_fails, first_err, str(covered)])
 
 
 func _check_regen_ui() -> void:
