@@ -4175,7 +4175,7 @@ func _play_daybreak_recoil(id: String) -> void:
 	if sfx == null or showcase: return
 	var fx_ship: Variant = gfx.ship(id) if gfx != null and gfx.has_method("ship") else null
 	var pos: Vector3 = fx_ship.to_world(fx_ship.hull.bow) if fx_ship != null and fx_ship.has_method("to_world") and "hull" in fx_ship and fx_ship.hull != null else _pos(id)
-	sfx.play("gun_shell", {"pos": pos, "gain": 1.0, "rate": 0.68, "variant": "voidsworn.hbattery", "pri": 3})
+	sfx.play("gun_shell", {"pos": pos, "gain": 1.0, "rate": 0.68, "variant": sfx.weapon_variant("gun_shell", "sunward", "hbattery") if sfx.has_method("weapon_variant") else FactionIds.stem("sunward") + ".hbattery", "pri": 3})
 
 func _note_blast_lock(allow_sound := true) -> void:
 	var shot := _locked_blast()
