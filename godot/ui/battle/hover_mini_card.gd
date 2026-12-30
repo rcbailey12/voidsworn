@@ -26,8 +26,7 @@ func setup(card: Dictionary, k: float, max_w: float, host: Object = null) -> boo
 			var gn: int = int(card.get("guns", 0)); var gc: Color = Kit.colour(&"text" if gn > 0 else &"text_quiet"); var br: Container = _box(k, 5)
 			br.set_meta("hover_role", "battery"); br.add_child(host.call("_legend_icon", "battery", gc) as Control if host != null and host.has_method("_legend_icon") else Control.new()); br.add_child(_lbl("%d/%d" % [gn, gof], 18, gc, k, GS.num())); br.add_child(_lbl("Can hit", 17, q, k)); add_child(br)
 	else:
-		var solid: bool = bool(card.get("solid", false)); var t0: String = str(card.get("title", "")); var hdr: Container = _box(k, 8); var strip: Container = _box(k, 6, true)
-		var sw_s: String = "solid" if solid else ("dashed" if tk in ["rock", "hulk"] else ""); var col_s: String = str(card.get("swatch", "#9a948a"))
+		var solid: bool = bool(card.get("solid", false)); var t0: String = str(card.get("title", "")); var hdr: Container = _box(k, 8); var strip: Container = _box(k, 6, true); var sw_s: String = "solid" if solid else ("dashed" if tk in ["rock", "hulk"] else ""); var col_s: String = str(card.get("swatch", "#9a948a"))
 		hdr.add_child(host.call("_legend_swatch", col_s, sw_s) as Control if host != null and host.has_method("_legend_swatch") else ColorRect.new()); hdr.add_child(_lbl(t0 if t0 != "" else tk.capitalize(), 18, Kit.colour(&"text"), k, GS.sheet_medium())); add_child(hdr); add_child(strip)
 		if solid: strip.add_child(_pair(host, "no_move", q, _lbl("Move", 17, q, k), k)); strip.add_child(_pair(host, "no_fire", q, _lbl("Line of fire", 17, q, k), k))
 		elif tk == "neb": strip.add_child(_pair(host, "reticle", q, Kit.stat_pill("-15%", "hit into cover", &"neutral", "nebula", k), k))
@@ -44,8 +43,7 @@ func setup(card: Dictionary, k: float, max_w: float, host: Object = null) -> boo
 		var pf: Container = _box(k, 10, true); add_child(pf)
 		for p: Variant in (card["prompts"] as Array):
 			if not (p is Array) or (p as Array).size() < 2: continue
-			var g: Container = _box(k, 4); var cap: PanelContainer = Kit.keycap(str((p as Array)[0]), k); var vl: Label = _lbl(str((p as Array)[1]), 17, q, k)
-			cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER; vl.size_flags_vertical = Control.SIZE_SHRINK_CENTER; g.add_child(cap); g.add_child(vl); pf.add_child(g)
+			var g: Container = _box(k, 4); var cap: PanelContainer = Kit.keycap(str((p as Array)[0]), k); var vl: Label = _lbl(str((p as Array)[1]), 17, q, k); cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER; vl.size_flags_vertical = Control.SIZE_SHRINK_CENTER; g.add_child(cap); g.add_child(vl); pf.add_child(g)
 	var want_w := 0.0
 	for r: Node in get_children():
 		if r is HFlowContainer: want_w = maxf(want_w, float(r.get_children().reduce(func(acc: float, c: Node) -> float: return acc + ((c as Control).get_combined_minimum_size().x + float((r as Control).get_theme_constant("h_separation")) if c is Control and (c as Control).visible else 0.0), -float((r as Control).get_theme_constant("h_separation")))))

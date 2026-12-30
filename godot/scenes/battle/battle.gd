@@ -10163,8 +10163,7 @@ func _sync_ship_hover(uid: String, point: Vector2, over_card := false, refresh :
 	else:
 		_hud_clear_hover_ship()
 	var tip_card: Dictionary = {}; var bb: String = ""
-	if not (uid != "" and mode == ""):
-		_tip_out = tip_card; bb = _tip(); _tip_out = null
+	if not (uid != "" and mode == ""): _tip_out = tip_card; bb = _tip(); _tip_out = null
 	if tip_card.is_empty(): hud.show_tip(bb, point)
 	else: hud.show_tip_card(bb, point, tip_card)
 
@@ -10241,6 +10240,7 @@ func _on_click() -> void:
 		if not u.is_empty() and u["id"] != w and not (u["side"] == "player" and u.get("squadron", false)):
 			var tid: String = u["id"]
 			if api.wing_order(w, tid):
+				_update_reach()
 				hud.toast(("%s will strike %s until it is destroyed." if u["side"] == "enemy" else "%s will guard %s, hitting anything that comes near it.") % [_name(w), _name(tid)])
 		_refresh_ui()
 		return
