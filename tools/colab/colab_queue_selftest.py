@@ -212,8 +212,8 @@ class QueueTests(unittest.TestCase):
                 raise exc
             return orig_c(path, data)
 
-        def track_rep(path, data):
-            orig_rep(path, data)
+        def track_rep(path, data, *a, **kw):
+            orig_rep(path, data, *a, **kw)
             if path.name.startswith("kill_j.hb.") and data.get("worker_id") == "w-lost" and not renewed:
                 renewed.append(1)
                 orig_rep(cp_k, q._mk_claim("kill_j", "succ", "L4", 600, PIN_A, None))
@@ -620,14 +620,14 @@ class QueueTests(unittest.TestCase):
             lost_a = threading.Event()
             now[0] += 50.0
 
-            def paused_replace(path, data):
+            def paused_replace(path, data, *a, **kw):
                 if path == hb_a:
                     now[0] += 310.0
                     claimed_b = q.claim_next(drv, "tab-B", PIN_A, lease_sec=300)
                     self.assertIsNotNone(claimed_b)
                     b_claim.append(claimed_b[1])
                     self.assertEqual(q.claim_state(dirs, jid, cp, "tab-B", claimed_b[1]["nonce"]), "owned")
-                return orig_rep(path, data)
+                return orig_rep(path, data, *a, **kw)
 
             with patch.object(q, "replace_json", side_effect=paused_replace):
                 ok = q._beat_once(dirs, jid, cp, hb_a, claim_a, lost_a, [], last_beat_a)
@@ -819,13 +819,14 @@ class QueueTests(unittest.TestCase):
         orig_pub_safe = q._publish_safe
         b_claim = []
 
-        def stalled_publish(stage, dst):
+        def stalled_publish(stage, dst, *a, **kw):
+            res = orig_pub_safe(stage, dst, *a, **kw)
             now[0] += 310.0
             claimed_b = q.claim_next(drv, "tab-B", PIN_A, lease_sec=300)
             self.assertIsNotNone(claimed_b)
             b_claim.append(claimed_b[1])
             self.assertEqual(q.claim_state(dirs, "stall_j", cp, "tab-B", claimed_b[1]["nonce"]), "owned")
-            return orig_pub_safe(stage, dst)
+            return res
 
         with patch.object(time, "time", side_effect=lambda: now[0]), \
              patch.object(time, "monotonic", side_effect=lambda: now[0]), \
@@ -922,6 +923,314 @@ class QueueTests(unittest.TestCase):
         self.assertIn("dv1_p", rp["skipped"])
         self.assertFalse((dp["active"] / "dv1_p.claim.json").exists())
         bake.verify(drv_p / q.BAKES_DIR / "dv2_ok", PIN_A, {S2: C2}, inp_p)
+
+    def test_dir_stat_enoent_fails_closed_in_subset_guard_and_cleanup(self):
+        # Astra R7 #1: One or persistent directory stat ENOENT must never bypass subset guard or delete verified attempt.
+        drv, inp = self._drive("dir_stat")
+        dirs = self._put(drv, "ds_j", f"{S1},{S2}", PIN_A)
+        r1 = self._run(drv, runner_fn=lambda c, s, o: self.fake_bake(c, s, o, inp, fail_on=S2))
+        self.assertEqual((r1["failed"], bake.read(dirs["failed"] / "ds_j.json")["partial_ships"]), (["ds_j"], [S1]))
+        (dirs["failed"] / "ds_j.json").unlink()
+        self._put(drv, "ds_j", S2, PIN_A)
+        out_dir = drv / q.BAKES_DIR / "ds_j"
+        orig_lstat, orig_is_dir = os.lstat, Path.is_dir
+        for limit in (1, 100):
+            hits = [0]
+
+            def flaky_out_lstat(path, *a, **kw):
+                if Path(path) == out_dir and hits[0] < limit:
+                    hits[0] += 1
+                    raise FileNotFoundError(path)
+                return orig_lstat(path, *a, **kw)
+
+            with patch.object(os, "lstat", side_effect=flaky_out_lstat), \
+                 patch.object(Path, "is_dir", autospec=True, side_effect=lambda p: False if p == out_dir else orig_is_dir(p)):
+                res = self._run(drv, worker_id=f"w-ds-{limit}")
+            self.assertEqual((res["done"], res["failed"], list(res["skipped"])), ([], [], ["ds_j"]))
+            bake.checkpoint(out_dir, S1, C1, PIN_A)
+
+        # Directory stat ENOENT during _safe_cleanup_attempts must preserve the only verified attempt.
+        cdrv, cinp = self._drive("dir_clean")
+        cdirs = self._put(cdrv, "dc_j", f"{S1},{S2}", PIN_A)
+        att = cdrv / q.BAKES_DIR / "dc_j.attempt-22222222.tmp"
+        with contextlib.suppress(RuntimeError):
+            self.fake_bake([], bake.read(cdirs["pending"] / "dc_j.json"), att, cinp, fail_on=S2)
+        empty_out = cdrv / q.BAKES_DIR / "dc_j"
+        for limit in (1, 100):
+            hits = [0]
+
+            def flaky_att_lstat(path, *a, **kw):
+                if Path(path) == att and hits[0] < limit:
+                    hits[0] += 1
+                    raise FileNotFoundError(path)
+                return orig_lstat(path, *a, **kw)
+
+            with patch.object(os, "lstat", side_effect=flaky_att_lstat):
+                q._safe_cleanup_attempts(cdrv / q.BAKES_DIR, "dc_j", empty_out, {S1: C1, S2: C2}, PIN_A)
+            self.assertTrue(att.is_dir())
+            bake.checkpoint(att, S1, C1, PIN_A)
+
+    def test_stalled_retry_rechecks_ownership_and_preserves_successor_hb(self):
+        # Astra R7 #2 + Opus R7 Test Gap B: Stalled attempt #1 returning EIO must NOT retry publish, done/, or cp unlink.
+        # (a) Stall attempt #1 of bake.publish 310s -> Tab B claims & renews -> EIO -> attempt #2 never runs.
+        drv1, _ = self._drive("retry_pub")
+        d1 = self._put(drv1, "rp_j", S1, PIN_A)
+        cp1 = d1["active"] / "rp_j.claim.json"
+        now1 = [1_700_000_000.0]
+        orig_pub = bake.publish
+        pub_calls = [0]
+        b_info1 = []
+
+        def stall_pub_eio(stage, dst):
+            if dst == drv1 / q.BAKES_DIR / "rp_j":
+                pub_calls[0] += 1
+                if pub_calls[0] == 1:
+                    now1[0] += 310.0
+                    cb = q.claim_next(drv1, "tab-B", PIN_A, lease_sec=300)
+                    self.assertIsNotNone(cb)
+                    hb_b = q._hb_path(d1, "rp_j", cb[1]["nonce"])
+                    q.replace_json(hb_b, dict(job_id="rp_j", worker_id="tab-B", nonce=cb[1]["nonce"], heartbeat_utc=q.utc_now(now1[0])))
+                    b_info1.append((cb[1]["nonce"], hb_b))
+                    raise OSError("EIO after stall")
+            return orig_pub(stage, dst)
+
+        with patch.object(time, "time", side_effect=lambda: now1[0]), \
+             patch.object(time, "monotonic", side_effect=lambda: now1[0]), \
+             patch.object(bake, "publish", side_effect=stall_pub_eio):
+            r1 = self._run(drv1, worker_id="tab-A", lease_sec=300)
+        self.assertEqual((r1["done"], r1["failed"], pub_calls[0]), ([], [], 1))
+        self.assertFalse((d1["done"] / "rp_j.json").exists())
+        self.assertEqual(bake.read(cp1)["worker_id"], "tab-B")
+        self.assertTrue(b_info1[0][1].is_file())
+
+        # (b) Stall attempt #1 of done/ receipt write 310s -> Tab B claims & renews -> EIO -> attempt #2 never writes done/ or deletes B's hb.
+        drv2, _ = self._drive("retry_done")
+        d2 = self._put(drv2, "rd_j", S1, PIN_A)
+        cp2 = d2["active"] / "rd_j.claim.json"
+        done2 = d2["done"] / "rd_j.json"
+        now2 = [1_700_000_000.0]
+        orig_atomic = bake.atomic_json
+        done_calls = [0]
+        b_info2 = []
+
+        def stall_done_eio(path, data):
+            if path == done2:
+                done_calls[0] += 1
+                if done_calls[0] == 1:
+                    now2[0] += 310.0
+                    cb = q.claim_next(drv2, "tab-B", PIN_A, lease_sec=300)
+                    self.assertIsNotNone(cb)
+                    hb_b = q._hb_path(d2, "rd_j", cb[1]["nonce"])
+                    orig_atomic(hb_b, dict(job_id="rd_j", worker_id="tab-B", nonce=cb[1]["nonce"], heartbeat_utc=q.utc_now(now2[0])))
+                    b_info2.append((cb[1]["nonce"], hb_b))
+                    raise OSError("EIO writing done after stall")
+            return orig_atomic(path, data)
+
+        with patch.object(time, "time", side_effect=lambda: now2[0]), \
+             patch.object(time, "monotonic", side_effect=lambda: now2[0]), \
+             patch.object(bake, "atomic_json", side_effect=stall_done_eio):
+            r2 = self._run(drv2, worker_id="tab-A", lease_sec=300)
+        self.assertEqual((r2["done"], r2["failed"], done_calls[0]), ([], [], 1))
+        self.assertFalse(done2.exists())
+        self.assertEqual(bake.read(cp2)["worker_id"], "tab-B")
+        self.assertTrue(b_info2[0][1].is_file())
+
+        # (c) _unlink_claim_if_owned: unexpired non-owner cannot unlink B's cp, AND stalled unlink retry rechecks nonce.
+        drv3, _ = self._drive("retry_unlink")
+        d3 = self._put(drv3, "ru_j", S1, PIN_A)
+        cp3 = d3["active"] / "ru_j.claim.json"
+        now3 = [1_700_000_000.0]
+        orig_unlink = Path.unlink
+        with patch.object(time, "time", side_effect=lambda: now3[0]), \
+             patch.object(time, "monotonic", side_effect=lambda: now3[0]):
+            ca = q.claim_next(drv3, "tab-A", PIN_A, lease_sec=300)
+            self.assertIsNotNone(ca)
+            nonce_a = ca[1]["nonce"]
+            last_a = [now3[0], now3[0]]
+            # Unexpired caller with wrong nonce must NOT delete cp3 (closes Opus Test Gap B).
+            self.assertFalse(q._unlink_claim_if_owned(d3, "ru_j", cp3, "tab-A", "wrongnonce", last_a, 300, allow_terminal=True))
+            self.assertTrue(cp3.is_file())
+            # Stalled unlink attempt #1 -> Tab B takes over -> EIO -> retry #2 must NOT delete Tab B's cp3.
+            unlink_hits = [0]
+
+            def stall_unlink_eio(path, *a, **kw):
+                if path == cp3 and unlink_hits[0] == 0:
+                    unlink_hits[0] += 1
+                    now3[0] += 310.0
+                    cb = q.claim_next(drv3, "tab-B", PIN_A, lease_sec=300)
+                    self.assertIsNotNone(cb)
+                    raise OSError("EIO on cp unlink")
+                return orig_unlink(path, *a, **kw)
+
+            with patch.object(Path, "unlink", autospec=True, side_effect=stall_unlink_eio):
+                self.assertFalse(q._unlink_claim_if_owned(d3, "ru_j", cp3, "tab-A", nonce_a, last_a, 300, allow_terminal=True))
+            self.assertEqual(bake.read(cp3)["worker_id"], "tab-B")
+
+    def test_empty_claim_read_and_four_hb_enoents_do_not_prematurely_takeover(self):
+        # Astra R7 #3: At t=310s with 10s-old hb, empty claim read or 4 hb ENOENTs (with fresh metadata) must NOT take over.
+        drv, _ = self._drive("hb_meta")
+        dirs = self._put(drv, "hm_j", S1, PIN_A)
+        cp = dirs["active"] / "hm_j.claim.json"
+        now = [1_700_000_000.0]
+        orig_read = bake.read
+
+        with patch.object(time, "time", side_effect=lambda: now[0]), \
+             patch.object(time, "monotonic", side_effect=lambda: now[0]):
+            ca = q.claim_next(drv, "tab-A", PIN_A, lease_sec=300)
+            self.assertIsNotNone(ca)
+            jid, claim_a, _, _ = ca
+            hb_a = q._hb_path(dirs, jid, claim_a["nonce"])
+            os.utime(cp, (now[0], now[0]))
+            last_a = [now[0], now[0]]
+            lost_a = threading.Event()
+            for _ in range(6):
+                now[0] += 50.0
+                self.assertTrue(q._beat_once(dirs, jid, cp, hb_a, claim_a, lost_a, [], last_a))
+                os.utime(hb_a, (now[0], now[0]))
+            now[0] += 10.0  # t=310s: cp mtime is 310s old, hb_a is 10s old.
+            # (a) One empty claim read (and persistent empty claim read while hb_a is fresh) must NOT take over.
+            for empty_limit in (1, 10):
+                hits = [0]
+
+                def empty_cp_read(path):
+                    if path == cp and hits[0] < empty_limit:
+                        hits[0] += 1
+                        raise ValueError("empty claim read")
+                    return orig_read(path)
+
+                with patch.object(bake, "read", side_effect=empty_cp_read):
+                    self.assertIsNone(q.claim_next(drv, "tab-B", PIN_A, lease_sec=300))
+                self.assertEqual(bake.read(cp)["worker_id"], "tab-A")
+
+            # (b) Four consecutive ENOENTs reading hb_a while hb_a metadata (lstat mtime) is fresh must NOT take over.
+            hb_miss = [4]
+
+            def four_hb_enoent(path):
+                if path == hb_a and hb_miss[0] > 0:
+                    hb_miss[0] -= 1
+                    raise FileNotFoundError("transient hb read ENOENT")
+                return orig_read(path)
+
+            with patch.object(bake, "read", side_effect=four_hb_enoent):
+                self.assertIsNone(q.claim_next(drv, "tab-B", PIN_A, lease_sec=300))
+            self.assertEqual(hb_miss[0], 0)
+            self.assertEqual(bake.read(cp)["worker_id"], "tab-A")
+
+    def test_uncertain_done_marker_eio_reserves_ship_cap_and_lost_unbaked_is_zero(self):
+        # Astra R7 #4: Persistent EIO reading S1/.done.json through verify and recount reserves 1 ship under cap=2.
+        drv, inp = self._drive("eio_recount")
+        dirs = self._put(drv, "j1_rec", S1, PIN_A)
+        self._put(drv, "j2_two", f"{S2},{S3}", PIN_A)
+        self._put(drv, "j3_one", S3, PIN_A)
+        orig_read = bake.read
+        s1_saved = [False]
+        self.baked.clear()
+
+        def bake_then_eio(cmd, spec, out_dir):
+            self.fake_bake(cmd, spec, out_dir, inp)
+            if spec["job_id"] == "j1_rec":
+                s1_saved[0] = True
+
+        def eio_on_j1_marker(path):
+            if s1_saved[0] and path.name == ".done.json" and path.parent.name == S1 and "j1_rec" in str(path):
+                raise OSError("persistent EIO on .done.json")
+            return orig_read(path)
+
+        with patch.object(bake, "read", side_effect=eio_on_j1_marker):
+            res = self._run(drv, max_ships=2, worker_id="w-rec", runner_fn=bake_then_eio)
+        self.assertEqual((res["done"], res["failed"], res["ships"]), (["j3_one"], [], 2))
+        self.assertIn("j1_rec", res["skipped"])
+        self.assertIn("j2_two", res["skipped"])
+        self.assertEqual(len(self.baked), 2)
+        self.assertTrue((dirs["pending"] / "j2_two.json").is_file())
+
+        # Opus R7 ship-count check: lease lost before any ship is baked charges 0 ships (not len(targets)).
+        kdrv, kinp = self._drive("lost_zero")
+        kdirs = self._put(kdrv, "lz_j", f"{S1},{S2}", PIN_A)
+        kcp = kdirs["active"] / "lz_j.claim.json"
+
+        def lose_before_bake(_cmd, _spec, _out_dir):
+            q.replace_json(kcp, q._mk_claim("lz_j", "other", "L4", 600, PIN_A, None))
+
+        rk = self._run(kdrv, max_ships=2, worker_id="w-lz", runner_fn=lose_before_bake)
+        self.assertEqual((rk["done"], rk["failed"], rk["ships"]), ([], [], 0))
+
+    def test_resume_cutoff_mid_copy_always_resumes_cleanly(self):
+        # Astra R7 #5 + Opus R7 Blocker: Disconnecting at every stage of _stage_verified copy never stalls later tabs.
+        orig_copyfile, orig_write_run = shutil.copyfile, bake.write_run
+        for cut_point in ("before_s1", "mid_s1", "after_s1", "mid_s2", "before_final_manifest"):
+            drv, inp = self._drive(f"cut_{cut_point}")
+            dirs = self._put(drv, "cut_j", f"{S1},{S2},{S3}", PIN_A)
+            r0 = self._run(drv, worker_id="w-init", runner_fn=lambda c, s, o: self.fake_bake(c, s, o, inp, fail_on=S3))
+            self.assertEqual((r0["failed"], bake.read(dirs["failed"] / "cut_j.json")["partial_ships"]), (["cut_j"], [S1, S2]))
+            (dirs["failed"] / "cut_j.json").unlink()
+            self._put(drv, "cut_j", f"{S1},{S2},{S3}", PIN_A)
+
+            s1_files, s2_files, wr_calls = [0], [0], [0]
+
+            def cut_copyfile(src, dst, *a, **kw):
+                s_str = str(src)
+                if cut_point == "before_s1" and S1 in s_str:
+                    raise OSError("disconnect before_s1")
+                res = orig_copyfile(src, dst, *a, **kw)
+                if S1 in s_str:
+                    s1_files[0] += 1
+                    if cut_point == "mid_s1" and s1_files[0] >= 2:
+                        raise OSError("disconnect mid_s1")
+                elif S2 in s_str:
+                    s2_files[0] += 1
+                    if cut_point == "after_s1" and s2_files[0] >= 1:
+                        raise OSError("disconnect after_s1")
+                    if cut_point == "mid_s2" and s2_files[0] >= 2:
+                        raise OSError("disconnect mid_s2")
+                return res
+
+            def cut_write_run(out, *a, **kw):
+                if ".attempt-" in str(out):
+                    wr_calls[0] += 1
+                    if cut_point == "before_final_manifest" and wr_calls[0] >= 2:
+                        raise OSError("disconnect before_final_manifest")
+                return orig_write_run(out, *a, **kw)
+
+            self.baked.clear()
+            with patch.object(shutil, "copyfile", side_effect=cut_copyfile), \
+                 patch.object(bake, "write_run", side_effect=cut_write_run):
+                rcut = self._run(drv, worker_id="w-cut")
+            self.assertEqual((rcut["done"], rcut["failed"]), ([], []), f"cut_point={cut_point}")
+            # Next tab MUST resume cleanly without skipping and bake ONLY S3.
+            rres = self._run(drv, worker_id="w-res")
+            self.assertEqual((rres["done"], rres["failed"]), (["cut_j"], []), f"cut_point={cut_point}")
+            self.assertEqual([n for j, n in self.baked if j == "cut_j"], [S3], f"cut_point={cut_point}")
+            self.assertEqual(list((drv / q.BAKES_DIR).glob("cut_j.*.tmp")), [])
+            bake.verify(drv / q.BAKES_DIR / "cut_j", PIN_A, {S1: C1, S2: C2, S3: C3}, inp)
+
+    def test_heartbeat_keeps_renewing_through_finalization(self):
+        # Opus R7 Test Gap A: Heartbeat thread stays active and writes hb_path DURING _publish_safe finalization.
+        drv, inp = self._drive("fin_hb")
+        self._put(drv, "fh_j", S1, PIN_A)
+        orig_pub_safe, orig_rep = q._publish_safe, q.replace_json
+        in_publish = [False]
+        beats_during_publish = [0]
+
+        def track_hb_rep(path, data, *a, **kw):
+            if in_publish[0] and path.name.startswith("fh_j.hb."):
+                beats_during_publish[0] += 1
+            return orig_rep(path, data, *a, **kw)
+
+        def slow_publish(stage, dst, *a, **kw):
+            in_publish[0] = True
+            try:
+                time.sleep(0.35)
+                return orig_pub_safe(stage, dst, *a, **kw)
+            finally:
+                in_publish[0] = False
+
+        with patch.object(q, "replace_json", side_effect=track_hb_rep), \
+             patch.object(q, "_publish_safe", side_effect=slow_publish):
+            res = self._run(drv, worker_id="w-fh", lease_sec=1.0)
+        self.assertEqual((res["done"], res["failed"]), (["fh_j"], []))
+        self.assertGreaterEqual(beats_during_publish[0], 1)
+        bake.verify(drv / q.BAKES_DIR / "fh_j", PIN_A, {S1: C1}, inp)
 
 
 if __name__ == "__main__":
