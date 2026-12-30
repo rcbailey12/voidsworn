@@ -32,6 +32,30 @@ V16_WATCH_EMBRASURE = {
     'in_rb_watch_frame': 113,
     'in_rb_watch_embar': 70,
 }
+# Approved V16-HYBRID canonical contract digest and authored machine classification
+# (matches tools/blender/kits/voidsworn/parts.py MACHINES: gun, engine, thruster, spinal).
+# Vents (C1p..C3s, V1p..V3s), radiators (R1..R5), slits, lamps, hatches, and struts stay machine=0.
+V16_CONTRACT_CANON_SHA256 = '49f9adc27cb6e5a91de0df61645b86612ac13d1be8540f92099989478afb29f3'
+V16_MACHINES = {
+    'E1': ('engine', ('E1_body_ember', 'E1_body_glow', 'E1_body_siron', 'E1_body_siron2',
+                      'E1_body_sworn', 'E1_mount_siron', 'E1_mount_siron2', 'E1_mount_sworn')),
+    'E2': ('engine', ('E2_body_ember', 'E2_body_glow', 'E2_body_siron', 'E2_body_siron2',
+                      'E2_body_sworn', 'E2_mount_siron', 'E2_mount_siron2', 'E2_mount_sworn')),
+    'L1': ('spinal', ('L1_Oath.L1',)),
+    'P1': ('gun', ('P1_Eight Sear casemates',)),
+    'P2': ('gun', ('P2_Eight Sear casemates',)),
+    'P3': ('gun', ('P3_Eight Sear casemates',)),
+    'P4': ('gun', ('P4_Eight Sear casemates',)),
+    'Q1p': ('thruster', ('Q1p_body_sworn', 'Q1p_mount_siron2')),
+    'Q1s': ('thruster', ('Q1s_body_sworn', 'Q1s_mount_siron2')),
+    'Q2p': ('thruster', ('Q2p_body_sworn', 'Q2p_mount_siron2')),
+    'Q2s': ('thruster', ('Q2s_body_sworn', 'Q2s_mount_siron2')),
+    'S1': ('gun', ('S1_Eight Sear casemates',)),
+    'S2': ('gun', ('S2_Eight Sear casemates',)),
+    'S3': ('gun', ('S3_Eight Sear casemates',)),
+    'S4': ('gun', ('S4_Eight Sear casemates',)),
+}
+V16_NON_MACHINE_KINDS = frozenset(('radiator', 'vent', 'slit', 'lamp', 'hatch', 'hatchbox', 'strut'))
 
 
 def snapshot(scene):
@@ -373,6 +397,140 @@ def check_lenses(inside, faction, ship_name=''):
     return count
 
 
+def _scene_has(scene, key):
+    try:
+        return key in scene
+    except TypeError:
+        return False
+
+
+def _v16_socket_summary(scene):
+    """JSON-native summary of authored sockets, seams, and machine groups for base parity."""
+    hp = json.loads(scene['r209_hp'])
+    guns = json.loads(scene['r209_guns'])
+    pts = json.loads(scene['r209_points'])
+    counts = {}
+    for p in pts:
+        key = (p['kind'], p['side'])
+        counts[key] = counts.get(key, 0) + 1
+    machines = sorted({str(ob.get('grp') or ob.name) for ob in scene.objects
+                       if ob.type == 'MESH' and ob.get('machine')})
+    return dict(
+        engines=sorted(e['name'] for e in hp['engines']),
+        muzzles=sorted([m['name'], m['socket'], m['slot'], m['part']] for m in hp['muzzles']),
+        bays=sorted(b['name'] for b in hp.get('bays', ())),
+        guns=sorted(g[0] for g in guns),
+        point_counts=sorted([k, s, c] for (k, s), c in counts.items()),
+        t_lines=len(list(scene['r209_t_lines'])),
+        l_lines=len(json.loads(scene['r209_l_lines'])),
+        machines=machines,
+    )
+
+
+def check_v16_machines_and_sockets(root, scene):
+    """Validate frozen V16-HYBRID authored machine ownership, bounds, and contract socket parity."""
+    import numpy as np
+    from mathutils import Vector
+
+    hybrid_dir = root / 'tools/blender/build_sheets/ships/v16_hybrid'
+    contract_path = hybrid_dir / 'V16_37_contract.json'
+    meta = json.loads(contract_path.read_text(encoding='utf-8'))
+    canon_sha = hashlib.sha256(json.dumps(meta, sort_keys=True).encode('utf-8')).hexdigest()
+    assert canon_sha == V16_CONTRACT_CANON_SHA256, (canon_sha, V16_CONTRACT_CANON_SHA256)
+
+    # Verify shard hashes and derive expected normalized machine mesh bounds independently.
+    chunks = []
+    for shard in meta['chunks']:
+        shard_path = hybrid_dir / shard['file']
+        assert hashlib.sha256(shard_path.read_bytes()).hexdigest() == shard['sha256'], shard['file']
+        with np.load(shard_path, allow_pickle=False) as arc:
+            chunks.append(arc['triangles'])
+    raw = np.concatenate(chunks)
+    assert hashlib.sha256(raw).hexdigest() == meta['sha256'], 'V16_37 raw mesh hash mismatch'
+    all_machine_names = {n for _, names in V16_MACHINES.values() for n in names}
+    exp_bounds = {}
+    offset = 0
+    for part in meta['parts']:
+        count = part['count']
+        ob_name = part['name'].removeprefix('EX__').removeprefix('IN__')
+        if ob_name in all_machine_names:
+            pts = raw[offset:offset + count].reshape(-1, 12)[:, [0, 2, 1]].astype(np.float64) * np.array([1.0, -1.0, 1.0])
+            exp_bounds[ob_name] = (pts.min(axis=0), pts.max(axis=0))
+        offset += count
+    assert set(exp_bounds) == all_machine_names, (sorted(exp_bounds), sorted(all_machine_names))
+    scale_factor = 1.0 if _scene_has(scene, 'r209_scale') else (1.0 / meta['r209_scale'])
+    eye = [[1.0 if i == j else 0.0 for j in range(4)] for i in range(4)]
+
+    machines = {}
+    for ob in scene.objects:
+        if ob.type != 'MESH' or ob.get('role') == 'interior':
+            continue
+        grp = str(ob.get('grp') or ob.name)
+        if grp == 'hull' or ob.get('role') == 'hull':
+            assert not ob.get('machine'), f'voidsworn_S10: hull mesh {ob.name} must not have machine=1'
+            continue
+        kind = ob.get('part_kind')
+        if ob.get('machine'):
+            assert kind in ('gun', 'engine', 'thruster', 'spinal'), (ob.name, kind)
+            assert ob.name in exp_bounds, (ob.name, grp)
+            mw = [[float(v) for v in r] for r in ob.matrix_world]
+            assert all(abs(mw[i][j] - eye[i][j]) <= 1e-4 for i in range(4) for j in range(4)), (ob.name, mw)
+            corners = np.array([tuple(ob.matrix_world @ Vector(p)) for p in ob.bound_box], dtype=np.float64)
+            lo, hi = corners.min(axis=0), corners.max(axis=0)
+            exp_lo, exp_hi = exp_bounds[ob.name]
+            assert (np.allclose(lo, exp_lo * scale_factor, atol=1e-4)
+                    and np.allclose(hi, exp_hi * scale_factor, atol=1e-4)), (ob.name, lo, hi, exp_lo * scale_factor, exp_hi * scale_factor)
+            prev = machines.setdefault(grp, [kind, []])
+            assert prev[0] == kind, (grp, prev[0], kind)
+            prev[1].append(ob.name)
+        else:
+            assert ob.get('machine') == 0 and kind in V16_NON_MACHINE_KINDS, (ob.name, ob.get('machine'), kind)
+
+    got = {g: [k, sorted(names)] for g, (k, names) in sorted(machines.items())}
+    expected = {g: [k, list(names)] for g, (k, names) in sorted(V16_MACHINES.items())}
+    assert got == expected, f'voidsworn_S10 machine groups mismatch: got {sorted(got)}, expected {sorted(expected)}'
+
+    has_sockets = _scene_has(scene, 'r209_hp')
+    socket_summary = None
+    if has_sockets:
+        hp = json.loads(scene['r209_hp'])
+        guns = json.loads(scene['r209_guns'])
+        pts = json.loads(scene['r209_points'])
+        t_lines = list(scene['r209_t_lines'])
+        t_paths = json.loads(scene['r209_t_paths'])
+        l_lines = json.loads(scene['r209_l_lines'])
+        exp_hp = meta['r209_hp']
+        assert [e['name'] for e in hp['engines']] == [e['name'] for e in exp_hp['engines']], hp['engines']
+        for got_e, exp_e in zip(hp['engines'], exp_hp['engines']):
+            assert all(abs(a - b) <= 1e-4 for a, b in zip(got_e['pos'], exp_e['pos'])), (got_e, exp_e)
+            assert abs(got_e['radius'] - exp_e['radius']) <= 1e-4, (got_e, exp_e)
+        assert ([(m['name'], m['socket'], m['slot'], m['part']) for m in hp['muzzles']]
+                == [(m['name'], m['socket'], m['slot'], m['part']) for m in exp_hp['muzzles']]), hp['muzzles']
+        for got_m, exp_m in zip(hp['muzzles'], exp_hp['muzzles']):
+            for vec_key in ('tip', 'aim', 'normal'):
+                assert all(abs(a - b) <= 1e-4 for a, b in zip(got_m[vec_key], exp_m[vec_key])), (got_m, exp_m)
+            assert abs(got_m['radius'] - exp_m['radius']) <= 1e-4, (got_m, exp_m)
+        assert hp.get('bays', []) == exp_hp.get('bays', []), hp.get('bays')
+        assert [g[0] for g in guns] == [g[0] for g in meta['r209_guns']], guns
+        for got_g, exp_g in zip(guns, meta['r209_guns']):
+            for idx in (1, 2):
+                assert all(abs(a - b) <= 1e-4 for a, b in zip(got_g[idx], exp_g[idx])), (got_g, exp_g)
+        assert ([(p['kind'], p['name'], p['side']) for p in pts]
+                == [(p['kind'], p['name'], p['side']) for p in meta['r209_points']]), pts
+        for got_p, exp_p in zip(pts, meta['r209_points']):
+            assert all(abs(a - b) <= 1e-4 for a, b in zip(got_p['pos'], exp_p['pos'])), (got_p, exp_p)
+        assert len(t_lines) == len(meta['r209_t_lines']) and all(
+            abs(a - b) <= 1e-4 for a, b in zip(t_lines, meta['r209_t_lines'])), (t_lines, meta['r209_t_lines'])
+        assert len(t_paths) == len(meta['r209_t_paths']) and all(
+            len(pa) == len(pb) and all(abs(a - b) <= 1e-4 for qa, qb in zip(pa, pb) for a, b in zip(qa, qb))
+            for pa, pb in zip(t_paths, meta['r209_t_paths'])), (t_paths, meta['r209_t_paths'])
+        assert len(l_lines) == len(meta['r209_l_lines']) and all(
+            all(abs(a - b) <= 1e-4 for a, b in zip(ra, rb))
+            for ra, rb in zip(l_lines, meta['r209_l_lines'])), (l_lines, meta['r209_l_lines'])
+        socket_summary = _v16_socket_summary(scene)
+    return got, socket_summary, has_sockets
+
+
 def check(root, scene, ship, banks=0):
     import bmesh
     import numpy as np
@@ -451,6 +609,7 @@ def check(root, scene, ship, banks=0):
         assert embrasure_counts == watch_embrasure, (
             f'voidsworn_S10 watch embrasure +X-only face counts mismatch: '
             f'got {embrasure_counts}, expected {watch_embrasure}')
+    v16_check = check_v16_machines_and_sockets(root, scene) if ship['ship'] == 'voidsworn_S10' else None
     faction = ship['faction']
     if faction in LAMPS:
         print('Recessed lenses', check_lenses(inside, faction, ship['ship']), flush=True)
@@ -465,6 +624,12 @@ def check(root, scene, ship, banks=0):
                       ratio=ratio, open_bays=banks or len(bays), missed=[], palette=zones)
         if watch_embrasure:
             result['watch_embrasure'] = embrasure_counts
+        if v16_check is not None:
+            v16_machines, v16_socket_summary, v16_sockets_ok = v16_check
+            result['v16_machines'] = v16_machines
+            result['v16_sockets_ok'] = v16_sockets_ok
+            if v16_socket_summary is not None:
+                result['v16_socket_summary'] = v16_socket_summary
         return result
     assert bays and ribs
     # A frame has to occupy both sides of the opening and leave a clear
@@ -540,6 +705,8 @@ def worker(args):
     scene = bpy.context.scene
     scene.cycles.device = 'CPU'
     data = dict(hardpoints=snapshot(scene))
+    if mode == 'base' and recipe == 'voidsworn_S10' and 'S10_pressure_shell' not in scene.objects:
+        data['v16_legacy_base'] = _v16_socket_summary(scene)
     if mode != 'base':
         data.update(check(root, scene, ship, banks))
         if mode == 'save':
@@ -591,11 +758,29 @@ def check_trim_maps():
     print('PASS interior trim recipes', flush=True)
 
 
+def _v16_machines_ok(row):
+    got = row.get('v16_machines')
+    if not isinstance(got, dict) or set(got) != set(V16_MACHINES):
+        return False
+    return all(isinstance(got[g], (list, tuple)) and len(got[g]) == 2
+               and got[g][0] == kind and tuple(got[g][1]) == names
+               for g, (kind, names) in V16_MACHINES.items())
+
+
 def row_ok(name, ref, row):
-    parity = ref['hardpoints'] == row['hardpoints']
+    if name == 'voidsworn_S10' and isinstance(ref.get('v16_legacy_base'), dict):
+        # Pre-merge origin/main still builds the superseded procedural Vigil whose
+        # machine mesh names and boxes differ from the approved frozen V16-HYBRID.
+        # Retain socket, seam, and machine-group parity against base while enforcing
+        # the pinned V16-HYBRID machine classification, bounds, and sockets on HEAD.
+        parity = (ref['v16_legacy_base'] == row.get('v16_socket_summary')
+                  and bool(row.get('v16_sockets_ok')) and _v16_machines_ok(row))
+    else:
+        parity = ref['hardpoints'] == row['hardpoints']
     embrasure_ok = (row.get('watch_embrasure') == V16_WATCH_EMBRASURE
                     if name == 'voidsworn_S10' else True)
-    ok = (parity and embrasure_ok and row['open_bays'] and row['volume'] > 0
+    machines_ok = _v16_machines_ok(row) if name == 'voidsworn_S10' else True
+    ok = (parity and embrasure_ok and machines_ok and row['open_bays'] and row['volume'] > 0
           and not row['outside_hull'] and not row['degenerate'] and not row['missed'])
     return parity, ok
 

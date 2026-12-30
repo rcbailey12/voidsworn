@@ -180,6 +180,32 @@ def _interior_dress(name):
     return None, None, False
 
 
+def _part_kind(grp):
+    """Authored kit part_kind for every non-hull exterior group (matches tools/blender/kits/voidsworn/parts.py)."""
+    if grp in ('L1', 'L2'):
+        return 'spinal'
+    if grp.startswith('FLYER'):
+        return 'strut'
+    if grp.startswith('BOARD'):
+        return 'hatch'
+    if grp.startswith('HB'):
+        return 'hatchbox'
+    return {
+        'E': 'engine',
+        'P': 'gun',
+        'S': 'gun',
+        'T': 'gun',
+        'Q': 'thruster',
+        'R': 'radiator',
+        'C': 'vent',
+        'V': 'vent',
+        'W': 'slit',
+        'G': 'slit',
+        'L': 'lamp',
+        'H': 'hatch',
+    }[grp[0]]
+
+
 def build(K):
     import bpy
     import kit
@@ -271,12 +297,10 @@ def build(K):
         if turning:
             ob.parent = pivot
             ob['turret'] = 1
-        if not interior and grp != 'hull' and not grp.startswith('FLYER'):
-            ob['machine'] = 1
-            ob['part_kind'] = {'E': 'engine', 'R': 'radiator', 'Q': 'thruster', 'T': 'gun',
-                               'P': 'gun', 'S': 'gun'}.get(grp[0], 'fitting')
-            if grp in ('L1', 'L2'):
-                ob['part_kind'] = 'lance'
+        if not interior and grp != 'hull':
+            kind = _part_kind(grp)
+            ob['part_kind'] = kind
+            ob['machine'] = int(kind in getattr(kit.HP, 'MACHINES', ()))
         if name == CODE + '_hull':
             K.mass('Hull', ob, 'Forged blade', note='Fitted end liners and relieved belly')
     # This payload already includes the complete outside finish and open rooms.
