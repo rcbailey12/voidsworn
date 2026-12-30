@@ -18,6 +18,7 @@ const Kit := preload("res://ui/theme/t3_kit.gd")
 const WeaponCard := preload("res://ui/theme/t3/t3_weapon_card.gd")
 const ThreatPill := preload("res://ui/battle/threat_pill.gd")
 const BattlePlanCard := preload("res://ui/battle/battle_plan_card.gd")
+const BossFocus := preload("res://ui/battle/boss_focus.gd")
 const OrdersKit := preload("res://ui/theme/orders_kit.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
 const KeyBindings := preload("res://ui/theme/key_bindings.gd")
@@ -97,6 +98,7 @@ var _watch_hot := false             # the pointer is on it
 var plan_card: BattlePlanCard
 var _plan_spec := {}
 var _plan_open := false
+var boss_focus: BossFocus
 const PlateLayer = preload("res://ui/battle/ship_plate_layer.gd")
 var plates_root: PlateLayer
 
@@ -435,7 +437,7 @@ var _tc_last_hov_pos := Vector2.INF
 func _ready() -> void:
 	layer = 10
 	visibility_changed.connect(func():
-		if not visible: set_wave_marks({}))
+		if not visible: set_wave_marks({}); _sync_boss_focus())
 	font = GS.sheet_body()
 	font_semi = GS.sheet_medium()
 	font_name = GS.sheet_name()
@@ -535,6 +537,7 @@ func _build_all() -> void:
 	_wave_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_wave_layer)
 	_wave_layer.draw.connect(_draw_wave_marks)
+	boss_focus = BossFocus.new(); root.add_child(boss_focus)
 	if plates_root == null:
 		plates_root = PlatePack.new()
 	root.add_child(plates_root)
@@ -964,6 +967,7 @@ func set_playing(on: bool) -> void:
 	ledger.mark()
 	if on and target_card != null:
 		target_card.clear_hover()
+	_sync_boss_focus()
 
 
 func set_panel(info: Dictionary) -> void:
@@ -1179,6 +1183,7 @@ func set_plan(spec: Dictionary) -> void:
 	if spec.is_empty():
 		_plan_open = false
 	_sync_plan()
+	_sync_boss_focus()
 
 
 func _toggle_plan() -> void:
@@ -1576,10 +1581,21 @@ func _build_watch() -> void:
 	threat_pill.mouse_exited.connect(func() -> void:
 		_watch_hot = false
 		_say_watch())
+	threat_pill.focus_entered.connect(_sync_boss_focus)
+	threat_pill.focus_exited.connect(_sync_boss_focus)
+
+func _sync_boss_focus() -> void:
+	if not is_instance_valid(boss_focus) or ledger == null: return
+	var on: bool = visible and root != null and root.is_visible_in_tree() and is_instance_valid(threat_pill) and threat_pill.visible and (_watch_hot or threat_pill.has_focus()) and _show_threats() and not _menu_up() and not is_key_bindings_open() and not bool(_last.get("loading", false)) and not ledger.playing and _phase_kind == "player"
+	if not on: boss_focus.clear(); return
+	var blockers: Array = hud_blockers()
+	if is_instance_valid(dtip) and dtip.is_visible_in_tree(): blockers.append(dtip.get_global_rect())
+	boss_focus.sync(threat_pill.info, _plan_spec, get_parent(), plates_root, blockers, root.get_viewport_rect().size, k)
 
 
 func _say_watch() -> void:
 	_ledger_tip(threat_pill.words() if _watch_hot else "", threat_pill.position + Vector2(0.0, threat_pill.size.y - s(20)))
+	_sync_boss_focus()
 
 
 # The pill's place on the screen, Rect2() while it is not on show.
@@ -1597,6 +1613,7 @@ func _under_watch(y: float) -> float:
 func _seat_watch() -> void:
 	_sync_plan()
 	threat_pill.visible = not threat_pill.info.is_empty() and _show_threats()
+	_sync_boss_focus()
 	if not threat_pill.visible:
 		return
 	_sync_target_card_dock()   # the enemy card moves with the deck, and the pill keeps off where it stands now
@@ -3046,6 +3063,7 @@ func open_key_bindings(rm := false, on_changed := Callable(), on_close := Callab
 	_kb_on_changed = on_changed
 	_kb_on_close = on_close
 	key_bindings_drawer = KeyBindingsDrawer.open(root, k, rm, true, _on_kb_changed, _on_kb_closed)
+	_sync_boss_focus()
 
 
 func close_key_bindings() -> void:
@@ -3101,6 +3119,7 @@ func show_menu(title: String, items: Array, row := -1, body := "", tag := "") ->
 		plates_root.visible = false
 	var mw := _modal(30, 22)
 	menu = mw[0]
+	_sync_boss_focus()
 	ModalFocus.attach(menu)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", s(2))
@@ -3286,6 +3305,7 @@ func loading(on: bool) -> void:
 		load_cover.queue_free()
 		load_cover = null
 		load_count = null
+	_sync_boss_focus()
 
 
 var load_count: Label
@@ -3347,6 +3367,7 @@ func hold_menu(host: CanvasLayer) -> void:
 	host.rebuilt.connect(_hold_card)
 	if plates_root != null and is_instance_valid(plates_root):
 		plates_root.visible = false
+	_sync_boss_focus()
 
 
 # Issue 4741: a menu over the battle hides the pointer's words, and show_tip and _ledger_tip stay quiet until it closes. The
@@ -3660,6 +3681,7 @@ func _layout() -> void:
 	_in_layout = false
 	if tip.visible:
 		_place_tip()
+	_sync_boss_focus()
 
 
 # Issue 4030 R2: _layout runs every frame, so a part is re-fitted only when its minimum size moved (its words, its wrap
@@ -3805,6 +3827,7 @@ func set_phase(kind: String, bb: String, progress := -1.0, actor := {}) -> void:
 	_phase_kind = kind
 	ledger.phase = {"kind": kind, "text": bb, "p": progress, "actor": actor}
 	ledger.mark()
+	_sync_boss_focus()
 
 
 func set_enemy_fire(id: String, weapon: String) -> void:
