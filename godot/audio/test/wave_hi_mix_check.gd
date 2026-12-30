@@ -617,21 +617,23 @@ func _check_dsp_punch_invariants(s: Sfx) -> void:
 		_check(float(WeaponMix.BODY_TIME[b]) > WeaponMix.BODY_FADE,
 			"BODY_TIME[%d] (%.2f s) exceeds BODY_FADE (%.2f s)" % [b, float(WeaponMix.BODY_TIME[b]), WeaponMix.BODY_FADE])
 
-	# Battle-zoom 3D distance rolloff stays punchy at r = 220 and DIST_REF = 260, lifts gently when zoomed close,
-	# and attenuates cleanly only at extreme far edges.
+	# Issue 5048: calibrated 3D distance curve (DIST_REF = 190, DIST_CLOSE = 30, DIST_CLOSE_MAX = 1.32, DIST_FLOOR = 0.45)
+	# gives perceptible cam170 vs cam26 zoom presence while keeping r = 220 punchy and far edges clean.
 	var prev_cam := s.cam
 	var cam := Camera3D.new()
 	root.add_child(cam)
 	cam.global_position = Vector3.ZERO
 	s.cam = cam
-	var dk_close := s._near_factor(Vector3(100.0, 0.0, 0.0))
+	var dk_26 := s._near_factor(Vector3(26.0, 0.0, 0.0))
+	var dk_170 := s._near_factor(Vector3(170.0, 0.0, 0.0))
+	var dk_ref := s._near_factor(Vector3(Sfx.DIST_REF, 0.0, 0.0))
 	var dk_220 := s._near_factor(Vector3(220.0, 0.0, 0.0))
-	var dk_260 := s._near_factor(Vector3(260.0, 0.0, 0.0))
 	var dk_far := s._near_factor(Vector3(1500.0, 0.0, 0.0))
 	_check(dk_220 >= 0.75, "battle-zoom dist=220 rolloff stays punchy (dk=%.3f >= 0.75)" % dk_220)
-	_check(is_equal_approx(dk_260, 1.0), "tactical reference dist=260 sits at full level (dk=%.3f)" % dk_260)
-	_check(dk_close > 1.0 and dk_close <= 1.2, "close zoom dist=100 gives gentle lift (dk=%.3f)" % dk_close)
-	_check(is_equal_approx(dk_far, Sfx.DIST_FLOOR) and dk_far < dk_260, "extreme far edge attenuates cleanly (dk=%.3f)" % dk_far)
+	_check(is_equal_approx(dk_ref, 1.0), "tactical reference DIST_REF=%.0f sits at full level (dk=%.3f)" % [Sfx.DIST_REF, dk_ref])
+	_check(is_equal_approx(dk_26, Sfx.DIST_CLOSE_MAX) and linear_to_db(dk_26 / dk_170) >= 2.0,
+		"close zoom cam26 lifts cleanly over cam170 (dk26=%.3f dk170=%.3f delta=+%.2f dB)" % [dk_26, dk_170, linear_to_db(dk_26 / dk_170)])
+	_check(is_equal_approx(dk_far, Sfx.DIST_FLOOR) and dk_far < dk_ref, "extreme far edge attenuates cleanly (dk=%.3f)" % dk_far)
 	s.cam = prev_cam
 	cam.free()
 
@@ -1308,7 +1310,7 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 	var bidx := AudioServer.get_bus_index("battle_sfx")
 	var hpf := AudioServer.get_bus_effect(bidx, 0) as AudioEffectHighPassFilter
 	var comp := AudioServer.get_bus_effect(bidx, 1) as AudioEffectCompressor
-	_check(hpf != null and is_equal_approx(hpf.cutoff_hz, Sfx.BATTLE_HPF_HZ), "battle_sfx HPF cuts at 35 Hz")
+	_check(hpf != null and is_equal_approx(hpf.cutoff_hz, Sfx.BATTLE_HPF_HZ), "battle_sfx HPF cuts at 24 Hz")
 	_check(comp != null and is_equal_approx(comp.threshold, -10.0) and is_equal_approx(comp.ratio, 2.2)
 		and comp.attack_us >= 20000.0 and comp.release_ms <= 120.0,
 		"battle_sfx compressor keeps punchy -10 dB / 2.2:1 / >=20 ms attack / <=120 ms release settings")
@@ -1317,7 +1319,7 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 	_check(AudioServer.get_bus_effect_count(AudioServer.get_bus_index("engines")) == 0, "engines bus stays dry (no reverb mud)")
 	_check(AudioServer.get_bus_effect_count(AudioServer.get_bus_index("ambient")) == 0, "ambient bus stays dry")
 
-	# Default player gain staging: weapons, impacts, and engines sit cleanly above music and ambient.
+	# Default player gain staging: weapons and impacts sit above music, engines hold calibrated balance, and all clear ambient.
 	s.set_on(true)
 	s.set_volume(0.8)
 	s.set_effects_volume(1.0)
@@ -1334,9 +1336,13 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 	var net_death := _net_bus_db("death")
 	_check(is_equal_approx(net_weapons, net_impacts) and net_weapons >= net_engines,
 		"weapons and impacts match and sit at or above engines (w=%.2f i=%.2f e=%.2f dB)" % [net_weapons, net_impacts, net_engines])
-	_check(net_weapons - net_music >= 6.0, "weapons bus sits well above music bus at defaults (%.2f vs %.2f dB)" % [net_weapons, net_music])
-	_check(net_impacts - net_music >= 6.0, "impacts bus sits well above music bus at defaults (%.2f vs %.2f dB)" % [net_impacts, net_music])
-	_check(net_engines - net_music >= 6.0, "engines bus sits well above music bus at defaults (%.2f vs %.2f dB)" % [net_engines, net_music])
+	# Issue 5048 (Round 4): calibrated sfx (-3.10 dB) + EFFECTS_LIFT_DB (-2.5 dB) puts weapons/impacts at -5.60 dB
+	# (+1.56 dB over -7.16 dB music with MUSIC_LIFT_DB +0.9 dB) and engines at -7.54 dB (-0.38 dB vs music bus gain)
+	# targeting ~5.3 LU combat Effects-over-Music (center of 3 to 6 LU) while keeping dry cues under -1.0 dBTP.
+	_check(net_weapons - net_music >= 1.5, "weapons bus sits above music bus at Round 4 defaults (%.2f vs %.2f dB)" % [net_weapons, net_music])
+	_check(net_impacts - net_music >= 1.5, "impacts bus sits above music bus at Round 4 defaults (%.2f vs %.2f dB)" % [net_impacts, net_music])
+	_check(net_engines - net_music >= -0.5 and is_equal_approx(net_engines, net_weapons + linear_to_db(float(Sfx.BUSES["engines"]))),
+		"engines bus holds calibrated Round 4 balance beside music at defaults (%.2f vs %.2f dB)" % [net_engines, net_music])
 	_check(net_weapons - net_ambient >= 10.0, "weapons and engines clear ambient bed by >= 10 dB (%.2f vs %.2f dB)" % [net_weapons, net_ambient])
 	_check(net_death >= net_weapons, "death bus sits at or above weapons bus (%.2f vs %.2f dB)" % [net_death, net_weapons])
 	# The same master change must reach each path exactly once, including music during a handoff.
@@ -1533,6 +1539,17 @@ func _check_live_mix(s: Sfx, m: Music) -> void:
 		"map and calm stem overlap through the handoff")
 	m._process(Music.FADE_IN)
 	_check(map.is_queued_for_deletion() and m._old.is_empty(), "the old map loop retires")
+	# Issue 5048 (Round 4): keep shield_break inside the combined simultaneous stress mix alongside engines, guns,
+	# ui_alert, music and four boom_l deaths, bounding impacts tightly to the calibrated max_db lift above +3.0 dB.
+	var sb_cue: Dictionary = s.cues["shield_break"]
+	var sb_lead_db: float = linear_to_db(float(sb_cue["g"]) * float((sb_cue["layers"] as Array)[0]["g"]))
+	var sb_band: String = str(WeaponMix.reference_band("shield_break", ""))
+	var sb_trims: Array = sb_cue["take_gain_db"][""][sb_band]["boom_small_metal"] as Array
+	var sb_max_trim_db: float = 0.0
+	for trim_db: Variant in sb_trims:
+		sb_max_trim_db = maxf(sb_max_trim_db, float(trim_db))
+	var sb_lift_db: float = maxf(0.0, sb_lead_db + sb_max_trim_db - 3.0)
+	var stack_cap: float = db_to_linear(sb_lift_db)
 	var meters := {}
 	for bus in ["engines", "weapons", "impacts", "death", "ui", "music", "Master"]:
 		var meter := AudioEffectCapture.new()
@@ -1559,6 +1576,10 @@ func _check_live_mix(s: Sfx, m: Music) -> void:
 		print("Live ", bus, " peak %.2f dBFS" % linear_to_db(peak))
 		if bus == "death":
 			_check(peak > 0.0001 and peak < 4.0, "death bus carries live float signal without blowup under four breaks")
+		elif bus == "impacts":
+			_check(peak > 0.0001 and peak <= stack_cap,
+				"impacts bus with unclipped shield_break stays within calibrated +%.2f dB lift (peak=%.3f <= %.3f)" % [
+					sb_lift_db, peak, stack_cap])
 		else:
 			_check(peak > 0.0001 and peak < 1.0, bus + " has live signal below full scale under fire")
 		if bus == "Master":

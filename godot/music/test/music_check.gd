@@ -63,15 +63,16 @@ func _run() -> void:
 			total += FileAccess.get_file_as_bytes(p).size()
 	print("  total music %.1f MB" % (total / 1048576.0))
 	_ok(total < 150 * 1048576, "music over 150 MB")
-	# Issue 3118: the master Volume scales the music on the same curve as the sound; 0 mutes it; 1.0 is the old level.
+	# Issue 3118 + Issue 5048 (Card 2A): master Volume scales music on the same curve as sound, with MUSIC_LIFT_DB
+	# applied only when active; 0 mutes it at linear_to_db(1e-5) without lift.
 	var mb := AudioServer.get_bus_index("music")
 	m.call("set_volume", 0.7)
 	m.call("set_master", 0.8)
-	_ok(absf(AudioServer.get_bus_volume_db(mb) - linear_to_db(pow(0.7, 1.6) * pow(0.8, 1.6))) < 0.05, "master Volume 0.8 turns the music down with the sound")
+	_ok(absf(AudioServer.get_bus_volume_db(mb) - (linear_to_db(pow(0.7, 1.6) * pow(0.8, 1.6)) + Player.MUSIC_LIFT_DB)) < 0.05, "master Volume 0.8 turns the music down with the sound")
 	m.call("set_master", 0.0)
-	_ok(AudioServer.is_bus_mute(mb), "master Volume 0 mutes the music")
+	_ok(AudioServer.is_bus_mute(mb) and is_equal_approx(AudioServer.get_bus_volume_db(mb), linear_to_db(1e-5)), "master Volume 0 mutes the music without lift")
 	m.call("set_master", 1.0)
-	_ok(absf(AudioServer.get_bus_volume_db(mb) - linear_to_db(pow(0.7, 1.6))) < 0.05 and not AudioServer.is_bus_mute(mb), "master Volume 1.0 leaves the music as tuned")
+	_ok(absf(AudioServer.get_bus_volume_db(mb) - (linear_to_db(pow(0.7, 1.6)) + Player.MUSIC_LIFT_DB)) < 0.05 and not AudioServer.is_bus_mute(mb), "master Volume 1.0 leaves the music as tuned")
 	m.call("play_title")
 	_step(m, 4.0)
 	_check_single(m, "title", TITLE_LOOP)

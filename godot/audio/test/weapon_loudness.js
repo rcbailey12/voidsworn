@@ -20,7 +20,8 @@ const busGain = JSON.parse(sfx.match(/^const BUSES := (.+)$/m)[1]);
 const bodyGainDb = JSON.parse(weaponMix.match(/^const BODY_GAIN_DB := (.+)$/m)[1]);
 const bodyTime = JSON.parse(weaponMix.match(/^const BODY_TIME := (.+)$/m)[1]);
 const bodyMetalSet = JSON.parse(weaponMix.match(/^const BODY_SET := (.+)$/m)[1]);
-const sfxGain = 0.62 * 0.8 ** 1.6 * 10 ** (2 / 20); // set_volume(0.8), Effects 1.0, no duck
+const effectsLiftDb = Number(sfx.match(/^const EFFECTS_LIFT_DB := ([+-]?\d+(?:\.\d+)?)/m)[1]);
+const sfxGain = 0.8 ** 1.6 * 10 ** (effectsLiftDb / 20); // set_volume(0.8), Effects 1.0, live post-battle_sfx lift, no duck
 const sr = 48000;
 const windowFrames = sr * 0.25;
 const peakCeiling = -1;

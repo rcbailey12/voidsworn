@@ -128,7 +128,7 @@ func _settings() -> void:
 	var battle_bus := AudioServer.get_bus_index("battle_sfx")
 	var master := AudioServer.get_bus_index("Master")
 	var hpf := AudioServer.get_bus_effect(battle_bus, 0) as AudioEffectHighPassFilter
-	_ok(hpf != null and hpf.cutoff_hz == 35.0, "2659: the battle bus cuts sub-35 Hz rumble")
+	_ok(hpf != null and hpf.cutoff_hz == 24.0, "5048: the battle bus cuts sub-24 Hz rumble")
 	_ok(AudioServer.get_bus_effect(battle_bus, 1) is AudioEffectCompressor and AudioServer.get_bus_effect_count(master) == 1
 		and AudioServer.get_bus_effect(master, 0) is AudioEffectHardLimiter, "2659: the compressor leaves music alone, Master only guards peaks")
 	_ok(AudioServer.get_bus_send(AudioServer.get_bus_index("engines")) == &"battle_sfx", "2659: engines send to the battle duck bus")
@@ -149,7 +149,7 @@ func _settings() -> void:
 	var want := linear_to_db(Sfx.channel_gain(0.5))
 	_ok(absf(_db("battle_sfx") - e1 - want) < 0.05 and absf(_db("death") - d1 - want) < 0.05, "1: Effects at 0.5 lowers the battle and death buses by %.1f dB (%.2f, %.2f)" % [want, _db("battle_sfx") - e1, _db("death") - d1])
 	_ok(absf(_db("ui") - u1 - want) < 0.05, "1: Tactical cues at 0.5 lowers the ui bus by %.1f dB (%.2f)" % [want, _db("ui") - u1])
-	_ok(absf(_db("sfx") - (linear_to_db(maxf(0.62 * pow(s.vol, 1.6), 1e-5)) + 2.0)) < 0.05, "1: the master Volume's sfx bus is untouched by the channels")
+	_ok(absf(_db("sfx") - linear_to_db(maxf(pow(s.vol, 1.6), 1e-5))) < 0.05, "1: the master Volume's sfx bus is untouched by the channels")
 	s.set_effects_volume(0.0)
 	s.set_tactical_volume(1.0)
 	await process_frame
