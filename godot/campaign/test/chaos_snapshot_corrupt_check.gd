@@ -46,7 +46,7 @@ func _refuse_snap(api: API, cp: Dictionary, fp: String, p0: String, why: String)
 	var pk := Snap.pack(cp); var err := api.restore_round(pk["bytes"] as PackedByteArray, int(pk["size"]), fp)
 	_check(err != "" and api.halted == "" and api.phase == p0, why)
 func _block_all(r: Dictionary, api: API) -> void:
-	r["cut"] = {}
+	if not (r.get("cut") is Dictionary): r["cut"] = {}
 	for h in r["hexes"]: r["cut"][api.R.hkey(h["q"], h["r"])] = true
 
 func _test_regressions() -> void:
