@@ -37,6 +37,7 @@ class InnerSkin:
         self.name = core.name
         me = core.data
         mod = core.modifiers.get('skin') or core.modifiers.get('shell')
+        closed = not mod and bool(core.get('closed_packet_skin'))
         ev = None
         if mod:
             # Craft use Solidify, which appends the back layer on evaluation.
@@ -44,15 +45,24 @@ class InnerSkin:
             bpy.context.view_layer.update()
             ev = core.evaluated_get(bpy.context.evaluated_depsgraph_get())
             me = ev.to_mesh()
-        else:
+        elif not closed:
             # thick_shell appends the back layer in the same order.
             n = len(me.vertices) // 2
         try:
-            if len(me.vertices) != 2 * n:
-                raise ValueError(f'{core.name} has no matching inner glass vertices')
             world = core.matrix_world
-            verts = [world @ me.vertices[i].co / scale for i in range(n, 2 * n)]
-            faces = [tuple(i - n for i in p.vertices) for p in me.polygons if min(p.vertices) >= n]
+            if closed:
+                verts = [world @ v.co / scale for v in me.vertices]
+                faces = [tuple(p.vertices) for p in me.polygons]
+                for cap_name in str(core.get('closed_packet_caps') or '').split():
+                    cap = bpy.context.scene.objects[cap_name]
+                    base, cw = len(verts), cap.matrix_world
+                    verts.extend(cw @ v.co / scale for v in cap.data.vertices)
+                    faces.extend(tuple(base + i for i in p.vertices) for p in cap.data.polygons)
+            else:
+                if len(me.vertices) != 2 * n:
+                    raise ValueError(f'{core.name} has no matching inner glass vertices')
+                verts = [world @ me.vertices[i].co / scale for i in range(n, 2 * n)]
+                faces = [tuple(i - n for i in p.vertices) for p in me.polygons if min(p.vertices) >= n]
             if not faces:
                 raise ValueError(f'{core.name} has no inner glass faces')
         finally:
