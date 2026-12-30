@@ -4,7 +4,9 @@ const Campaign = preload("res://campaign/campaign.gd")
 const API = preload("res://rules/battle_api.gd")
 const UI = preload("res://ui/campaign/campaign_ui.gd")
 const Report = preload("res://ui/campaign/after_action_report.gd")
+const Killmail = preload("res://ui/campaign/killmail.gd")
 const Focus = preload("res://ui/theme/modal_focus.gd")
+const T3 = preload("res://ui/theme/t3_kit.gd")
 const MapIntel = preload("res://ui/campaign/map_intel.gd")
 const Portraits = preload("res://portraits/portraits.gd")
 const Picture = preload("res://tools/picture_provenance.gd")
@@ -138,6 +140,13 @@ func _key(code: Key) -> void:
 func _verify_killmail(card: Node, record: Dictionary) -> void:
 	check(card != null and Focus.top_panel() == card, "killmail opened and owns keyboard")
 	if card == null: return
+	var panel := card.find_child("KillmailCard", true, false) as PanelContainer
+	var close_btn := card.find_child("CloseKillmail", true, false) as Button
+	var scrolls: Array[Node] = card.find_children("*", "ScrollContainer", true, false)
+	var sc: ScrollContainer = scrolls[0] as ScrollContainer if not scrolls.is_empty() else null
+	check(panel != null and panel.get_meta("t3_style", &"") == T3.UTILITY and panel.get_theme_stylebox("panel") is StyleBoxTexture, "killmail card uses T3 UTILITY frame")
+	check(close_btn != null and close_btn.size_flags_vertical == Control.SIZE_SHRINK_CENTER, "killmail close button centers beside heading")
+	check(sc != null and sc.follow_focus and sc.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED, "killmail scroll enables follow_focus and disables horizontal scroll")
 	var cap: Dictionary = record["captain"]
 	var portrait := card.find_child("VictimPortrait", true, false) as TextureRect
 	check(portrait != null and portrait.get_meta("portrait_id") == cap["portrait_id"] and portrait.texture == Portraits.captain_face(cap["portrait_id"]), "portrait comes from recorded identity")
@@ -202,6 +211,26 @@ func _victory() -> void:
 	await _frames()
 	check(details.is_visible_in_tree(), "full report expands in place")
 	if table == null: return
+	var hdrs := table.find_child("ReportHeaders", false, false) as HBoxContainer
+	check(hdrs != null and hdrs.get_child_count() == Report.HEADERS.size(), "wide report builds header row")
+	if hdrs != null and hdrs.get_child_count() == Report.HEADERS.size():
+		var ship_hdr := hdrs.get_child(0) as Label
+		check(ship_hdr != null and ship_hdr.horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT, "wide report keeps Ship header left-aligned")
+		for i in range(1, Report.HEADERS.size()):
+			var num_hdr := hdrs.get_child(i) as Label
+			check(num_hdr != null and num_hdr.horizontal_alignment == HORIZONTAL_ALIGNMENT_RIGHT, "wide report right-aligns numeric header %d" % i)
+	var wide_rows := 0
+	for child in table.get_children():
+		if not child.has_meta("ship_uid"): continue
+		wide_rows += 1
+		var id_col := child.get_child(0) as VBoxContainer
+		var id_lbl := id_col.get_child(0) as Label if id_col != null and id_col.get_child_count() > 0 else null
+		check(id_lbl != null and id_lbl.horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT, "wide report keeps ship column left-aligned")
+		for i in range(1, Report.HEADERS.size()):
+			var stat_col := child.get_child(i) as VBoxContainer
+			var num_lbl := stat_col.get_child(0) as Label if stat_col != null and stat_col.get_child_count() > 0 else null
+			check(num_lbl != null and num_lbl.horizontal_alignment == HORIZONTAL_ALIGNMENT_RIGHT, "wide report right-aligns numeric column %d" % i)
+	check(wide_rows >= 2, "wide report checks alignment on all fleet rows")
 	var row: Dictionary = sm["ship_rollups"][hero["id"]]
 	check(row["captain_xp"] > 0 and not row.has("promoted") and not row.has("flagship") and not row.has("hull_max"), "settled XP on 2078's rollup, which the report does not extend")
 	check(sm["lost_ship_records"].size() == 1 and sm["lost_ship_records"][0] == record, "the killmail record is the LostShipRecord in RUN.last_battle_report")
@@ -210,7 +239,8 @@ func _victory() -> void:
 	var hero_facts: Array = facts.filter(func(f): return f["ship_uid"] == hero["ship"]["uid"])
 	check(hero_facts.size() == 1 and hero_facts[0]["flagship"] and hero_facts[0]["hull_max"] == float(c.derive(hero["ship"])["maxHp"]), "flagship and maximum hull read from the run")
 	check(facts.filter(func(f): return f["flagship"]).size() == 1 and not sm["ship_rollups"][hero["id"]].has("flagship"), "one flagship, and the saved report is not written")
-	check(table.find_child("Promotion", true, false) != null, "promotion shown in the table")
+	var promo := table.find_child("Promotion", true, false) as Label
+	check(promo != null and promo.horizontal_alignment == HORIZONTAL_ALIGNMENT_RIGHT, "promotion shown and right-aligned in wide table")
 	check(_label(table, "MvpReason") == "MVP: 3 kills, %s damage dealt" % Report.figure(row["damage_dealt"]), "spotlight uses settled applied damage")
 	check(ui.modal_box.find_children("*", "Label", true, false).any(func(l): return l.text.begins_with("Field repairs:")), "field repairs kept")
 	check(c.screen_acts().any(func(a): return a[0] == "takeSalvage"), "salvage still reachable")
@@ -249,7 +279,39 @@ func _victory() -> void:
 			await _frames()
 		var compact := ui.modal_box.find_child("SpotlightReport", true, false) as Control
 		check(compact != null and root.get_visible_rect().encloses(Rect2(Vector2(compact.global_position.x, 0), Vector2(compact.size.x, 1))), "large text report fits a narrow window")
+		if compact != null:
+			check(compact.find_child("ReportHeaders", false, false) == null, "narrow report omits wide header row")
+			for child in compact.get_children():
+				if not child.has_meta("ship_uid"): continue
+				var grid := child.get_child(1) as GridContainer
+				if grid != null:
+					for stat_node in grid.get_children():
+						var val_box := stat_node.get_child(1) as VBoxContainer if stat_node.get_child_count() > 1 else null
+						var val_lbl := val_box.get_child(0) as Label if val_box != null and val_box.get_child_count() > 0 else null
+						check(val_lbl != null and val_lbl.horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT, "narrow report keeps stat labels left-aligned")
 		UiScale.set_player(1.0)
+		root.size = Vector2i(1920, 1080)
+		await _frames()
+		var resize_host := Control.new()
+		root.add_child(resize_host)
+		resize_host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		Killmail.open(resize_host, record, 1.0, c.clsName, false)
+		await _frames()
+		var mail_r := resize_host.get_node_or_null("Killmail") as Control
+		var sc_r: ScrollContainer = null
+		if mail_r != null:
+			var sc_list: Array[Node] = mail_r.find_children("*", "ScrollContainer", true, false)
+			if not sc_list.is_empty(): sc_r = sc_list[0] as ScrollContainer
+		var wide_w: float = sc_r.custom_minimum_size.x if sc_r != null else 0.0
+		check(is_equal_approx(wide_w, 396.0), "killmail scroll starts at 396 px on wide viewport (%.1f)" % wide_w)
+		root.size = Vector2i(400, 900)
+		await _frames()
+		var narrow_w: float = sc_r.custom_minimum_size.x if sc_r != null else 0.0
+		var card_ctrl: Control = (mail_r.find_child("KillmailCard", true, false) as Control) if mail_r != null else null
+		var card_r: Rect2 = card_ctrl.get_global_rect() if card_ctrl != null else Rect2()
+		check(is_equal_approx(narrow_w, 336.0) and narrow_w < wide_w, "killmail scroll shrinks on narrow viewport resize (%.1f -> %.1f)" % [wide_w, narrow_w])
+		check(card_ctrl != null and Rect2(Vector2.ZERO, Vector2(400, 900)).grow(1.5).encloses(card_r), "killmail card stays inside narrow resized viewport (%s)" % str(card_r))
+		resize_host.queue_free()
 		root.size = Vector2i(1920, 1080)
 		await _frames()
 		c.load_save_text(before)

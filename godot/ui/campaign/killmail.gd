@@ -6,13 +6,14 @@ const Kit = preload("res://ui/theme/orders_kit.gd")
 const ModalFocus = preload("res://ui/theme/modal_focus.gd")
 const Portraits = preload("res://portraits/portraits.gd")
 const Report = preload("res://ui/campaign/after_action_report.gd")
+const T3 = preload("res://ui/theme/t3_kit.gd")
 const UiScale = preload("res://ui/ui_scale.gd")
 const REPORT_OUTER_W := 1084.0   # centered victory/defeat report outer width (1040 content + 44 T3 frame pad, design px)
-const CARD_MIN_W := 420.0        # 396 scroll + tooltip frame horizontal padding (design px)
+const CARD_MIN_W := 424.0        # 396 scroll + T3 utility frame horizontal padding (design px)
 const CLEAR_GAP := 10.0          # clearance between report modal, card, and viewport edge (design px)
 
 var _beside_report := false
-var _center: CenterContainer = null; var _card: PanelContainer = null; var _k := 1.0
+var _center: CenterContainer = null; var _card: PanelContainer = null; var _sc: ScrollContainer = null; var _k := 1.0
 
 
 static func open(parent: Control, record: Dictionary, k: float, class_label: Callable, beside_report := false) -> void:
@@ -37,12 +38,11 @@ func _build(record: Dictionary, k: float, class_label: Callable, beside_report: 
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var card := PanelContainer.new()
+	var card: PanelContainer = T3.frame(PanelContainer.new(), T3.UTILITY, k)
 	card.name = "KillmailCard"
 	_center = center; _card = card
 	card.mouse_filter = Control.MOUSE_FILTER_STOP
 	card.mouse_force_pass_scroll_events = false
-	card.add_theme_stylebox_override("panel", GS.tip(k))
 	center.add_child(card)
 	var column := _column(k, 7)
 	card.add_child(column)
@@ -55,13 +55,16 @@ func _build(record: Dictionary, k: float, class_label: Callable, beside_report: 
 	var close := Kit.button("Close", k, "quiet", _close, 17)
 	close.tooltip_text = "Close (Esc)"
 	close.name = "CloseKillmail"
+	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	heading.add_child(close)
 
 	var sc := ScrollContainer.new()
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.follow_focus = true
 	sc.mouse_force_pass_scroll_events = false
+	_sc = sc
 	var frame := get_viewport_rect().size
-	sc.custom_minimum_size.x = clampf(frame.x - UiScale.px(64, k), UiScale.px(200, k), UiScale.px(396, k))
+	sc.custom_minimum_size.x = clampf(frame.x - float(UiScale.px(64, k)), float(UiScale.px(200, k)), float(UiScale.px(396, k)))
 	column.add_child(sc)
 	var body := _column(k, 7)
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -109,9 +112,11 @@ func _on_resized() -> void: _place_beside(); _place_beside.call_deferred()
 func _place_beside() -> void:
 	if _center == null or not is_instance_valid(_center): return
 	_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	if not _beside_report: return
 	var frame: Vector2 = get_viewport_rect().size if is_inside_tree() else size
 	var vw: float = size.x if size.x > 0.0 else frame.x
+	if _sc != null and is_instance_valid(_sc):
+		_sc.custom_minimum_size.x = clampf(vw - float(UiScale.px(64, _k)), float(UiScale.px(200, _k)), float(UiScale.px(396, _k)))
+	if not _beside_report: return
 	var report_right: float = (vw + float(UiScale.px(REPORT_OUTER_W, _k))) * 0.5
 	var parent_node := get_parent()
 	if parent_node != null:
