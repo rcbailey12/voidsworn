@@ -1,31 +1,14 @@
-Saved manifest before: 10582b8ce699b9c7cae3e1e3cc59199a5311299b3856762e924d2d8a11f10568
-Saved manifest after: 8ad946ed35f9d1365af35d925c5c0171a1bacfc64fc51f5936f077d81fd67c69
-
-Refs #4940. Mk II and Mk III milestones, and SPARE-CAP-3
-
-Three battles changed: t_ecl_nolayer, t_ecl_tenthousand and
-t_ecl_tenthousand_m3. All three fly Seveth, whose doctrine deals counter-fire
-while braced. None of them holds the Iron Discipline protocol, yet the old
-rules counted each counter-fire hit as that protocol's (boonStats i_brace).
-That wrong count is gone. It is the only field that moved in any record: dice,
-hulls, turns, record counts and results are the same.
-
-The other 377 battles and all eight auxiliary files matched byte for byte.
-After the refresh, the same run matched all 380 saved battles.
-No saved battle has a Mk II ship, so none of them shows a milestone.
+Saved manifest before: 8ad946ed35f9d1365af35d925c5c0171a1bacfc64fc51f5936f077d81fd67c69
+Saved manifest after: 681fa44bc8dcf8d12178ff9c508de291b0d3cd022e3f0373ef7a033d9abdd74f
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
-FAIL battle t_ecl_nolayer
-  turn 97, round 4, after fire x07; unit none (battle state)
-  state.b.boonStats: {"i_brace":1} -> <missing>
-  later changed records: 3; total records: 101 -> 101
-FAIL battle t_ecl_tenthousand
-  turn 87, round 3, after fire x011; unit none (battle state)
-  state.b.boonStats: {"i_brace":1} -> <missing>
-  later changed records: 69; total records: 157 -> 157
-FAIL battle t_ecl_tenthousand_m3
-  turn 123, round 4, after activation x010; unit none (battle state)
-  state.b.boonStats: {"i_brace":1} -> <missing>
-  later changed records: 48; total records: 172 -> 172
-FAIL: saved Godot results; 380 battles checked, 3 changed, 0 other files changed, 3 failures; 13.951 s
+FAIL battle s15
+  turn 31, round 1, after ability x09; unit x09 (enemy d_harvester)
+  state.units[4].abCd: 0 -> 3
+  later changed records: 117; total records: 148 -> 149
+FAIL battle s28
+  turn 38, round 1, after ability x013; unit x08 (player d_jackal)
+  state.units[1].fold: false -> true
+  later changed records: 141; total records: 180 -> 180
+FAIL: saved Godot results; 380 battles checked, 2 changed, 0 other files changed, 2 failures; 13.878 s
