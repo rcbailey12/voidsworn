@@ -634,7 +634,15 @@ func _rebuild() -> void:
 	if root == null:
 		return
 	if absf(nk - k) < 0.004:
-		_refit_hovers()
+		var was_in_layout := _in_layout
+		_in_layout = true
+		_layout_panels()
+		_in_layout = was_in_layout
+		var was_deferred := _defer_tc_anchor
+		_defer_tc_anchor = true
+		rescaled.emit()
+		_defer_tc_anchor = was_deferred
+		_layout()
 		return
 	var keep := {
 		"banner": banner_lbl.text, "banner_col": banner_lbl.get_theme_color("font_color"), "banner_a": banner_lbl.modulate.a,
