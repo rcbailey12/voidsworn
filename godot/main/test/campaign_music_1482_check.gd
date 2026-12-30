@@ -8,6 +8,11 @@ extends SceneTree
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const HOST := preload("res://main/campaign_host.gd")
+const Kit := preload("res://ui/theme/orders_kit.gd")
+
+class SfxStub extends Node:
+	var calls: Array = []
+	func play(cue: String) -> void: calls.append(cue)
 
 class Music extends RefCounted:
 	var calls: Array = []
@@ -134,5 +139,154 @@ func _run() -> void:
 	_check(fmus.calls == ["map:1", "yard:1", "map:1", "yard:2", "map:2", "end", "title"],
 		"campaign_host._on_changed dispatches yard, drydock modal, end, and title cleanly (calls %s)" % str(fmus.calls))
 
+	await _test_rank_chime()
+
 	print("campaign_music_1482_check: %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(1 if failures > 0 else 0)
+
+
+func _rewards_host(sfx: SfxStub) -> Array:
+	var hm := _host()
+	var h = hm[0]
+	h.C.RUN = {"sector": 1, "reward": {"stage": "victory"}}
+	h.C.page = {"kind": "battle"}
+	h._on_changed()
+	sfx.calls.clear()
+	return hm
+
+
+func _test_rank_chime() -> void:
+	var prev_scale := Engine.time_scale
+	var prev_sound: Node = Kit.sound
+	var sfx := SfxStub.new()
+	root.add_child(sfx)
+	Kit.sound = sfx
+	Engine.time_scale = 10.0   # 1.8s delay runs in 0.18s wall time while exercising real SceneTree timers
+
+	# 1. Immediate rank-up without ship loss works cleanly (including pre-rewardFlow state where RUN.reward is unset)
+	var hm := _host()
+	var h = hm[0]
+	h.C.RUN = {"sector": 1}
+	h.C.page = {"kind": "battle"}
+	sfx.calls.clear()
+	h._on_fleet_results(false, true)
+	_check(sfx.calls == ["ui_rank_up"],
+		"immediate rank-up without ship loss plays ui_rank_up (calls %s)" % str(sfx.calls))
+
+	# 2. Pause-aware delayed rank chime holds while paused and fires once unpaused on the same rewards screen
+	hm = _host()
+	h = hm[0]
+	h.C.RUN = {"sector": 1}
+	h.C.page = {"kind": "battle"}
+	sfx.calls.clear()
+	h._on_fleet_results(true, true)
+	h.C.RUN["reward"] = {"stage": "victory"}
+	h._on_changed()
+	paused = true
+	await create_timer(2.4, true).timeout
+	await process_frame
+	_check(sfx.calls == ["ui_ship_lost"],
+		"delayed rank chime does not fire while tree is paused (calls %s)" % str(sfx.calls))
+	paused = false
+	await create_timer(2.2, false).timeout
+	await process_frame
+	_check(sfx.calls == ["ui_ship_lost", "ui_rank_up"],
+		"delayed rank chime fires after unpausing while still on rewards (calls %s)" % str(sfx.calls))
+
+	# 3a. Leaving rewards to map (same music key) before 1.8s cancels the delayed chime
+	hm = _rewards_host(sfx)
+	h = hm[0]
+	h._on_fleet_results(true, true)
+	h.C.RUN["reward"] = null
+	h.C.page = {"kind": "map"}
+	h._on_changed()
+	await create_timer(2.2, false).timeout
+	await process_frame
+	_check(sfx.calls == ["ui_ship_lost"],
+		"leaving rewards to map before 1.8s suppresses delayed rank chime (calls %s)" % str(sfx.calls))
+
+	# 3b. Leaving rewards to title before 1.8s cancels the delayed chime
+	hm = _rewards_host(sfx)
+	h = hm[0]
+	h._on_fleet_results(true, true)
+	h.C.RUN = null
+	h.C.page = {"kind": "title"}
+	h._on_changed()
+	await create_timer(2.2, false).timeout
+	await process_frame
+	_check(sfx.calls == ["ui_ship_lost"],
+		"leaving rewards to title before 1.8s suppresses delayed rank chime (calls %s)" % str(sfx.calls))
+
+	# 3c. Direct rewards-state guard blocks stale chime even if RUN.reward clears without _on_changed
+	hm = _rewards_host(sfx)
+	h = hm[0]
+	h._on_fleet_results(true, true)
+	h.C.RUN["reward"] = null
+	await create_timer(2.2, false).timeout
+	await process_frame
+	_check(sfx.calls == ["ui_ship_lost"],
+		"clearing RUN.reward without _on_changed still suppresses delayed rank chime (calls %s)" % str(sfx.calls))
+
+	# 4a. Leaving rewards to map and entering a later rewards page invalidates the earlier pending timer
+	hm = _rewards_host(sfx)
+	h = hm[0]
+	h._on_fleet_results(true, true)
+	h.C.RUN["reward"] = null
+	h.C.page = {"kind": "map"}
+	h._on_changed()
+	h.C.RUN["reward"] = {"stage": "victory"}
+	h.C.page = {"kind": "battle"}
+	h._on_changed()
+	await create_timer(2.2, false).timeout
+	await process_frame
+	_check(sfx.calls == ["ui_ship_lost"],
+		"returning to a later rewards page invalidates an earlier pending rank chime (calls %s)" % str(sfx.calls))
+
+	# 4b. A second fleet_results transition invalidates an earlier pending delayed chime
+	hm = _rewards_host(sfx)
+	h = hm[0]
+	h._on_fleet_results(true, true)
+	h._on_fleet_results(true, false)
+	await create_timer(2.2, false).timeout
+	await process_frame
+	_check(sfx.calls == ["ui_ship_lost", "ui_ship_lost"],
+		"a newer fleet_results call invalidates an earlier pending delayed rank chime (calls %s)" % str(sfx.calls))
+
+	# 4c. Two consecutive delayed rank-ups only fire the newest chime once
+	hm = _rewards_host(sfx)
+	h = hm[0]
+	h._on_fleet_results(true, true)
+	h._on_fleet_results(true, true)
+	await create_timer(2.2, false).timeout
+	await process_frame
+	_check(sfx.calls == ["ui_ship_lost", "ui_ship_lost", "ui_rank_up"],
+		"two consecutive delayed rank-ups fire ui_rank_up only once (calls %s)" % str(sfx.calls))
+
+	# 4d. Starting a new battle (_on_battle) invalidates an earlier pending delayed chime
+	hm = _rewards_host(sfx)
+	h = hm[0]
+	h.api_now = Api.new()
+	h._on_fleet_results(true, true)
+	h._on_battle()
+	await create_timer(2.2, false).timeout
+	await process_frame
+	_check(sfx.calls == ["ui_ship_lost"],
+		"starting a new battle invalidates an earlier pending delayed rank chime (calls %s)" % str(sfx.calls))
+
+	# 4e. Teardown (_exit_tree) invalidates pending delayed and detached rank chimes
+	hm = _rewards_host(sfx)
+	h = hm[0]
+	h._on_fleet_results(true, true)
+	hm[1].remove_child(h)
+	h._play_rank_up()
+	hm[1].add_child(h)
+	await create_timer(2.2, false).timeout
+	await process_frame
+	_check(sfx.calls == ["ui_ship_lost"],
+		"teardown (_exit_tree) invalidates pending delayed and detached rank chimes (calls %s)" % str(sfx.calls))
+
+	paused = false
+	Engine.time_scale = prev_scale
+	Kit.sound = prev_sound
+	root.remove_child(sfx)
+	sfx.free()
