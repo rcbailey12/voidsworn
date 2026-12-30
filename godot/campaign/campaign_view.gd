@@ -143,8 +143,6 @@ static func hunter_node_certainty(C, node, N0 = null) -> String:
 	var N = N0 if _jt(N0) else hunter_read(C)
 	if not _jt(N) or _jt(N.get("dead")) or float(N.get("met", 0)) >= float(C.RUN["sector"]):
 		return ""
-	if not C.hunterNodeIs(node, N):
-		return ""
 	var nid := str(node["id"])
 	var avail: Array = C.availableNodes()
 	if avail.is_empty():

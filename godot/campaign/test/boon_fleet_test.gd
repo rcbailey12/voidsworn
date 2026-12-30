@@ -292,8 +292,39 @@ func _show_cases(shots: String, base: String, before_ui: GDScript) -> void:
 	var captured: Dictionary = c.newShip("warden"); captured["name"] = "Added Escort"; c.RUN["fleet"].append(captured)
 	_ok(brace_offers.all(func(entry): return ui._boon_fleet_line(entry.id, 0) == "Affects 1 ship that can Brace: Added Escort"),
 		"a captured ship can benefit from Brace protocols in a Glasswright fleet")
+	_check_bastion_mixed_fleet(c, ui)
 	await _check_p207_and_3hover(c, ui)
 	ui.free()
+
+
+func _check_bastion_mixed_fleet(c, ui) -> void:
+	# Issue 5226 (BUG-07): Fortress (d_bastion) requires one ship with both Brace and shields.
+	var cases: Array = [
+		["aelith", "glasswrights", [["i_wisp", "Still Light"], ["d_scythe", "Pale Scythe"]], "Pale Scythe", true, true],
+		["aelith", "glasswrights", [["i_wisp", "Still Light"], ["b_drone", "Bud Drone"]], "Bud Drone", true, true],
+		["nekhet", "eclipse", [["d_scythe", "Pale Scythe"], ["i_wisp", "Still Light"]], "Pale Scythe", true, true],
+		["matriarch", "chorus", [["b_drone", "Bud Drone"], ["i_wisp", "Still Light"]], "Bud Drone", false, false],
+	]
+	for row: Array in cases:
+		c.newRun(str(row[0]), str(row[1])); c.RUN["patrons"] = ["iron", "storm"]; c.RUN["boons"] = [{"id": "s_cap", "r": 0}]; c.RUN["inventory"] = ["prow"]
+		_set_fleet(c, row[2] as Array)
+		var kit: Dictionary = c.fleetKit(); var rel: Dictionary = c.boonFleetRelevance("d_bastion", 0); var brace_name: String = str(row[3])
+		_ok(kit.has("brace") and kit.has("shields") and not c.boonUseful("d_bastion", kit) and not c.boonOfferDuos("iron").has("d_bastion")
+			and not rel.get("brace_blocked", false) and str(rel.get("need", "")) == "brace" and (rel.get("ships", PackedStringArray()) as PackedStringArray).is_empty()
+			and not bool(rel.get("capped", true)) and not rel.has("refit") and bool(rel.get("hull", false)) == bool(row[4]),
+			"BUG-07: %s/%s excludes d_bastion across boonUseful, duos, fleet, hold and hull" % [str(row[1]), brace_name])
+		_ok(c.boonUseful("i_brace", kit) and c.boonUseful("i_wall", kit)
+			and ui._boon_fleet_line("i_brace", 0) == "Affects 1 ship that can Brace: " + brace_name
+			and ui._boon_fleet_line("i_wall", 0) == "Affects 1 ship that can Brace: " + brace_name,
+			"BUG-07: i_brace and i_wall still fit %s in %s fleet" % [brace_name, str(row[1])])
+		if bool(row[5]):
+			var escort: Dictionary = c.newShip("warden"); escort["name"] = "Added Escort"; c.RUN["fleet"].append(escort)
+			var rel2: Dictionary = c.boonFleetRelevance("d_bastion", 0)
+			_ok(c.boonUseful("d_bastion", c.fleetKit()) and c.boonOfferDuos("iron").has("d_bastion")
+				and (rel2.get("ships", PackedStringArray()) as PackedStringArray) == PackedStringArray(["Added Escort"])
+				and ui._boon_fleet_line("d_bastion", 0) == "Affects 1 ship that can Brace: Added Escort"
+				and ui._boon_fleet_line("i_brace", 0) == "Affects 2 ships that can Brace: %s, Added Escort" % brace_name,
+				"BUG-07: adding warden restores d_bastion for warden only alongside %s" % brace_name)
 
 
 func _check_p207_and_3hover(c, ui) -> void:

@@ -309,7 +309,8 @@ func _diamonds() -> void:
 	chart.overlay.queue_redraw()
 	await _frames(2)
 	var nid := str(L["hunter_node_id"])
-	_check(chart.hunter_ghost_marks.has(nid) and not chart._hunter_marks.has(nid), "N a hollow diamond marks the projected meeting at %s, not a filled one" % nid)
+	_check(chart._hunter_marks.has(nid) and chart.hunter_possible_marks.has(nid) and not chart.hunter_certain_marks.has(nid) and not chart.hunter_ghost_marks.has(nid),
+		"N a standing hollow (possible) diamond marks the pre-strike intercept at %s, not a filled or duplicate ghost one" % nid)
 	_check(not chart._hunter_marks.is_empty() and chart._hunter_marks.keys().all(func(x): return chart._nodes[x]["hunter"]), "N the Hunter marks stay on the stops he holds now")
 	_check(not chart.hunter_possible_marks.is_empty() and chart.hunter_certain_marks.is_empty(), "N with hunterStrike false and downstream c4 stops, Hunter diamonds are hollow (possible), not filled (certain)")
 	var P := _hunt_parts()
@@ -523,8 +524,63 @@ func _diamonds() -> void:
 	c.RUN["hunter"] = saved_hcache
 	c.RUN["pos"] = saved_pos
 	c.page["data"]["avail"] = saved_avail
-	_hunter(0.0, false)
-	await _refresh()
+	await _pre_strike_certainty()
+
+
+func _settle_chart() -> void:
+	var chart = ui.map3d; await _refresh()
+	var dl: int = Time.get_ticks_msec() + 30000
+	while chart.loading and Time.get_ticks_msec() < dl: await process_frame
+	if chart._arrival_tween != null: chart._arrival_tween.kill()
+	chart._cam_focus = Vector3.ZERO; chart._cam_zoom = 1.0; chart._live_frame(0.5); chart.overlay.queue_redraw(); await _frames(2)
+
+
+func _pre_strike_certainty() -> void:
+	# Issue 5226 (L1B-06): pre-strike Col 2/3 Hunter certainty when every Col 1 jump fills the clock.
+	var chart = ui.map3d; var cols: Array = c.RUN["map"]["cols"]
+	var saved_edges: Array = c.RUN["map"]["edges"].duplicate(true); var saved_sector: int = int(c.RUN["sector"])
+	var saved_pos: Variant = c.RUN.get("pos"); var saved_avail: Array = c.page["data"]["avail"].duplicate()
+	var saved_hunters: Dictionary = c.RUN["hunters"].duplicate(true); var saved_hcache: Variant = c.RUN.get("hunter"); var saved_rng: int = c.rng.rng_s
+	var saved_types: Dictionary = {}; var c1_ids: Dictionary = {}; var c2_ids: Dictionary = {}
+	for ci: int in [1, 2, 3]:
+		for nd: Dictionary in cols[ci]: saved_types[str(nd["id"])] = str(nd["type"])
+	var c1_nodes: Array = cols[1]; var c2_nodes: Array = cols[2]; var c3_nodes: Array = cols[3]; var c4_nodes: Array = cols[cols.size() - 3]
+	for c1: Dictionary in c1_nodes: c1["type"] = "battle"; c1_ids[str(c1["id"])] = true
+	for c2: Dictionary in c2_nodes: c2_ids[str(c2["id"])] = true
+	var sole_c2: Dictionary = c2_nodes[0]; var sole_c2_id: String = str(sole_c2["id"])
+	var b3_a: Dictionary = c3_nodes[0]; var b3_b: Dictionary = c3_nodes[1]
+	var b3_a_id: String = str(b3_a["id"]); var b3_b_id: String = str(b3_b["id"])
+	sole_c2["type"] = "battle"
+	var sole_edges: Array = saved_edges.filter(func(e: Array) -> bool: return not c1_ids.has(str(e[0])))
+	for c1: Dictionary in c1_nodes: sole_edges.append([str(c1["id"]), sole_c2_id])
+	c.RUN["map"]["edges"] = sole_edges; c.RUN["pos"] = saved_pos; c.page["data"]["avail"] = c.availableNodes()
+	for sec: int in [2, 3]:
+		c.RUN["sector"] = sec; var hn: Dictionary = c.ensureHunter(); hn["revived"] = false
+		_hunter(float(c.HUNTER_CLOCK) - _mult(), false, float(sec - 1)); await _settle_chart()
+		_check(not c.hunterNodeIs(sole_c2, c.hunterRead()) and View.hunter_node_certainty(c, sole_c2) == "certain"
+			and chart._hunter_marks.has(sole_c2_id) and chart.hunter_certain_marks.has(sole_c2_id) and chart._hunter_marks.size() == 1
+			and c4_nodes.all(func(cn: Dictionary) -> bool: return View.hunter_node_certainty(c, cn) == "" and not chart._hunter_marks.has(str(cn["id"]))),
+			"N L1B-06 S%d sole pre-strike Col 2 intercept %s is certain with filled diamond (marks=%s)" % [sec, sole_c2_id, str(chart._hunter_marks.keys())])
+	for c2: Dictionary in c2_nodes: c2["type"] = "event"
+	b3_a["type"] = "battle"; b3_b["type"] = "battle"
+	var branch_edges: Array = saved_edges.filter(func(e: Array) -> bool: return not c1_ids.has(str(e[0])) and not c2_ids.has(str(e[0])))
+	for c1: Dictionary in c1_nodes: branch_edges.append([str(c1["id"]), sole_c2_id])
+	branch_edges.append([sole_c2_id, b3_a_id]); branch_edges.append([sole_c2_id, b3_b_id])
+	c.RUN["map"]["edges"] = branch_edges; c.RUN["pos"] = saved_pos; c.page["data"]["avail"] = c.availableNodes()
+	for sec: int in [2, 3]:
+		c.RUN["sector"] = sec; var hn2: Dictionary = c.ensureHunter(); hn2["revived"] = false
+		_hunter(float(c.HUNTER_CLOCK) - _mult(), false, float(sec - 1)); await _settle_chart()
+		_check(View.hunter_node_certainty(c, b3_a) == "possible" and View.hunter_node_certainty(c, b3_b) == "possible"
+			and View.hunter_node_certainty(c, sole_c2) == "" and chart._hunter_marks.size() == 2
+			and chart._hunter_marks.has(b3_a_id) and chart._hunter_marks.has(b3_b_id)
+			and chart.hunter_possible_marks.has(b3_a_id) and chart.hunter_possible_marks.has(b3_b_id) and chart.hunter_certain_marks.is_empty()
+			and c4_nodes.all(func(cn: Dictionary) -> bool: return View.hunter_node_certainty(c, cn) == "" and not chart._hunter_marks.has(str(cn["id"]))),
+			"N L1B-06 S%d branched pre-strike Col 3 intercepts %s/%s are possible with hollow diamonds (marks=%s)" % [sec, b3_a_id, b3_b_id, str(chart._hunter_marks.keys())])
+	for ci: int in [1, 2, 3]:
+		for nd: Dictionary in cols[ci]: nd["type"] = str(saved_types[str(nd["id"])])
+	c.RUN["map"]["edges"] = saved_edges; c.RUN["sector"] = saved_sector; c.RUN["hunters"] = saved_hunters
+	c.RUN["hunter"] = saved_hcache; c.RUN["pos"] = saved_pos; c.page["data"]["avail"] = saved_avail; c.rng.rng_s = saved_rng
+	_hunter(0.0, false); await _settle_chart()
 
 
 # ---------------------------------------------------------------- I: RULEBOOK 9.9
@@ -717,13 +773,14 @@ func _ambush_node_parity(base: Array, lin: Array) -> void:
 	_check(c1_1 == intel._danger(c.findNode("1-0"), true) and c1_2 == intel._danger(c.findNode("2-0"), false, "elite")
 		and c1_3 == intel._danger(c.findNode("3-0"), false, "battle"),
 		"A 5195(c1): Col 1 Hunter meeting preserves ambush for Col 2 patrol; Col 3 stays ordinary battle")
-	# (c2) Clock-fill strike at Col 2 ordinary patrol does not consume ambush; Col 3 projects elite matching path_stats.
+	# (c2) Clock-fill strike at Col 2 ordinary patrol projects Hunter danger and does not consume ambush; Col 3 projects elite matching path_stats.
 	_set_ambush_map(el_1, lin, true, "0-0"); _hunter(float(c.HUNTER_CLOCK) - _mult(), false, 1.0)
 	var c2_2: Dictionary = _danger_ro("2-0"); var c2_3: Dictionary = _danger_ro("3-0")
 	var st_cf: Dictionary = _ambush_stats(["1-0", "2-0", "3-0"], "node parity clock-fill")
-	_check(_ambush_counts(st_cf, 3, 3, 3, 12) and c2_2 == intel._danger(c.findNode("2-0"), false, "battle")
+	_check(_ambush_counts(st_cf, 3, 3, 3, 12) and c2_2 == intel._danger(c.findNode("2-0"), true)
+		and is_equal_approx(_ambush_inc(st_cf, 1), float(c2_2["ratio"]))
 		and c2_3 == intel._danger(c.findNode("3-0"), false, "elite") and is_equal_approx(_ambush_inc(st_cf, 2), float(c2_3["ratio"])),
-		"A 5195(c2): clock-fill strike at Col 2 preserves ambush for Col 3 patrol matching path_stats")
+		"A 5195(c2): clock-fill strike at Col 2 projects Hunter danger and preserves ambush for Col 3 patrol matching path_stats")
 	# (d) Behind-pos, unreachable, and done patrols stay unpromoted; done battle passes ambush downstream.
 	_hunter(0.0, false, 2.0)
 	var cut_cols: Array = [["shipyard"], ["battle"], ["battle", "battle"], ["battle"], ["drydock"], ["shipyard"], ["boss"]]
