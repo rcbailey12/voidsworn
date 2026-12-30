@@ -4,10 +4,21 @@ extends SceneTree
 
 const API := preload("res://rules/battle_api.gd")
 const Preview := preload("res://rules/threat_preview.gd")
+const Playtest := preload("res://rules/sim/text_playtest.gd")
 const Snap := preload("res://rules/battle_snapshot.gd")
 const Guard := preload("res://tools/ci/check_guard.gd")
 
 var failures := 0
+var _tables := API.TableCache.new()
+
+
+class FieldSpy extends Preview.ScoringRead:
+	var builds := 0; var force_rebuild := false; var last_field: Dictionary = {}; var out: Dictionary = {}
+	func _init(input: Dictionary, focus_id: String, tie_order: Array) -> void: super(input, focus_id, tie_order)
+	func _firing_pose(u: Dictionary, ready: Array, aim) -> Dictionary:
+		if force_rebuild: _hull_field = null
+		return super._firing_pose(u, ready, aim)
+	func pathField(targets: Array) -> Dictionary: builds += 1; last_field = super.pathField(targets); return last_field
 
 
 func _initialize() -> void:
@@ -23,8 +34,12 @@ func _initialize() -> void:
 	_compare_activation("standard", true, "moving")
 	_compare_activation("standard", true, "drain")
 	_compare_activation("standard", true, "reinforcement")
+	_compare_activation("standard", false, "reinforcement")
 	_compare_activation("standard", false, "classic_done")
+	_compare_activation("veteran", false, "classic_done")
 	_check_alternating_scheduler()
+	_check_marked_wings()
+	_check_path_field_cache()
 	print("THREAT_PREVIEW ", "PASS" if failures == 0 else "FAIL %d" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -51,15 +66,14 @@ func _compare_activation(level: String, alt: bool, kind: String) -> void:
 	_check(before == before_control, label + ": control setup differs from subject")
 	var order := _ids(subject.R.B["units"])
 	var view := _view(subject)
+	var bridged := _bridged_input(view, subject)
+	var ok_bridge: bool = (bridged.get("queue") == view["queue"] and not bridged.has("classic_order")) if alt else (bridged.get("classic_order") == view["classic_order"] and bridged.get("classic_index") == view["classic_index"] and bridged.get("classic_done") == view["classic_done"] and not bridged.has("queue"))
+	_check(ok_bridge, label + ": enemy order bridge keys differ")
 	var current = subject.R.B.get("aiFocus")
 	var focus_id: String = "" if current == null else current["id"]
-	var preview := {}
+	var preview := Preview.score(view, focus_id, order)
 	for i in range(50):
-		var result := Preview.score(view, focus_id, order)
-		if i == 0:
-			preview = result
-		else:
-			_check(var_to_bytes(result) == var_to_bytes(preview), label + ": result changed on call %d" % (i + 1))
+		_check(var_to_bytes(Preview.score(bridged, focus_id, order)) == var_to_bytes(preview), label + ": result changed on call %d" % (i + 1))
 	var after := _state(subject)
 	for key in before:
 		_check(after[key] == before[key], "%s: %s changed after 50 calls" % [label, key])
@@ -107,19 +121,103 @@ func _compare_activation(level: String, alt: bool, kind: String) -> void:
 
 
 func _check_alternating_scheduler() -> void:
-	for kind in ["wing", "drain", "reinforcement"]:
-		var api := _fixture("standard", true, kind, false)
-		if api == null:
-			continue
-		var preview := Preview.score(_view(api), "", _ids(api.R.B["units"]))
-		api.end_activation(api.R.caps("player")[0]["id"])
-		var ids := _ids(api._queue)
-		_check(not ids.is_empty() and preview.keys().slice(0, ids.size()) == ids, "Alternating %s: pre-pass batch differs from committed queue" % kind)
+	for alt: bool in [true, false]:
+		for kind: String in (["wing", "drain", "reinforcement"] if alt else ["wing", "reinforcement"]):
+			var api := _fixture("standard", alt, kind, false)
+			if api == null: continue
+			var view := _view(api); var bridged := _bridged_input(view, api); var order := _ids(api.R.B["units"])
+			_check(not ["queue", "classic_order", "classic_index", "classic_done"].any(func(k): return bridged.has(k)), "player bridge added order key")
+			var preview := Preview.score(view, "", order)
+			_check(var_to_bytes(Preview.score(bridged, "", order)) == var_to_bytes(preview), "player bridge mismatch")
+			if alt:
+				api.end_activation(api.R.caps("player")[0]["id"]); var ids := _ids(api._queue)
+				_check(not ids.is_empty() and preview.keys().slice(0, ids.size()) == ids, "Alternating %s: pre-pass batch differs" % kind)
+			else:
+				api.end_turn(); var actor := _event_id(api.step(), "activation", "", "unit")
+				_check(not preview.is_empty() and preview.keys()[0] == actor, "Classic %s: pre-pass actor differs" % kind)
+
+func _bridged_input(view: Dictionary, api: API) -> Dictionary:
+	var stripped := view.duplicate()
+	for k in ["queue", "classic_order", "classic_index", "classic_done"]: stripped.erase(k)
+	return Playtest._add_enemy_order(stripped, api)
+
+func _check_marked_wings() -> void:
+	var cases := [[10, 5, 12, "auto", false], [11, 5, 12, "auto", false], [11, 0, 12, "auto", true], [11, 5, -1, "auto", true],
+		[11, 5, 13, "auto", true], [11, 5, 12, "strike", false], [11, 5, 12, "guard", false], [11, 5, -1, "guard", true]]
+	var ords := ["auto", "strike", "guard"]; var stances := ["strike", "screen", "hunt"]; var mps := [0, 1, 2, 5]
+	for level: String in ["standard", "veteran"]:
+		for alt: bool in [true, false]:
+			var api := _fixture(level, alt, "wing")
+			if api == null: continue
+			var rules = api.R; var battle: Dictionary = rules.B; battle["aiFocus"] = null; battle["cp0"] = null
+			var players: Array = rules.caps("player"); var enemies: Array = rules.caps("enemy")
+			var p: Dictionary = players[0]; var p2: Dictionary = players[1]; var parent: Dictionary = enemies[0]
+			var wing: Dictionary = rules.alive("enemy").filter(func(u): return rules.jt(u.get("isSq")))[0]
+			p2["dead"] = true; enemies[1]["dead"] = true; enemies[2]["dead"] = true
+			_put(p, 12, 8); _put(parent, 8, 8); parent["stance"] = "strike"; parent["weapons"] = []; wing["weapons"] = [_ready_weapon(rules, "bombs", 1)]
+			var ids := _ids(battle["units"]); var pid := str(p["id"])
+			for row: Array in cases:
+				_assert_wing_case(api, wing, parent, p, int(row[0]), 8, int(row[1]), int(row[2]), 8, str(row[3]), pid if bool(row[4]) else "", ids, "%s/%s/%s" % [level, alt, row])
+			_put(p, 14, 8); _assert_wing_case(api, wing, parent, p, 9, 8, 5, 11, 8, "auto", pid, ids, "cross")
+			_put(parent, 2, 8); _put(p, 12, 8)
+			_assert_wing_case(api, wing, parent, p, 10, 8, 5, -1, 8, "auto", "", ids, "leash-auto")
+			_assert_wing_case(api, wing, parent, p, 10, 8, 5, -1, 8, "strike", pid, ids, "leash-strike")
+			_put(parent, 8, 8)
+			if level == "standard" and alt:
+				var stale := {"kind": "strike", "id": "ghost"}; wing["wingOrder"] = stale.duplicate(); _put(wing, 11, 8); wing["mp"] = 5
+				battle["locked_blast"] = {"shooter": parent["id"], "center": {"q": 12, "r": 8}, "due_round": int(battle["round"]) + 1}
+				Preview.score(_bridged_input(_view(api), api), "", ids); _check(wing["wingOrder"] == stale, "stale wingOrder mutated")
+				p2["dead"] = false; _put(parent, 6, 8); _put(p, 9, 7); p["facing"] = 1; _put(p2, 9, 9); p2["facing"] = 4; _put(wing, 9, 8); wing["mp"] = 0; wing["wingOrder"] = null
+				battle["locked_blast"] = {"shooter": parent["id"], "center": {"q": 10, "r": 8}, "due_round": int(battle["round"]) + 1}
+				var fwd: Array = Preview.score(_bridged_input(_view(api), api), "", [pid, str(p2["id"])]).get(wing["id"], [])
+				var rev: Array = Preview.score(_bridged_input(_view(api), api), "", [str(p2["id"]), pid]).get(wing["id"], [])
+				_check(fwd.size() == 2 and fwd[0]["id"] == pid and fwd[1]["likelihood"] == "tied" and rev.size() == 2 and rev[0]["id"] == p2["id"], "marked wing tie order")
+				p2["dead"] = true; _put(parent, 8, 8); _put(p, 12, 8)
+			var rng := RandomNumberGenerator.new(); rng.seed = 5178 + (2 if level == "veteran" else 0) + (1 if alt else 0)
+			for i in range(12):
+				var wr := rng.randi_range(7, 9); var wq := rng.randi_range(9, 11 if wr == 8 else 12); parent["stance"] = str(stances[rng.randi_range(0, 2)])
+				var mq := -1 if rng.randi_range(0, 3) == 0 else rng.randi_range(10, 13)
+				_assert_wing_case(api, wing, parent, p, wq, wr, int(mps[rng.randi_range(0, 3)]), mq, rng.randi_range(7, 9), str(ords[rng.randi_range(0, 2)]), "*", ids, "prop-%s-%s-%d" % [level, alt, i])
+
+func _assert_wing_case(api: API, wing: Dictionary, parent: Dictionary, p: Dictionary, q: int, r: int, mp: int, mq: int, mr: int, ord: String, exp_id: String, ids: Array, tag: String) -> void:
+	var battle: Dictionary = api.R.B; _put(wing, q, r); wing["mp"] = mp
+	wing["wingOrder"] = null if ord == "auto" else ({"kind": "strike", "id": p["id"]} if ord == "strike" else {"kind": "guard", "id": parent["id"]})
+	if mq >= 0: battle["locked_blast"] = {"shooter": parent["id"], "center": {"q": mq, "r": mr}, "due_round": int(battle["round"]) + 1}
+	else: battle.erase("locked_blast")
+	var before := _state(api); var rows: Array = Preview.score(_bridged_input(_view(api), api), "", ids).get(wing["id"], [])
+	var got := "" if rows.is_empty() else str(rows[0]["id"]); _check(_state(api) == before, "wing %s mutated state" % tag)
+	var plan = api.R.sqPlan(wing); var plan_id := str(plan["t"]["id"]) if (plan != null and bool(plan.get("attack", false))) else ""
+	_check(got == plan_id and (exp_id == "*" or got == exp_id), "wing %s preview '%s' sqPlan '%s' exp '%s'" % [tag, got, plan_id, exp_id])
+
+func _check_path_field_cache() -> void:
+	var api := _fixture("standard", true, "moving", false)
+	if api == null: return
+	var rules = api.R; var battle: Dictionary = rules.B; var players: Array = rules.caps("player"); var enemies: Array = rules.caps("enemy")
+	for u in enemies: u["mp"] = 0; u["noTurn"] = true; u["weapons"] = [_ready_weapon(rules, "laser", 1)]
+	var run_spy := func(rebuild := false) -> FieldSpy:
+		var s := FieldSpy.new(_view(api), "", _ids(battle["units"])); s.force_rebuild = rebuild; s.out = s.targets(); return s
+	var ctrl: FieldSpy = run_spy.call(true); var spy: FieldSpy = run_spy.call(false)
+	_check(ctrl.builds == 3 and spy.builds == 1 and var_to_bytes(spy.out) == var_to_bytes(ctrl.out), "3-hull pathField: ctrl=%d cand=%d" % [ctrl.builds, spy.builds])
+	var field_open := spy.last_field.duplicate(); battle["terrain"]["7,5"] = "rock"; rules._tc = {}
+	var rock_spy: FieldSpy = run_spy.call(false)
+	_check(rock_spy.builds == 1 and rock_spy.last_field != field_open and not rock_spy.last_field.has(rock_spy._hex_key(7, 5)), "rock did not rebuild pathField")
+	battle["terrain"].clear(); rules._tc = {}; var pw: Dictionary = rules.makeWing(players[0], {"q": 8, "r": 6}, "bomber")
+	players[0]["dead"] = true; players[1]["dead"] = true; var empty_spy: FieldSpy = run_spy.call(false)
+	_check(empty_spy.builds == 1 and empty_spy.last_field.is_empty(), "wings-only pathField: builds=%d" % empty_spy.builds)
+	players[0]["dead"] = false; players[1]["dead"] = false; pw["dead"] = true
+	for u in enemies: u["weapons"] = [_ready_weapon(rules, "laser", 20)]
+	_check((run_spy.call(false) as FieldSpy).builds == 0, "all-in-range built pathField")
+	enemies[0]["weapons"] = [_ready_weapon(rules, "laser", 1)]; enemies[1]["dead"] = true; enemies[2]["dead"] = true
+	battle["mapTrialQuarry"] = enemies[0]; battle["mapTrialBearing"] = {"q": 1, "r": 5}
+	_check((run_spy.call(false) as FieldSpy).builds == 0, "quarry-only built pathField")
+	enemies[0]["dead"] = true; var ew: Dictionary = rules.makeWing(enemies[0], {"q": 7, "r": 5}, "bomber")
+	ew["weapons"] = [_ready_weapon(rules, "bombs", 1)]; ew["mp"] = 0; var wing_spy: FieldSpy = run_spy.call(false)
+	_check(wing_spy.builds == 0 and not wing_spy.out.get(ew["id"], []).is_empty(), "wing-only built pathField")
 
 
 func _fixture(level: String, alt: bool, kind: String, start_enemy := true) -> API:
 	var api := API.new()
-	var error := api.load_rules()
+	var error := api.load_rules(API.TABLES_PATH, _tables)
 	if error != "":
 		_check(false, "rules load: " + error)
 		return null
@@ -192,10 +290,10 @@ func _fixture(level: String, alt: bool, kind: String, start_enemy := true) -> AP
 		battle["obj"].erase("c0")
 	if kind == "classic_done":
 		_put(enemy[1], 6, 6)
+	if not start_enemy:
+		_hold_enemy(rules, kind); return api
 	if alt:
 		_hold_enemy(rules, kind)
-		if not start_enemy:
-			return api
 		api.end_activation(player[0]["id"])
 	else:
 		api.end_turn()

@@ -2666,10 +2666,17 @@ func _print_campaign_fleet() -> void:
 		])
 
 
+static func _board_view(frame: Dictionary, battle_api) -> Dictionary:
+	return frame["view"] if frame.has("view") else battle_api.view()
+
+static func _board_threat(frame: Dictionary, battle_api) -> Dictionary:
+	return frame["threat"] if frame.has("threat") else battle_api.threat_both()
+
+
 func _print_battle_board(frame: Dictionary) -> void:
-	var v: Dictionary = frame.get("view", api.view())
+	var v: Dictionary = _board_view(frame, api)
 	var focus_u = frame.get("focus_unit")
-	var threat: Dictionary = frame.get("threat", api.threat_both())
+	var threat: Dictionary = _board_threat(frame, api)
 	var tdmg: Dictionary = threat.get("dmg", {})
 	var cfg: Dictionary = api.R.B.get("cfg", {})
 	var obj = v.get("obj")
@@ -3004,6 +3011,21 @@ func _battle_objective_line(obj, v: Dictionary) -> String:
 			return "%s | Break enemy fleet (enemy CP %d, routs at <= %d)" % [base, int(round(cur_cp)), int(floor(rout_at))]
 
 
+static func _unit_ids(group: Array) -> Array:
+	return group.map(func(u): return u["id"])
+
+static func _add_enemy_order(input: Dictionary, battle_api) -> Dictionary:
+	if str(input.get("phase", "")) != "enemy" or str(battle_api.phase) != "enemy":
+		return input
+	if ThreatPreview.Rules.jt(input["B"].get("alt")):
+		input["queue"] = _unit_ids(battle_api._queue)
+	else:
+		input["classic_order"] = _unit_ids(battle_api._c_order)
+		input["classic_index"] = int(battle_api._c_i)
+		input["classic_done"] = _unit_ids(battle_api._c_done)
+	return input
+
+
 func _enemy_aim_preview(v: Dictionary) -> Dictionary:
 	var out := {}
 	if api == null or api.R == null or api.R.B == null or api.phase not in ["player", "enemy"]:
@@ -3019,6 +3041,7 @@ func _enemy_aim_preview(v: Dictionary) -> Dictionary:
 		"level": str(api.R.AI_LEVEL),
 		"phase": str(api.phase),
 	}
+	tp_in = _add_enemy_order(tp_in, api)
 	var focus_id := str(api.R.B["aiFocus"]["id"]) if api.R.B.get("aiFocus") is Dictionary else ""
 	var scored: Dictionary = ThreatPreview.score(tp_in, focus_id, [])
 	for eid in scored.keys():

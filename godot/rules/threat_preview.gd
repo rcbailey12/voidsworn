@@ -35,6 +35,7 @@ class ScoringRead extends Rules:
 	var enemies: Array = []
 	var focus: Variant
 	var vet: bool
+	var _hull_field: Variant = null
 
 	func _init(input: Dictionary, focus_id: String, tie_order: Array) -> void:
 		view = input
@@ -288,7 +289,6 @@ class ScoringRead extends Rules:
 		var weight: float = (0.65 if vet and jt(u.get("flagship")) else lerpf(0.32, 0.6 * prof["hurt"], k * k * (3.0 - 2.0 * k))) * prof["tw"]
 		var cliff := 25.0 + 3.0 * (clampf(float(z0(u["t"].get("cp"))), 1.0, 7.0) - 3.0)
 		var hulls := foes.filter(func(t): return not jt(t.get("isSq")))
-		var field := pathField(hulls)
 		var min_range := INF
 		for w in ready:
 			min_range = minf(min_range, w["opt"])
@@ -342,7 +342,9 @@ class ScoringRead extends Rules:
 						if hdist(ally, pose) == 1:
 							candidate -= 1.0
 			if offense <= 0.0 and not is_same(u, B.get("mapTrialQuarry")):
-				candidate -= maxf(0.0, fieldDist(field, pose, distance) - min_range) * 4.0
+				if _hull_field == null:
+					_hull_field = pathField(hulls)
+				candidate -= maxf(0.0, fieldDist(_hull_field as Dictionary, pose, distance) - min_range) * 4.0
 			candidate -= state["cost"] * 0.05
 			candidate -= syncPull(u, pose) * (2.0 if vet else 1.2) * (2.0 if jt(u.get("hunter")) and jt(B.get("hunterLine")) else 1.0)
 			if objective != null:
@@ -569,7 +571,10 @@ class ScoringRead extends Rules:
 		var guard_range: float = TB.WING_SCREEN_R + 1 if stance == "screen" else 3
 		var has_fighters := foes.any(func(t): return jt(t.get("isSq")))
 		var scores := {}
-		for state in [{"q": u["q"], "r": u["r"], "f": u["facing"], "cost": 0}] + computeReach(u, true)["states"]:
+		var here := {"q": u["q"], "r": u["r"], "f": u["facing"], "cost": 0}
+		var states := _blast_safe_states(u, computeReach(u, true)["states"] as Array)
+		var escaping := _ally_blast(u, here) and not states.is_empty() and not _ally_blast(u, states[0])
+		for state in (states if escaping else [here] + states):
 			if guard != null and hdist(state, guard) > guard_range:
 				continue
 			if guard == null and carrier != null and hdist(state, carrier) > leash:
