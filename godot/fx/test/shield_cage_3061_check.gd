@@ -526,8 +526,16 @@ func _run() -> void:
 	# its brightest (all three hue bands on one ridge, a glint) and at its faintest read, r5 against now.
 	_check(code.contains("float ridge = seam;") and code.contains("float fp = "),
 		"the glass ridge is the baked cell line, held to its own width by the pixel footprint on a grazing bow spire")
-	_check(code.contains("float hold = mix(0.65, 1.0 / max(life, 0.45), smoothstep(0.65, 0.30, bp));"),
+	_check(code.contains("float hold = mix(0.65, 1.0 / max(life, 0.45), 1.0 - smoothstep(0.30, 0.65, bp));"),
 		"the glass hold ramps in over the second half of the sweep only")
+	_check(not code.contains("smoothstep(0.65, 0.30"),
+		"the glass hold avoids GLSL-undefined descending smoothstep(0.65, 0.30, bp)")
+	_check(is_equal_approx(1.0 - smoothstep(0.30, 0.65, 0.65), 0.0),
+		"the glass hold ramp is 0.0 at bp = 0.65")
+	_check(is_equal_approx(1.0 - smoothstep(0.30, 0.65, 0.475), 0.5),
+		"the glass hold ramp is 0.5 at bp = 0.475")
+	_check(is_equal_approx(1.0 - smoothstep(0.30, 0.65, 0.30), 1.0),
+		"the glass hold ramp is 1.0 at bp = 0.30")
 	_check(code.contains("add2 = add2 <= GLASS_KNEE ? add2 : GLASS_KNEE + (GLASS_CEIL - GLASS_KNEE)"),
 		"the glass light has a soft ceiling")
 	var peak_r5 := 0.0
@@ -538,7 +546,7 @@ func _run() -> void:
 		var life := 1.0 - ba / 1.6
 		var bp := 1.0 - clampf((ba - 0.08) / (1.225 - 0.08), 0.0, 1.0)
 		var hold_r5 := 1.0 / maxf(life, 0.45)
-		var hold_now := lerpf(0.65, hold_r5, smoothstep(0.65, 0.30, bp))
+		var hold_now := lerpf(0.65, hold_r5, 1.0 - smoothstep(0.30, 0.65, bp))
 		for hs: float in [0.2, 0.6, 1.0, 1.4, 1.8]:
 			var raw := hs * 2.5 * 1.0 + 0.7 * 1.6
 			var r5 := raw * hold_r5 * life
