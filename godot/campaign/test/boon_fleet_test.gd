@@ -101,7 +101,7 @@ func _details(ui, c) -> Array[String]:
 				effect = label.text
 			elif label.get_meta("text_role", "") == "fleet fit":
 				fits.append(label.text)
-		var card := _card(ui, i); var scope: Control = card.find_child("RewardWho", true, false) as Control if card != null else null
+		var card: Control = _card(ui, i); var scope: Control = card.find_child("RewardWho", true, false) as Control if card != null else null
 		var hide_plate: bool = scope != null and bool(scope.get_meta("protocol_scope", false)) and str(entry.id) == "i_plate" and face["short"] == "All ships"
 		var eff_ok: bool = (effect == "" and card.find_child("RewardEffect", true, false) == null and card.accessibility_description.contains(c.BOON_D[entry.id][int(entry.r)])) if hide_plate else (effect == face["short"])
 		if eff_ok and _pills(card) == face["pills"].map(func(p): return p["text"]) and card.tooltip_text.replace("\n", " ") == c.BOON_D[entry.id][int(entry.r)]:
@@ -307,15 +307,15 @@ func _check_p207_and_3hover(c, ui) -> void:
 	var offer3 := [{"id": "i_broad", "r": 0}, {"id": "i_plate", "r": 0}, {"id": "e_war", "r": 0}]
 	c.META["favour"]["iron"] = 4.0; c.META["stats"]["finishedRuns"] = 1
 	open.call([["penitent", "Resolve of the Reach"], ["harrow", "Bright Censure"], ["warden", "Vigil"]], offer3); await _settle()
-	var odds := "Kovar ordinary draws: Rare 36%, Epic 9%"; var vis := _labels(ui.modal_box).filter(func(l: Label) -> bool: return l.is_visible_in_tree())
-	var sync_ls := vis.filter(func(l: Label) -> bool: return l.text.begins_with("Core sync:"))
-	var rbtns := ui.modal_box.find_children("*", "Button", true, false).filter(func(b: Node) -> bool: return b.get_meta("press_act", "") == "boonReroll")
-	_ok(not vis.any(func(l: Label) -> bool: return l.text.contains("ordinary draws")) and sync_ls.size() == 1 and sync_ls[0].mouse_filter == Control.MOUSE_FILTER_PASS and sync_ls[0].tooltip_text.contains(odds) and rbtns.size() == 1 and (rbtns[0] as Button).tooltip_text.contains(odds) and (rbtns[0] as Button).tooltip_text.ends_with("(R)"), "3-HOVER odds on Core sync and Reroll hovers only")
+	var odds: String = "Kovar ordinary draws: Rare 36%, Epic 9%"; var vis: Array = _labels(ui.modal_box).filter(func(l: Label) -> bool: return l.is_visible_in_tree())
+	var sync_ls: Array = vis.filter(func(l: Label) -> bool: return l.text.begins_with("Core sync:"))
+	var rbtns: Array = (ui.modal_box as Control).find_children("*", "Button", true, false).filter(func(b: Node) -> bool: return b.get_meta("press_act", "") == "boonReroll")
+	_ok(not vis.any(func(l: Label) -> bool: return l.text.contains("ordinary draws")) and sync_ls.size() == 1 and (sync_ls[0] as Label).mouse_filter == Control.MOUSE_FILTER_PASS and (sync_ls[0] as Label).tooltip_text.contains(odds) and rbtns.size() == 1 and (rbtns[0] as Button).tooltip_text.contains(odds) and (rbtns[0] as Button).tooltip_text.ends_with("(R)"), "3-HOVER odds on Core sync and Reroll hovers only")
 	_ok(_scope_ok(_card(ui, 0), "100", ["V16_37", "V15_37", "V14_23"], ["Resolve of the Reach"]) and _scope_ok(_card(ui, 1), "111", ["V16_37", "V15_37", "V14_23"], ["Resolve of the Reach", "Bright Censure", "Vigil"]) and _scope_ok(_card(ui, 2), "010", ["V16_37", "V15_37", "V14_23"], ["Bright Censure"]) and eff_text.call(_card(ui, 1)) == "" and _details(ui, c).size() == 3, "P2-07 masks 100/111/010 and i_plate All ships suppression")
 	c.META["favour"]["iron"] = 0.0; c.META["stats"]["finishedRuns"] = 0
 	open.call([["warden", "Vigil"], ["penitent", "Resolve of the Reach"], ["harrow", "Bright Censure"]], offer3); await _settle()
-	var fresh_ls := _labels(ui.modal_box).filter(func(l: Label) -> bool: return l.is_visible_in_tree()); var sub_ls := fresh_ls.filter(func(l: Label) -> bool: return l.text == str(c.PATRONS["iron"]["theme"]))
-	_ok(not fresh_ls.any(func(l: Label) -> bool: return l.text.begins_with("Core sync:") or l.text.contains("ordinary draws")) and sub_ls.size() == 1 and sub_ls[0].mouse_filter == Control.MOUSE_FILTER_PASS and sub_ls[0].tooltip_text.contains("Kovar ordinary draws: Rare 24%, Epic 6%"), "fresh run 3-HOVER odds on core subtitle")
+	var fresh_ls: Array = _labels(ui.modal_box).filter(func(l: Label) -> bool: return l.is_visible_in_tree()); var sub_ls: Array = fresh_ls.filter(func(l: Label) -> bool: return l.text == str(c.PATRONS["iron"]["theme"]))
+	_ok(not fresh_ls.any(func(l: Label) -> bool: return l.text.begins_with("Core sync:") or l.text.contains("ordinary draws")) and sub_ls.size() == 1 and (sub_ls[0] as Label).mouse_filter == Control.MOUSE_FILTER_PASS and (sub_ls[0] as Label).tooltip_text.contains("Kovar ordinary draws: Rare 24%, Epic 6%"), "fresh run 3-HOVER odds on core subtitle")
 	_ok(_scope_ok(_card(ui, 0), "010", ["V14_23", "V16_37", "V15_37"], ["Resolve of the Reach"]) and _scope_ok(_card(ui, 2), "001", ["V14_23", "V16_37", "V15_37"], ["Bright Censure"]), "fleet reorder updates recipient positions")
 	open.call([["penitent", "Oath"], ["harrow", "Oath"]], [{"id": "a_lance", "r": 0}, {"id": "i_plate", "r": 0}, {"id": "h_wings", "r": 0}], "star", false, {1: ["test_cap", "test_deck"]}); await _settle()
 	_ok(_scope_ok(_card(ui, 0), "10", ["V16_37", "V15_37"], ["Oath"]) and _scope_ok(_card(ui, 2), "01", ["V16_37", "V15_37"], ["Oath"]) and not has_strip.call(_card(ui, 1)) and eff_text.call(_card(ui, 1)) == "All ships", "duplicate names, refit kit, and partial-cap i_plate fallback")
@@ -325,7 +325,7 @@ func _check_p207_and_3hover(c, ui) -> void:
 	_ok(not has_strip.call(_card(ui, 0)) and eff_text.call(_card(ui, 1)) == "All ships", "7-ship overflow fallback keeps 7th ship and restores i_plate All ships")
 	open.call([["penitent", "A"], ["harrow", "B"]], offer3, "iron", true); await _settle()
 	_ok(not has_strip.call(_card(ui, 0)) and _labels(ui.modal_box).any(func(l: Label) -> bool: return l.is_visible_in_tree() and l.text.contains("Hunter weakness exploited")), "Hunter bonus keeps intact text cards and notice")
-	var bad_plate := RewardCard.make(1.0, RewardCard.dress(RewardFace.of(c, "boon", "i_plate", 0), 1.0, Color.WHITE).merged({"name": "Plate", "who": "", "tag": "Common  ·  Fleet-wide (2)", "recipients": {"ships": [{"uid": "u1", "tpl": "penitent", "code": "NO_SUCH", "name": "A", "eligible": true}, {"uid": "u2", "tpl": "harrow", "code": "V15_37", "name": "B", "eligible": true}], "count": 2, "all_ships": true}}))
+	var bad_plate: PanelContainer = RewardCard.make(1.0, RewardCard.dress(RewardFace.of(c, "boon", "i_plate", 0), 1.0, Color.WHITE).merged({"name": "Plate", "who": "", "tag": "Common  ·  Fleet-wide (2)", "recipients": {"ships": [{"uid": "u1", "tpl": "penitent", "code": "NO_SUCH", "name": "A", "eligible": true}, {"uid": "u2", "tpl": "harrow", "code": "V15_37", "name": "B", "eligible": true}], "count": 2, "all_ships": true}}))
 	_ok(eff_text.call(bad_plate) == "All ships" and bad_plate.find_child("RewardWho", true, false) == null, "missing silhouette restores i_plate All ships fallback"); bad_plate.free()
 
 
