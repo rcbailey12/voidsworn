@@ -1775,9 +1775,6 @@ func _briefing_column() -> Control:
 	var refit = tbtn("Promote" if pend else "Refits", 17, 30, func(): C.act("fleetScreen", ""), _wrap_words(("Promote captains and refit. " if pend else "Fleet and refits. ") + fleet_tip))
 	refit.name = "FleetRefits"; refit.size_flags_vertical = Control.SIZE_SHRINK_CENTER; fh.add_child(refit)
 	var fleet_scroll_ref := [null]
-	var hide_b = Button.new(); hide_b.name = "HideFleet"; hide_b.text = "Show Fleet" if hidden else "Hide Fleet"
-	Frames.small_button(hide_b, k, GS.sheet_body(), 17); hide_b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	hide_b.tooltip_text = "Show your ships here." if hidden else "Fold the fleet away for more map. The game remembers your choice."
 	var on_hide := func():   # the choice saves on the click; the kit's shutter on the rows is presentation only
 		var fold := not fleet_hidden
 		_store_fleet_hidden(fold)
@@ -1786,7 +1783,8 @@ func _briefing_column() -> Control:
 			if tw != null:
 				tw.finished.connect(_show_pick_now); return   # a rebuild meanwhile already draws it folded
 		_show_pick_now()
-	hide_b.pressed.connect(on_hide); Kit.wire_sound(hide_b, "quiet")
+	var hide_b := _strip_button("HideFleet", "Show Fleet" if hidden else "Hide Fleet", on_hide,
+		"Show your ships here." if hidden else "Fold the fleet away for more map. The game remembers your choice.")
 	fh.add_child(hide_b); fv.add_child(fh)
 	var list = vbox(0); list.size_flags_horizontal = Control.SIZE_EXPAND_FILL; list.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# Issue 4054 A6: one shared figures column (at least "888 / 888"), so every hull bar starts at the same x. Measured
@@ -2375,6 +2373,20 @@ func _jump() -> void:
 	if _overlay != "": _close_overlay()   # issue 1559 item 25: Jump on the rail works with a slide-over open
 	if map3d != null and map3d.visible and not map3d.backdrop: map3d.fly_to(picked)   # the fleet flies the route, then the campaign enters the stop
 	else: C.act("enterNode", picked)
+# Raised strip button (Hide Fleet / Show Fleet and HunterStrip Dossier): kit command art with >= 40 scaled design px height.
+func _strip_button(node_name: String, text: String, cb: Callable, tip_t := "") -> Button:
+	var b := Button.new()
+	b.name = node_name
+	b.text = T3.title_case(text)
+	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	Frames.small_button(b, k, GS.sheet_body(), 17)
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	b.custom_minimum_size.y = maxf(float(px(40)), b.get_combined_minimum_size().y)
+	if tip_t != "": b.tooltip_text = tip_t
+	b.pressed.connect(cb)
+	Kit.wire_sound(b, "quiet")
+	return b
+
 # The Hunter's identity and Dossier stay beside the route choices.
 func _hunter_block(N: Dictionary) -> Control:
 	var p = PanelContainer.new(); p.name = "HunterStrip"; p.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -2382,12 +2394,23 @@ func _hunter_block(N: Dictionary) -> Control:
 	var pursuit := MapStatusBar.hunter_pursuit(C)
 	if pursuit != "": p.tooltip_text = pursuit
 	var h = row0(12); p.add_child(h)
-	var bar = ColorRect.new(); bar.color = GS.HUNTER; bar.custom_minimum_size = Vector2(px(3), 0); bar.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.add_child(bar)
-	var hd = row0(8); hd.size_flags_horizontal = Control.SIZE_EXPAND_FILL; h.add_child(hd)
-	hd.add_child(_sheet_words("Hunter", 17, GS.HUNTER, true))
-	var nm = _sheet_words(str(N["full"]), 17, GS.TEXT, true); nm.autowrap_mode = TextServer.AUTOWRAP_OFF; nm.clip_text = true
-	nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hd.add_child(nm)
-	hd.add_child(tbtn("Dossier", 17, 24, func(): _open_overlay("dossier")))
+	var tex := hunter_portrait()
+	if tex != null:
+		var port := TextureRect.new(); port.name = "HunterPortrait"; port.texture = tex
+		port.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; port.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		port.custom_minimum_size = Vector2(px(44), px(44)); port.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		port.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.add_child(port)
+	else:
+		var bar = ColorRect.new(); bar.name = "HunterBar"; bar.color = GS.HUNTER
+		bar.custom_minimum_size = Vector2(px(3), 0); bar.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.add_child(bar)
+	var id_box := vbox(2); id_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	id_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL; id_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	id_box.add_child(lbl("Hunter", 17, GS.HUNTER, GS.sheet_medium(), false))
+	var nm = lbl(str(N["full"]), 17, GS.TEXT, GS.sheet_medium(), false); nm.name = "HunterName"
+	nm.clip_text = true; nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL; id_box.add_child(nm)
+	h.add_child(id_box)
+	h.add_child(_strip_button("Dossier", "Dossier", func(): _open_overlay("dossier")))
 	return p
 
 # One fleet row (D2): the ship's silhouette, its name, a thin hull bar and the hull figures.
@@ -2697,7 +2720,7 @@ var _hunter_key := ""
 var _hunter_tex: Texture2D = null
 func hunter_portrait() -> Texture2D:
 	var N = View.hunter_read(C) if C != null and C.RUN != null else null
-	if not C.jt(N) or not ResourceLoader.exists("res://portraits/portraits.gd"): return null
+	if C == null or not C.jt(N) or not ResourceLoader.exists("res://portraits/portraits.gd"): return null
 	var idx = 1
 	var pid = str(N.get("portrait", ""))
 	if pid.begins_with("nem_") and pid.get_slice("_", pid.get_slice_count("_") - 1).is_valid_int(): idx = int(pid.get_slice("_", pid.get_slice_count("_") - 1))

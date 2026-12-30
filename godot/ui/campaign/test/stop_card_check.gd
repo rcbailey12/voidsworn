@@ -27,7 +27,7 @@ const SCRATCH := "user://stop_card_check.json"   # never the player's own map pr
 const FIGHTS := ["battle", "elite", "boss"]
 const KINDS := ["battle", "elite", "boss", "event", "shipyard", "drydock"]
 const WINDOW := Vector2(1920, 1080)
-const PARTS := 7
+const PARTS := 8
 
 var fails := 0
 var passed := 0
@@ -72,13 +72,14 @@ func _run() -> void:
 	probe = Campaign.new()
 	probe.load_tables()
 	probe.persist_on = false
-	for seed_value in range(1, 400):   # a map with every kind of stop and at least two next jumps
+	for seed_value in range(1, 400):   # a map with every kind of stop, a rival raider and at least two next jumps
 		c.rng.rnd_seed(seed_value)
 		c.newRun("vex", "sunward")
 		c.ACT_enterNode(c.availableNodes()[0])
 		var kinds := {}
 		for n in _stops(): kinds[n["type"]] = true
-		if c.availableNodes().size() >= 2 and kinds.has_all(KINDS): break
+		var has_rival := _stops().any(func(n): return n["type"] == "battle" and int(n["col"]) >= 1 and c.nodeFaction(n) != c.RUN["map"]["fac"])
+		if c.availableNodes().size() >= 2 and kinds.has_all(KINDS) and has_rival: break
 	c.mapScreen()
 	ui = UI.new()
 	root.add_child(ui)
@@ -94,6 +95,7 @@ func _run() -> void:
 	await _frames(4)
 	_check(not chart.loading and KINDS.all(func(kind): return _stops().any(func(n): return n["type"] == kind)), "the seeded map loads with every kind of stop")
 	await _states()
+	await _hunter_fork_cases()
 	await _odd_stops()
 	await _one_box()
 	await _edges()
@@ -168,13 +170,56 @@ func _outlines() -> Array:
 	return _on_card(HullGauge).map(func(g): return [g.spec["code"], g.get_meta("length", 0.0)])
 
 
-# The ships the map really put at this stop, read back from the danger level its own fleet was built with.
+func _same_ships(a: Array, b: Array) -> bool:
+	if a.size() != b.size(): return false
+	for i in a.size():
+		if str(a[i][0]) != str(b[i][0]) or absf(float(a[i][1]) - float(b[i][1])) > 0.01: return false
+	return true
+
+
+# Independently determine whether a confirmed living Hunter owns stop n, without reading chart._nodes.
+func _expected_hunter_fac(n: Dictionary) -> String:
+	if c.jt(n.get("done")) or c.jt(n.get("hunterCleared")) or str(n["type"]) == "boss": return ""
+	var h = c.hunterRead()
+	if not (h is Dictionary) or c.jt(h.get("dead")) or float(c.z0(h.get("met"))) >= float(c.RUN["sector"]) or c.hunterBossOnly(h): return ""
+	if View.hunter_node_certainty(c, n, h) != "certain": return ""
+	var hf := str(h.get("fac", ""))
+	return hf if c.FACTIONS.has(hf) else ""
+
+
+func _expected_ships(n: Dictionary) -> Array:
+	if c.jt(n.get("done")): return []
+	var kind := str(n["type"])
+	var hfac := _expected_hunter_fac(n)
+	if kind in FIGHTS:
+		var fac := hfac if hfac != "" else str(c.or_(c.nodeFaction(n), c.RUN["map"]["fac"]))
+		var lv := int(chart._danger[n["id"]].get("level", 1)) if chart._danger.has(n["id"]) else int(chart.intel.danger(n).get("level", 1))
+		return System.fight_group(n, int(c.RUN["sector"]), lv).map(func(m):
+			return [chart._code_for(fac, chart._member_class(fac, m)), float(m["length"])])
+	if hfac != "":
+		var code: String = chart._code_for(hfac, "Cruiser")
+		return [] if code == "" else [[code, Map3D.GUARD_LEN]]
+	return []
+
+
+# The ships the map really put at this stop, read directly from its built 3D ShipView nodes.
 func _group(id: String) -> Array:
-	var fleet: Node = chart._nodes[id]["obj"].get_node_or_null("EnemyFleet")
-	if fleet == null or not c.findNode(id)["type"] in FIGHTS: return []   # a held stop below is a fight that this check turned into a yard
-	var fac: String = chart._nodes[id]["fac"]
-	return System.fight_group(c.findNode(id), int(c.RUN["sector"]), fleet.get_meta("danger_level", 0)).map(func(m):
-		return [chart._code_for(fac, chart._member_class(fac, m)), m["length"]])
+	if not chart._nodes.has(id): return []
+	var obj: Node = chart._nodes[id]["obj"]
+	var kind := str(c.findNode(id)["type"])
+	if kind in FIGHTS:
+		var fleet: Node = obj.get_node_or_null("EnemyFleet")
+		if fleet == null: return []
+		var out := []
+		for ship in fleet.get_children():
+			if ship.get_child_count() == 0: continue
+			var sv = ship.get_child(0)
+			out.append([str(sv.code), float(sv.L) * float(ship.scale.x)])
+		return out
+	var guard: Node = obj.get_node_or_null("HunterGuard")
+	if guard == null or guard.get_child_count() == 0: return []
+	var gsv = guard.get_child(0)
+	return [[str(gsv.code), float(gsv.L) * float(guard.scale.x)]]
 
 
 # View.stop's words for what the stop pays, as the marks they stand for.
@@ -241,8 +286,26 @@ func _card(id: String, tag: String) -> void:
 	if not danger.is_empty():
 		_check(squares.size() == 1 and squares[0].get_meta("lit", -1.0) == float(danger["level"]) and danger["level"] in [1, 2, 3, 4] and words.has("%s (estimate)" % danger["band"]),
 			where + ": %d of 4 squares and the band's word (%s)" % [danger["level"], text])
-	_check(_outlines() == ([] if stop["done"] else _group(id)), where + ": the outlines are the ships on the map (%s, %s)" % [_outlines(), _group(id)])
-	_check(n["type"] in FIGHTS or _outlines().is_empty(), where + ": no ships where the map has none")
+	var want_ships := [] if stop["done"] else _expected_ships(n)
+	var chart_ships := [] if stop["done"] else _group(id)
+	var card_ships := _outlines()
+	_check(_same_ships(card_ships, chart_ships), where + ": the outlines are the ships on the map (%s, %s)" % [card_ships, chart_ships])
+	_check(_same_ships(chart_ships, want_ships) and _same_ships(card_ships, want_ships), where + ": chart and card match expected faction and lengths (%s, %s, %s)" % [chart_ships, card_ships, want_ships])
+	var hfac := _expected_hunter_fac(n)
+	var guarded_service: bool = not (n["type"] in FIGHTS) and hfac != "" and not want_ships.is_empty()
+	if not (n["type"] in FIGHTS) and chart._nodes.has(id):
+		var obj: Node = chart._nodes[id]["obj"]
+		_check(obj.get_node_or_null("EnemyFleet") == null, where + ": a service never gets an EnemyFleet node")
+		var guard: Node = obj.get_node_or_null("HunterGuard")
+		_check((guard != null) == guarded_service, where + ": HunterGuard present only on confirmed guarded service")
+		if guarded_service:
+			var gauges: Array = _on_card(HullGauge)
+			_check(gauges.size() == 1 and is_equal_approx(float(gauges[0].custom_minimum_size.x), float(ui.px(49))) and is_equal_approx(float(gauges[0].get_meta("length", 0.0)), Map3D.GUARD_LEN),
+				where + ": guarded service shows one 49 px (3.5-unit) Hunter proxy silhouette")
+			_check(guard.find_children("*", "Light3D", true, false).is_empty(), where + ": HunterGuard adds no extra light")
+			var vis_nodes: Array = guard.find_children("*", "VisualInstance3D", true, false).filter(func(v): return not (v is Light3D))
+			_check(chart._nodes[id].has("parts") and vis_nodes.all(func(v): return chart._nodes[id]["parts"]["vis"].has(v)),
+				where + ": HunterGuard is cached in _parts for tier layer and dimming")
 	if n["type"] == "boss": flagships[tag] = _marks()
 	_check(_marks() == earned["marks"], where + ": the marks are what the victory pays (%s, %s)" % [_marks(), earned["marks"]])
 	_check(words.has("Keystone") == earned.get("keystone", false), where + ": only a Keystone pick bears its name")
@@ -251,7 +314,8 @@ func _card(id: String, tag: String) -> void:
 	_check(words.count("/") == maxi(0, _marks().count("crate") - 1), where + ": a slash between the two of a pair")
 	var diamonds: Array = _on_card(Control).map(func(x): return x.get_meta("mark", &"")).filter(func(m): return m in [&"hunter", &"hunter_hollow"])
 	var sure: StringName = &"hunter" if stop["hunter_certain"] else &"hunter_hollow"
-	_check(diamonds == ([] if not stop["hunter"] else ([sure] if n["type"] in FIGHTS else [sure, sure])), where + ": every diamond is filled for certain and hollow for possible (%s)" % [diamonds])
+	var want_diamonds: Array = [] if not stop["hunter"] else ([sure] if (n["type"] in FIGHTS or guarded_service) else [sure, sure])
+	_check(diamonds == want_diamonds, where + ": every diamond is filled for certain and hollow for possible (%s, want %s)" % [diamonds, want_diamonds])
 	# the words
 	var cores: Array = c.PATRONS.values().map(func(p): return p["short"])
 	_check(words.filter(func(w): return cores.has(w)) == ([] if earned["core"] == "" else [earned["core"]]), where + ": the core that pays has its name, and no other (%s, %s)" % [earned["core"], text])
@@ -334,11 +398,17 @@ func _states() -> void:
 	# the revived Eclipse Hunter waits at the last flagship, from afar and from the next stop
 	var keep := {}
 	for key in ["sector", "hunterAssign", "hunters", "hunter"]: keep[key] = c.RUN.get(key)
+	var keep_map_fac: String = str(c.RUN["map"]["fac"])
+	var boss_fac: String = "meridian" if keep_map_fac == "eclipse" else keep_map_fac
+	c.RUN["map"]["fac"] = boss_fac
 	var back: Dictionary = c.newHunter("eclipse")
 	back["revived"] = true
 	c.RUN.merge({"sector": 3, "hunterAssign": ["eclipse", "eclipse", "eclipse"], "hunters": {"eclipse": back}, "hunter": back}, true)
 	_hunter(0.0, false)
 	await _walk("rematch far off")
+	var boss_id := str(cols[-1][0]["id"])
+	_check(_group(boss_id)[0][0] == chart._code_for(boss_fac, chart._member_class(boss_fac, {"cls": "capital"})) and _group(boss_id)[0][0] != chart._code_for("eclipse", chart._member_class("eclipse", {"cls": "capital"})),
+		"rematch far off: Sector 3 boss keeps sector holder capital, never Eclipse Tomb-ark (%s)" % str(_group(boss_id)))
 	c.RUN["pos"] = cols[-2][0]["id"]
 	await _walk("rematch next")
 	_hunter(0.0, false, 3.0)
@@ -352,6 +422,7 @@ func _states() -> void:
 	await _walk("his second flagship")
 	c.RUN.boons.pop_back()
 	c.RUN.erase("keystone")
+	c.RUN["map"]["fac"] = keep_map_fac
 	for key in keep: c.RUN[key] = keep[key]
 	c.RUN["pos"] = start
 	# a hurt fleet and no repair on the way
@@ -377,6 +448,145 @@ func _states() -> void:
 		n["type"] = types[n["id"]][0]
 		if types[n["id"]][1] != null: n["rw"] = types[n["id"]][1]
 	await _refresh()
+	finished += 1
+
+
+# ---------------------------------------------------------------- H: P6-01 confirmed Hunter fork transitions
+func _hunter_fork_cases() -> void:
+	var before := _facts()
+	var saved_pos = c.RUN.get("pos")
+	var saved_picked := str(ui.picked)
+	var saved_assign = c.RUN["hunterAssign"].duplicate(true)
+	var saved_hunters = c.RUN["hunters"].duplicate(true)
+	var saved_hunter = c.RUN.get("hunter")
+	var saved_clock = c.RUN.get("hunterClock")
+	var saved_strike = c.RUN.get("hunterStrike")
+	var base_hunter: Dictionary = (saved_hunter as Dictionary).duplicate(true) if saved_hunter is Dictionary else c.hunterRead().duplicate(true)
+	var map_fac := str(c.RUN["map"]["fac"])
+	var alt_fac := "hullbreakers" if map_fac != "hullbreakers" else "eclipse"
+
+	# 1) Genuine rival raider vs early Hunter strike on that rival stop (hides linked patrol, keeps ambient patrols and nodeFaction).
+	var rival_stop: Dictionary = {}
+	for n in _stops():
+		if n["type"] == "battle" and int(n["col"]) >= 1 and c.nodeFaction(n) != map_fac:
+			rival_stop = n; break
+	_check(not rival_stop.is_empty(), "seeded map has a genuine rival raider stop")
+	if not rival_stop.is_empty():
+		var rid := str(rival_stop["id"])
+		var rival_fac := str(c.nodeFaction(rival_stop))
+		var r_parent := ""
+		for e in c.RUN["map"]["edges"]:
+			if str(e[1]) == rid: r_parent = str(e[0]); break
+		var hunter_fac := alt_fac if alt_fac != rival_fac else ("glasswrights" if rival_fac != "glasswrights" else "chorus")
+		var rh: Dictionary = base_hunter.duplicate(true)
+		rh["fac"] = hunter_fac; rh["dead"] = false; rh["revived"] = false
+		c.RUN["hunterAssign"] = [hunter_fac, hunter_fac, hunter_fac]
+		c.RUN["hunters"] = {hunter_fac: rh}
+		c.RUN["hunter"] = rh
+		c.RUN["pos"] = r_parent
+		_hunter(0.0, false, float(c.RUN["sector"]))
+		await _refresh()
+		var linked := chart._patrols.filter(func(pt): return pt.size() > 5 and str(pt[5]) == rid)
+		var ambient := chart._patrols.filter(func(pt): return pt.size() <= 5 or str(pt[5]) == "")
+		_check(not linked.is_empty() and linked.all(func(pt): return pt[0].visible) and ambient.size() >= 1 and ambient.all(func(pt): return pt[0].visible),
+			"genuine raider %s shows its linked rival patrol and ambient patrols" % rid)
+		var r_lead_fac: String = str(chart._nodes[rid]["obj"].get_node("EnemyFleet").get_child(0).get_child(0).u["fac"])
+		_check(r_lead_fac == rival_fac and _same_ships(_group(rid), _expected_ships(rival_stop)),
+			"genuine raider %s uses rival faction ships (%s vs %s)" % [rid, r_lead_fac, rival_fac])
+		_hunter(1.0, true, 0.0)
+		await _refresh()
+		var h_lead_fac: String = str(chart._nodes[rid]["obj"].get_node("EnemyFleet").get_child(0).get_child(0).u["fac"])
+		_check(h_lead_fac == hunter_fac and str(c.nodeFaction(rival_stop)) == rival_fac,
+			"early strike swaps chart fleet to Hunter faction %s without mutating C.nodeFaction %s" % [h_lead_fac, rival_fac])
+		_check(linked.all(func(pt): return not pt[0].visible) and ambient.all(func(pt): return pt[0].visible),
+			"confirmed early strike on %s hides its rival patrol while keeping ambient patrols" % rid)
+		await _hover(rid)
+		_card(rid, "early strike on rival")
+		_hunter(0.0, false, float(c.RUN["sector"]))
+		await _refresh()
+		_check(linked.all(func(pt): return pt[0].visible), "after Hunter clears, genuine rival patrol on %s returns" % rid)
+
+	# 2) Possible-to-certain transition with MATCHING factions (Hunter faction == sector holder) on a service stop.
+	var same_h: Dictionary = base_hunter.duplicate(true)
+	same_h["fac"] = map_fac; same_h["dead"] = false; same_h["revived"] = false
+	c.RUN["hunterAssign"] = [map_fac, map_fac, map_fac]
+	c.RUN["hunters"] = {map_fac: same_h}
+	c.RUN["hunter"] = same_h
+	var cols: Array = c.RUN["map"]["cols"]
+	var c4_stop: Dictionary = cols[-3][0]
+	for cand in cols[-3]:
+		if c.nodeFaction(cand) == map_fac:
+			c4_stop = cand; break
+	var c4_id := str(c4_stop["id"])
+	var c4_kind := str(c4_stop["type"])
+	var c4_rw = c4_stop.get("rw")
+	var c4_parent := ""
+	for e in c.RUN["map"]["edges"]:
+		if str(e[1]) == c4_id: c4_parent = str(e[0]); break
+	c4_stop["type"] = "shipyard"
+	c4_stop.erase("rw")
+	c.RUN["pos"] = saved_pos
+	_hunter(0.0, false)
+	await _refresh()
+	_check(View.hunter_node_certainty(c, c4_stop) == "possible" and chart._nodes[c4_id]["obj"].get_node_or_null("HunterGuard") == null,
+		"matching-fac possible service %s has no HunterGuard" % c4_id)
+	await _hover(c4_id)
+	_card(c4_id, "matching possible yard")
+	c.RUN["pos"] = c4_parent
+	await _refresh()
+	_check(View.hunter_node_certainty(c, c4_stop) == "certain" and chart._nodes[c4_id]["obj"].get_node_or_null("HunterGuard") != null,
+		"matching-fac possible->certain service %s rebuilds and attaches HunterGuard" % c4_id)
+	await _hover(c4_id)
+	_card(c4_id, "matching certain yard")
+
+	# 3) Cleared service removes HunterGuard while keeping the service intact.
+	c4_stop["hunterCleared"] = true
+	await _refresh()
+	chart._fill_card(c4_stop)
+	_check(chart._nodes[c4_id]["obj"].get_node_or_null("HunterGuard") == null and chart._nodes[c4_id]["obj"].get_node_or_null("EnemyFleet") == null,
+		"cleared service %s drops HunterGuard and stays readable" % c4_id)
+	_check(_outlines().is_empty(), "cleared service card shows zero silhouettes")
+	c4_stop.erase("hunterCleared")
+
+	# 4) Ordinary retreat + suspended return keeps confirmed HunterGuard and card estimate; delayed remake after clear drops it.
+	var alt_h: Dictionary = base_hunter.duplicate(true)
+	alt_h["fac"] = alt_fac; alt_h["dead"] = false; alt_h["revived"] = false
+	c.RUN["hunterAssign"] = [alt_fac, alt_fac, alt_fac]
+	c.RUN["hunters"] = {alt_fac: alt_h}
+	c.RUN["hunter"] = alt_h
+	_hunter(0.0, false)
+	alt_h["gloat"] = "retreat"
+	await _refresh()
+	_check(chart._nodes[c4_id]["obj"].get_node_or_null("HunterGuard") != null, "retreat keeps HunterGuard on %s" % c4_id)
+	chart.release_for_battle()
+	chart.restore_after_battle()
+	chart.sync()
+	var deadline := Time.get_ticks_msec() + 30000
+	while chart.loading and Time.get_ticks_msec() < deadline: await process_frame
+	if chart._arrival_tween != null: chart._arrival_tween.kill()
+	chart._cam_focus = Vector3.ZERO; chart._cam_zoom = 1.0; chart._live_frame(0.2)
+	await _frames(4)
+	_check(chart._nodes[c4_id]["obj"].get_node_or_null("HunterGuard") != null, "suspended return after retreat restores HunterGuard on %s" % c4_id)
+	await _hover(c4_id)
+	_card(c4_id, "retreat suspend yard")
+	alt_h["met"] = float(c.RUN["sector"])
+	chart._remake_stop(c4_id)
+	await _frames(2)
+	_check(chart._nodes[c4_id]["obj"].get_node_or_null("HunterGuard") == null, "late remake after Hunter is gone drops HunterGuard")
+	c4_stop["type"] = c4_kind
+	if c4_rw != null: c4_stop["rw"] = c4_rw
+
+	# Restore run state cleanly.
+	await _hover("")
+	c.RUN["pos"] = saved_pos
+	c.RUN["hunterAssign"] = saved_assign
+	c.RUN["hunters"] = saved_hunters
+	c.RUN["hunter"] = saved_hunter
+	c.RUN["hunterClock"] = saved_clock
+	c.RUN["hunterStrike"] = saved_strike
+	ui.picked = saved_picked
+	await _refresh()
+	_check(_facts() == before, "hunter fork checks restore run, profile and dice")
 	finished += 1
 
 
@@ -408,7 +618,7 @@ func _odd_stops() -> void:
 			chart._fill_card(n)
 			chart.card.reset_size()
 			var guaranteed: bool = kind == "boss"
-			_check(_marks().has("command") == guaranteed and _words().has("Keystone") == guaranteed and _outlines() == _group(n["id"]),
+			_check(_marks().has("command") == guaranteed and _words().has("Keystone") == guaranteed and _same_ships(_outlines(), _group(n["id"])),
 				"old save: only the flagship guarantees a Keystone with reward %s (%s)" % [old, _marks()])
 			_check(_marks() == _paid(View.stop(c, n)), "old save: the marks are still View.stop's reward")
 		n["rw"] = rw
@@ -429,7 +639,7 @@ func _odd_stops() -> void:
 	chart._nodes = {}
 	chart._fill_card(stop)
 	chart._nodes = built
-	_check(_outlines() == _group(stop["id"]) and _marks() == _paid(View.stop(c, stop)), "a card filled before the map has built its stops is the same card (%s)" % [_outlines()])
+	_check(_same_ships(_outlines(), _group(stop["id"])) and _marks() == _paid(View.stop(c, stop)), "a card filled before the map has built its stops is the same card (%s)" % [_outlines()])
 	await _refresh()
 	finished += 1
 
@@ -632,7 +842,7 @@ func _fits() -> void:
 					chart._fill_card(n)
 					tried += 1
 					_check(chart.card.get_combined_minimum_size().y <= WINDOW.y - 2 * ui.px(8), "%d%%: the card of a %s is not taller than the window (%s)" % [int(scale * 100), kind, chart.card.get_combined_minimum_size().y])
-					_check(chart.card_box.get_combined_minimum_size().x == ui.px(372) and _outlines() == _group(n["id"]) and _outlines().all(func(o): return o[0] != ""),
+					_check(chart.card_box.get_combined_minimum_size().x == ui.px(372) and _same_ships(_outlines(), _expected_ships(n)) and _outlines().all(func(o): return o[0] != ""),
 						"%d%%: a %s %s for %s fits the card (%s of %d, %s)" % [int(scale * 100), theirs, kind, core, chart.card_box.get_combined_minimum_size().x, ui.px(372), _outlines()])
 			chart._nodes[n["id"]]["fac"] = fac
 			c.RUN["map"]["fac"] = sector

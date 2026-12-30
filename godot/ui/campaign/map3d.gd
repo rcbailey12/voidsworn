@@ -33,6 +33,7 @@ const TOKEN_FLAGSHIP_LEN := 8.5   # your fleet marker: the flagship's hull
 const TOKEN_ESCORT_LEN := 4.6     # and each of up to two escorts
 const SHIPYARD_LEN := 6.4         # the largest station node's structure (a shipyard gantry)
 const DRYDOCK_LEN := 5.2
+const GUARD_LEN := 3.5            # confirmed Hunter Cruiser proxy beside a guarded service (49 design px on card)
 const REGION_NEBULA_SPREAD := 10.0        # a nebula region's cloud bank
 const REGION_NEBULA_LANDMARK_SPREAD := 5.0
 const WORLD_PLANET_RADIUS := 5.8          # Issue 3114 Run 2: recessed background world (~51% Run 1 screen diameter)
@@ -627,6 +628,42 @@ func _without(path: String) -> bool:   # _late, for a part being made: the stop 
 	_missed.append(path)
 	return true
 
+func _live_node(id: String) -> Dictionary:
+	var C = _C()
+	if C != null and C.RUN is Dictionary:
+		var found = C.findNode(id)
+		if found is Dictionary: return found
+	return _nodes[id]["n"] if _nodes.has(id) else {}
+
+func _base_rival(C, n: Dictionary) -> String:
+	if str(n.get("type", "")) != "battle" or C.RUN.get("foes") == null: return ""
+	var f := str(C.nodeFaction(n))
+	return f if f != str(C.RUN["map"]["fac"]) and C.FACTIONS.has(f) else ""
+
+# One read-only stop description shared across _sector_files, _add_node, _refresh, and _card_ships.
+func _stop_desc(n: Dictionary, level_override := -1) -> Dictionary:
+	var C = _C()
+	var kind := str(n.get("type", ""))
+	var done := bool(C.jt(n.get("done")))
+	var cleared := bool(C.jt(n.get("hunterCleared")))
+	var is_fight := kind in ["battle", "elite", "boss"]
+	var is_service := kind in ["shipyard", "drydock", "event"]
+	var theirs := str(C.RUN["map"].get("fac", "meridian"))
+	var base_fac := str(C.nodeFaction(n)) if is_fight else ""
+	if base_fac == "": base_fac = theirs
+	var N = View.hunter_read(C)
+	var certainty := "" if done else View.hunter_node_certainty(C, n, N)
+	var hfac := ""
+	if not done and not cleared and kind != "boss" and certainty == "certain" and N is Dictionary:
+		var cand := str(N.get("fac", ""))
+		if not C.jt(N.get("dead")) and float(C.z0(N.get("met"))) < float(C.RUN.get("sector", 1)) and not C.hunterBossOnly(N) and C.FACTIONS.has(cand):
+			hfac = cand
+	var role := ("hunter_fight" if hfac != "" else "fight") if is_fight else ("hunter_guard" if is_service and hfac != "" else "service")
+	var danger_lv := 0
+	if is_fight:
+		danger_lv = level_override if level_override > 0 else (int(intel.danger(n).get("level", 1)) if intel != null else 1)
+	return {"type": kind, "role": role, "certainty": certainty, "fac": hfac if hfac != "" else base_fac, "base_fac": base_fac, "danger": danger_lv, "done": done}
+
 func _sector_files(SV) -> Array[String]:
 	var C = _C(); var m = C.RUN["map"]; var theirs = m.get("fac", "meridian")
 	var out: Array[String] = []
@@ -636,18 +673,19 @@ func _sector_files(SV) -> Array[String]:
 		if ship != null: want.append([C.factionOfTpl(ship["tpl"]), str(C.HULLS[ship["tpl"]].get("cls", "Frigate"))])
 	for col in m["cols"]:
 		for n in col:
-			match n["type"]:
+			var desc := _stop_desc(n)
+			match desc["type"]:
 				"event": out.append(Props.EVENT_BEACON)
 				"shipyard":
 					want.append([C.RUN["fac"], "Cruiser"])
 					out.append(Props.Podium.bay_kit_path_for(C.RUN["fac"]))
 				"drydock": want.append([C.RUN["fac"], "Frigate"])
 				"battle", "elite", "boss":
-					var fac = C.nodeFaction(n)
-					if fac == "": fac = theirs
-					want.append([fac, "Frigate"])
-					for member in System.fight_group(n, int(C.RUN["sector"]), int(intel.danger(n).get("level", 1))):
-						want.append([fac, _member_class(fac, member)])
+					want.append([desc["base_fac"], "Frigate"])
+					for member in System.fight_group(n, int(C.RUN["sector"]), int(desc["danger"])):
+						want.append([desc["fac"], _member_class(desc["fac"], member)])
+			if desc["role"] == "hunter_guard":
+				want.append([desc["fac"], "Cruiser"])
 	for ship in want: out.append(SV.hull_path({"fac": ship[0], "cls": ship[1]}))
 	match str(m.get("region", "")):
 		"boneyard":   # as _boneyard_wreck_specs picks them: up to four fleets that have a hull, then nine wrecks among them
@@ -1591,15 +1629,20 @@ func _add_jump_gate(m: Dictionary) -> void:
 	root3.add_child(spur_mi)
 
 # ---------------- stop scenes ----------------
+func _approach_heading(n: Dictionary) -> Dictionary:
+	var before := _pos({"col": maxf(-1.0, float(n["col"]) - 1.0), "y": 0.5})
+	var toward := before - _pos(n)
+	toward.y = 0.0
+	toward = toward.normalized() if toward.length_squared() > 1e-4 else Vector3(-1.0, 0.0, 0.0)
+	return {"toward": toward, "heading": atan2(-toward.z, toward.x)}
+
 # Bows point toward the preceding leg, where the player approaches from. ShipView's bow is local +X.
-func _enemy_fleet(obj: Node3D, n: Dictionary, fac: String) -> float:
+func _enemy_fleet(obj: Node3D, n: Dictionary, fac: String, level := -1) -> float:
 	var t = str(n["type"])
-	var before = _pos({"col": maxf(-1.0, float(n["col"]) - 1.0), "y": 0.5})
-	var toward = (before - _pos(n)).normalized()
-	var heading = atan2(-toward.z, toward.x)
+	var heading := float(_approach_heading(n)["heading"])
 	var formation = Node3D.new(); formation.name = "EnemyFleet"; formation.rotation.y = heading
 	obj.add_child(formation)
-	var level = int(intel.danger(n).get("level", 1))
+	if level <= 0: level = int(intel.danger(n).get("level", 1))
 	formation.set_meta("danger_level", level)
 	var group = System.fight_group(n, int(_C().RUN["sector"]), level)
 	for i in group.size():
@@ -1645,18 +1688,39 @@ func _shipyard(obj: Node3D, fac: String) -> Node3D:
 		yard.add_child(hull)
 	return yard
 
-func _add_node(n: Dictionary) -> void:
+func _add_hunter_guard(obj: Node3D, n: Dictionary, p: Vector3, fac: String) -> void:
+	if _code_for(fac, "Cruiser") == "": return
+	var ap := _approach_heading(n)
+	var fwd: Vector3 = ap["toward"]
+	var side := Vector3.UP.cross(fwd).normalized()
+	var sun_r := float(sys.sun_core_radius(SUN_R)) * float(sys.approach["disc_outer"]) + 2.0
+	var off := Vector3.INF
+	for sign_s: float in [1.0, -1.0]:
+		var cand := fwd * 1.4 + side * (3.5 * sign_s) + Vector3(0.0, 1.8, 0.0)
+		if (p + cand).distance_to(sys.sun_pos) >= sun_r:
+			off = cand
+			break
+	if not off.is_finite(): return
+	var guard := _hull(fac, "Cruiser", GUARD_LEN)
+	if guard == null: return
+	guard.name = "HunterGuard"
+	guard.position = off
+	guard.rotation.y = float(ap["heading"])
+	obj.add_child(guard)
+	_map_ship_rim(guard)
+
+func _add_node(n: Dictionary, desc0: Dictionary = {}) -> void:
 	_missed.clear()
 	_rng.seed = hash(_base_sig + "|" + str(n["id"]))
 	var C = _C(); var pp = _polar(n); var p = _pos(n); var obj = Node3D.new(); obj.position = p; root3.add_child(obj)
-	var t = n["type"]; var mats = []; var top = 2.0
+	var desc: Dictionary = desc0 if not desc0.is_empty() else _stop_desc(n)
+	var t: String = desc["type"]; var mats = []; var top = 2.0
 	var gold = Color("#d0a64b"); var teal = Color("#5fb3a6"); var cyan = Color("#62ccff")
 	var fight = t in ["battle", "elite", "boss"]
 	var needs_fill: bool = t == "drydock"
-	var nfac = C.nodeFaction(n) if fight else ""
-	var d = {"n": n, "pos": p, "theta": pp.x, "r": pp.y, "fac": nfac if nfac != "" else str(C.RUN["map"]["fac"])}
+	var d = {"n": n, "pos": p, "theta": pp.x, "r": pp.y, "fac": desc["fac"], "desc": desc}
 	if fight:
-		top = _enemy_fleet(obj, n, d["fac"])
+		top = _enemy_fleet(obj, n, desc["fac"], int(desc["danger"]))
 	else:
 		match t:
 			"shipyard":
@@ -1679,6 +1743,8 @@ func _add_node(n: Dictionary) -> void:
 				if not _without(Props.EVENT_BEACON): props.event_beacon(obj).position = Vector3(0, 1.8, 0)
 				sys.glow(obj, cyan, 3.4, Vector3(0, 1.8, 0), 2.2, 0.8, 1.0)
 				top = 3.2
+		if desc["role"] == "hunter_guard":
+			_add_hunter_guard(obj, n, p, desc["fac"])
 	# a soft cool fill over built stops, so their plating reads on the side away from the Hollow Sun
 	if needs_fill:
 		var fl = OmniLight3D.new(); fl.light_color = Color(0.7, 0.78, 1.0); fl.light_energy = 3.4; fl.omni_range = 16.0; fl.omni_attenuation = 1.1
@@ -1690,11 +1756,10 @@ func _add_node(n: Dictionary) -> void:
 	var big = RING_R * (1.55 if t == "boss" else 1.0)
 	var plate: MeshInstance3D = sys.glow(obj, BACKPLATE, big * 5.0, Vector3(0, top * 0.45, 0) - CAM_DIR * 4.0, 1.4, BACKPLATE_GAIN)
 	plate.name = "Backplate"
-	var rival = null
-	if t == "battle" and C.RUN.get("foes") != null:
-		var f = C.nodeFaction(n)
-		if f != C.RUN["map"]["fac"] and C.FACTIONS.has(f): rival = f
-	d.merge({"obj": obj, "mats": mats, "top": top, "rival": rival, "ring_r": big, "tier": -1, "sc": 1.0, "hunter": false})
+	var base_rival := _base_rival(C, n)
+	var rival = null if base_rival == "" or desc["role"] == "hunter_fight" else base_rival
+	d.merge({"obj": obj, "mats": mats, "top": top, "rival": rival, "base_rival": base_rival, "ring_r": big, "tier": -1, "sc": 1.0,
+		"hunter": desc["certainty"] != "", "hunter_certain": desc["certainty"] == "certain"})
 	# Refresh can replace a single stop. Keep its rotating parts with that stop.
 	var spinners := []
 	for part in [["body/spin", 0.08], ["moon", 0.22], ["spin", 0.3], ["spin2", 0.8]]:
@@ -1709,12 +1774,20 @@ func _ready_stop() -> String:   # a stop made without a model whose file is here
 		if not _nodes[id]["waits"].all(_late): return id
 	return ""
 
-func _remake_stop(id: String) -> void:   # _refresh then gives it its tier, light and size
+func _replace_stop(id: String, n: Dictionary, desc: Dictionary) -> void:
 	var old: Node3D = _nodes[id]["obj"]
 	var stays := func(part): return is_instance_valid(part[0]) and not old.is_ancestor_of(part[0])
-	_drones = _drones.filter(stays); props.blinkers = props.blinkers.filter(stays)
-	root3.remove_child(old); old.queue_free()
-	_add_node(_nodes[id]["n"])
+	_drones = _drones.filter(stays)
+	if props != null: props.blinkers = props.blinkers.filter(stays)
+	if old.get_parent() == root3: root3.remove_child(old)
+	old.queue_free()
+	_add_node(n, desc)
+
+func _remake_stop(id: String) -> void:   # _refresh then gives it its tier, light and size
+	if not _nodes.has(id) or root3 == null or _C() == null or _C().RUN == null: return
+	var n := _live_node(id)
+	if n.is_empty(): return
+	_replace_stop(id, n, _stop_desc(n))
 	_refresh()
 
 func _torus(r0: float, r1: float) -> TorusMesh:
@@ -1816,8 +1889,9 @@ func _add_patrols(gen := 0) -> bool:
 	var C = _C(); var fac = C.RUN["map"]["fac"]
 	for id in _nodes:
 		var d = _nodes[id]
-		if d["rival"] != null and not C.jt(d["n"].get("done")):
-			_patrol(d["rival"], d["pos"], 4.2, 0.35)
+		var rfac := str(d.get("base_rival", ""))
+		if rfac != "" and not C.jt(d["n"].get("done")):
+			_patrol(rfac, d["pos"], 4.2, 0.35, str(id), d["rival"] != null)
 			if not await _breath(gen): return false
 	var far = []
 	for id in _nodes:
@@ -1826,7 +1900,7 @@ func _add_patrols(gen := 0) -> bool:
 		_patrol(fac, far[_rng.randi() % far.size()] + Vector3(0, 0, _rng.randf_range(-4, 4)), _rng.randf_range(5.5, 7.5), _rng.randf_range(0.15, 0.25))
 		if not await _breath(gen): return false
 	return true
-func _patrol(fac: String, c: Vector3, r: float, sp: float) -> void:
+func _patrol(fac: String, c: Vector3, r: float, sp: float, stop_id := "", shown := true) -> void:
 	var L = System.look(fac)
 	var node = _hull(fac, "Frigate", 3.0)
 	if node == null:
@@ -1839,8 +1913,9 @@ func _patrol(fac: String, c: Vector3, r: float, sp: float) -> void:
 	node.scale *= 0.8
 	var lt = OmniLight3D.new(); lt.light_color = L["light"]; lt.light_energy = 0.3; lt.omni_range = 3.0; lt.light_cull_mask = LAYER_AHEAD; node.add_child(lt)
 	if int(L["look"]) == 1: _sync_lights.append([lt, 0.3])
+	node.visible = shown
 	root3.add_child(node)
-	_patrols.append([node, c + Vector3(0, 2.6, 0), r, sp, _rng.randf() * TAU])
+	_patrols.append([node, c + Vector3(0, 2.6, 0), r, sp, _rng.randf() * TAU, stop_id])
 func _token_fleet() -> Array:   # the ships the marker shows: the flagship (null without one), then the two biggest others
 	var C = _C(); var fs = C.flagshipOf()
 	var esc = C.RUN["fleet"].filter(func(x): return fs == null or x["uid"] != fs["uid"])
@@ -1943,24 +2018,48 @@ func _find_reachable() -> void:
 		if _reachable.has(id): continue
 		_reachable[id] = true
 		pending.append_array(next.get(id, []))
+func _stop_changed(d: Dictionary, desc: Dictionary) -> bool:
+	var prev: Dictionary = d.get("desc", {})
+	if prev.get("type", "") != desc["type"] or prev.get("role", "") != desc["role"] \
+			or prev.get("certainty", "") != desc["certainty"] or prev.get("fac", "") != desc["fac"] \
+			or int(prev.get("danger", -1)) != int(desc["danger"]) or str(d.get("fac", "")) != str(desc["fac"]):
+		return true
+	if desc["type"] in ["battle", "elite", "boss"]:
+		var fleet: Node = d["obj"].get_node_or_null("EnemyFleet")
+		if fleet == null or not fleet.has_meta("danger_level") or int(fleet.get_meta("danger_level", -1)) != int(desc["danger"]):
+			return true
+	return false
+
+func _refresh_patrols() -> void:
+	var C = _C()
+	for pt in _patrols:
+		if pt.size() > 5 and str(pt[5]) != "" and is_instance_valid(pt[0]):
+			var pid := str(pt[5])
+			pt[0].visible = _nodes.has(pid) and _nodes[pid]["rival"] != null and not C.jt(_nodes[pid]["n"].get("done"))
+
 func _refresh() -> void:
 	var C = _C(); var av = _avail(); _card_key = ""
 	_find_reachable()
 	_danger.clear()
 	_kb_order.clear()
-	for id in _nodes:
-		var d = _nodes[id]; var n = d["n"]; var done = C.jt(n.get("done"))
-		var fleet = d["obj"].get_node_or_null("EnemyFleet")
-		if n["type"] in ["battle", "elite", "boss"] and (d["fac"] != C.nodeFaction(n) or fleet == null or not fleet.has_meta("danger_level") or fleet.get_meta("danger_level") != int(intel.danger(n).get("level", 1))):
-			root3.remove_child(d["obj"]); d["obj"].queue_free()
-			_add_node(n); d = _nodes[id]
+	for id in _nodes.keys():
+		var d: Dictionary = _nodes[id]
+		var n: Dictionary = _live_node(str(id))
+		var desc: Dictionary = _stop_desc(n)
+		var done: bool = desc["done"]
+		if _stop_changed(d, desc):
+			_replace_stop(str(id), n, desc)
+			d = _nodes[id]
+		else:
+			d["n"] = n
+			d["desc"] = desc
 		var current = C.RUN.get("pos") == id
 		_set_tier(d, _tier_of(n, av))
 		if not done: _danger[id] = intel.danger(n)
-		var h_cert := "" if done else View.hunter_node_certainty(C, n)
-		d["hunter"] = h_cert != ""   # issue 1175: rest and event stops in column 4 too
-		d["hunter_certain"] = h_cert == "certain"   # issue 4388: filled diamond only when guaranteed next or sole bottleneck
+		d["hunter"] = desc["certainty"] != ""   # issue 1175: rest and event stops in column 4 too
+		d["hunter_certain"] = desc["certainty"] == "certain"   # issue 4388: filled diamond only when guaranteed next or sole bottleneck
 		if not done or current: _kb_order.append(id)
+	_refresh_patrols()
 	_kb_order.sort_custom(func(a, b):
 		var na = _nodes[a]["n"]; var nb = _nodes[b]["n"]
 		return float(na["col"]) < float(nb["col"]) if float(na["col"]) != float(nb["col"]) else float(na["y"]) < float(nb["y"]))
@@ -2763,9 +2862,17 @@ func _update_card() -> void:
 	var his := bool(_nodes[_hot].get("hunter", false))
 	if _avail().has(_hot) and (_hot_by_row or not his and (_hot_by_key or _hot == str(ui.picked))):
 		_hide_card(); return
-	var ck = _hot + "|" + str(_routes.size()) + "|" + str(_danger.get(_hot, {}).get("ratio", 0)) + "|" + str(ui.k)
+	var nd: Dictionary = _nodes[_hot]
+	var d_role := ""
+	var d_fac := ""
+	if nd.has("desc"):
+		var d_desc: Dictionary = nd["desc"]
+		d_role = str(d_desc["role"])
+		d_fac = str(d_desc["fac"])
+	var ratio: Variant = _danger[_hot].get("ratio", 0) if _danger.has(_hot) else 0
+	var ck = _hot + "|" + str(_routes.size()) + "|" + str(ratio) + "|" + d_role + "|" + d_fac + "|" + str(ui.k)
 	if ck != _card_key:   # the words only change with the stop, its routes or its danger
-		_card_key = ck; _fill_card(_nodes[_hot]["n"])
+		_card_key = ck; _fill_card(_live_node(_hot))
 		_card_layout_dirty = true
 	card.visible = true
 	if _card_layout_dirty:
@@ -2793,13 +2900,19 @@ func _fill_card(n: Dictionary) -> void:
 	card.add_theme_stylebox_override("panel", GS.tip(ui.k))
 	StopCard.fill(card_box, ui, n, {"danger": _danger.get(id, {}), "ships": _card_ships(n), "next": _avail().has(id),
 		"cut_off": not _reachable.has(id), "routes": _routes, "no_repair": NO_REPAIR if intel != null and intel.fleet_condition()["hurt"] else ""})
-# The ships _enemy_fleet put at this stop: the same seeded group, classes and hull codes, so the card and the map always agree.
+# The ships _add_node put at this stop: the same seeded group (or confirmed Hunter Cruiser guard), so card and map agree.
 func _card_ships(n: Dictionary) -> Array:
-	var C = _C()
-	if C.jt(n.get("done")) or not n["type"] in ["battle", "elite", "boss"]: return []
-	var fac = C.or_(C.nodeFaction(n), C.RUN["map"]["fac"])
-	return System.fight_group(n, int(C.RUN["sector"]), int(_danger.get(n["id"], {}).get("level", 1))).map(func(member):
-		return {"code": _code_for(fac, _member_class(fac, member)), "length": member["length"]})
+	var id := str(n.get("id", ""))
+	var lv := int(_danger[id].get("level", 1)) if _danger.has(id) else -1
+	var desc := _stop_desc(n, lv)
+	if desc["done"]: return []
+	if desc["role"] in ["fight", "hunter_fight"]:
+		return System.fight_group(n, int(_C().RUN["sector"]), int(desc["danger"])).map(func(member):
+			return {"code": _code_for(desc["fac"], _member_class(desc["fac"], member)), "length": member["length"]})
+	if desc["role"] == "hunter_guard":
+		var code := _code_for(desc["fac"], "Cruiser")
+		return [] if code == "" else [{"code": code, "length": GUARD_LEN}]
+	return []
 
 # ---------------- input: hover previews a stop, click picks a route, double-click or Enter and Space fly it ----------------
 func _set_hot(h: String) -> void:
