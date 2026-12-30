@@ -17,6 +17,7 @@ const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const Kit := preload("res://ui/theme/t3_kit.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const WeaponCard := preload("res://ui/theme/t3/t3_weapon_card.gd")
+const HoverMiniCard := preload("res://ui/battle/hover_mini_card.gd")
 const ThreatPill := preload("res://ui/battle/threat_pill.gd")
 const BattlePlanCard := preload("res://ui/battle/battle_plan_card.gd")
 const BossFocus := preload("res://ui/battle/boss_focus.gd")
@@ -90,6 +91,7 @@ var _log_follow_folded := false
 var banner_lbl: Label
 var tip: PanelContainer
 var tip_text: RichTextLabel
+var tip_card: HoverMiniCard; var _tip_card_data: Dictionary = {}
 var dtip: PanelContainer            # the "more on hover" layer of the ship that is up
 var dtip_text: RichTextLabel
 var dtip_gun: WeaponCard             # issue 4788: a gun's hover, drawn, in place of its words
@@ -651,7 +653,7 @@ func _rebuild() -> void:
 	var keep := {
 		"banner": banner_lbl.text, "banner_col": banner_lbl.get_theme_color("font_color"), "banner_a": banner_lbl.modulate.a,
 		"toast": toast_lbl.text, "toast_a": toast_lbl.modulate.a,
-		"tip": tip_text.text if tip != null and tip.visible else ""}
+		"tip": tip_text.text if tip != null and tip.visible and tip_text != null and tip_text.visible else ""}
 	var fleet_page: int = ledger.fleet_page
 	var fleet_id: String = ledger._fleet_id
 	var fleet_folded: bool = ledger.fleet_collapsed
@@ -690,6 +692,7 @@ func _rebuild() -> void:
 	ask_panel = null
 	k = nk
 	_watch_hot = false
+	_tip_card_data = {}
 	_lb_simple = false
 	_lb_ledger_rev = -1
 	_lb_ledger_ref = null
@@ -1688,6 +1691,9 @@ func _build_tip() -> void:
 	tip_text.add_theme_font_size_override("normal_font_size", s(18))
 	tip_text.add_theme_font_size_override("bold_font_size", s(18))
 	tip.add_child(tip_text)
+	tip_card = HoverMiniCard.new(); tip_card.hide(); tip.add_child(tip_card)
+	tip.visibility_changed.connect(func() -> void:
+		if not tip.visible and (not _tip_card_data.is_empty() or (tip_card != null and tip_card.visible)): hide_tip())
 	root.add_child(tip)
 	# the sheet's hover layer: what moved off the sheet (the captain, armour, evasion and turns behind the ship's name; a
 	# gun's damage and cost; the target's shields; the Hunter; the keys)
@@ -1840,34 +1846,32 @@ static func clear_tip_position(preferred: Vector2, size: Vector2, bounds: Rect2,
 	return best
 
 
-func show_tip(bb: String, at: Vector2) -> void:
-	if bb == "" or bool(_last.get("letterbox", false)) or cinematic or is_instance_valid(endcard) or _menu_up():
-		tip.visible = false
-		return
+func hide_tip() -> void:
+	_tip_card_data = {}; _tip_vp = Vector2.ZERO
+	if tip_card != null: tip_card.clear(); tip_card.hide()
+	if tip_text != null: tip_text.scroll_active = false; tip_text.fit_content = true; tip_text.custom_minimum_size.y = 0; tip_text.get_v_scroll_bar().value = 0.0
+	if tip != null and tip.visible: tip.visible = false
+func show_tip(bb: String, at: Vector2) -> void: show_tip_card(bb, at, {})
+func show_tip_card(bb: String, at: Vector2, card: Dictionary) -> void:
+	if tip == null or root == null: return
+	if (bb == "" and card.is_empty()) or bool(_last.get("letterbox", false)) or cinematic or is_instance_valid(endcard) or _menu_up(): hide_tip(); return
 	var vs := root.get_viewport_rect().size
+	if not card.is_empty() and tip_card != null and tip_card.setup(card, k, minf(float(s(HoverMiniCard.WIDTH)), maxf(float(s(220)), vs.x - tip.get_theme_stylebox("panel").get_minimum_size().x - float(s(20)))), self):
+		_tip_card_data = card.duplicate(true); tip_text.scroll_active = false; tip_text.fit_content = true; tip_text.custom_minimum_size.y = 0; tip_text.get_v_scroll_bar().value = 0.0; tip_text.text = ""; tip_text.visible = false; tip_card.visible = true; _tip_vp = vs; tip.visible = true; tip.reset_size(); _tip_at = at; _place_tip(); return
+	if bb == "": hide_tip(); return
+	_tip_card_data = {}
+	if tip_card != null: tip_card.clear(); tip_card.hide()
 	var rb := recol(bb)
-	if tip_text.text != rb or _tip_vp != vs:
-		_fit_hover(tip, tip_text, rb, 340)
-		_tip_vp = vs
-	elif not tip.visible and tip_text.scroll_active:
-		tip_text.scroll_to_line(0)
-	tip.visible = true
-	tip.reset_size()
-	_tip_at = at
-	_place_tip()
-
-
+	if not tip_text.visible or tip_text.text != rb or _tip_vp != vs: tip_text.visible = true; _fit_hover(tip, tip_text, rb, 340); _tip_vp = vs
+	elif not tip.visible and tip_text.scroll_active: tip_text.scroll_to_line(0)
+	tip.visible = true; tip.reset_size(); _tip_at = at; _place_tip()
 func _refit_hovers() -> void:
-	if root == null:
-		return
+	if root == null: return
 	var vs := root.get_viewport_rect().size
-	if dtip != null and dtip.visible and dtip_text != null and dtip_text.text != "" and _dtip_vp != vs:
-		_ledger_tip(dtip_text.text, _dtip_at, dtip_gun.spec if dtip_gun.visible else {})
-	if tip != null and tip.visible and tip_text != null and tip_text.text != "" and _tip_vp != vs:
-		_fit_hover(tip, tip_text, tip_text.text, 340)
-		_tip_vp = vs
-		tip.reset_size()
-		_place_tip()
+	if dtip != null and dtip.visible and dtip_text != null and dtip_text.text != "" and _dtip_vp != vs: _ledger_tip(dtip_text.text, _dtip_at, dtip_gun.spec if dtip_gun.visible else {})
+	if tip != null and tip.visible and _tip_vp != vs:
+		if tip_card != null and tip_card.visible: show_tip_card("", _tip_at, _tip_card_data)
+		elif tip_text != null and tip_text.text != "": _fit_hover(tip, tip_text, tip_text.text, 340); _tip_vp = vs; tip.reset_size(); _place_tip()
 
 
 func _input(e: InputEvent) -> void:
@@ -1888,7 +1892,7 @@ func _input(e: InputEvent) -> void:
 		if _scroll_tip(dtip_text, dir):
 			get_viewport().set_input_as_handled()
 			return
-	if tip != null and tip.visible and tip_text != null and tip_text.scroll_active:
+	if tip != null and tip.visible and tip_text != null and tip_text.visible and tip_text.scroll_active:
 		if _scroll_tip(tip_text, dir):
 			get_viewport().set_input_as_handled()
 
@@ -1948,6 +1952,7 @@ var _dtip_vp := Vector2.ZERO
 func _place_tip() -> void:
 	var vs := root.get_viewport_rect().size
 	var col := _column()
+	_refit(tip)
 	var w := tip.size.x
 	var h := tip.size.y
 	var gap := float(s(8))
@@ -1975,8 +1980,10 @@ func _place_tip() -> void:
 		var chosen_r := Rect2(chosen, Vector2(w, h))
 		for tr: Rect2 in tc_rects:
 			if chosen_r.grow(-1.0).intersects(tr.grow(-1.0)):
-				tip.visible = false
-				return
+				if tip_card != null and tip_card.visible and tip_card.custom_minimum_size.x > float(s(HoverMiniCard.NARROW)) + 1.0 and not _tip_card_data.is_empty():
+					tip_card.setup(_tip_card_data, k, float(s(HoverMiniCard.NARROW)), self); tip.reset_size(); chosen = tip_spot(_tip_at, tip.size, _column(), t, ledger.sheet_r.position.y - tip.size.y - gap, gap, float(s(18)), avoid); chosen_r = Rect2(chosen, tip.size)
+					if not tc_rects.any(func(r: Rect2) -> bool: return chosen_r.grow(-1.0).intersects(r.grow(-1.0))): break
+				hide_tip(); return
 	tip.position = chosen
 
 

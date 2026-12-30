@@ -187,6 +187,7 @@ var inspect := ""          # enemy shown in the panel
 var armed := -1
 var mode := ""
 var reach_states: Array = []
+var _reach_sel := ""; var _reach_ver := -1; var _tip_out: Variant = null
 var reach_map := {}        # "q,r" -> state (best facing)
 var reach_alt := {}        # "q,r" -> [states] (all facings, for Q/E on a hovered hex)
 var hover := Vector2i(99999, 99999)
@@ -3087,6 +3088,7 @@ func _cmd(f: Callable) -> bool:
 	if np != "" and api.phase != "halted":
 		_error("NOT PORTED: " + np)
 	if ev.is_empty() and not ok:
+		if sel != "" and _reach_ver != int(api.version): _update_reach()
 		return false
 	if _decided():
 		_submit_outcome()
@@ -7430,6 +7432,7 @@ func select(id: String, how := "pick") -> void:
 	_plan_clear()
 	_sync_input_state()
 	hover_pick.clear()
+	if is_instance_valid(hud) and hud.has_method("hide_tip"): hud.hide_tip()
 	_clear_queued_inputs("hand-over" if how == "auto" else "switch")
 	_update_reach()
 	sfx.play("ui_select")
@@ -7449,11 +7452,12 @@ func _fill_reach() -> bool:
 func _update_reach() -> void:
 	reach_states = []
 	reach_map.clear()
-	reach_alt.clear()
+	reach_alt.clear(); _reach_sel = ""; _reach_ver = -1
 	var u := _sel_unit()
 	if not _can_act() or not _usable(u):
 		return
 	reach_states = api.reach(sel)
+	_reach_sel = sel; _reach_ver = int(api.version)
 	_best_facing(u)
 
 
@@ -8345,6 +8349,7 @@ func _threat_request(under_cover := false) -> void:
 	_threat_pending_version = int(api.version)
 	_threat_gen = _gen
 	_threat_busy = true
+	if is_instance_valid(hud) and hud.tip != null and hud.tip.visible: hud.hide_tip(); _ptr_stale = true
 	if _clock_opening: LoadClock.mark("opening_threat")
 	# issue 1446: the fleet map only when an overlay needs it, the one enemy's map only when one is inspected; each has
 	# its own version, so inspecting an enemy with both fleet overlays off never pays for every enemy's reach
@@ -9157,6 +9162,7 @@ func _enter_targeting_mode(new_mode: String, new_wing := "") -> void:
 	mode = new_mode
 	wing_sel = new_wing
 	_sync_input_state()
+	if is_instance_valid(hud) and hud.has_method("hide_tip"): hud.hide_tip()
 
 
 func _exit_targeting_mode() -> void:
@@ -9164,6 +9170,7 @@ func _exit_targeting_mode() -> void:
 	wing_sel = ""
 	cmd_armed_t = -9.0
 	_sync_input_state()
+	if is_instance_valid(hud) and hud.has_method("hide_tip"): hud.hide_tip()
 
 
 func _can_rmb_cancel() -> bool:
@@ -9801,6 +9808,7 @@ func _rotate(d: int, turn = null) -> void:
 		hover_pick[hk] = int(hover_pick.get(hk, _alt_index(hk))) + (1 if d > 0 else -1 + reach_alt[hk].size())
 		_press_click()
 		_overlay()
+		if is_instance_valid(hud) and hud.tip != null and hud.tip.visible: _sync_ship_hover(_hover_uid, _ptr_pos if _ptr_pos.x >= 0.0 else hud._tip_at, false, false)
 		return
 	# Issue 1589 (Codex on PR 1643, run 2): Q/E never send anything to the rules. With a Burn and fire planned the rules
 	# pick its stop and facing, so the ghost stays as it is.
@@ -10147,6 +10155,7 @@ func _sync_ship_hover(uid: String, point: Vector2, over_card := false, refresh :
 		return
 	if not _api_free():
 		_ptr_stale = true
+		if is_instance_valid(hud) and hud.has_method("hide_tip"): hud.hide_tip()
 		return
 	if uid != "" and _can_act() and sel != "" and mode in ["", "ram"]:
 		var card = hud.get("target_card")
@@ -10154,7 +10163,10 @@ func _sync_ship_hover(uid: String, point: Vector2, over_card := false, refresh :
 			_hud_set_hover_ship(_hover_ship_info(uid), _ship_screen_pos(uid), _ship_keepout_box(uid))
 	else:
 		_hud_clear_hover_ship()
-	hud.show_tip("" if uid != "" and mode == "" else _tip(), point)
+	var tip_card: Dictionary = {}; var bb: String = ""
+	if not (uid != "" and mode == ""): _tip_out = tip_card; bb = _tip(); _tip_out = null
+	if tip_card.is_empty(): hud.show_tip(bb, point)
+	else: hud.show_tip_card(bb, point, tip_card)
 
 
 func _on_click() -> void:
@@ -10230,6 +10242,7 @@ func _on_click() -> void:
 			var tid: String = u["id"]
 			if api.wing_order(w, tid):
 				hud.toast(("%s will strike %s until it is destroyed." if u["side"] == "enemy" else "%s will guard %s, hitting anything that comes near it.") % [_name(w), _name(tid)])
+			_update_reach()
 		_refresh_ui()
 		return
 	if not u.is_empty() and u["side"] == "player" and u.get("squadron", false):
@@ -11038,6 +11051,7 @@ func _tip() -> String:
 	var hk: String = board.key(hover.x, hover.y)
 	if reach_map.has(hk):
 		var st = plan if (plan != null and hk == plan_k) else _hover_state(hk)
+		if _tip_out is Dictionary: _fill_hover_card(_tip_out as Dictionary, hk, s, st)
 		var t := "[b][color=#7fc4ff]%s[/color][/b]\n%d movement%s." % ["Planned move" if hk == plan_k else "Move here", int(st.cost), (", %d turn%s" % [int(st.get("t", 0)), "" if int(st.get("t", 0)) == 1 else "s"]) if int(st.get("t", 0)) > 0 else ""]
 		# Issue 3999 (R177): "guns bear" says enough; the enemies that can reach the spot (Council 7, issue 1401) moved out
 		# of this tip to the exposure tag and threat arcs drawn on the spot itself (_ghost_threat, _wave_marks).
@@ -11056,6 +11070,7 @@ func _tip() -> String:
 		var turn_pair := "%s/%s" % [KeyBindings.key_label(&"vs_turn_left"), KeyBindings.key_label(&"vs_turn_right")]
 		t += "\n[color=#7c8674]%s[/color]" % ("%s: Confirm · %s: Face · Esc: Clear" % [KeyBindings.confirm_keys(), turn_pair] if hk == plan_k else "Click: Move · %s: Face" % turn_pair)
 		return t
+	if _tip_out is Dictionary: _fill_hover_card(_tip_out as Dictionary, hk, s)
 	var rest := _hex_tip(hk, s)
 	var relay := _relay_line(hover.x, hover.y)
 	if relay != "":
@@ -11063,6 +11078,33 @@ func _tip() -> String:
 	return rest
 
 
+func _can_cross_loose(q: int, r: int, s: Dictionary) -> bool:
+	if sel == "" or wing_sel != "" or s.is_empty() or not _can_act() or not _usable(s) or bool(s.get("fired", false)) or bool(s.get("braced", false)) or reach_map.is_empty() or reach_states.is_empty() or _reach_sel != sel or _reach_ver != int(api.version): return false
+	return reach_states.any(func(st: Variant) -> bool: return st is Dictionary and not (int((st as Dictionary).get("q", 99999)) == q and int((st as Dictionary).get("r", 99999)) == r) and (st as Dictionary).get("path") is Array and ((st as Dictionary)["path"] as Array).any(func(p: Variant) -> bool: return p is Dictionary and int((p as Dictionary).get("q", 99999)) == q and int((p as Dictionary).get("r", 99999)) == r and int((p as Dictionary).get("over", 0)) == 1))
+func _fill_hover_card(out: Dictionary, hk: String, s: Dictionary, st: Variant = null) -> void:
+	var notes: Array[String] = []; var w: Variant = api.world_info().get("well") if st != null and api != null else null; var rh: Variant = _relay_hex()
+	if w is Dictionary:
+		var rr: Variant = _R(); var d := _hex_d(hover.x, hover.y, int((w as Dictionary)["q"]), int((w as Dictionary)["r"])); var sn: String = rr.dead_star_name(rr.RUN)
+		notes.append("%s rim: %d hull damage at round start (+1 move)." % [sn, int(rr.WELL_DMG)] if d <= int(rr.WELL_RIM) else ("%s pull: dragged 1 hex inward at round start (+1 move)." % sn if d <= int(rr.WELL_PULL) else ("%s slingshot: +1 move at round start." % sn if d <= int(rr.WELL_ASSIST) else "")))
+	if rh is Vector2i and _hex_d(hover.x, hover.y, (rh as Vector2i).x, (rh as Vector2i).y) <= 1: notes.append("%s (you %d/3, them %d/3)\n%s" % ["Relay" if hover == (rh as Vector2i) else "Next to the relay", int(V["obj"].get("score", 0)), int(V["obj"].get("escore", 0)), RELAY_RULE])
+	for edge: Array in _entry_edges().filter(func(e: Array) -> bool: return (e[0] as Dictionary).has(hk)): notes.append("%s: %s" % [str(edge[1]), str(edge[3])])
+	if st is Dictionary:
+		if board.zone_of.has(hk): notes.append(str({"exit": "Exit: end move here to jump clear.", "texit": "Transport exit.", "guard": "Station perimeter."}.get(board.zone_of[hk], "")))
+		var sd: Dictionary = st as Dictionary; var planned: bool = plan != null and hk == plan_k; var tgt: bool = _in_targeting_mode(); var has_g: bool = sd.has("guns") and sd.has("gunsOf") and int(sd.get("gunsOf", 0)) > 0; var alts: Variant = reach_alt.get(hk, []); var prompts: Array = [["Esc", "Cancel"]] if tgt else ([[KeyBindings.confirm_keys(), "Confirm"]] if planned else ([["Click", "Plan"]] if not s.is_empty() and _usable(s) else []))
+		if not tgt and alts is Array and (alts as Array).size() > 1 and (planned or (plan == null and not _aim_holds_hover() and hk != _own_hex())): prompts.append(["%s/%s" % [KeyBindings.key_label(&"vs_turn_left"), KeyBindings.key_label(&"vs_turn_right")], "Face"])
+		if not tgt and planned: prompts.append(["Esc", "Clear"])
+		out.merge({"kind": "move", "planned": planned, "cost": int(sd.get("cost", 0)), "turns": int(sd.get("t", 0)), "guns": int(sd.get("guns", 0)) if has_g else 0, "guns_of": int(sd.get("gunsOf", 0)) if has_g else 0, "prompts": prompts, "notes": notes}, true); return
+	if st != null or board.zone_of.has(hk): return
+	var mv: Variant = V.get("map"); var hole_k := ""; var tv: Variant = V.get("terrain", {}); var terr: String = str((tv as Dictionary).get(hk, "")) if tv is Dictionary else ""; var ti: Dictionary = TBL.get("TERRAIN_INFO", {})
+	for h: Variant in ((mv as Dictionary).get("holes", []) if mv is Dictionary else []):
+		if h is Dictionary and (h as Dictionary).get("cells") is Array and ((h as Dictionary)["cells"] as Array).any(func(c: Variant) -> bool: return c is Array and (c as Array).size() >= 2 and int((c as Array)[0]) == hover.x and int((c as Array)[1]) == hover.y): hole_k = str((h as Dictionary).get("kind", "asteroid")); break
+	if hole_k == "" and not (terr in ["neb", "debris", "storm", "rock", "hulk", "station", "planet"]): return
+	var solid: bool = hole_k != "" or terr in ["station", "planet"]; var kind: String = hole_k if hole_k != "" else terr; var info: Variant = ti.get(TERRAIN_WORDS.canon(TBL, kind), {}); var inf: Dictionary = info as Dictionary if info is Dictionary else {}; var loose: bool = not solid and kind in ["rock", "hulk"]; var can_x: bool = loose and _can_cross_loose(hover.x, hover.y, s)
+	var title: String = (_R().dead_star_name(_R().RUN) if kind == "deadstar" else str(HOLE_NAME.get(kind, inf.get("n", kind.capitalize())))) if hole_k != "" else str(inf.get("n", kind.capitalize())); var mb: Variant = TBL.get("MOVE_BASE", {}); var mr: Variant = TBL.get("MOVE_RULES", {}); var def_o: int = int((mb as Dictionary).get("over", 1)) if mb is Dictionary else 1; var fr: Variant = (mr as Dictionary).get(FactionIds.canon(s.get("fac", "")), {}) if mr is Dictionary else {}
+	if not solid and not can_x and ((loose and wing_sel != "") or not s.is_empty()):
+		var ml: float = float(s["moveLeft"]) if s.get("moveLeft") != null else float(s.get("mp", 0.0))
+		notes.append("Wings cannot cross this hex." if loose and (wing_sel != "" or bool(s.get("squadron", false))) else ("This ship has already acted this round." if bool(s.get("activated", false)) else ("This ship is braced." if bool(s.get("braced", false)) else ("No movement left for this ship." if ml <= 0.0 else ("Cannot cross terrain after firing." if loose and bool(s.get("fired", false)) else api.entry_reason(sel, hover.x, hover.y))))))
+	out.merge({"kind": "ground", "title": title, "terrain_kind": kind, "solid": solid, "can_cross": can_x, "over_cost": (int((fr as Dictionary).get("over", def_o)) if fr is Dictionary else def_o) if can_x else 0, "swatch": Color(Board.SOLID_EDGE_C, 1.0).to_html(false) if (solid or loose) else _key_swatch(kind, inf), "notes": notes}, true)
 # a hex off the move range: who enters there, then its objective zone, its terrain, or why the selected ship cannot enter it
 func _hex_tip(hk: String, s: Dictionary) -> String:
 	return "\n".join([_entry_tip(hk), _ground_tip(hk, s)]).strip_edges()
