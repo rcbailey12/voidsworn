@@ -1,6 +1,45 @@
 extends SceneTree
 # Refs #975. Cache a checked station GLB, then read back what the board uses.
 const PROPS = preload("res://assets/ships/a4_props.gd")
+const BUILD_ASSETS := preload("res://render/build_assets.gd")
+const TEX_PROPS: Array[String] = ["albedo_texture", "normal_texture", "orm_texture", "roughness_texture", "metallic_texture", "emission_texture", "ao_texture"]
+
+# Issue 5200: inline BC7/BC5 compression matching build_assets.gd (1x ORM dedup, linear-light/Toksvig mips, sRGB).
+static func compress_textures(state: GLTFState) -> void:
+	var cache: Dictionary = {}
+	for item in state.get_materials():
+		var material := item as BaseMaterial3D
+		if material == null: continue
+		var rough_tex: Texture2D = null
+		if material is ORMMaterial3D or material.roughness_texture_channel == BaseMaterial3D.TEXTURE_CHANNEL_GREEN:
+			rough_tex = material.get("orm_texture" if material is ORMMaterial3D else "roughness_texture") as Texture2D
+		var normal_tex: Texture2D = material.normal_texture if material.normal_enabled else null
+		var paired: Image = BUILD_ASSETS._source_image(normal_tex, cache) if rough_tex != null else null
+		for prop: String in TEX_PROPS:
+			var raw: Variant = material.get(prop)
+			if not (raw is Texture2D) or raw is CompressedTexture2D: continue
+			var texture := raw as Texture2D
+			var normal: bool = prop == "normal_texture"
+			var srgb: bool = prop in ["albedo_texture", "emission_texture"]
+			var relief: Image = paired if texture == rough_tex and not normal and not srgb else null
+			var key: Array = [texture.get_instance_id(), normal, srgb, normal_tex.get_instance_id() if relief != null else 0]
+			if not cache.has(key):
+				var src: Image = BUILD_ASSETS._source_image(texture, cache)
+				if src == null: continue
+				var image := src.duplicate() as Image
+				BUILD_ASSETS._canonical(image, 0)
+				if normal:
+					image.generate_mipmaps()
+					image.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_NORMAL)
+				else:
+					if srgb: image = BUILD_ASSETS.linear_light_mips(image)
+					elif relief != null: image = BUILD_ASSETS.toksvig_mips(image, relief)
+					else: image.generate_mipmaps()
+					var mode := Image.COMPRESS_SOURCE_SRGB if srgb else Image.COMPRESS_SOURCE_GENERIC
+					if image.compress(Image.COMPRESS_BPTC, mode) != OK:
+						image.compress(Image.COMPRESS_S3TC, mode)
+				cache[key] = ImageTexture.create_from_image(image)
+			material.set(prop, cache[key])
 
 # Issue 4964. Distance LODs, made while the meshes are still ImporterMeshes, with the ship bake's call (build_assets.gd).
 # The full-detail faces stay as they are, so size, bounds and collision do not move.
@@ -33,22 +72,7 @@ func _init() -> void:
 	state.handle_binary_image_mode = GLTFState.HANDLE_BINARY_IMAGE_MODE_EMBED_AS_UNCOMPRESSED
 	if doc.append_from_file(path, state) != OK:
 		printerr("T2 INSTALL FAILED: cannot read production GLB"); quit(1); return
-	var textures := {}
-	for material in state.get_materials():
-		for prop in ["albedo_texture", "normal_texture", "roughness_texture", "metallic_texture", "emission_texture", "ao_texture"]:
-			var texture = material.get(prop)
-			if not texture is Texture2D: continue
-			var key: String = str(texture.get_instance_id()) + str(prop)
-			if not textures.has(key):
-				var image: Image = texture.get_image()
-				if image.is_compressed(): image.decompress()
-				image.convert(Image.FORMAT_RGBA8)
-				image.generate_mipmaps()
-				if prop == "normal_texture": image.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_NORMAL)
-				elif image.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC) != OK:
-					image.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_GENERIC)
-				textures[key] = ImageTexture.create_from_image(image)
-			material.set(prop, textures[key])
+	compress_textures(state)
 	add_lods(state)
 	var node := doc.generate_scene(state)
 	if node == null: quit(1); return

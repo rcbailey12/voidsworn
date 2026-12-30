@@ -13,22 +13,7 @@ func _init() -> void:
 	state.handle_binary_image_mode = GLTFState.HANDLE_BINARY_IMAGE_MODE_EMBED_AS_UNCOMPRESSED
 	if doc.append_from_file(args[0], state) != OK:
 		printerr("OUTPOST INSTALL FAILED: cannot read ", args[0]); quit(1); return
-	var textures := {}
-	for material in state.get_materials():
-		for prop in ["albedo_texture", "normal_texture", "roughness_texture", "metallic_texture", "emission_texture", "ao_texture"]:
-			var texture = material.get(prop)
-			if not texture is Texture2D: continue
-			var key: String = str(texture.get_instance_id()) + str(prop)
-			if not textures.has(key):
-				var image: Image = texture.get_image()
-				if image.is_compressed(): image.decompress()
-				image.convert(Image.FORMAT_RGBA8)
-				image.generate_mipmaps()
-				if prop == "normal_texture": image.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_NORMAL)
-				elif image.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC) != OK:
-					image.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_GENERIC)
-				textures[key] = ImageTexture.create_from_image(image)
-			material.set(prop, textures[key])
+	T2.compress_textures(state)
 	T2.add_lods(state)
 	var node := doc.generate_scene(state)
 	if node == null: quit(1); return
