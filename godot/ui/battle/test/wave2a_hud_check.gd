@@ -45,9 +45,15 @@ var fails := 0
 class PreviewHUD extends HUD:
 	var walls := []
 	var icons := []
+	var dashed_arcs := []
 
 	func wave_tag_avoid() -> Array:
 		return super() + walls
+
+	func _draw_dashed_arc(ci: CanvasItem, from: Vector2, to: Vector2, col: Color) -> Vector2:
+		var mid: Vector2 = super(ci, from, to, col)
+		dashed_arcs.append([col, mid])
+		return mid
 
 	func _draw_blast_icon(ci: CanvasItem, center: Vector2, zone: String, col: Color) -> void:
 		super(ci, center, zone, col)
@@ -94,6 +100,7 @@ func _run() -> void:
 	await _check_card(h)
 	await _check_deck(h)
 	await _check_world_layer(h)
+	await _check_exposure_figure_badge(h)
 	await _check_overlap_scales(h)
 	UiScale.set_player(1.0)
 	h.queue_free()
@@ -803,6 +810,68 @@ func _check_world_layer(h) -> void:
 	h.set_wave_marks({})
 	await _frames(2)
 	check(not h.wave_tag_rect.has_area(), "world: clearing the marks clears the tag")
+
+
+func _check_exposure_figure_badge(h) -> void:
+	h.set_phase("player", "")
+	var g := Vector2(900, 620); var screen := Rect2(Vector2.ZERO, Vector2(root.size)); var sep := " " + String.chr(183) + " "
+	h.dashed_arcs.clear()
+	h.set_wave_marks({"ghost": g, "tag": "", "lethal": true, "exp": {"now": 3, "was": 3, "move": false, "pending": false},
+		"arcs": [{"from": Vector2(400, 300), "lethal": false}, {"from": Vector2(1400, 260), "lethal": true}]})
+	await _frames(2)
+	var r: Rect2 = h.wave_tag_rect
+	check(r.has_area() and h._visible_exp == "3" and not h._visible_exp_neutral and h._visible_tag == "" and r.size == h._wave_tag_size("", true, false, "3")
+		and h.wave_tag_accessible() == "3 enemies can fire, lethal" and screen.encloses(r) and not r.intersects(h.wave_ghost_box()) and not _hits_any(r, h.hud_blockers()),
+		"exp: gun-only lethal at rest seats clear with empty tag (%s)" % str(r))
+	check(_contrast(GS.TEXT, GS.INK) >= 7.6 and _contrast(Kit.colour(&"danger"), GS.INK) >= 7.6 and h.dashed_arcs.size() >= 2
+		and h.dashed_arcs[0][0] == Kit.colour(&"edge_lit") and h.dashed_arcs[1][0] == Kit.colour(&"danger")
+		and (h.dashed_arcs[0][1] as Vector2).is_finite() and (h.dashed_arcs[1][1] as Vector2).is_finite(), "exp: >= 7.6:1 contrast and broken dashed arcs draw")
+	h.set_wave_marks({"ghost": g, "tag": "", "lethal": false, "exp": {"now": 1, "was": 3, "move": true, "pending": false}})
+	check(h.wave_tag_rect.has_area() and h._visible_exp == "3 → 1" and not h._visible_exp_neutral and not h._visible_exp.contains("enemies can fire")
+		and not h._visible_tag.contains("enemies can fire") and h.wave_tag_accessible() == "3 to 1 enemies can fire", "exp: move reduction shows compact arrow figure")
+	var z_exp := {"now": 0, "was": 2, "move": true, "pending": false}
+	h.set_wave_marks({"ghost": g, "tag": "", "lethal": false, "exp": z_exp}); var z_on: bool = h.wave_tag_rect.has_area() and h._visible_exp == "0" and h._visible_exp_neutral and h.wave_tag_accessible() == "0 enemies can fire"
+	h.set_wave_marks({"ghost": g, "tag": "DIRECT", "blast": "DIRECT", "lethal": false, "exp": z_exp}); var z_no_blast: bool = h.wave_tag_rect.has_area() and h._visible_exp == "" and not h._visible_exp_neutral
+	h.set_wave_marks({"ghost": g, "chips": PackedStringArray(["DEAD STAR -7"]), "lethal": false, "exp": z_exp}); var z_no_rim: bool = h.wave_tag_rect.has_area() and h._visible_exp == "" and h._visible_tag == "DEAD STAR -7"
+	h.set_wave_marks({"ghost": g, "tag": "", "lethal": true, "exp": z_exp}); var z_no_lethal: bool = not h.wave_tag_rect.has_area() and h._visible_exp == ""
+	h.set_wave_marks({"ghost": g, "tag": "", "lethal": false, "exp": {"now": 0, "was": 2, "move": false, "pending": false}})
+	check(z_on and z_no_blast and z_no_rim and z_no_lethal and not h.wave_tag_rect.has_area() and h._visible_exp == "" and h.wave_tag_accessible() == "",
+		"exp: neutral 0 shows on safe drop and suppresses on blast, DEAD STAR, lethal, or rest")
+	var p_exp := {"now": 2, "was": 2, "move": false, "pending": true}
+	h.set_wave_marks({"ghost": g, "tag": "", "lethal": false, "exp": p_exp}); var p_blank: bool = not h.wave_tag_rect.has_area() and h._visible_exp == ""
+	h.icons.clear(); h.set_wave_marks({"ghost": g, "tag": "", "blast": "SPLASH", "lethal": false, "exp": p_exp}); await _frames(2)
+	check(p_blank and h.wave_tag_rect.has_area() and h._visible_exp == "" and not h.icons.is_empty() and str(h.icons[-1][0]) == "SPLASH"
+		and h.wave_tag_rect.encloses(h.icons[-1][2]) and h.wave_tag_accessible() == "SPLASH", "exp: pending stays blank while known SPLASH still draws")
+	var chips := PackedStringArray(["DIRECT", "FLANK +45%", "COVER -15%"])
+	h.set_wave_marks({"ghost": g, "blast": "DIRECT", "lethal": true, "exp": {"now": 1, "was": 3, "move": true, "pending": false}, "chips": chips})
+	var s0: bool = h._visible_exp == "3 → 1" and h._visible_tag == sep.join(chips)
+	var squeeze := func(w: float) -> void:
+		var half: float = w * 0.5 + h.s(5)
+		h.walls = [Rect2(0, 0, g.x - half, root.size.y), Rect2(g.x + half, 0, root.size.x, root.size.y)]; h.place_wave_tag()
+	squeeze.call(h._wave_tag_size("DIRECT" + sep + "FLANK +45%", true, true, "3 → 1").x); var s1: bool = h._visible_exp == "3 → 1" and h._visible_tag == "DIRECT" + sep + "FLANK +45%"
+	squeeze.call(h._wave_tag_size("DIRECT", true, true, "3 → 1").x); var s2: bool = h._visible_exp == "3 → 1" and h._visible_tag == "DIRECT"
+	squeeze.call(h._wave_tag_size("DIRECT", true, true, "1").x); var s3: bool = h._visible_exp == "1" and h._visible_tag == "DIRECT" and h.wave_tag_rect.has_area()
+	squeeze.call(h._wave_tag_size("", true, true).x); var s4: bool = h._visible_exp == "" and h._visible_tag == "" and h.wave_tag_rect.has_area()
+	h.walls = []
+	check(s0 and s1 and s2 and s3 and s4, "exp: pressure sheds move benefits first, then compacts 3 -> 1 to 1, then lethal + blast glyph")
+	var bad := PackedStringArray()
+	for res: Vector2i in [Vector2i(1024, 768), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160), Vector2i(3440, 1440)]:
+		root.size = res; await _frames(1); var sc_rect := Rect2(Vector2.ZERO, Vector2(res)); var cg := Vector2(res) * 0.5
+		for sc: float in [1.0, 1.15, 1.3]:
+			UiScale.set_player(sc); h._rebuild(); await _frames(1)
+			h.set_wave_marks({}); h.set_wave_marks({"ghost": cg, "tag": "", "lethal": true, "exp": {"now": 2, "was": 3, "move": true, "pending": false}})
+			var mr: Rect2 = h.wave_tag_rect
+			if not mr.has_area() or h._visible_exp != "3 → 2" or mr.size != h._wave_tag_size("", true, false, "3 → 2") or not sc_rect.encloses(mr) or mr.intersects(h.wave_ghost_box()) or _hits_any(mr, h.hud_blockers()):
+				bad.append("%dx%d@%.2f" % [res.x, res.y, sc])
+	check(bad.is_empty(), "exp matrix: 5 resolutions x 3 scales seat clear (%s)" % (", ".join(bad) if not bad.is_empty() else "15 of 15"))
+	root.size = Vector2i(1920, 1080); UiScale.set_player(1.0); await _frames(1); h._rebuild(); await _frames(1)
+	var live := {"ghost": g, "tag": "", "lethal": true, "exp": {"now": 3, "was": 3, "move": false, "pending": false}}
+	h.set_wave_marks(live); h.set_wave_marks({}); var clr_empty: bool = not h.wave_tag_rect.has_area() and h._visible_exp == "" and h.wave_tag_accessible() == ""
+	h.set_wave_marks(live); h.hide(); var clr_hide: bool = not h.wave_tag_rect.has_area() and h._visible_exp == ""
+	h.show(); h.set_wave_marks(live); h.set_phase("enemy", "Enemy turn"); var clr_phase: bool = not h.wave_tag_rect.has_area() and h._visible_exp == ""
+	h.set_phase("player", ""); h.set_wave_marks(live); h.reset_encounter()
+	check(clr_empty and clr_hide and clr_phase and not h.wave_tag_rect.has_area() and h._visible_exp == "" and h.wave_tag_accessible() == "",
+		"exp: clears on empty marks, hide, enemy phase, and encounter reset")
 
 
 # ---------------------------------------------------------------- 7. the spot, the card and the tag at every UI scale (hybrid)
