@@ -1108,7 +1108,7 @@ def _panel_variant(c, variant, tint, glow):
     return hs.outputs['Color']
 
 
-def surface_layers(c, zone, tiles):
+def surface_layers(c, zone, tiles, *, receiver=None):
     """(colour, height, roughness, metal[, emission]) node sockets for one zone, read by paint_stack.zone_material"""
     from paint3 import math_, mixc, mulc, node, ramp
     from contrast_pilot import active as contrast_active
@@ -1120,7 +1120,7 @@ def surface_layers(c, zone, tiles):
         variant = variant[:-1]  # Panes, lances and glow use the parent graph unchanged.
     zero = math_(nt, 'ADD', 0.0, 0.0)
     if zone in ('gw_pearl', 'gw_lance'):
-        L = LOOK['pearl']
+        L = receiver[0].LOOK['pearl'] if receiver and zone == 'gw_pearl' else LOOK['pearl']
         across, along = _attr(nt, 'gw_across').outputs['Fac'], _attr(nt, 'gw_along').outputs['Fac']
         # the same strands and silver lines as the review material, each line at least LINE_MIN_PX texels (issue 3926)
         px_attr = bake_footprint(c)[1]
@@ -1303,6 +1303,9 @@ def surface_layers(c, zone, tiles):
                                                    math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', sep.outputs[2], 0.5), glass_spread)))
         if variant == 'G4':
             metal = math_(nt, 'ADD', metal, math_(nt, 'MULTIPLY', open_glass, .52))
+        if receiver:
+            # Grade the glass before the silver lattice. Only the legacy emission above uses the 2.10 divisor.
+            col, emission = _prism_pair(c, col, emission, open_glass, glow, receiver[1])
         # issue 3926 round 2: the silver lattice is the blown glass's leading; each of its lines at least LINE_MIN_PX texels
         grid_px = bake_footprint(c)[2]
         col, ridge, rough, metal, emission = _lead_finish(nt, col, rough, metal, emission,
@@ -1421,3 +1424,192 @@ def inside_material(zone, trim=False):
         b.inputs['Transmission Weight'].default_value = 0.0
     m['ps_inside'] = 1; m['authored_look'] = 1
     return m
+
+
+def _prism_layer(c, coords, openness, old, weight, deep):
+    """P10 continuous hull field, followed by the P11 grade in encoded bytes."""
+    from paint3 import math_, mixc, node, ramp
+    nt = c.nt
+
+    def op(kind, a, b=None):
+        return math_(nt, kind, a, b)
+
+    def mul(a, b):
+        return op('MULTIPLY', a, b)
+
+    def total(*terms):
+        # A (gain, socket) term is a scaled summand.
+        parts = (mul(*v) if isinstance(v, tuple) else v for v in terms)
+        value = next(parts)
+        for v in parts:
+            value = op('ADD', value, v)
+        return value
+
+    def mix(a, b, q):
+        return total(a, (q, op('SUBTRACT', b, a)))
+
+    def sin(x):
+        return op('SINE', x)
+
+    def cos(x):
+        return op('COSINE', x)
+
+    def exp(x):
+        return op('EXPONENT', x)
+
+    def crest(width, phase):
+        return exp(mul(width, total(cos(phase), -1.0)))
+
+    def soft(x, width):
+        return mul(width, op('LOGARITHM', total(1.0, exp(mul(1.0 / width, x))), math.e))
+
+    def combine(values, mode='RGB'):
+        n = node(nt, 'ShaderNodeCombineColor', mode=mode)
+        for i, v in enumerate(values):
+            if isinstance(v, float):
+                n.inputs[i].default_value = v
+            else:
+                nt.links.new(v, n.inputs[i])
+        return n.outputs[0]
+
+    def split(socket, mode='RGB'):
+        n = node(nt, 'ShaderNodeSeparateColor', mode=mode)
+        nt.links.new(socket, n.inputs[0])
+        return tuple(n.outputs)[:3]
+
+    def luminance(rgb):
+        return total(*zip((0.2126, 0.7152, 0.0722), rgb))
+
+    def encode(u):
+        v = op('MAXIMUM', 0.0, u)
+        return mix(mul(12.92, v), total((1.055, op('POWER', v, 1 / 2.4)), -0.055),
+                   op('GREATER_THAN', v, 0.0031308))
+
+    def decode(byte):
+        v = mul(1 / 255, byte)
+        return mix(mul(1 / 12.92, v), op('POWER', mul(1 / 1.055, total(v, 0.055)), 2.4),
+                   op('GREATER_THAN', v, 0.04045))
+
+    # P10 overlaps three waves in hull space. The dye uses the same field with a phase offset.
+    x, d, h = coords
+    t = 0.11 if deep else 0.0
+    a = total((23, x), (137, d), (-67, h), (1.4, sin(total((18, x), (-43, d), (30, h)))),
+              (0.48, sin(total((37, x), (43, d)))), t)
+    b = total((-62, x), (84, d), (32, h), (1.57, sin(total((15, x), (62, d), (-20, h)))), -0.8 * t)
+    p = total((54, x), (219, d), (48, h), (1.27, cos(total((23, x), (-37, d)))), (0.52, sin(b)), 1.4 * t)
+    ca, cb, cc = crest(3.3, total(a, -0.48)), crest(6, total(b, 0.37)), crest(8, total(p, -0.42))
+    pool = total(207.0, (21, sin(total((17, x), (44, d), (33, h)))), (12, sin(total((36, x), 1.4))))
+    hue = total(pool, (54, sin(a)), (32, cos(b)), (17, sin(p)), (ca, total(66.0, (63, sin(total(b, -0.75))))),
+                (cb, total(29.0, (24, sin(a)))), (15, cc))
+    hue = total(145.0, soft(total(hue, -145.0), 18.0))
+    hue = op('SUBTRACT', 402.0, soft(op('SUBTRACT', 402.0, hue), 8.0))
+    for center, width, gain in ((354, 43, 31), (211, 25, -14), (252, 22, 9)):
+        q = mul(1 / width, total(hue, -center))
+        hue = total(hue, (gain, exp(mul(-1.0, mul(q, q)))))
+
+    line = crest(21, total(a, -0.9))
+    lace = crest(30, total(p, 1.6, (-0.41, cos(b))))
+    hair = crest(38, total(b, -1.25, (0.74, sin(a))))
+    fold = crest(10, total(a, -1.3, (0.28, sin(p))))
+    hue = total(hue, (12, fold), (-17, hair), (17, lace))
+    flare = total((0.26, line), (0.18, cb), (0.23, cc), (0.085, cos(total(a, 0.8))), (0.07, sin(total(b, 1.0))),
+                  (0.39, lace), (0.25, hair))
+    sat = total(0.960 if deep else 0.989, (-0.044, line), (-0.016, cc), (-0.011, cb), (-0.060, lace), (-0.024, hair))
+    hue = op('FRACT', mul(1 / 360, hue))
+    chroma = luminance(split(combine((hue, sat, 1.0), 'HSV')))
+    if deep:
+        power = mul(101.0, mul(total(0.79, (0.27, openness)), total(0.97, flare)))
+        peak = op('MINIMUM', 178.0, mul(power, op('POWER', op('DIVIDE', 0.49, op('MAXIMUM', chroma, 0.14)), 0.25)))
+    else:
+        shoulder = op('DIVIDE', 1.0, total(1.0, exp(mul(22.0, op('SUBTRACT', 0.443, chroma)))))
+        target = total(5.35, (12.3, openness), (shoulder, total(34.15, (-1.8, openness))),
+                       (flare, total(9.0, (25, openness))))
+        peak = op('MINIMUM', 150.0, op('DIVIDE', mul(0.993, target), chroma))
+
+    def unwrap(v):
+        # Allow for float error at the 75 degree boundary.
+        return total(v, op('LESS_THAN', v, 75 / 360 - 1e-7))
+
+    # Cross the red seam continuously. Preserve the old socket exactly on fully masked areas.
+    prior = [mul(1 / 255, op('ROUND', mul(255.0, encode(z)))) for z in split(old)]
+    u, s, v = split(combine(prior), 'HSV')
+    hh = op('FRACT', mix(unwrap(u), unwrap(hue), weight))
+    rgb = split(combine((hh, mix(s, sat, weight), mix(v, mul(1 / 255, peak), weight)), 'HSV'))
+
+    # P11 grades the rounded sRGB bytes once. Keep base colours from crossing Y = 39 on rounding.
+    raw = [op('ROUND', mul(255.0, z)) for z in rgb]
+    if deep:
+        high = op('MAXIMUM', 1.0, op('MAXIMUM', raw[0], op('MAXIMUM', raw[1], raw[2])))
+        gain = op('MINIMUM', 1.0, mul(0.80, op('POWER', mul(1 / 150, high), 0.35)))
+    else:
+        y = luminance(raw)
+        gain = total(0.84, (0.16, ramp(nt, y, 24.0, 38.5)), (-0.16, ramp(nt, y, 39.5, 58.0)))
+    result = [op('ROUND', mul(z, mix(1.0, gain, weight))) for z in raw]
+    if not deep:
+        cross = mul(op('SUBTRACT', 1.0, op('LESS_THAN', y, 39.0)), op('LESS_THAN', luminance(result), 39.0))
+        result = [mix(z, orig, cross) for z, orig in zip(result, raw)]
+    return mixc(nt, old, combine([decode(z) for z in result]), op('GREATER_THAN', weight, 0.0))
+
+
+def _prism_pair(c, color, emission, opening, glow, code):
+    from paint3 import math_, node, ramp
+    nt = c.nt
+    pos = node(nt, 'ShaderNodeSeparateXYZ')
+    nt.links.new(c.geo.outputs['Position'], pos.inputs[0])
+    x, side, up = pos.outputs  # Blender to Godot is (x, up, -side). Depth is symmetric.
+    depth = math_(nt, 'SQRT', math_(nt, 'ADD', math_(nt, 'MULTIPLY', side, side), 0.000002))
+    coords = x, math_(nt, 'SUBTRACT', depth, 0.058), math_(nt, 'SUBTRACT', up, 0.046)
+    ao = math_(nt, 'MULTIPLY', c.ao, math_(nt, 'ADD', 0.5, math_(nt, 'MULTIPLY', 0.5, c.aol)))
+    openness = ramp(nt, ao, 145 / 255, 237 / 255)
+    weight = math_(nt, 'MULTIPLY', opening, ramp(nt, glow, 0.0, 0.04))
+    weight = math_(nt, 'MULTIPLY', weight, ramp(nt, x, -0.39, -0.28))
+    if code == 'I16_11':  # The carrier marks its seafoam wells as a lattice keep-out.
+        weight = math_(nt, 'MULTIPLY', weight, ramp(nt, _attr(nt, 'gw_lattice').outputs['Fac'], 0.6, 1.0))
+    # At zero weight retain the legacy sockets, including GP1 contact shadows.
+    return (_prism_layer(c, coords, openness, color, weight, False),
+            _prism_layer(c, coords, openness, emission, weight, True))
+
+
+def for_ship(code):
+    """The reference CD5 and explicit look comparisons keep their original graphs."""
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    stem = Path(_os.environ.get('R209_SHIP', '')).stem
+    if _os.environ.get('R209_LOOK_VARIANT') or _os.environ.get('R209_PAINT_VARIANT'):
+        return None
+    if (stem, code) not in (
+        ('ithar_GP1', 'I15_11'), ('ithar_GL1', 'I11_37'), ('ithar_GS1', 'I14_23'),
+        ('ithar_GA1', 'I16_11'), ('ithar_GV2', 'ithar_GV2'), ('ithar_GW4', 'ithar_GW4'),
+    ):
+        return None
+
+    profile = SimpleNamespace(**globals())
+    profile.PEARL_METAL = 0.0
+    profile.LOOK = dict(LOOK, pearl=dict(LOOK['pearl'], metallic=profile.PEARL_METAL))
+    profile.EMISSIVE_STRENGTH = 0.85  # Playback only. Do not divide the P10 dye by this value.
+    profile.PARTS_EMISSIVE_ATLAS = True
+    profile.AO_FLOOR = 0.28
+    profile.AUTHORED_EXTRAS = dict(rim=0.08, rim_tint=0.15, ao_light=0.20, coat=0.08, coat_rough=0.36)
+
+    def layers(c, zone, tiles):
+        from paint3 import math_, node, ramp
+        values = surface_layers(c, zone, tiles, receiver=(profile, code))
+        if zone not in ('gw_pearl', 'gw_silver', 'gw_mosaic'):
+            return values
+        col, h, r, metal = values[:4]
+        pos = node(c.nt, 'ShaderNodeSeparateXYZ')
+        c.nt.links.new(c.geo.outputs['Position'], pos.inputs[0])
+        stern = ramp(c.nt, pos.outputs[0], -0.28, -0.39)
+        edge = ramp(c.nt, c.edge, 0.35, 0.74)
+        if zone == 'gw_mosaic':
+            floor = math_(c.nt, 'ADD', 0.295, math_(c.nt, 'MULTIPLY', metal, 0.36))
+            floor = math_(c.nt, 'MAXIMUM', floor, math_(c.nt, 'MULTIPLY', stern, 0.79))
+        else:
+            floor = 0.655 if zone == 'gw_silver' else math_(c.nt, 'ADD', 0.58, math_(c.nt, 'MULTIPLY', edge, 0.075))
+            floor = math_(c.nt, 'MAXIMUM', floor, math_(c.nt, 'MULTIPLY', stern, 0.825))
+        r = math_(c.nt, 'ADD', floor, math_(c.nt, 'MULTIPLY', r, 0.065))
+        return (col, h, r, metal) + values[4:]
+
+    profile.surface_layers = layers
+    return profile
