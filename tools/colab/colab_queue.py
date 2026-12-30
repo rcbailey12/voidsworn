@@ -102,7 +102,8 @@ def _candidates(dirs, idx=1, cnt=1):
     return out
 
 
-def validate_spec(spec, expected_id=None):
+def _parse_spec_fields(spec, expected_id=None):
+    """Validate job spec fields and pin syntax before recipe lookup via bake.select()."""
     bake.require(isinstance(spec, dict), "Job spec must be a JSON object")
     jid = spec.get("job_id")
     fac = spec.get("faction", "all")
@@ -117,8 +118,12 @@ def validate_spec(spec, expected_id=None):
     ships = ",".join(s.strip() for s in raw.split(",") if s.strip())
     bake.require(not pin or PIN_RE.fullmatch(pin), f"Invalid pin {pin!r}")
     bake.require(res is None or (type(res) is int and res in VALID_RES and not strict and ships), f"Invalid bake_res {res!r}")
-    clean = dict(job_id=jid, faction=fac, ships=ships, purpose=pur, strict=strict, pin=pin, bake_res=res)
-    return clean, bake.select(fac, ships)
+    return dict(job_id=jid, faction=fac, ships=ships, purpose=pur, strict=strict, pin=pin, bake_res=res)
+
+
+def validate_spec(spec, expected_id=None):
+    clean = _parse_spec_fields(spec, expected_id=expected_id)
+    return clean, bake.select(clean["faction"], clean["ships"])
 
 
 def create_exclusive_json(path, data):
@@ -157,19 +162,40 @@ def claim_state(dirs, jid, cp, worker_id, nonce, retries=1):
             return "unknown"
 
 
-def _read_claim(path, default_lease, now):
+def _iso_ts(val):
+    return datetime.datetime.fromisoformat(val).timestamp()
+
+
+def _hb_path(dirs, jid, nonce):
+    return _io_retry(bake.safe_file, dirs["active"], f"{jid}.hb.{nonce}.json")
+
+
+def _read_claim(dirs, jid, path, default_lease, now):
     if path.is_symlink() or not path.exists():
         return None, False
     try:
         d = bake.read(path)
-        exp = datetime.datetime.fromisoformat(d["heartbeat_utc"]).timestamp() + float(d["lease_sec"]) < now
-        return d, exp
+        last_ts = _iso_ts(d["heartbeat_utc"])
+        lease = float(d["lease_sec"])
     except OSError:
         return {}, False
     except (ValueError, KeyError, TypeError):
         with contextlib.suppress(OSError):
             return {}, path.stat().st_mtime + default_lease < now
         return {}, False
+    nonce = d.get("nonce")
+    if isinstance(nonce, str) and re.fullmatch(r"[0-9a-f]{1,64}", nonce):
+        hb = dirs["active"] / f"{jid}.hb.{nonce}.json"
+        if not hb.is_symlink() and hb.exists():
+            try:
+                hdoc = bake.read(hb)
+                if isinstance(hdoc, dict) and hdoc.get("worker_id") == d.get("worker_id") and hdoc.get("nonce") == nonce:
+                    last_ts = max(last_ts, _iso_ts(hdoc["heartbeat_utc"]))
+            except OSError:
+                return d, False
+            except (ValueError, KeyError, TypeError):
+                pass
+    return d, last_ts + lease < now
 
 
 def _mk_claim(job_id, worker_id, gpu, lease_sec, pin, spec, prev=None):
@@ -185,12 +211,25 @@ def _mk_claim(job_id, worker_id, gpu, lease_sec, pin, spec, prev=None):
 @contextlib.contextmanager
 def _job_lock(dirs, jid, worker_id, lease_sec, wait_sec=0.3):
     lock = _io_retry(bake.safe_file, dirs["active"], f"{jid}.takeover.lock")
+    lock_nonce = secrets.token_hex(12)
+    lock_ttl = min(float(lease_sec), 300.0)
     held, end = False, time.monotonic() + wait_sec
+    acquired_wall, acquired_mono = 0.0, 0.0
     while True:
         with contextlib.suppress(OSError):
-            if (held := create_exclusive_json(lock, dict(worker_id=worker_id, created_utc=utc_now()))):
+            now_wall = time.time()
+            payload = dict(worker_id=worker_id, nonce=lock_nonce, created_utc=utc_now(now_wall))
+            if (held := create_exclusive_json(lock, payload)):
+                acquired_wall, acquired_mono = now_wall, time.monotonic()
                 break
-            if lock.stat().st_mtime + min(lease_sec, 300) < time.time():
+            lock_ts = None
+            with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+                ldoc = bake.read(lock)
+                if isinstance(ldoc, dict) and isinstance(ldoc.get("created_utc"), str):
+                    lock_ts = _iso_ts(ldoc["created_utc"])
+            if lock_ts is None:
+                lock_ts = lock.stat().st_mtime
+            if lock_ts + lock_ttl < time.time():
                 lock.unlink(missing_ok=True)
         if time.monotonic() >= end:
             break
@@ -198,8 +237,11 @@ def _job_lock(dirs, jid, worker_id, lease_sec, wait_sec=0.3):
     try:
         yield held
     finally:
-        if held:
-            _unlink_safe(lock)
+        if held and time.time() < acquired_wall + lock_ttl and time.monotonic() < acquired_mono + lock_ttl:
+            with contextlib.suppress(OSError, ValueError):
+                cur = _io_retry(bake.read, lock)
+                if isinstance(cur, dict) and cur.get("worker_id") == worker_id and cur.get("nonce") == lock_nonce:
+                    _unlink_safe(lock)
 
 
 def _job_bakes(bakes_root, jid, exclude=None):
@@ -207,17 +249,17 @@ def _job_bakes(bakes_root, jid, exclude=None):
     return [b for b in cands if b != exclude and b.is_dir() and not b.is_symlink()]
 
 
-def _check_ship(src, name, code, tab_pin):
+def _check_ship(src, name, code, tab_pin, fail_closed=False):
     """Verify a single ship folder via bake.checkpoint() without reading voidsworn_inputs."""
     if not src.is_dir() or src.is_symlink():
         return None
-    if not (src / name / ".done.json").exists():
+    if not fail_closed and not (src / name / ".done.json").exists():
         return None
     try:
         return _io_retry(bake.checkpoint, src, name, code, tab_pin, retry_not_found=True)
     except Exception as exc:
-        if _is_io_error(exc):
-            raise
+        if _is_io_error(exc, include_not_found=fail_closed):
+            raise OSError(f"Uncertain checkpoint for {name}: {exc}") from exc
         return None
 
 
@@ -251,7 +293,7 @@ def _collect_verified(srcs, spec, targets, tab_pin):
     return found, manifest
 
 
-def _folder_verified_ships(folder, tab_pin, skip_names=()):
+def _folder_verified_ships(folder, tab_pin, skip_names=(), fail_closed=False):
     """Return sorted (name, code) pairs for checkpoint-verified ships at tab_pin inside folder."""
     if not folder.is_dir() or folder.is_symlink():
         return []
@@ -264,24 +306,42 @@ def _folder_verified_ships(folder, tab_pin, skip_names=()):
         try:
             doc = _io_retry(bake.read, marker, retry_not_found=True)
         except Exception as exc:
-            if _is_io_error(exc):
-                raise
+            if _is_io_error(exc, include_not_found=fail_closed):
+                raise OSError(f"Uncertain marker {marker}: {exc}") from exc
             continue
         if not isinstance(doc, dict) or doc.get("git_sha") != tab_pin:
             continue
         code = doc.get("code")
-        if isinstance(code, str) and code and _check_ship(folder, name, code, tab_pin) is not None:
+        if isinstance(code, str) and code and _check_ship(folder, name, code, tab_pin, fail_closed=fail_closed) is not None:
             verified.append((name, code))
     return verified
 
 
-def _extra_saved_ships(bakes_root, jid, targets, tab_pin):
-    """Return verified ship names at tab_pin already saved for jid that are missing from targets."""
+def _saved_run_conflict(bakes_root, jid, spec, targets, tab_pin):
+    """Return a skip reason if saved bakes at tab_pin would be overwritten by a narrower or mismatched run."""
     extras = set()
+    mismatch = None
     for folder in _job_bakes(bakes_root, jid):
-        for name, _ in _folder_verified_ships(folder, tab_pin, skip_names=targets):
+        for name, _ in _folder_verified_ships(folder, tab_pin, skip_names=targets, fail_closed=True):
             extras.add(name)
-    return sorted(extras)
+        mp = folder / "run_manifest.json"
+        if mp.is_file() and not mp.is_symlink():
+            try:
+                doc = _io_retry(bake.read, mp, retry_not_found=True)
+            except Exception as exc:
+                if _is_io_error(exc, include_not_found=True):
+                    raise OSError(f"Uncertain manifest {mp}: {exc}") from exc
+                doc = None
+            if isinstance(doc, dict) and doc.get("git_sha") == tab_pin:
+                saved_pur = doc.get("purpose", "review")
+                saved_res = doc.get("bake_res_override")
+                if (saved_pur != spec["purpose"] or saved_res != spec["bake_res"]) and _folder_verified_ships(folder, tab_pin, fail_closed=True):
+                    mismatch = f"purpose={saved_pur} bake_res={saved_res}"
+    if extras:
+        return f"saved folder already has verified ship(s) not in this selection: {', '.join(sorted(extras))} (use a new job_id or include all ships)"
+    if mismatch:
+        return f"saved folder already has verified ship(s) for {mismatch} (use a new job_id)"
+    return None
 
 
 def _copy_ship_dir(sd, target_dir):
@@ -360,10 +420,12 @@ def _stage_verified(found, manifest, dst, spec, targets, tab_pin, inp, allow_van
 def _seed_attempt(bakes_root, jid, attempt_dir, spec, targets, tab_pin, inp):
     srcs = _job_bakes(bakes_root, jid, exclude=attempt_dir)
     found, manifest = _collect_verified(srcs, spec, targets, tab_pin)
-    if found and _stage_verified(found, manifest, attempt_dir, spec, targets, tab_pin, inp, allow_vanished=True):
-        return
+    if found:
+        seeded = _stage_verified(found, manifest, attempt_dir, spec, targets, tab_pin, inp, allow_vanished=True)
+        if seeded:
+            return set(seeded)
     if inp is None:
-        return
+        return set()
     pins = {}
     for name in targets:
         try:
@@ -371,20 +433,28 @@ def _seed_attempt(bakes_root, jid, attempt_dir, spec, targets, tab_pin, inp):
         except Exception as exc:
             if _is_io_error(exc):
                 raise
-            return
+            return set()
     _io_retry(attempt_dir.mkdir, parents=True, exist_ok=True)
     _io_retry(bake.write_run, attempt_dir, tab_pin, targets, {}, pins, {}, spec["bake_res"], spec["purpose"])
+    return set()
 
 
 def _publish_safe(stage, dst):
+    tried = [False]
+
     def pub():
-        if not stage.exists():
-            return
         prev = stage.with_suffix(".previous.tmp")
+        if tried[0] and not stage.exists() and dst.exists():
+            return
         if dst.exists() and prev.exists() and not prev.is_symlink():
             shutil.rmtree(prev, ignore_errors=True)
+        tried[0] = True
         bake.publish(stage, dst)
-    _io_retry(pub)
+
+    try:
+        _io_retry(pub, retry_not_found=True)
+    except FileNotFoundError as exc:
+        raise OSError(f"Publish stage unavailable for {dst}: {exc}") from exc
 
 
 def _safe_cleanup_attempts(bakes_root, jid, out_dir, targets, tab_pin):
@@ -398,8 +468,8 @@ def _safe_cleanup_attempts(bakes_root, jid, out_dir, targets, tab_pin):
             continue
         can_delete = True
         try:
-            for name, code in _folder_verified_ships(folder, tab_pin):
-                if _check_ship(out_dir, name, code, tab_pin) is None:
+            for name, code in _folder_verified_ships(folder, tab_pin, fail_closed=True):
+                if _check_ship(out_dir, name, code, tab_pin, fail_closed=True) is None:
                     can_delete = False
                     break
         except OSError:
@@ -411,7 +481,7 @@ def _safe_cleanup_attempts(bakes_root, jid, out_dir, targets, tab_pin):
 def _inspect(dirs, bakes_root, jid, lease_sec, pin, rem):
     pend = _io_retry(bake.safe_file, dirs["pending"], f"{jid}.json")
     cp = _io_retry(bake.safe_file, dirs["active"], f"{jid}.claim.json")
-    old, stale = _read_claim(cp, lease_sec, time.time())
+    old, stale = _read_claim(dirs, jid, cp, lease_sec, time.time())
     if old is not None and not stale:
         return "active", old.get("worker_id", "unknown"), None, None, None, pend, cp
     try:
@@ -423,7 +493,7 @@ def _inspect(dirs, bakes_root, jid, lease_sec, pin, rem):
     except ValueError:
         raw = None
     try:
-        spec, targets = validate_spec(raw, expected_id=jid)
+        spec = _parse_spec_fields(raw, expected_id=jid)
     except BAD_DATA:
         return "invalid", old, raw, None, None, pend, cp
     if spec["pin"]:
@@ -441,10 +511,13 @@ def _inspect(dirs, bakes_root, jid, lease_sec, pin, rem):
                     if PIN_RE.fullmatch(sha := str(doc.get("git_sha", ""))):
                         pins.add(sha)
     if pins and pins != {pin}:
-        return "skip", f"pinned to {sorted(pins)[0]} (set PIN={sorted(pins)[0]} in cell 3)", None, None, targets, pend, cp
-    if (extras := _extra_saved_ships(bakes_root, jid, targets, pin)):
-        msg = f"saved folder already has verified ship(s) not in this selection: {', '.join(extras)} (use a new job_id or include all ships)"
-        return "skip", msg, None, None, targets, pend, cp
+        return "skip", f"pinned to {sorted(pins)[0]} (set PIN={sorted(pins)[0]} in cell 3)", None, None, {}, pend, cp
+    try:
+        targets = bake.select(spec["faction"], spec["ships"])
+    except BAD_DATA:
+        return "invalid", old, raw, None, None, pend, cp
+    if (conflict := _saved_run_conflict(bakes_root, jid, spec, targets, pin)):
+        return "skip", conflict, None, None, targets, pend, cp
     if len(targets) > rem:
         return "skip", f"needs {len(targets)} ship(s) (budget {rem})", None, None, targets, pend, cp
     return "ready", old, raw, spec, targets, pend, cp
@@ -468,6 +541,9 @@ def claim_next(drive_root, worker_id, pin, gpu="unknown", lease_sec=5400, settle
                     claim = _mk_claim(jid, worker_id, gpu, lease_sec, pin, raw, cur)
                     if cur is not None:
                         replace_json(cp, claim)
+                        old_nonce = cur.get("nonce") if isinstance(cur, dict) else None
+                        if isinstance(old_nonce, str) and re.fullmatch(r"[0-9a-f]{1,64}", old_nonce):
+                            _unlink_safe(dirs["active"] / f"{jid}.hb.{old_nonce}.json")
                     elif not (pend.exists() and _io_retry(create_exclusive_json, cp, claim)):
                         continue
             except Exception as exc:
@@ -526,22 +602,50 @@ def _run_child(cmd, lost_evt, proc_box):
     return "".join(out)
 
 
-def _beat(dirs, jid, cp, claim, stop_evt, lost_evt, proc_box):
-    wid, nonce, ls = claim["worker_id"], claim["nonce"], claim["lease_sec"]
-    while not stop_evt.wait(max(0.05, min(60.0, float(ls) / 6.0))):
+def _lease_expired(last_beat, lease_sec):
+    return time.time() >= last_beat[0] + lease_sec or time.monotonic() >= last_beat[1] + lease_sec
+
+
+def _beat_once(dirs, jid, cp, hb_path, claim, lost_evt, proc_box, last_beat):
+    """Write a per-owner heartbeat file only while this claim is unexpired and still owned."""
+    wid, nonce, ls = claim["worker_id"], claim["nonce"], float(claim["lease_sec"])
+    if _lease_expired(last_beat, ls):
+        lost_evt.set()
+        if proc_box:
+            _stop_proc(proc_box[0])
+        return False
+    st = claim_state(dirs, jid, cp, wid, nonce)
+    if st == "lost":
+        lost_evt.set()
+        if proc_box:
+            _stop_proc(proc_box[0])
+        return False
+    if st == "unknown":
+        print(f"HEARTBEAT WARN {jid}: keeping lease", flush=True)
+        return True
+    now_wall, now_mono = time.time(), time.monotonic()
+    if now_wall >= last_beat[0] + ls or now_mono >= last_beat[1] + ls:
+        lost_evt.set()
+        if proc_box:
+            _stop_proc(proc_box[0])
+        return False
+    replace_json(hb_path, dict(job_id=jid, worker_id=wid, nonce=nonce, heartbeat_utc=utc_now(now_wall)))
+    post_wall, post_mono = time.time(), time.monotonic()
+    if post_wall >= last_beat[0] + ls or post_mono >= last_beat[1] + ls or claim_state(dirs, jid, cp, wid, nonce) == "lost":
+        lost_evt.set()
+        if proc_box:
+            _stop_proc(proc_box[0])
+        return False
+    last_beat[0], last_beat[1] = now_wall, now_mono
+    return True
+
+
+def _beat(dirs, jid, cp, hb_path, claim, stop_evt, lost_evt, proc_box, last_beat):
+    ls = float(claim["lease_sec"])
+    while not stop_evt.wait(max(0.05, min(60.0, ls / 6.0))):
         try:
-            with _job_lock(dirs, jid, wid, ls) as held:
-                if stop_evt.is_set():
-                    return
-                if not held or (st := claim_state(dirs, jid, cp, wid, nonce)) == "unknown":
-                    print(f"HEARTBEAT WARN {jid}: keeping lease", flush=True)
-                elif st == "owned":
-                    replace_json(cp, {**claim, "heartbeat_utc": utc_now()})
-                else:
-                    lost_evt.set()
-                    if proc_box:
-                        _stop_proc(proc_box[0])
-                    return
+            if not _beat_once(dirs, jid, cp, hb_path, claim, lost_evt, proc_box, last_beat):
+                return
         except OSError as exc:
             print(f"HEARTBEAT WARN {jid}: {exc}, keeping lease", flush=True)
 
@@ -552,7 +656,7 @@ def queue_status(drive_root):
         (j, exp)
         for j, cp in _safe_items(dirs["active"], ".claim.json")
         if not _is_terminal(dirs, j)
-        for d, exp in [_read_claim(cp, 5400, now)]
+        for d, exp in [_read_claim(dirs, j, cp, 5400, now)]
         if d is not None
     ]
     st = {b: [j for j, _ in _safe_items(dirs[b]) if b != "pending" or not _is_terminal(dirs, j)] for b in ("pending", "done", "failed")}
@@ -585,12 +689,19 @@ def run_loop(drive_root, pin="", max_ships=5, lease_sec=5400, worker_id=None, gp
     res = dict(done=[], failed=[], skipped={}, ships=0)
     bakes_root = drive_root / BAKES_DIR
     inputs = Path(inputs_dir or drive_root / INPUTS_DIR)
-    tab_pin = (pin or bake.git("rev-parse", "HEAD")).lower()
-    bake.require(max_ships >= 1 and 1 <= tab_index <= tab_count and PIN_RE.fullmatch(tab_pin) and not bakes_root.is_symlink(), "Invalid options")
+    head = bake.git("rev-parse", "HEAD").lower()
+    tab_pin = (pin or head).lower()
+    bake.require(PIN_RE.fullmatch(head) and tab_pin == head, f"Tab --pin {tab_pin} must match checkout HEAD {head}")
+    bake.require(max_ships >= 1 and 1 <= tab_index <= tab_count and not bakes_root.is_symlink(), "Invalid options")
     if dry_run:
         queue_status(drive_root)
         for jid in _candidates(dirs, tab_index, tab_count):
-            kind, info, _, _, targets, _, _ = _inspect(dirs, bakes_root, jid, lease_sec, tab_pin, max_ships)
+            try:
+                kind, info, _, _, targets, _, _ = _inspect(dirs, bakes_root, jid, lease_sec, tab_pin, max_ships)
+            except Exception as exc:
+                if not _is_io_error(exc):
+                    raise
+                kind, info, targets = "skip", f"transient I/O error: {exc}", {}
             print(f"PREVIEW {kind.upper()} {jid}: {f'{len(targets)} ship(s) {sorted(targets)}' if kind == 'ready' else info}")
         return res
     worker_id = worker_id or f"{socket.gethostname()}-{os.getpid()}-{secrets.token_hex(4)}"
@@ -601,17 +712,20 @@ def run_loop(drive_root, pin="", max_ships=5, lease_sec=5400, worker_id=None, gp
             drive_root, worker_id, tab_pin, gpu, lease_sec, settle, tab_index, tab_count, max_ships - res["ships"], res["skipped"])):
         jid, claim, spec, targets = claimed
         cp = _io_retry(bake.safe_file, dirs["active"], f"{jid}.claim.json")
+        hb_path = _hb_path(dirs, jid, claim["nonce"])
         pend = _io_retry(bake.safe_file, dirs["pending"], f"{jid}.json")
         out_dir = _io_retry(bake.safe_file, bakes_root, jid)
         attempt_dir = _io_retry(bake.safe_file, bakes_root, claim["attempt_dir"])
         stop_hb, lost_evt, proc_box, out_log, err = threading.Event(), threading.Event(), [], "", None
+        last_beat = [time.time(), time.monotonic()]
+        seeded = set()
         inp = inputs if inputs.is_dir() else None
-        hb = threading.Thread(target=_beat, args=(dirs, jid, cp, claim, stop_hb, lost_evt, proc_box), daemon=True)
+        hb = threading.Thread(target=_beat, args=(dirs, jid, cp, hb_path, claim, stop_hb, lost_evt, proc_box, last_beat), daemon=True)
         hb.start()
         try:
             if spec is None:
                 spec, targets = validate_spec(claim.get("spec"), expected_id=jid)
-            _seed_attempt(bakes_root, jid, attempt_dir, spec, targets, tab_pin, inp)
+            seeded = _seed_attempt(bakes_root, jid, attempt_dir, spec, targets, tab_pin, inp)
             print(f"CLAIM {jid} worker={worker_id} tab={tab_index}/{tab_count} targets={len(targets)}", flush=True)
             cmd = _runner_cmd(attempt_dir, spec, tab_pin, inputs)
             out_log = (runner_fn(cmd, spec, attempt_dir) or "") if runner_fn is not None else _run_child(cmd, lost_evt, proc_box)
@@ -625,7 +739,9 @@ def run_loop(drive_root, pin="", max_ships=5, lease_sec=5400, worker_id=None, gp
             hb.join()
         with _job_lock(dirs, jid, worker_id, lease_sec, wait_sec=5.0) as held:
             st = claim_state(dirs, jid, cp, worker_id, claim["nonce"], 4) if held else "unknown"
-            if lost_evt.is_set() or st == "lost":
+            if lost_evt.is_set() or st == "lost" or _lease_expired(last_beat, float(lease_sec)):
+                with contextlib.suppress(OSError):
+                    res["ships"] += len({n for n, _ in _folder_verified_ships(attempt_dir, tab_pin)} - seeded)
                 print(f"LOST {jid}: lease lost, leaving attempt for successor cleanup", flush=True)
                 continue
             try:
@@ -633,13 +749,24 @@ def run_loop(drive_root, pin="", max_ships=5, lease_sec=5400, worker_id=None, gp
                     raise OSError(f"claim {st}")
                 if err is not None and _is_io_error(err):
                     raise OSError(str(err)) from err
+                if spec is not None and targets and (conflict := _saved_run_conflict(bakes_root, jid, spec, targets, tab_pin)):
+                    raise OSError(f"saved folder conflict before publish: {conflict}")
                 bucket = "done" if err is None else "failed"
                 receipt = dict(job_id=jid, status=bucket, worker_id=worker_id, gpu=gpu, pin=tab_pin)
+                newly_saved = set()
                 if err is None:
                     _publish_safe(attempt_dir, out_dir)
+                    try:
+                        _io_retry(bake.verify, out_dir, tab_pin, targets, inp,
+                                  bake_res=spec["bake_res"], purpose=spec["purpose"], retry_not_found=True)
+                    except Exception as exc:
+                        if _is_io_error(exc, include_not_found=True):
+                            raise OSError(f"Destination verify uncertain for {out_dir}: {exc}") from exc
+                        raise
                     receipt.update(spec, pin=tab_pin, out_dir=f"{BAKES_DIR}/{jid}", targets=targets, completed_utc=utc_now())
                 else:
                     saved = _preserve_partial(attempt_dir, out_dir, bakes_root, jid, claim["nonce"], spec, targets, tab_pin, inp)
+                    newly_saved = set(saved) - seeded
                     log_path = _io_retry(bake.safe_file, dirs["failed"], f"{jid}.log")
                     _io_retry(log_path.write_text, f"{out_log}\nERROR: {err}\n", encoding="utf-8")
                     receipt.update(error=str(err), log=f"failed/{jid}.log", failed_utc=utc_now(), spec=claim.get("spec"))
@@ -647,10 +774,10 @@ def run_loop(drive_root, pin="", max_ships=5, lease_sec=5400, worker_id=None, gp
                         receipt.update(out_dir=f"{BAKES_DIR}/{jid}", partial_ships=saved)
                 replace_json(_io_retry(bake.safe_file, dirs[bucket], f"{jid}.json"), receipt)
                 res[bucket].append(jid)
-                if err is None:
-                    res["ships"] += len(targets)
-                for p in (pend, cp):
-                    _unlink_safe(p)
+                res["ships"] += len(targets) if err is None else len(newly_saved)
+                for p in (pend, cp, hb_path, *dirs["active"].glob(f"{jid}.hb.*.json")):
+                    if not p.is_symlink():
+                        _unlink_safe(p)
                 _safe_cleanup_attempts(bakes_root, jid, out_dir, targets, tab_pin)
                 if hasattr(os, "sync"):
                     with contextlib.suppress(OSError):
@@ -658,10 +785,13 @@ def run_loop(drive_root, pin="", max_ships=5, lease_sec=5400, worker_id=None, gp
             except Exception as exc:
                 if not _is_io_error(exc):
                     raise
+                with contextlib.suppress(OSError):
+                    res["ships"] += len({n for n, _ in _folder_verified_ships(attempt_dir, tab_pin)} - seeded)
                 print(f"WARN {jid}: transient error ({exc}), keeping attempt", flush=True)
                 res["skipped"][jid] = f"transient error: {exc}"
                 if held and st == "owned" and not _is_terminal(dirs, jid):
                     _unlink_safe(cp)
+                    _unlink_safe(hb_path)
     print(f"SUMMARY done={len(res['done'])} failed={len(res['failed'])} ships={res['ships']} skipped={len(res['skipped'])}")
     return res
 

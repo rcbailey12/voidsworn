@@ -43,16 +43,20 @@ class QueueTests(unittest.TestCase):
             (inputs / f"{ship}_b0.npz").write_bytes(f"ref-{ship}".encode())
         return drv, inputs
 
-    def _put(self, drv, jid, ships=S1, pin=PIN_A, purpose="review"):
+    def _put(self, drv, jid, ships=S1, pin=PIN_A, purpose="review", strict=True, bake_res=None, faction="voidsworn"):
         dirs = q.queue_dirs(drv)
-        spec = dict(job_id=jid, faction="voidsworn", ships=ships, purpose=purpose, strict=True, pin=pin)
+        spec = dict(job_id=jid, faction=faction, ships=ships, purpose=purpose, strict=strict, pin=pin)
+        if bake_res is not None:
+            spec["bake_res"] = bake_res
         q.replace_json(dirs["pending"] / f"{jid}.json", spec)
         return dirs
 
     def _run(self, drv, inputs=None, **kw):
         inp = inputs or (drv / q.INPUTS_DIR)
+        pin = kw.get("pin", PIN_A)
         runner = kw.pop("runner_fn", lambda cmd, spec, out_dir: self.fake_bake(cmd, spec, out_dir, inp))
-        return q.run_loop(drv, **{**dict(pin=PIN_A, runner_fn=runner, inputs_dir=inp), **kw})
+        with patch.object(bake, "git", return_value=pin):
+            return q.run_loop(drv, **{**dict(pin=pin, runner_fn=runner, inputs_dir=inp), **kw})
 
     def fake_bake(self, _cmd, spec, out_dir, inputs, fail_on=None, after_ship=None):
         pin = spec["pin"] or PIN_A
@@ -210,16 +214,17 @@ class QueueTests(unittest.TestCase):
 
         def track_rep(path, data):
             orig_rep(path, data)
-            if path == cp_k and data.get("worker_id") == "w-lost" and not renewed:
+            if path.name.startswith("kill_j.hb.") and data.get("worker_id") == "w-lost" and not renewed:
                 renewed.append(1)
                 orig_rep(cp_k, q._mk_claim("kill_j", "succ", "L4", 600, PIN_A, None))
 
         t0 = time.monotonic()
-        with patch.object(bake, "read", side_effect=flaky_r), \
+        with patch.object(bake, "git", return_value=PIN_A), \
+             patch.object(bake, "read", side_effect=flaky_r), \
              patch.object(q, "create_exclusive_json", side_effect=flaky_c), \
              patch.object(q, "replace_json", side_effect=track_rep), \
              patch.object(q, "_runner_cmd", return_value=[sys.executable, "-c", "import time; time.sleep(30)"]):
-            r_k = q.run_loop(kill_drv, pin=PIN_A, lease_sec=0.3, worker_id="w-lost", inputs_dir=inp_k)
+            r_k = q.run_loop(kill_drv, pin=PIN_A, lease_sec=1.0, worker_id="w-lost", inputs_dir=inp_k)
         self.assertTrue(renewed)
         self.assertIn("HEARTBEAT WARN kill_j", self.out.getvalue())
         self.assertLess(time.monotonic() - t0, 5.0)
@@ -290,7 +295,7 @@ class QueueTests(unittest.TestCase):
         sdrv, sinp = self._drive("sub_eio")
         self._put(sdrv, "sub_j")
         eio_cmd = [sys.executable, "-c", "import sys; print('FAIL [Errno 5] Input/output error'); sys.exit(1)"]
-        with patch.object(q, "_runner_cmd", return_value=eio_cmd):
+        with patch.object(bake, "git", return_value=PIN_A), patch.object(q, "_runner_cmd", return_value=eio_cmd):
             rs = q.run_loop(sdrv, pin=PIN_A, worker_id="w-eio", inputs_dir=sinp)
         self.assertEqual((rs["done"], rs["failed"]), ([], []))
         self.assertEqual(list((sdrv / q.QUEUE_DIR / "failed").iterdir()), [])
@@ -379,8 +384,10 @@ class QueueTests(unittest.TestCase):
 
         bd, _ = self._drive("bad")
         (q.queue_dirs(bd)["pending"] / "bad_j.json").write_text("{corrupt", encoding="utf-8")
-        proc = subprocess.run(bake.python(q.__file__, "--run", "--drive-root", bd, "--pin", PIN_A), capture_output=True)
+        real_head = bake.git("rev-parse", "HEAD")
+        proc = subprocess.run(bake.python(q.__file__, "--run", "--drive-root", bd, "--pin", real_head), capture_output=True)
         self.assertNotEqual(proc.returncode, 0)
+        self.assertTrue((q.queue_dirs(bd)["failed"] / "bad_j.json").is_file())
 
     def test_subset_requeue_skipped_preserves_saved_ships(self):
         drv, inp = self._drive("subset")
@@ -481,6 +488,210 @@ class QueueTests(unittest.TestCase):
         self.assertEqual([n for j, n in self.baked if j == "van_j"], [S1, S2])
         self.assertEqual(list((vdrv / q.BAKES_DIR).glob("van_j.*.tmp")), [])
         bake.verify(vdrv / q.BAKES_DIR / "van_j", PIN_A, {S1: C1, S2: C2}, vinp)
+
+    def test_subset_guard_purpose_and_cleanup_fail_closed_on_enoent(self):
+        # (a) Astra #1: Save S1, fail S2, requeue S2 alone at PIN_A with ENOENT on S1/.done.json check.
+        drv, inp = self._drive("sub_enoent")
+        dirs = self._put(drv, "se_j", f"{S1},{S2}", PIN_A)
+        r1 = self._run(drv, runner_fn=lambda c, s, o: self.fake_bake(c, s, o, inp, fail_on=S2))
+        self.assertEqual((r1["failed"], bake.read(dirs["failed"] / "se_j.json")["partial_ships"]), (["se_j"], [S1]))
+        (dirs["failed"] / "se_j.json").unlink()
+        self._put(drv, "se_j", S2, PIN_A)
+        out_dir = drv / q.BAKES_DIR / "se_j"
+        s1_marker = out_dir / S1 / ".done.json"
+        orig_exists, orig_read = Path.exists, bake.read
+        seen_read = [False]
+        fired_once = [False]
+
+        def track_read(path):
+            val = orig_read(path)
+            if path == s1_marker:
+                seen_read[0] = True
+            return val
+
+        def enoent_exists(path):
+            if path == s1_marker and seen_read[0] and not fired_once[0]:
+                fired_once[0] = True
+                return False
+            return orig_exists(path)
+
+        with patch.object(bake, "read", side_effect=track_read), \
+             patch.object(Path, "exists", autospec=True, side_effect=enoent_exists):
+            r_once = self._run(drv, worker_id="w-enoent-1")
+        self.assertEqual((r_once["done"], r_once["failed"], list(r_once["skipped"])), ([], [], ["se_j"]))
+        bake.checkpoint(out_dir, S1, C1, PIN_A)
+
+        # Persistent ENOENT on discovered S1/.done.json during subset guard also fails closed (defers safely).
+        def persist_enoent_read(path):
+            if path == s1_marker:
+                raise FileNotFoundError("persistent ENOENT on marker")
+            return orig_read(path)
+
+        with patch.object(bake, "read", side_effect=persist_enoent_read):
+            r_pers = self._run(drv, worker_id="w-enoent-p")
+        self.assertEqual((r_pers["done"], r_pers["failed"], list(r_pers["skipped"])), ([], [], ["se_j"]))
+        bake.checkpoint(out_dir, S1, C1, PIN_A)
+
+        # (b) Opus Follow-up #1: Changing purpose or bake_res under same job_id at same pin skips and keeps saved ships.
+        self._put(drv, "se_j", f"{S1},{S2}", PIN_A, purpose="final")
+        r_pur = self._run(drv, worker_id="w-pur")
+        self.assertEqual((r_pur["done"], r_pur["failed"], list(r_pur["skipped"])), ([], [], ["se_j"]))
+        self.assertIn("purpose=review", r_pur["skipped"]["se_j"])
+        self._put(drv, "se_j", f"{S1},{S2}", PIN_A, purpose="review", strict=False, bake_res=1024)
+        r_res = self._run(drv, worker_id="w-res")
+        self.assertEqual((r_res["done"], r_res["failed"], list(r_res["skipped"])), ([], [], ["se_j"]))
+        self.assertIn("bake_res=None", r_res["skipped"]["se_j"])
+        bake.checkpoint(out_dir, S1, C1, PIN_A)
+
+        # (c) Artoo R5: _safe_cleanup_attempts fails closed when a discovered marker raises persistent ENOENT.
+        cdrv, cinp = self._drive("clean_fc")
+        cdirs = self._put(cdrv, "cf_j", f"{S1},{S2}", PIN_A)
+        att = cdrv / q.BAKES_DIR / "cf_j.attempt-12345678.tmp"
+        with contextlib.suppress(RuntimeError):
+            self.fake_bake([], bake.read(cdirs["pending"] / "cf_j.json"), att, cinp, fail_on=S2)
+        att_marker = att / S1 / ".done.json"
+        empty_out = cdrv / q.BAKES_DIR / "cf_j"
+
+        def fail_att_marker(path):
+            if path == att_marker:
+                raise FileNotFoundError(path)
+            return orig_read(path)
+
+        with patch.object(bake, "read", side_effect=fail_att_marker):
+            q._safe_cleanup_attempts(cdrv / q.BAKES_DIR, "cf_j", empty_out, {S1: C1, S2: C2}, PIN_A)
+        self.assertTrue(att.is_dir())
+        bake.checkpoint(att, S1, C1, PIN_A)
+
+    def test_publish_enoent_verifies_destination_before_done(self):
+        # (a) One ENOENT on attempt_dir.exists() during publish still publishes and verifies destination before done/.
+        drv1, inp1 = self._drive("pub_1")
+        self._put(drv1, "p1_j", S1, PIN_A)
+        orig_exists, orig_pub = Path.exists, bake.publish
+        glitched = [False]
+
+        def one_enoent(path):
+            if ".attempt-" in path.name and not glitched[0] and (path / S1 / ".done.json").is_file():
+                glitched[0] = True
+                return False
+            return orig_exists(path)
+
+        with patch.object(Path, "exists", autospec=True, side_effect=one_enoent):
+            r1 = self._run(drv1, worker_id="w-pub1")
+        self.assertEqual((r1["done"], r1["failed"]), (["p1_j"], []))
+        bake.verify(drv1 / q.BAKES_DIR / "p1_j", PIN_A, {S1: C1}, inp1)
+
+        # (b) Persistent publish failure (destination never created) never writes done/ or unlinks pending/.
+        drv2, inp2 = self._drive("pub_2")
+        d2 = self._put(drv2, "p2_j", S1, PIN_A)
+        self.baked.clear()
+
+        def fail_pub(stage, dst):
+            if dst == drv2 / q.BAKES_DIR / "p2_j":
+                raise FileNotFoundError("Drive publish ENOENT")
+            return orig_pub(stage, dst)
+
+        with patch.object(bake, "publish", side_effect=fail_pub):
+            r2 = self._run(drv2, worker_id="w-pub2")
+        self.assertEqual((r2["done"], r2["failed"]), ([], []))
+        self.assertFalse((d2["done"] / "p2_j.json").exists())
+        self.assertTrue((d2["pending"] / "p2_j.json").is_file())
+        self.assertTrue(any((drv2 / q.BAKES_DIR).glob("p2_j.attempt-*.tmp")))
+        # Rescue finishes with 0 rebake once publish recovers.
+        r2_res = self._run(drv2, worker_id="w-pub2-res")
+        self.assertEqual((r2_res["done"], len(self.baked)), (["p2_j"], 1))
+        bake.verify(drv2 / q.BAKES_DIR / "p2_j", PIN_A, {S1: C1}, inp2)
+
+    def test_stale_owner_heartbeat_pause_cannot_overwrite_successor(self):
+        # Astra #3: Tab A pauses 310s on 300s lease inside replace_json; Tab B takes over; A never overwrites B or steals lock.
+        drv, _ = self._drive("hb_pause")
+        dirs = self._put(drv, "hb_j", S1, PIN_A)
+        now = [1_700_000_000.0]
+        orig_rep = q.replace_json
+        cp = dirs["active"] / "hb_j.claim.json"
+        b_claim = []
+
+        with patch.object(time, "time", side_effect=lambda: now[0]), \
+             patch.object(time, "monotonic", side_effect=lambda: now[0]):
+            claimed_a = q.claim_next(drv, "tab-A", PIN_A, lease_sec=300)
+            self.assertIsNotNone(claimed_a)
+            jid, claim_a, _, _ = claimed_a
+            hb_a = q._hb_path(dirs, jid, claim_a["nonce"])
+            last_beat_a = [now[0], now[0]]
+            lost_a = threading.Event()
+            now[0] += 50.0
+
+            def paused_replace(path, data):
+                if path == hb_a:
+                    now[0] += 310.0
+                    claimed_b = q.claim_next(drv, "tab-B", PIN_A, lease_sec=300)
+                    self.assertIsNotNone(claimed_b)
+                    b_claim.append(claimed_b[1])
+                    self.assertEqual(q.claim_state(dirs, jid, cp, "tab-B", claimed_b[1]["nonce"]), "owned")
+                return orig_rep(path, data)
+
+            with patch.object(q, "replace_json", side_effect=paused_replace):
+                ok = q._beat_once(dirs, jid, cp, hb_a, claim_a, lost_a, [], last_beat_a)
+            self.assertFalse(ok)
+            self.assertTrue(lost_a.is_set())
+            self.assertEqual(len(b_claim), 1)
+            cur = bake.read(cp)
+            self.assertEqual((cur["worker_id"], cur["nonce"]), ("tab-B", b_claim[0]["nonce"]))
+
+            # Expired lock holder cannot release a successor's takeover lock on exit.
+            lock = dirs["active"] / "lk_j.takeover.lock"
+            with q._job_lock(dirs, "lk_j", "tab-A", 300) as held_a:
+                self.assertTrue(held_a)
+                now[0] += 310.0
+                cm_b = q._job_lock(dirs, "lk_j", "tab-B", 300)
+                held_b = cm_b.__enter__()
+                self.assertTrue(held_b)
+                b_lock = bake.read(lock)
+            self.assertTrue(lock.is_file())
+            self.assertEqual(bake.read(lock), b_lock)
+            cm_b.__exit__(None, None, None)
+            self.assertFalse(lock.exists())
+
+    def test_partial_failure_charges_ship_cap(self):
+        # Astra #4: With max_ships=2, Job A saves S1 then fails S2 -> Job B (2 ships) is skipped; Job C (1 ship) runs.
+        drv, inp = self._drive("cap_partial")
+        dirs = self._put(drv, "j1_part", f"{S1},{S2}", PIN_A)
+        self._put(drv, "j2_two", f"{S2},{S3}", PIN_A)
+        self._put(drv, "j3_one", S3, PIN_A)
+        self.baked.clear()
+        res = self._run(
+            drv,
+            max_ships=2,
+            runner_fn=lambda c, s, o: self.fake_bake(c, s, o, inp, fail_on=S2 if s["job_id"] == "j1_part" else None),
+        )
+        self.assertEqual((res["failed"], res["done"], res["ships"]), (["j1_part"], ["j3_one"], 2))
+        self.assertIn("j2_two", res["skipped"])
+        self.assertEqual(len(self.baked), 2)
+        self.assertTrue((dirs["pending"] / "j2_two.json").is_file())
+        bake.checkpoint(drv / q.BAKES_DIR / "j1_part", S1, C1, PIN_A)
+        bake.verify(drv / q.BAKES_DIR / "j3_one", PIN_A, {S3: C3}, inp)
+
+    def test_pin_isolation_before_select_and_head_mismatch(self):
+        # Astra #5a: Older tab on PIN_A skips a PIN_B job naming an unknown future ship without failing or deleting it.
+        drv, inp = self._drive("pin_iso")
+        dirs = self._put(drv, "e15_future", ships="eclipse_E15_future_unknown", pin=PIN_B, faction="eclipse")
+        self._run(drv, pin=PIN_A, dry_run=True)
+        self.assertIn("PREVIEW SKIP e15_future", self.out.getvalue())
+        r_old = self._run(drv, pin=PIN_A, worker_id="tab-old")
+        self.assertEqual((r_old["done"], r_old["failed"], list(r_old["skipped"])), ([], [], ["e15_future"]))
+        self.assertTrue((dirs["pending"] / "e15_future.json").is_file())
+        self.assertEqual(list(dirs["failed"].iterdir()), [])
+        self.assertEqual(list(dirs["active"].iterdir()), [])
+
+        # Astra #5b: Reject a tab --pin that differs from checkout HEAD before claiming any job.
+        self._put(drv, "ok_j", S1, PIN_B)
+        with patch.object(bake, "git", return_value=PIN_A):
+            self.assertRaises(ValueError, q.run_loop, drv, pin=PIN_B, inputs_dir=inp)
+        self.assertTrue((dirs["pending"] / "ok_j.json").is_file())
+        self.assertEqual(list(dirs["active"].iterdir()), [])
+        proc = subprocess.run(bake.python(q.__file__, "--run", "--drive-root", drv, "--pin", PIN_B), capture_output=True)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertTrue((dirs["pending"] / "ok_j.json").is_file())
+        self.assertEqual(list(dirs["active"].iterdir()), [])
 
 
 if __name__ == "__main__":
