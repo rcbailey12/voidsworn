@@ -11078,14 +11078,14 @@ func _tip() -> String:
 
 
 func _can_cross_loose(q: int, r: int, s: Dictionary) -> bool:
-	if sel == "" or s.is_empty() or not _can_act() or not _usable(s) or bool(s.get("fired", false)) or bool(s.get("braced", false)) or reach_map.is_empty() or reach_states.is_empty() or _reach_sel != sel or _reach_ver != int(api.version): return false
+	if sel == "" or wing_sel != "" or s.is_empty() or not _can_act() or not _usable(s) or bool(s.get("fired", false)) or bool(s.get("braced", false)) or reach_map.is_empty() or reach_states.is_empty() or _reach_sel != sel or _reach_ver != int(api.version): return false
 	return reach_states.any(func(st: Variant) -> bool: return st is Dictionary and not (int((st as Dictionary).get("q", 99999)) == q and int((st as Dictionary).get("r", 99999)) == r) and (st as Dictionary).get("path") is Array and ((st as Dictionary)["path"] as Array).any(func(p: Variant) -> bool: return p is Dictionary and int((p as Dictionary).get("q", 99999)) == q and int((p as Dictionary).get("r", 99999)) == r and int((p as Dictionary).get("over", 0)) == 1))
 func _fill_hover_card(out: Dictionary, hk: String, s: Dictionary, st: Variant = null) -> void:
 	var notes: Array[String] = []; var w: Variant = api.world_info().get("well") if st != null and api != null else null; var rh: Variant = _relay_hex()
 	if w is Dictionary:
-		var rr = _R(); var d := _hex_d(hover.x, hover.y, int((w as Dictionary)["q"]), int((w as Dictionary)["r"])); var sn: String = rr.dead_star_name(rr.RUN)
+		var rr: Variant = _R(); var d := _hex_d(hover.x, hover.y, int((w as Dictionary)["q"]), int((w as Dictionary)["r"])); var sn: String = rr.dead_star_name(rr.RUN)
 		notes.append("%s rim: %d hull damage at round start (+1 move)." % [sn, int(rr.WELL_DMG)] if d <= int(rr.WELL_RIM) else ("%s pull: dragged 1 hex inward at round start (+1 move)." % sn if d <= int(rr.WELL_PULL) else ("%s slingshot: +1 move at round start." % sn if d <= int(rr.WELL_ASSIST) else "")))
-	if rh is Vector2i and _hex_d(hover.x, hover.y, (rh as Vector2i).x, (rh as Vector2i).y) <= 1: notes.append("%s (you %d/3, them %d/3)" % ["Relay" if hover == (rh as Vector2i) else "Next to the relay", int(V["obj"].get("score", 0)), int(V["obj"].get("escore", 0))])
+	if rh is Vector2i and _hex_d(hover.x, hover.y, (rh as Vector2i).x, (rh as Vector2i).y) <= 1: notes.append("%s (you %d/3, them %d/3)\n%s" % ["Relay" if hover == (rh as Vector2i) else "Next to the relay", int(V["obj"].get("score", 0)), int(V["obj"].get("escore", 0)), RELAY_RULE])
 	for edge: Array in _entry_edges().filter(func(e: Array) -> bool: return (e[0] as Dictionary).has(hk)): notes.append("%s: %s" % [str(edge[1]), str(edge[3])])
 	if st is Dictionary:
 		if board.zone_of.has(hk): notes.append(str({"exit": "Exit: end move here to jump clear.", "texit": "Transport exit.", "guard": "Station perimeter."}.get(board.zone_of[hk], "")))
@@ -11100,9 +11100,9 @@ func _fill_hover_card(out: Dictionary, hk: String, s: Dictionary, st: Variant = 
 	if hole_k == "" and not (terr in ["neb", "debris", "storm", "rock", "hulk", "station", "planet"]): return
 	var solid: bool = hole_k != "" or terr in ["station", "planet"]; var kind: String = hole_k if hole_k != "" else terr; var info: Variant = ti.get(TERRAIN_WORDS.canon(TBL, kind), {}); var inf: Dictionary = info as Dictionary if info is Dictionary else {}; var loose: bool = not solid and kind in ["rock", "hulk"]; var can_x: bool = loose and _can_cross_loose(hover.x, hover.y, s)
 	var title: String = (_R().dead_star_name(_R().RUN) if kind == "deadstar" else str(HOLE_NAME.get(kind, inf.get("n", kind.capitalize())))) if hole_k != "" else str(inf.get("n", kind.capitalize())); var mb: Variant = TBL.get("MOVE_BASE", {}); var mr: Variant = TBL.get("MOVE_RULES", {}); var def_o: int = int((mb as Dictionary).get("over", 1)) if mb is Dictionary else 1; var fr: Variant = (mr as Dictionary).get(FactionIds.canon(s.get("fac", "")), {}) if mr is Dictionary else {}
-	if not solid and not can_x and not s.is_empty():
+	if not solid and not can_x and ((loose and wing_sel != "") or not s.is_empty()):
 		var ml: float = float(s["moveLeft"]) if s.get("moveLeft") != null else float(s.get("mp", 0.0))
-		notes.append("This ship has already acted this round." if bool(s.get("activated", false)) else ("This ship is braced." if bool(s.get("braced", false)) else ("No movement left for this ship." if ml <= 0.0 else ("Cannot cross terrain after firing." if loose and bool(s.get("fired", false)) else ("Wings cannot cross this hex." if loose and bool(s.get("squadron", false)) else api.entry_reason(sel, hover.x, hover.y))))))
+		notes.append("Wings cannot cross this hex." if loose and (wing_sel != "" or bool(s.get("squadron", false))) else ("This ship has already acted this round." if bool(s.get("activated", false)) else ("This ship is braced." if bool(s.get("braced", false)) else ("No movement left for this ship." if ml <= 0.0 else ("Cannot cross terrain after firing." if loose and bool(s.get("fired", false)) else api.entry_reason(sel, hover.x, hover.y))))))
 	out.merge({"kind": "ground", "title": title, "terrain_kind": kind, "solid": solid, "can_cross": can_x, "over_cost": (int((fr as Dictionary).get("over", def_o)) if fr is Dictionary else def_o) if can_x else 0, "swatch": Color(Board.SOLID_EDGE_C, 1.0).to_html(false) if (solid or loose) else _key_swatch(kind, inf), "notes": notes}, true)
 # a hex off the move range: who enters there, then its objective zone, its terrain, or why the selected ship cannot enter it
 func _hex_tip(hk: String, s: Dictionary) -> String:

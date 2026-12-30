@@ -1847,7 +1847,7 @@ static func clear_tip_position(preferred: Vector2, size: Vector2, bounds: Rect2,
 
 
 func hide_tip() -> void:
-	_tip_card_data = {}
+	_tip_card_data = {}; _tip_vp = Vector2.ZERO
 	if tip_card != null: tip_card.clear(); tip_card.hide()
 	if tip_text != null: tip_text.scroll_active = false; tip_text.fit_content = true; tip_text.custom_minimum_size.y = 0; tip_text.get_v_scroll_bar().value = 0.0
 	if tip != null and tip.visible: tip.visible = false
