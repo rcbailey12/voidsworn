@@ -983,7 +983,7 @@ func _begin(a) -> void:
 	_end_enemy_follow()
 	_clear_target_silhouette()
 	_threat_version = -1
-	_ghost_threat = {}; _rest_threat = {}
+	_ghost_threat = {}; _rest_threat = {}; _aim_inspect = ""; _aim_inspect_prev = ""
 	_arrival_ver = -1
 	_pursuit.clear()
 	_threat_one_ver = -1
@@ -7242,7 +7242,7 @@ func _end_flow() -> void:
 	var volley := not _fire_aim.is_empty() or not aim.is_empty()
 	_fire_aim = {}
 	aim = {}
-	_ghost_threat = {}; _rest_threat = {}
+	_ghost_threat = {}; _rest_threat = {}; _aim_inspect = ""; _aim_inspect_prev = ""
 	_hud_unpin_target()
 	_clear_board_hover()
 	if volley and is_instance_valid(board) and board.fills != null and board.rings != null:
@@ -8464,6 +8464,7 @@ func _foot_danger(foot: Array) -> int:
 # Empty when the counts are off or the map is not in for this rules version: the tag never shows a made-up 0.
 var _ghost_threat := {}
 var _rest_threat := {}
+var _aim_inspect := ""; var _aim_inspect_prev := ""
 
 
 static func ghost_exposure(ghost_keys: Array, own_keys: Array, attackers: Dictionary, dmg: Dictionary) -> Dictionary:
@@ -8504,20 +8505,13 @@ func _raw_gun_ceiling(id: String) -> float:
 
 
 func _rest_exposure_ok(u: Dictionary, ability_mode: bool) -> bool:
-	return _usable(u) and not ability_mode and mode == "" and wing_sel == "" and armed < 0 and inspect == "" \
-		and target == "" and aims.is_empty() and _pinned_uid == "" and not _hud_is_target_pinned() \
-		and not busy and not thinking and not ended and not bot and not showcase and not _cinematic_mode \
-		and api != null and api.phase == "player"
-
+	return _usable(u) and not ability_mode and mode == "" and wing_sel == "" and armed < 0 and inspect == "" and target == "" and aims.is_empty() and _pinned_uid == "" and not _hud_is_target_pinned() and not busy and not thinking and not ended and not bot and not showcase and not _cinematic_mode and api != null and api.phase == "player"
 
 func _rest_threat_for(u: Dictionary) -> Dictionary:
-	if u.is_empty() or board == null or api == null: return {}
-	return _ghost_threat_for(u, {"q": int(u["q"]), "r": int(u["r"]), "f": int(u.get("facing", 0)), "move_hexes": 0}, true)
-
+	return {} if u.is_empty() or board == null or api == null else _ghost_threat_for(u, {"q": int(u["q"]), "r": int(u["r"]), "f": int(u.get("facing", 0)), "move_hexes": 0}, true)
 
 func _ghost_threat_for(u: Dictionary, st, at_rest := false) -> Dictionary:
-	if u.is_empty() or board == null or (not at_rest and st == null):
-		return {}
+	if u.is_empty() or board == null or (not at_rest and st == null): return {}
 	var foot: Array = u.get("foot", [u]) if at_rest else _pose_foot(u, st)
 	var gkeys: Array = []
 	var world := Vector3.ZERO
@@ -8530,11 +8524,10 @@ func _ghost_threat_for(u: Dictionary, st, at_rest := false) -> Dictionary:
 	for h in u.get("foot", [u]):
 		okeys.append(board.key(int(h.q), int(h.r)))
 	var moved: int = _R().moveHexCount(st)
-	if not at_rest and moved == 0 and int(st.get("rot", 0)) == 0 and gkeys == okeys:
-		return {}
+	if not at_rest and moved == 0 and int(st.get("rot", 0)) == 0 and gkeys == okeys: return {}
 	var pending: bool = not _threat_current()
 	var ex: Dictionary = ghost_exposure([], [], {}, {}) if pending else ghost_exposure(gkeys, okeys, _danger_attackers, _threat_cache)
-	var ru: Variant = api.unit(str(u["id"]))
+	var ru = api.unit(str(u["id"]))
 	var cut := 1.0 - clampf(float(_R().effectiveDefenses(ru).armor) if ru != null else 0.0, 0.0, 1.0)
 	var hp := float(u.get("hp", 0))
 	var caps := {}
@@ -8549,8 +8542,7 @@ func _ghost_threat_for(u: Dictionary, st, at_rest := false) -> Dictionary:
 			lethal_ids.append(id)
 	ex["lethal"] = not pending and hp > 0.0 and total * cut >= hp
 	ex["lethal_ids"] = lethal_ids
-	ex["move"] = not at_rest
-	ex["pending"] = pending
+	ex["move"] = not at_rest; ex["pending"] = pending
 	ex["world"] = world / float(maxi(1, foot.size()))
 	ex["cells"] = cells
 	ex["keys"] = gkeys
@@ -8563,12 +8555,9 @@ func _ghost_threat_for(u: Dictionary, st, at_rest := false) -> Dictionary:
 	var chips: PackedStringArray = movement_chips(_R(), ru, st, ex)
 	if moved <= 0 and ru != null:
 		var well: Variant = _R().B.get("well")
-		if well != null and not _R().jt(ru.get("isSq")) and _R().hdist(_R().posView(ru, st.q, st.r, st.f), well) <= _R().WELL_RIM:
-			chips.append("DEAD STAR -%d" % _R().WELL_DMG)
-		var bzone: String = str(ex.blast.get("zone", ""))
-		if bzone != "": chips.append(bzone)
-	ex["chips"] = chips
-	ex["text"] = " · ".join(chips)
+		if well != null and not _R().jt(ru.get("isSq")) and _R().hdist(_R().posView(ru, st.q, st.r, st.f), well) <= _R().WELL_RIM: chips.append("DEAD STAR -%d" % _R().WELL_DMG)
+		if not ex.blast.is_empty(): chips.append(str(ex.blast.zone))
+	ex["chips"] = chips; ex["text"] = " · ".join(chips)
 	ex["ver"] = int(api.version)
 	ex["unit"] = str(u["id"])
 	return ex
@@ -10373,6 +10362,7 @@ func _close_pin_only() -> bool:
 	_pinned_uid = ""
 	if inspect == was:
 		inspect = ""   # as the card's own close button does
+		if _aim_inspect == was: _aim_inspect = ""; _aim_inspect_prev = ""
 	_hud_unpin_target()
 	sfx.play("ui_cancel")
 	_refresh_ui()
@@ -10382,12 +10372,18 @@ func _close_pin_only() -> bool:
 # F1: target an enemy with the ship that is up (no rules call that changes anything)
 # Issue 1589: the guns that bear go into the plan as one pick, fired from the ghost when a move is planned. A second enemy
 # takes the guns still free. An enemy no gun reaches from here, with nothing planned yet, plans a Burn and fire instead.
+func _note_aim_inspect(tid: String, prev: String) -> void:
+	_aim_inspect_prev = prev if _aim_inspect == "" or prev != _aim_inspect else _aim_inspect_prev; _aim_inspect = tid
+
+
 func _target(tid: String) -> void:
+	var prev_inspect := inspect
 	inspect = tid
 	plog.note("targets")
 	var guns := _firing_set(tid)
 	if not guns.is_empty():
-		_plan_step()
+		_plan_step(prev_inspect)
+		_note_aim_inspect(tid, prev_inspect)
 		_pinned_uid = tid
 		atk = null
 		aims.append({"tid": tid, "guns": guns})
@@ -10397,13 +10393,14 @@ func _target(tid: String) -> void:
 	elif aims.is_empty():
 		# Burn and fire, also over a planned move (Artoo on PR 1643): the ghost goes to the stop the rules pick for this
 		# target, as one more step that Backspace takes back
-		_plan_step()
+		_plan_step(prev_inspect)
 		_pinned_uid = tid
 		var allow_stationary := plan == null
 		plan = null
 		plan_k = ""
 		_update_target_plan(tid, allow_stationary)
 		if target != "":
+			_note_aim_inspect(tid, prev_inspect)
 			_clear_fire_feedback()
 			sfx.play("ui_confirm", {"gain": 0.707946})
 		else:
@@ -10501,8 +10498,8 @@ func _section_ok(tid: String, sec: String) -> bool:
 
 
 # what the plan looked like before this step (Backspace goes back to it)
-func _plan_step() -> void:
-	plan_steps.append({"plan": plan, "k": plan_k, "target": target, "atk": atk, "aims": aims.duplicate(true), "armed": armed, "pinned": _pinned_uid})
+func _plan_step(prev_inspect := inspect) -> void:
+	plan_steps.append({"plan": plan, "k": plan_k, "target": target, "atk": atk, "aims": aims.duplicate(true), "armed": armed, "pinned": _pinned_uid, "inspect": prev_inspect, "aim_i": _aim_inspect, "aim_p": _aim_inspect_prev})
 
 
 func _plan_back() -> void:
@@ -10514,6 +10511,8 @@ func _plan_back() -> void:
 	aims = s["aims"]
 	armed = int(s["armed"])
 	_pinned_uid = str(s.get("pinned", ""))
+	if (_aim_inspect != "" and inspect == _aim_inspect) or (inspect == "" and str(s.get("aim_i", "")) != ""): inspect = str(s.get("inspect", ""))
+	_aim_inspect = str(s.get("aim_i", "")); _aim_inspect_prev = str(s.get("aim_p", ""))
 	if _pinned_uid == "":
 		_hud_unpin_target()
 	_sync_input_state()
@@ -10526,6 +10525,8 @@ func _plan_back() -> void:
 func _plan_clear() -> void:
 	if (not _ghost_threat.is_empty() or not _rest_threat.is_empty()) and is_instance_valid(hud) and hud.has_method("set_wave_marks"): hud.set_wave_marks({})
 	_ghost_threat = {}; _rest_threat = {}
+	if _aim_inspect != "" and inspect == _aim_inspect: inspect = _aim_inspect_prev
+	_aim_inspect = ""; _aim_inspect_prev = ""
 	_reset_tactics()
 	plan = null
 	plan_k = ""
@@ -10562,6 +10563,9 @@ func _aims_check() -> void:
 		_pinned_uid = target
 		if _pinned_uid == "":
 			_hud_unpin_target()
+	if _aim_inspect != "" and not _aimed(_aim_inspect):
+		if inspect == _aim_inspect: inspect = target if target != "" else _aim_inspect_prev
+		_aim_inspect = target; _aim_inspect_prev = "" if target == "" else _aim_inspect_prev
 	_sync_input_state()
 	if not lost.is_empty():
 		hud.toast("No gun bears on %s from here: that pick is dropped." % ", ".join(lost))
@@ -11525,6 +11529,7 @@ func _on_action(name: String, arg) -> void:
 			_pinned_uid = ""
 			if inspect == cid:
 				inspect = ""
+				if _aim_inspect == cid: _aim_inspect = ""; _aim_inspect_prev = ""
 			_hud_unpin_target()
 			_sync_input_state()
 			if sfx != null:
@@ -13749,10 +13754,8 @@ func _wave_marks(vs: Vector2) -> void:
 			m["arrival"] = "R%d · x%d" % [_pursuit.round, _pursuit.hexes.size()]
 		if is_instance_valid(_sync_line) and _sync_line.visible and (busy or api.phase != "player"): _sync_line.hide()
 		var shot := _locked_blast()
-		if not _ghost_threat.is_empty() and (int(_ghost_threat.ver) != int(api.version) or api.phase != "player" or _ghost_threat.unit != sel or _ghost_threat.shot != shot):
-			_ghost_threat = {}
-		if not _rest_threat.is_empty() and (int(_rest_threat.ver) != int(api.version) or api.phase != "player" or _rest_threat.unit != sel or _rest_threat.shot != shot):
-			_rest_threat = {}
+		if not _ghost_threat.is_empty() and (int(_ghost_threat.ver) != int(api.version) or api.phase != "player" or _ghost_threat.unit != sel or _ghost_threat.shot != shot): _ghost_threat = {}
+		if not _rest_threat.is_empty() and (int(_rest_threat.ver) != int(api.version) or api.phase != "player" or _rest_threat.unit != sel or _rest_threat.shot != shot): _rest_threat = {}
 		var gt: Dictionary = _ghost_threat if not _ghost_threat.is_empty() else _rest_threat
 		if not busy and not thinking and not gt.is_empty():
 			var gp := _screen_at(gt.world)
@@ -13766,9 +13769,7 @@ func _wave_marks(vs: Vector2) -> void:
 				m["exp"] = {"now": int(gt.now), "was": int(gt.was), "move": bool(gt.get("move", true)), "pending": bool(gt.get("pending", false))}
 				m["lethal"] = bool(gt.lethal) or bool(gt.blast.get("lethal", false))
 				if not gt.blast.is_empty(): m["blast"] = gt.blast.zone
-				if not gt.chips.is_empty():
-					m["chips"] = gt.chips
-					m["tag"] = str(gt.text)
+				if not gt.chips.is_empty(): m["chips"] = gt.chips; m["tag"] = str(gt.text)
 				var arcs: Array = []
 				for id in gt.ids:
 					var sv = views.get(id)

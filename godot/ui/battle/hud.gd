@@ -2679,14 +2679,16 @@ func place_wave_tag() -> void:
 					if compact_text != exp_text: exp_text = compact_text; continue
 				if zone != "" and not chips.is_empty() and chips[-1] == zone:
 					# Keep higher priority warnings and replace only the cannon word with its glyph.
-					tag = tag.trim_suffix(zone)
+					tag = tag.trim_suffix(zone); var saved_exp := exp_text
 					r = wave_tag_box(ghost, tag, warn, avoid, [], keep, true, exp_text)
-					if not r.has_area() and not warn and exp_text != "" and tag != "": exp_text = ""; exp_neutral = false; r = wave_tag_box(ghost, tag, warn, avoid, [], keep, true)
-					if not r.has_area() and tag != "": tag = ""; r = wave_tag_box(ghost, "", warn, avoid, [], keep, true, exp_text)
+					if not r.has_area() and not warn and exp_text != "" and tag != "": exp_text = ""; r = wave_tag_box(ghost, tag, warn, avoid, [], keep, true)
+					if not r.has_area() and tag != "": tag = ""; exp_text = saved_exp; r = wave_tag_box(ghost, "", warn, avoid, [], keep, true, exp_text)
 					if not r.has_area() and exp_text != "": exp_text = ""; exp_neutral = false; r = wave_tag_box(ghost, "", warn, avoid, [], keep, true)
 					break
-				if not warn and exp_text != "" and not chips.is_empty() and chips[-1].begins_with("DEAD STAR"): exp_text = ""; exp_neutral = false
-				elif not chips.is_empty(): chips.remove_at(0 if exp_text == "" and warn and chips.size() == 2 and chips[0].begins_with("DEAD STAR") else chips.size() - 1)
+				if not warn and exp_text != "" and not chips.is_empty() and chips[0].begins_with("DEAD STAR"): exp_text = ""; exp_neutral = false
+				elif not chips.is_empty():
+					chips.remove_at(0 if exp_text == "" and warn and chips.size() == 2 and chips[0].begins_with("DEAD STAR") else chips.size() - 1)
+					if chips.is_empty() and exp_text == "" and not warn and compact_text != "": exp_text = compact_text
 				elif exp_text != "" and zone != "": exp_text = ""; exp_neutral = false
 				else: break
 		if rear.is_finite() and Rect2(Vector2.ZERO, root.get_viewport_rect().size).has_point(rear):

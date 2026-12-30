@@ -854,8 +854,9 @@ func _check_exposure_figure_badge(h) -> void:
 	squeeze.call(h._wave_tag_size("", true, true).x); var s4: bool = h._visible_exp == "" and h._visible_tag == "" and h.wave_tag_rect.has_area()
 	h.set_wave_marks({"ghost": g, "lethal": false, "exp": {"now": 1, "was": 3, "move": true, "pending": false}, "chips": PackedStringArray(["DEAD STAR -7", "FLANK +45%"])})
 	squeeze.call(h._wave_tag_size("DEAD STAR -7", false, false).x); var s5: bool = h.wave_tag_rect.has_area() and h._visible_tag == "DEAD STAR -7" and h._visible_exp == ""
+	squeeze.call(h._wave_tag_size("", false, false, "1").x); var s6: bool = h.wave_tag_rect.has_area() and h._visible_tag == "" and h._visible_exp == "1"
 	h.walls = []
-	check(s0 and s1 and s2 and s3 and s4 and s5, "exp: pressure sheds move benefits, compacts 3 -> 1, keeps DEAD STAR ahead of non-lethal count, and keeps lethal + blast glyph")
+	check(s0 and s1 and s2 and s3 and s4 and s5 and s6, "exp: pressure sheds move benefits, compacts 3 -> 1, keeps DEAD STAR ahead of non-lethal count, falls back to 1, and keeps lethal + blast glyph")
 	var bad := PackedStringArray()
 	for res: Vector2i in [Vector2i(1024, 768), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160), Vector2i(3440, 1440)]:
 		root.size = res; await _frames(1); var sc_rect := Rect2(Vector2.ZERO, Vector2(res)); var cg := Vector2(res) * 0.5
@@ -1310,10 +1311,10 @@ func _check_live_battle() -> void:
 	b._cancel("esc")
 	check(not b.hud.wave_marks().has("tag"), "live: cancel clears the cannon cue before another frame")
 	b._wave_marks(vs)
-	check(b._ghost_threat.is_empty() and not b.hud.wave_marks().has("tag"), "live: cancelling clears movement chips immediately")
+	check(b._ghost_threat.is_empty() and str(b.hud.wave_marks().get("tag", "")) == ("" if rules.hdist(shooter, st) > 1 else "SPLASH"), "live: cancelling clears movement chips immediately")
 	b.V.locked_blast = {}
 	b._index_view()
-	b._overlay()
+	b._overlay(); b._wave_marks(vs); check(not b.hud.wave_marks().has("tag"), "live: clearing the lock leaves safe ground with no tag")
 
 	# 9.9: hovering, pinning, planning and the forecasts never touch the rules
 	var view_same: bool = JSON.stringify(b.api.view()) == view_before
@@ -1368,11 +1369,18 @@ func _check_at_rest_exposure(b, sid: String, foe_id: String, pick: String, vs: V
 	b.mode = "ram"; b._overlay(); var y_mod: bool = b._rest_threat.is_empty(); b.mode = ""; b.target = foe_id; b._overlay(); var y_aim: bool = b._rest_threat.is_empty(); b.target = ""
 	b._hud_pin_target(b._ship_card_info(foe_id), b._ship_screen_pos(foe_id)); b._overlay(); var y_pin: bool = b._rest_threat.is_empty(); b._hud_unpin_target()
 	check(y_ins and y_arm and y_mod and y_pin and y_aim, "rest: yields on inspect, armed, mode, pin, and aim")
-	var st_p: Dictionary = b._hover_state(pick); b.hover = Vector2i(int(st_p["q"]), int(st_p["r"])); b._on_click(); b._clear_board_hover(); var plan_ok: bool = b.plan != null and not b._ghost_threat.is_empty() and b._rest_threat.is_empty()
-	b._plan_step(); b.target = foe_id; b._overlay(); b._plan_back(); var undo_plan: bool = b.plan != null and not b._ghost_threat.is_empty() and b._rest_threat.is_empty()
-	b._plan_back(); var undo_rest: bool = b.plan == null and b._ghost_threat.is_empty() and not b._rest_threat.is_empty()
-	b.hover = Vector2i(int(st_p["q"]), int(st_p["r"])); b._on_click(); b._clear_board_hover(); b._cancel("esc")
-	check(plan_ok and undo_plan and undo_rest and b.plan == null and b._ghost_threat.is_empty() and not b._rest_threat.is_empty(), "rest: undo and cancel restore move plan then rest")
+	var aim_k := pick
+	for rk: String in b.reach_map:
+		var rst: Dictionary = b._hover_state(rk)
+		if b._unit_at(int(rst["q"]), int(rst["r"])).is_empty() and (b.VU[sid]["weapons"] as Array).any(func(w: Dictionary) -> bool: return bool(w["ready"]) and str(w["kind"]) != "flak" and b.api.in_reach(sid, int(w["i"]), foe_id, rst)): aim_k = rk; break
+	var st_p: Dictionary = b._hover_state(aim_k); var aim_plan := func() -> void: b.hover = Vector2i(int(st_p["q"]), int(st_p["r"])); b._on_click(); b.hover = Vector2i(int(foe["q"]), int(foe["r"])); b._on_click(); b._clear_board_hover()
+	var rest_pub := func() -> bool: b._wave_marks(vs); var m: Dictionary = b.hud.wave_marks(); return b.plan == null and b.aims.is_empty() and b.inspect == "" and b._ghost_threat.is_empty() and not b._rest_threat.is_empty() and int(m.get("exp", {}).get("now", -1)) == 1 and (m.get("arcs", []) as Array).size() == 1 and b.hud._visible_exp == "1"
+	aim_plan.call(); var aimed_ok: bool = b.plan != null and b._aimed(foe_id) and b.inspect == foe_id and not b._ghost_threat.is_empty() and b._rest_threat.is_empty()
+	b._on_key(KEY_BACKSPACE); var undo_plan: bool = b.plan != null and b.aims.is_empty() and b.inspect == "" and not b._ghost_threat.is_empty() and b._rest_threat.is_empty()
+	b._on_key(KEY_BACKSPACE); var undo_rest: bool = rest_pub.call(); aim_plan.call(); b._on_key(KEY_ESCAPE); var esc_rest: bool = rest_pub.call()
+	var ind_id := str((rules.caps("enemy") as Array)[-1]["id"]); b.inspect = ind_id; aim_plan.call(); b._on_key(KEY_BACKSPACE); b._on_key(KEY_BACKSPACE); var ind_undo: bool = b.plan == null and b.inspect == ind_id and b._rest_threat.is_empty()
+	aim_plan.call(); b._on_key(KEY_ESCAPE); var ind_esc: bool = b.plan == null and b.inspect == ind_id and b._rest_threat.is_empty(); b.inspect = ""; b._overlay()
+	check(aimed_ok and undo_plan and undo_rest and esc_rest and ind_undo and ind_esc, "rest: real enemy click undo twice and Escape restore published rest exposure while preserving independent inspect")
 	var modes_ok := true
 	for alt_mode: bool in [false, true]:
 		rules.B["alt"] = alt_mode; wm = sync_rest.call(); modes_ok = modes_ok and not b._rest_threat.is_empty() and int(wm.get("exp", {}).get("now", -1)) == 1
