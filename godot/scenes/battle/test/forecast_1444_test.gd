@@ -305,13 +305,17 @@ func _daybreak() -> void:
 	_check(keys.size() == 7 and keys.keys().all(func(k): return tb.last_fills.get(k) == Battle.Board.LS.col("blast_fill") and tb.last_rings.get(k) == Battle.Board.LS.col("blast")), "Daybreak marks the rules blast outside player targeting mode")
 	var ship: Dictionary = api.R.caps("player")[0].duplicate()
 	ship.merge({"cls": "Dreadnought", "weapons": [], "hexMoved": 0}, true)
+	var z_exp := {"now": 0, "was": 1, "move": true, "pending": false}
 	for q in [7, 8, 10]:
-		var st := {"q": q, "r": 6, "f": 0, "move_hexes": 1}
-		var ex := {"now": 0, "was": 1, "lethal": false}
+		var st := {"q": q, "r": 6, "f": 0, "move_hexes": 1}; var ex := {"now": 0, "was": 1, "lethal": false}
 		var chips := Battle.movement_chips(api.R, ship, st, ex, b.V.locked_blast)
-		_check(chips.has("Safe") == (q == 7), "neither a marked bow nor a direct hit is Safe")
+		var want := "" if q == 7 else ("SPLASH" if q == 8 else "DIRECT")
+		_check((chips.is_empty() if want == "" else chips == PackedStringArray([want])) and not chips.has("Safe") and not chips.has("No enemy can fire")
+			and Battle.HUD._exp_fig(z_exp, want != "").is_empty() == (want != ""), "marked hexes emit blast chips, suppress neutral zero, and never emit prose Safe")
 		api.R.B.well = center
-		_check(q == 7 or not Battle.movement_chips(api.R, ship, st, ex, b.V.locked_blast).has("No enemy can fire"), "the rim gives no false reassurance")
+		var rim := Battle.movement_chips(api.R, ship, st, ex, b.V.locked_blast)
+		var warn: bool = want != "" or (not rim.is_empty() and rim[0].begins_with("DEAD STAR"))
+		_check(not rim.has("Safe") and not rim.has("No enemy can fire") and Battle.HUD._exp_fig(z_exp, warn).is_empty() == warn, "the rim suppresses neutral zero and gives no prose reassurance")
 		api.R.B.well = null
 	api.R.B.cmdENext = 2
 	var watch := b._watch_info(true)

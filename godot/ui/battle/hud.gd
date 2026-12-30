@@ -2679,12 +2679,16 @@ func place_wave_tag() -> void:
 					if compact_text != exp_text: exp_text = compact_text; continue
 				if zone != "" and not chips.is_empty() and chips[-1] == zone:
 					# Keep higher priority warnings and replace only the cannon word with its glyph.
-					tag = tag.trim_suffix(zone)
+					tag = tag.trim_suffix(zone); var saved_exp := exp_text
 					r = wave_tag_box(ghost, tag, warn, avoid, [], keep, true, exp_text)
-					if not r.has_area() and tag != "": tag = ""; r = wave_tag_box(ghost, "", warn, avoid, [], keep, true, exp_text)
+					if not r.has_area() and not warn and exp_text != "" and tag != "": exp_text = ""; r = wave_tag_box(ghost, tag, warn, avoid, [], keep, true)
+					if not r.has_area() and tag != "": tag = ""; exp_text = saved_exp; r = wave_tag_box(ghost, "", warn, avoid, [], keep, true, exp_text)
 					if not r.has_area() and exp_text != "": exp_text = ""; exp_neutral = false; r = wave_tag_box(ghost, "", warn, avoid, [], keep, true)
 					break
-				if not chips.is_empty(): chips.remove_at(0 if exp_text == "" and warn and chips.size() == 2 and chips[0].begins_with("DEAD STAR") else chips.size() - 1)
+				if not warn and exp_text != "" and not chips.is_empty() and chips[0].begins_with("DEAD STAR"): exp_text = ""; exp_neutral = false
+				elif not chips.is_empty():
+					chips.remove_at(0 if exp_text == "" and warn and chips.size() == 2 and chips[0].begins_with("DEAD STAR") else chips.size() - 1)
+					if chips.is_empty() and exp_text == "" and not warn and compact_text != "": exp_text = compact_text
 				elif exp_text != "" and zone != "": exp_text = ""; exp_neutral = false
 				else: break
 		if rear.is_finite() and Rect2(Vector2.ZERO, root.get_viewport_rect().size).has_point(rear):
@@ -2738,7 +2742,7 @@ func _draw_dashed_arc(ci: CanvasItem, from: Vector2, to: Vector2, col: Color) ->
 		chev = PackedVector2Array([tip - a + a.orthogonal() * 0.62, tip, tip - a - a.orthogonal() * 0.62])
 	for p in 2:
 		var lc: Color = Color(GS.INK, 0.72) if p == 0 else col; var lw: float = Kit._halo(k) if p == 0 else Kit.wave_stroke(k)
-		for i in range(0, pts.size() - 1, 2): ci.draw_line(pts[i], pts[i + 1], lc, lw, true)
+		for i in range(pts.size() - 2, -1, -2): ci.draw_line(pts[i], pts[i + 1], lc, lw, true)
 		if not chev.is_empty(): ci.draw_polyline(chev, lc, lw, true)
 	return pts[pts.size() >> 1]
 

@@ -7,11 +7,15 @@ class TestBoard extends "res://render/board.gd":
 	func refresh() -> void:
 		pass
 
+class TestHUD extends Battle.HUD:
+	func place_wave_tag() -> void: pass
+
 class TestBattle extends Battle:
 	func _ready() -> void:
 		set_process(false)
 	func _overlay() -> void:
-		board.set_danger(_danger_bands())
+		board.set_danger(_danger_bands()); _rest_threat = _rest_threat_for(_sel_unit())
+	func _screen_at(_p: Vector3) -> Vector2: return Vector2(960.0, 540.0)
 	func _refresh_ui() -> void:
 		pass
 
@@ -50,17 +54,16 @@ func _run() -> void:
 	b.V = api.view()
 	b._index_view()
 	b.sel = shot["id"]
-	b.board = TestBoard.new()
-	b.add_child(b.board)
-	b.hud = Battle.HUD.new()
+	b.board = TestBoard.new(); b.add_child(b.board); b.cam = Camera3D.new(); b.add_child(b.cam)
+	b.hud = TestHUD.new()
 	b.hud.log_text = RichTextLabel.new()
 	b.hud.add_child(b.hud.log_text)
 	root.add_child(b)
 	b._threat_request()
 	b._api_join()
-	b._overlay()
-	var hex: String = b.board.key(shot["q"], shot["r"])
-	var ok: bool = b.board.danger_over.get(hex) == 2 and b._danger_at(shot) == 2
+	b._overlay(); b._wave_marks(Vector2(1920, 1080))
+	var hex: String = b.board.key(shot["q"], shot["r"]); var exp0: Dictionary = b.hud.wave_marks().get("exp", {})
+	var ok: bool = b.board.danger_over.get(hex) == 2 and b._danger_at(shot) == 2 and int(b._rest_threat.get("now", -1)) == 2 and int(exp0.get("now", -1)) == 2 and not bool(exp0.get("move", true))
 	if not ok: printerr("FAIL: two live enemy guns did not warn on the player's hex")
 	var round_before: int = b.V["round"]
 	var pose := Vector3i(foe["q"], foe["r"], foe["facing"])
@@ -72,10 +75,10 @@ func _run() -> void:
 		ok = false
 	b._threat_request()
 	b._api_join()
-	b._overlay()
-	var fresh := api.threat_both()
-	if b.board.danger_over.get(hex) != 1 or b._danger_at(shot) != 1 or b._threat_cache != fresh["dmg"]:
-		printerr("FAIL: disabled gun was not removed from hatching, badge or threat map (band %s, count %d, map current %s)" % [str(b.board.danger_over.get(hex)), b._danger_at(shot), str(b._threat_cache == fresh["dmg"])])
+	b._overlay(); b._wave_marks(Vector2(1920, 1080))
+	var fresh := api.threat_both(); var exp1: Dictionary = b.hud.wave_marks().get("exp", {})
+	if b.board.danger_over.get(hex) != 1 or b._danger_at(shot) != 1 or b._threat_cache != fresh["dmg"] or int(b._rest_threat.get("now", -1)) != 1 or int(exp1.get("now", -1)) != 1:
+		printerr("FAIL: disabled gun was not removed from hatching, badge, rest exposure or threat map (band %s, count %d, rest %d, exp %d, map current %s)" % [str(b.board.danger_over.get(hex)), b._danger_at(shot), int(b._rest_threat.get("now", -1)), int(exp1.get("now", -1)), str(b._threat_cache == fresh["dmg"])])
 		ok = false
 	b.hud.free()
 	b.free()
