@@ -4397,20 +4397,21 @@ func _burn_site(prev: Dictionary) -> Dictionary:
 	if hull == null or hull.tm == null: return {}
 	var mouths: Array = BREACH.open_mouths(self); var pad := maxf(float(hull.L) * 0.0115, 0.05)
 	if _burn_site_ok(prev, mouths, pad): return prev
+	var y_top := float(hull.box.end.y) + 1.0; var bc := hull.box.get_center(); var wz := float(hull.box.size.z); var bx := float(hull.box.size.x); var lim_z := wz * 0.28
 	var a1: Dictionary = _anchors.get("a1", {})
-	if _burn_site_ok(a1, mouths, pad): return {"p": a1["p"], "n": a1["n"]}
-	var y_top := float(hull.box.end.y) + 1.0; var cz := float(hull.box.get_center().z); var wz := float(hull.box.size.z)
+	if _burn_site_ok(a1, mouths, pad) and absf((a1["p"] as Vector3).z - bc.z) <= lim_z and (a1["p"] as Vector3).y >= bc.y and (a1["n"] as Vector3).y >= 0.55: return {"p": a1["p"], "n": a1["n"]}
 	for mo_v in mouths:
 		var mo: Dictionary = mo_v; var mc: Vector3 = mo["c"]; var step := float(mo["R"]) * 1.30
-		if (mo["n"] as Vector3).y < 0.35: continue
+		if (mo["n"] as Vector3).y < 0.35 or absf(mc.z - bc.z) > lim_z: continue
 		for d: Vector3 in [Vector3.RIGHT, Vector3.LEFT, Vector3.BACK, Vector3.FORWARD]:
 			var h := hull.ray(Vector3(mc.x + d.x * step, y_top, mc.z + d.z * step), Vector3.DOWN)
-			if _burn_site_ok(h, mouths, pad): return h
+			if _burn_site_ok(h, mouths, pad) and absf((h["p"] as Vector3).z - bc.z) <= lim_z: return h
 	for ux in [0.50, 0.44, 0.56, 0.38, 0.62, 0.30, 0.70, 0.22, 0.78]:
-		var px := float(hull.box.position.x) + float(ux) * float(hull.L)
-		for uz in [0.0, 0.20, -0.20, 0.36, -0.36]:
-			var h := hull.ray(Vector3(px, y_top, cz + float(uz) * wz), Vector3.DOWN)
-			if _burn_site_ok(h, mouths, pad): return h
+		var px := float(hull.box.position.x) + float(ux) * bx
+		for uz in [0.0, 0.12, -0.12, 0.24, -0.24]:
+			var h := hull.ray(Vector3(px, y_top, bc.z + float(uz) * wz), Vector3.DOWN)
+			if _burn_site_ok(h, mouths, pad) and (h["p"] as Vector3).y >= bc.y: return h
+	if _burn_site_ok(a1, mouths, pad): return {"p": a1["p"], "n": a1["n"]}
 	for sec in [1, 2, 0]:
 		for key in [11, 29, 47]:
 			var h := hull.site_sample(sec, key, Vector2(0.35, 1.05), 1.5)
