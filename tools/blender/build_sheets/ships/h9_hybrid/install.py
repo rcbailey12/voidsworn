@@ -88,7 +88,10 @@ def install(K, kit):
             inv = np.asarray(pivot.matrix_world.inverted())
             xyz = xyz @ inv[:3, :3].T + inv[:3, 3]
             normals = normals @ inv[:3, :3].T
-        name = ('in_' if inside else '') + f'H9_{tag}_{group}_{role}_{zone}_{num}'
+        band = ''
+        if role == 'hull' and tag in ('J1', 'J2'):
+            band = {'htrim': 'bandseam_', 'hbevel': 'band_'}.get(zone, '')
+        name = ('in_' if inside else '') + f'H9_{tag}_{band}{group}_{role}_{zone}_{num}'
         mesh = bpy.data.meshes.new(name)
         mesh.from_pydata(xyz.tolist(), [], faces.tolist())
         if mesh.validate(verbose=True):
