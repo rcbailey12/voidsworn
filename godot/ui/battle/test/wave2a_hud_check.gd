@@ -1335,21 +1335,17 @@ func _check_live_battle() -> void:
 
 
 func _check_at_rest_exposure(b, sid: String, foe_id: String, pick: String, vs: Vector2) -> void:
-	var rules = b.api.R; var sh: Dictionary = b.api.unit(sid); var foe: Dictionary = b.api.unit(foe_id)
-	var saved := [rules.B.get("alt", true), sh["hp"], sh["cls"], sh["facing"], sh.get("turnsLeft", 1), b._danger_attackers.duplicate(true), b._threat_cache.duplicate(true), b._threat_version]
-	b.inspect = ""; b._cancel("esc"); b.hover = Vector2i(99999, 99999)
-	var sync_rest := func() -> Dictionary: b.V = b.api.view(); b._index_view(); b._overlay(); b._wave_marks(vs); return b.hud.wave_marks()
-	var u_key: String = b.board.key(int(sh["q"]), int(sh["r"])); var cut: float = 1.0 - clampf(float(rules.effectiveDefenses(sh).armor), 0.0, 1.0)
-	var ceil_f: float = b._raw_gun_ceiling(foe_id); var shell_dmg: float = rules.novaDamage(foe, sh, {"q": int(sh["q"]), "r": int(sh["r"])})
+	var rules = b.api.R; var sh: Dictionary = b.api.unit(sid); var foe: Dictionary = b.api.unit(foe_id); var saved := [rules.B.get("alt", true), sh["hp"], sh["cls"], sh["facing"], sh.get("turnsLeft", 1), b._danger_attackers.duplicate(true), b._threat_cache.duplicate(true), b._threat_version]
+	b.inspect = ""; b._cancel("esc"); b.hover = Vector2i(99999, 99999); var sync_rest := func() -> Dictionary: b.V = b.api.view(); b._index_view(); b._overlay(); b._wave_marks(vs); return b.hud.wave_marks()
+	var u_key: String = b.board.key(int(sh["q"]), int(sh["r"])); var cut: float = 1.0 - clampf(float(rules.effectiveDefenses(sh).armor), 0.0, 1.0); var ceil_f: float = b._raw_gun_ceiling(foe_id); var shell_dmg: float = rules.novaDamage(foe, sh, {"q": int(sh["q"]), "r": int(sh["r"])})
 	b._danger_attackers = {}; b._threat_cache = {}; b._threat_version = int(b.api.version); var wm: Dictionary = sync_rest.call(); var hbox: Rect2 = b._ship_hull_box(b.views[sid], vs)
 	check(b._ghost_threat.is_empty() and not b._rest_threat.is_empty() and wm.get("exp", {}) == {"now": 0, "was": 0, "move": false, "pending": false} and not wm.has("tag") and not bool(wm.get("lethal", false)) and (wm.get("arcs", []) as Array).is_empty() and not b.hud.wave_tag_rect.has_area() and b.hud._visible_exp == "" and (not hbox.has_area() or Rect2(wm.get("ghost_box", Rect2())).encloses(hbox)), "rest: silence at zero while standing and hull box merged")
 	sh["hp"] = ceil_f * cut; b._danger_attackers = {u_key: [foe_id, foe_id]}; b._threat_cache = {u_key: ceil_f}; wm = sync_rest.call()
 	var eq_ok: bool = int(wm.get("exp", {}).get("now", -1)) == 1 and not bool(wm.get("exp", {}).get("move", true)) and bool(wm.get("lethal", false)) and not wm.has("tag") and (wm.get("arcs", []) as Array).size() == 1 and b.hud._visible_exp == "1" and b.hud._visible_tag == "" and b.hud.wave_tag_rect.has_area()
 	sh["hp"] = ceil_f * cut + 1.0; wm = sync_rest.call(); check(eq_ok and not bool(wm.get("lethal", false)), "rest: gun-only lethal with empty tag, hull equality, and duplicate dedup")
-	b._danger_attackers = {}; b._threat_cache = {}; sh["hp"] = shell_dmg * cut; var lock_at := {"shooter": foe_id, "center": {"q": int(sh["q"]), "r": int(sh["r"])}, "due_round": 2}
-	b.V = b.api.view(); b.V["locked_blast"] = lock_at; b._index_view(); b._overlay(); b._wave_marks(vs); wm = b.hud.wave_marks()
-	var shell_ok: bool = wm.get("blast") == "DIRECT" and bool(wm.get("lethal", false)) and b.hud._visible_exp == "" and b.hud._visible_tag == "DIRECT"
-	sh["hp"] = (shell_dmg + ceil_f) * cut; b._danger_attackers = {u_key: [foe_id]}; b._threat_cache = {u_key: ceil_f}; b.V = b.api.view(); b.V["locked_blast"] = lock_at; b._index_view(); b._overlay(); b._wave_marks(vs); wm = b.hud.wave_marks()
+	b._danger_attackers = {}; b._threat_cache = {}; sh["hp"] = shell_dmg * cut; var lock_at := {"shooter": foe_id, "center": {"q": int(sh["q"]), "r": int(sh["r"])}, "due_round": 2}; var sync_lock := func() -> Dictionary: b.V = b.api.view(); b.V["locked_blast"] = lock_at; b._index_view(); b._overlay(); b._wave_marks(vs); return b.hud.wave_marks()
+	wm = sync_lock.call(); var shell_ok: bool = wm.get("blast") == "DIRECT" and bool(wm.get("lethal", false)) and b.hud._visible_exp == "" and b.hud._visible_tag == "DIRECT"
+	sh["hp"] = (shell_dmg + ceil_f) * cut; b._danger_attackers = {u_key: [foe_id]}; b._threat_cache = {u_key: ceil_f}; wm = sync_lock.call()
 	var comb_ok: bool = not bool(b._rest_threat.get("lethal", true)) and bool(b._rest_threat.get("blast", {}).get("lethal", false)) and bool(wm.get("lethal", false)) and int(wm.get("exp", {}).get("now", -1)) == 1 and wm.get("blast") == "DIRECT"
 	b._threat_version = -1; b._overlay(); b._wave_marks(vs); wm = b.hud.wave_marks(); var pend_ok: bool = bool(wm.get("exp", {}).get("pending", false)) and (wm.get("arcs", []) as Array).is_empty() and b.hud._visible_exp == "" and wm.get("blast") == "DIRECT"
 	b._rest_threat["ver"] = int(b._rest_threat["ver"]) - 1; b._wave_marks(vs); var stale_ok: bool = b._rest_threat.is_empty() and not b.hud.wave_marks().has("exp"); b._threat_version = int(b.api.version); b.V["locked_blast"] = {}
@@ -1357,30 +1353,33 @@ func _check_at_rest_exposure(b, sid: String, foe_id: String, pick: String, vs: V
 	sh["cls"] = str(rules.TWO_HEX_CLS.keys()[0]); sh["turnsLeft"] = 2; sh["hp"] = float(saved[1]); var f0 := int(sh["facing"])
 	for fi in 6:
 		if rules.footFits(sh, sh["q"], sh["r"], fi) and rules.footFits(sh, sh["q"], sh["r"], (fi + 1) % 6): f0 = fi; break
-	var f1 := (f0 + 1) % 6; sh["facing"] = f0; var bow0: Dictionary = rules.footAt(int(sh["q"]), int(sh["r"]), f0)[1]; var bow1: Dictionary = rules.footAt(int(sh["q"]), int(sh["r"]), f1)[1]
-	var bk0: String = b.board.key(int(bow0["q"]), int(bow0["r"])); var bk1: String = b.board.key(int(bow1["q"]), int(bow1["r"]))
+	var f1 := (f0 + 1) % 6; sh["facing"] = f0; var bow0: Dictionary = rules.footAt(int(sh["q"]), int(sh["r"]), f0)[1]; var bow1: Dictionary = rules.footAt(int(sh["q"]), int(sh["r"]), f1)[1]; var bk0: String = b.board.key(int(bow0["q"]), int(bow0["r"])); var bk1: String = b.board.key(int(bow1["q"]), int(bow1["r"]))
 	b._danger_attackers = {bk1: [foe_id]}; b._threat_cache = {bk1: ceil_f}; sync_rest.call(); var piv_before: bool = int(b._rest_threat.get("now", -1)) == 0
 	b._rotate(1); b._wave_marks(vs); wm = b.hud.wave_marks(); var piv_in: bool = b.plan != null and not b._ghost_threat.is_empty() and b._rest_threat.is_empty() and int(wm.get("exp", {}).get("was", -1)) == 0 and int(wm.get("exp", {}).get("now", -1)) == 1 and bool(wm.get("exp", {}).get("move", false)) and b.hud._visible_exp == "0 → 1"
-	b._danger_attackers = {bk0: [foe_id]}; b._threat_cache = {bk0: ceil_f}; b._overlay(); b._wave_marks(vs); wm = b.hud.wave_marks()
-	var piv_out: bool = int(wm.get("exp", {}).get("was", -1)) == 1 and int(wm.get("exp", {}).get("now", -1)) == 0 and b.hud._visible_exp == "0" and b.hud._visible_exp_neutral; b._cancel("esc")
+	b._danger_attackers = {bk0: [foe_id]}; b._threat_cache = {bk0: ceil_f}; b._overlay(); b._wave_marks(vs); wm = b.hud.wave_marks(); var piv_out: bool = int(wm.get("exp", {}).get("was", -1)) == 1 and int(wm.get("exp", {}).get("now", -1)) == 0 and b.hud._visible_exp == "0" and b.hud._visible_exp_neutral; b._cancel("esc")
 	check(piv_before and piv_in and piv_out and b._ghost_threat.is_empty() and int(b._rest_threat.get("now", -1)) == 1, "rest: 2-hex pivot in place updates exposure and cancel restores rest")
 	sh["cls"] = saved[2]; sh["facing"] = saved[3]; sh["turnsLeft"] = saved[4]; b._danger_attackers = {u_key: [foe_id]}; b._threat_cache = {u_key: ceil_f}; sync_rest.call(); b._update_reach()
-	b.inspect = foe_id; b._overlay(); var y_ins: bool = b._rest_threat.is_empty(); b.inspect = ""; b.armed = 0; b._overlay(); var y_arm: bool = b._rest_threat.is_empty(); b.armed = -1
-	b.mode = "ram"; b._overlay(); var y_mod: bool = b._rest_threat.is_empty(); b.mode = ""; b.target = foe_id; b._overlay(); var y_aim: bool = b._rest_threat.is_empty(); b.target = ""
-	b._hud_pin_target(b._ship_card_info(foe_id), b._ship_screen_pos(foe_id)); b._overlay(); var y_pin: bool = b._rest_threat.is_empty(); b._hud_unpin_target()
+	b.inspect = foe_id; b._overlay(); var y_ins: bool = b._rest_threat.is_empty(); b.inspect = ""; b.armed = 0; b._overlay(); var y_arm: bool = b._rest_threat.is_empty(); b.armed = -1; b.mode = "ram"; b._overlay(); var y_mod: bool = b._rest_threat.is_empty(); b.mode = ""
+	b.target = foe_id; b._overlay(); var y_aim: bool = b._rest_threat.is_empty(); b.target = ""; b._hud_pin_target(b._ship_card_info(foe_id), b._ship_screen_pos(foe_id)); b._overlay(); var y_pin: bool = b._rest_threat.is_empty(); b._hud_unpin_target()
 	check(y_ins and y_arm and y_mod and y_pin and y_aim, "rest: yields on inspect, armed, mode, pin, and aim")
 	var aim_k := pick
 	for rk: String in b.reach_map:
 		var rst: Dictionary = b._hover_state(rk)
 		if b._unit_at(int(rst["q"]), int(rst["r"])).is_empty() and (b.VU[sid]["weapons"] as Array).any(func(w: Dictionary) -> bool: return bool(w["ready"]) and str(w["kind"]) != "flak" and b.api.in_reach(sid, int(w["i"]), foe_id, rst)): aim_k = rk; break
-	var st_p: Dictionary = b._hover_state(aim_k); var aim_plan := func() -> void: b.hover = Vector2i(int(st_p["q"]), int(st_p["r"])); b._on_click(); b.hover = Vector2i(int(foe["q"]), int(foe["r"])); b._on_click(); b._clear_board_hover()
+	var st_p: Dictionary = b._hover_state(aim_k); var ind_id := str((rules.caps("enemy") as Array)[-1]["id"]); var aim_ok := true
+	var aim_plan := func(reopen: bool) -> bool:
+		b.hover = Vector2i(int(st_p["q"]), int(st_p["r"])); b._on_click(); b.hover = Vector2i(int(foe["q"]), int(foe["r"])); b._on_click(); var ok_r := true
+		if reopen: b.hover = Vector2i(99999, 99999); b._on_click(); ok_r = b._pinned_uid == "" and b.inspect == "" and b._aimed(foe_id); b.hover = Vector2i(int(foe["q"]), int(foe["r"])); b._on_click()
+		b._clear_board_hover(); return ok_r and b.plan != null and b._aimed(foe_id) and b.inspect == foe_id and not b._ghost_threat.is_empty() and b._rest_threat.is_empty()
 	var rest_pub := func() -> bool: b._wave_marks(vs); var m: Dictionary = b.hud.wave_marks(); return b.plan == null and b.aims.is_empty() and b.inspect == "" and b._ghost_threat.is_empty() and not b._rest_threat.is_empty() and int(m.get("exp", {}).get("now", -1)) == 1 and (m.get("arcs", []) as Array).size() == 1 and b.hud._visible_exp == "1"
-	aim_plan.call(); var aimed_ok: bool = b.plan != null and b._aimed(foe_id) and b.inspect == foe_id and not b._ghost_threat.is_empty() and b._rest_threat.is_empty()
-	b._on_key(KEY_BACKSPACE); var undo_plan: bool = b.plan != null and b.aims.is_empty() and b.inspect == "" and not b._ghost_threat.is_empty() and b._rest_threat.is_empty()
-	b._on_key(KEY_BACKSPACE); var undo_rest: bool = rest_pub.call(); aim_plan.call(); b._on_key(KEY_ESCAPE); var esc_rest: bool = rest_pub.call()
-	var ind_id := str((rules.caps("enemy") as Array)[-1]["id"]); b.inspect = ind_id; aim_plan.call(); b._on_key(KEY_BACKSPACE); b._on_key(KEY_BACKSPACE); var ind_undo: bool = b.plan == null and b.inspect == ind_id and b._rest_threat.is_empty()
-	aim_plan.call(); b._on_key(KEY_ESCAPE); var ind_esc: bool = b.plan == null and b.inspect == ind_id and b._rest_threat.is_empty(); b.inspect = ""; b._overlay()
-	check(aimed_ok and undo_plan and undo_rest and esc_rest and ind_undo and ind_esc, "rest: real enemy click undo twice and Escape restore published rest exposure while preserving independent inspect")
+	var ind_pub := func() -> bool: b._wave_marks(vs); return b.plan == null and b.inspect == ind_id and b._rest_threat.is_empty() and not b.hud.wave_marks().has("exp") and b.hud._visible_exp == ""
+	for reopen: bool in [false, true]:
+		aim_ok = aim_ok and aim_plan.call(reopen); b._on_key(KEY_BACKSPACE)
+		aim_ok = aim_ok and b.plan != null and b.aims.is_empty() and b.inspect == "" and not b._ghost_threat.is_empty() and b._rest_threat.is_empty()
+		b._on_key(KEY_BACKSPACE); aim_ok = aim_ok and rest_pub.call() and aim_plan.call(reopen); b._on_key(KEY_ESCAPE); aim_ok = aim_ok and rest_pub.call()
+		b.inspect = ind_id; aim_ok = aim_ok and aim_plan.call(reopen); b._on_key(KEY_BACKSPACE); b._on_key(KEY_BACKSPACE); aim_ok = aim_ok and ind_pub.call()
+		aim_ok = aim_ok and aim_plan.call(reopen); b._on_key(KEY_ESCAPE); aim_ok = aim_ok and ind_pub.call(); b.inspect = ""; b._overlay()
+	check(aim_ok, "rest: real enemy click and pin-only Reopen restore published rest exposure on undo twice and Escape while preserving independent inspect")
 	var modes_ok := true
 	for alt_mode: bool in [false, true]:
 		rules.B["alt"] = alt_mode; wm = sync_rest.call(); modes_ok = modes_ok and not b._rest_threat.is_empty() and int(wm.get("exp", {}).get("now", -1)) == 1
