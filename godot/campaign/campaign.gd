@@ -1371,8 +1371,10 @@ func boonFleetRelevance(id: String, rarity: int) -> Dictionary:
 	if RUN == null: return {}
 	if id in ["d_jugg", "L_rook"] and W.get("rw") is Dictionary and W.rw.get("k") == "keystone": return {}
 	# These three protocols only act when a hull braces.
-	var brace := id in ["d_bastion", "i_brace", "i_wall"]
-	var need: String = "brace" if brace else BOON_NEED.get(id, "")
+	var brace: bool = id in ["d_bastion", "i_brace", "i_wall"]
+	var raw_need: String = str(BOON_NEED[id]) if jt(BOON_NEED.get(id)) else ""
+	var need: String = "brace" if brace else raw_need
+	var extra_need: String = raw_need if brace and raw_need != "" and raw_need != "brace" else ""
 	if need == "": return {}
 	var fx: Dictionary = BOON_FX[id][rarity]
 	var ships := PackedStringArray()
@@ -1381,8 +1383,9 @@ func boonFleetRelevance(id: String, rarity: int) -> Dictionary:
 	for sh in RUN["fleet"]:
 		if brace and not _boon_can_brace(sh["tpl"]): continue
 		if brace: can_brace = true
-		var d = derive(sh)
-		if need != "brace" and not _ship_kit(HULLS[sh["tpl"]], d).has(need): continue
+		var d: Dictionary = derive(sh)
+		var sk: Dictionary = _ship_kit(HULLS[sh["tpl"]], d)
+		if (need != "brace" and not sk.has(need)) or (extra_need != "" and not sk.has(extra_need)): continue
 		if _boon_has_room(d, fx): ships.append(sh["name"])
 		else: capped = true
 	if brace and not can_brace: return {"brace_blocked": true}
@@ -1393,20 +1396,23 @@ func boonFleetRelevance(id: String, rarity: int) -> Dictionary:
 			if not canFitModule(sh, mod): continue
 			var refitted: Dictionary = sh.duplicate()
 			refitted["mods"] = sh["mods"] + [mod]
-			if _boon_fits_ship(refitted, need, fx):
+			if _boon_fits_ship(refitted, need, fx, extra_need):
 				result["refit"] = mod
 				return result
 	for tpl in HULLS:
 		if factionGate(RUN.get("fac"), tpl) != null: continue
-		if _boon_fits_ship(_bare_hull(tpl), need, fx):
+		if _boon_fits_ship(_bare_hull(tpl), need, fx, extra_need):
 			result["hull"] = true
 			break
 	return result
 
-func _boon_fits_ship(ship: Dictionary, need: String, fx: Dictionary) -> bool:
-	if need == "brace" and not _boon_can_brace(ship["tpl"]): return false
-	var d = derive(ship)
-	return (need == "brace" or _ship_kit(HULLS[ship["tpl"]], d).has(need)) and _boon_has_room(d, fx)
+func _boon_fits_ship(ship: Dictionary, need: String, fx: Dictionary, extra_need: String = "") -> bool:
+	if (need == "brace" or extra_need == "brace") and not _boon_can_brace(ship["tpl"]): return false
+	var d: Dictionary = derive(ship)
+	var sk: Dictionary = _ship_kit(HULLS[ship["tpl"]], d)
+	if need != "" and need != "brace" and not sk.has(need): return false
+	if extra_need != "" and extra_need != "brace" and not sk.has(extra_need): return false
+	return _boon_has_room(d, fx)
 
 func _boon_can_brace(tpl) -> bool:
 	return _hull_can_brace(HULLS[tpl])
@@ -1428,7 +1434,8 @@ func _boon_has_room(derived: Dictionary, fx: Dictionary) -> bool:
 func boonUseful(id, kit: Dictionary, min_r: int = 0) -> bool:
 	if id == "d_ionlance" and RUN != null and (RUN.get("keystone") == "L_star" or hasBoon("L_star")): return false
 	if id == "L_star" and RUN != null and RUN.get("keystone") == "d_ionlance": return false
-	if id in ["i_brace", "i_wall", "d_bastion"] and not kit.has("brace"): return false
+	var brace: bool = id in ["i_brace", "i_wall", "d_bastion"]
+	if brace and not kit.has("brace"): return false
 	var n = BOON_NEED.get(id)
 	if jt(n) and not jt(kit.get(n)): return false
 	if RUN != null and RUN.get("fleet") is Array and not RUN["fleet"].is_empty() and BOON_FX.has(id) and BOONS.has(id):
@@ -1437,11 +1444,12 @@ func boonUseful(id, kit: Dictionary, min_r: int = 0) -> bool:
 		var fx_rows = BOON_FX[id]
 		if fx_rows is Array and eff_r < fx_rows.size() and fx_rows[eff_r] is Dictionary and not fx_rows[eff_r].is_empty():
 			var fx: Dictionary = fx_rows[eff_r]
-			var need_str: String = "brace" if id in ["i_brace", "i_wall", "d_bastion"] else (str(n) if jt(n) else "")
+			var need_str: String = "brace" if brace else (str(n) if jt(n) else "")
+			var extra_need: String = str(n) if brace and jt(n) and str(n) != "brace" else ""
 			var any_room := false
 			for sh in RUN["fleet"]:
 				if need_str != "":
-					if _boon_fits_ship(sh, need_str, fx): any_room = true; break
+					if _boon_fits_ship(sh, need_str, fx, extra_need): any_room = true; break
 				else:
 					if _boon_has_room(derive(sh), fx): any_room = true; break
 			if not any_room: return false
