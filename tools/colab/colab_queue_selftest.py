@@ -4,9 +4,11 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -224,7 +226,7 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(r_k["done"], [])
         self.assertEqual(bake.read(po_k / "keep.json")["owner"], "succ")
         self.assertEqual(bake.read(cp_k)["worker_id"], "succ")
-        self.assertEqual(list(po_k.parent.glob("*.tmp")), [])
+        self.assertEqual(len(list(po_k.parent.glob("kill_j.attempt-*.tmp"))), 1)
 
         # Claim FileNotFoundError at finalize: single blip retries & succeeds; persistent preserves finished attempt.
         fnf_drv, inp_f = self._drive("fnf_fin")
@@ -379,6 +381,106 @@ class QueueTests(unittest.TestCase):
         (q.queue_dirs(bd)["pending"] / "bad_j.json").write_text("{corrupt", encoding="utf-8")
         proc = subprocess.run(bake.python(q.__file__, "--run", "--drive-root", bd, "--pin", PIN_A), capture_output=True)
         self.assertNotEqual(proc.returncode, 0)
+
+    def test_subset_requeue_skipped_preserves_saved_ships(self):
+        drv, inp = self._drive("subset")
+        dirs = self._put(drv, "sub_j", f"{S1},{S2},{S3}", PIN_A)
+        r1 = self._run(drv, runner_fn=lambda c, s, o: self.fake_bake(c, s, o, inp, fail_on=S3))
+        self.assertEqual((r1["failed"], bake.read(dirs["failed"] / "sub_j.json")["partial_ships"]), (["sub_j"], [S1, S2]))
+        out_dir = drv / q.BAKES_DIR / "sub_j"
+        # Remove failed receipt and re-queue ONLY ship 3 at the same pin: must skip and keep ships 1 and 2 intact.
+        (dirs["failed"] / "sub_j.json").unlink()
+        self._put(drv, "sub_j", S3, PIN_A)
+        self.baked.clear()
+        self._run(drv, dry_run=True)
+        self.assertIn("PREVIEW SKIP sub_j", self.out.getvalue())
+        r_sub = self._run(drv, worker_id="w-sub")
+        self.assertEqual((r_sub["done"], r_sub["failed"], list(r_sub["skipped"])), ([], [], ["sub_j"]))
+        self.assertIn("new job_id", r_sub["skipped"]["sub_j"])
+        self.assertTrue((dirs["pending"] / "sub_j.json").is_file())
+        self.assertEqual(list(dirs["active"].iterdir()), [])
+        self.assertEqual(self.baked, [])
+        bake.checkpoint(out_dir, S1, C1, PIN_A)
+        bake.checkpoint(out_dir, S2, C2, PIN_A)
+        bake.verify(out_dir, PIN_A, {S1: C1, S2: C2, S3: C3}, inp, partial=True)
+        # Re-queuing all 3 ships at PIN_A reuses ships 1 and 2 and bakes ONLY ship 3.
+        self._put(drv, "sub_j", f"{S1},{S2},{S3}", PIN_A)
+        r_full = self._run(drv, worker_id="w-full")
+        self.assertEqual((r_full["done"], r_full["failed"]), (["sub_j"], []))
+        self.assertEqual([n for j, n in self.baked if j == "sub_j"], [S3])
+        bake.verify(out_dir, PIN_A, {S1: C1, S2: C2, S3: C3}, inp)
+        # Re-queuing a narrower subset at a NEW commit PIN_B still runs fresh at PIN_B.
+        (dirs["done"] / "sub_j.json").unlink()
+        self._put(drv, "sub_j", S3, PIN_B)
+        self.baked.clear()
+        r_new = self._run(drv, pin=PIN_B, worker_id="w-pinb")
+        self.assertEqual((r_new["done"], r_new["failed"], [n for j, n in self.baked if j == "sub_j"]), (["sub_j"], [], [S3]))
+        bake.verify(out_dir, PIN_B, {S3: C3}, inp)
+
+    def test_lost_lease_preserves_attempt_for_successor_and_vanished_copy_rebakes(self):
+        # (a) Tab A finishes ship 1, loses lease to Tab B, and leaves its attempt_dir intact for Tab B to copy.
+        drv, inp = self._drive("lost_copy")
+        dirs = self._put(drv, "ll_j", f"{S1},{S2}", PIN_A)
+        cp = dirs["active"] / "ll_j.claim.json"
+        bakes_root = drv / q.BAKES_DIR
+        a_attempt = []
+        s1_ready, takeover_done = threading.Event(), threading.Event()
+
+        def tab_a_runner(cmd, spec, out_dir):
+            a_attempt.append(out_dir)
+            def after_s1(name, _od):
+                if name == S1:
+                    s1_ready.set()
+                    takeover_done.wait(5.0)
+                    raise RuntimeError("stopped after lease loss")
+            self.fake_bake(cmd, spec, out_dir, inp, after_ship=after_s1)
+
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            fut_a = pool.submit(self._run, drv, worker_id="w-a", lease_sec=60, runner_fn=tab_a_runner)
+            self.assertTrue(s1_ready.wait(5.0))
+            # Expire Tab A's claim and swap ownership to Tab B before letting Tab A hit lost-lease exit.
+            q.replace_json(cp, {**bake.read(cp), "heartbeat_utc": "2020-01-01T00:00:00Z"})
+            claimed_b = q.claim_next(drv, "w-b", PIN_A, lease_sec=60)
+            self.assertIsNotNone(claimed_b)
+            takeover_done.set()
+            r_a = fut_a.result()
+        self.assertEqual((r_a["done"], r_a["failed"]), ([], []))
+        self.assertEqual(len(a_attempt), 1)
+        self.assertTrue(a_attempt[0].is_dir())
+        bake.checkpoint(a_attempt[0], S1, C1, PIN_A)
+        # Tab B now runs (via stale-claim handoff to clean run_loop) and copies S1 from Tab A's attempt without rebaking S1.
+        q.replace_json(cp, {**bake.read(cp), "heartbeat_utc": "2020-01-01T00:00:00Z"})
+        self.baked.clear()
+        r_b = self._run(drv, worker_id="w-b2", lease_sec=60)
+        self.assertEqual((r_b["done"], r_b["failed"]), (["ll_j"], []))
+        self.assertEqual([n for j, n in self.baked if j == "ll_j"], [S2])
+        self.assertEqual(list(bakes_root.glob("ll_j.*.tmp")), [])
+        bake.verify(bakes_root / "ll_j", PIN_A, {S1: C1, S2: C2}, inp)
+
+        # (b) Source ship vanishes mid-copy: partial destination is cleaned and Tab B rebakes cleanly instead of failing.
+        vdrv, vinp = self._drive("vanish")
+        vdirs = self._put(vdrv, "van_j", f"{S1},{S2}", PIN_A)
+        stale_attempt = vdrv / q.BAKES_DIR / "van_j.attempt-deadbeef.tmp"
+        with contextlib.suppress(RuntimeError):
+            self.fake_bake([], bake.read(vdirs["pending"] / "van_j.json"), stale_attempt, vinp, fail_on=S2)
+        orig_copyfile = shutil.copyfile
+        vanished = []
+
+        def vanish_mid_copy(src, dst, *a, **kw):
+            res = orig_copyfile(src, dst, *a, **kw)
+            if not vanished and str(stale_attempt) in str(src):
+                vanished.append(1)
+                shutil.rmtree(stale_attempt, ignore_errors=True)
+            return res
+
+        self.baked.clear()
+        with patch.object(shutil, "copyfile", side_effect=vanish_mid_copy):
+            r_v = self._run(vdrv, worker_id="w-van")
+        self.assertTrue(vanished)
+        self.assertEqual((r_v["done"], r_v["failed"]), (["van_j"], []))
+        self.assertEqual([n for j, n in self.baked if j == "van_j"], [S1, S2])
+        self.assertEqual(list((vdrv / q.BAKES_DIR).glob("van_j.*.tmp")), [])
+        bake.verify(vdrv / q.BAKES_DIR / "van_j", PIN_A, {S1: C1, S2: C2}, vinp)
 
 
 if __name__ == "__main__":

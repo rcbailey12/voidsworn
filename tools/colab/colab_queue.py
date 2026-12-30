@@ -251,7 +251,60 @@ def _collect_verified(srcs, spec, targets, tab_pin):
     return found, manifest
 
 
-def _stage_verified(found, manifest, dst, spec, targets, tab_pin, inp):
+def _folder_verified_ships(folder, tab_pin, skip_names=()):
+    """Return sorted (name, code) pairs for checkpoint-verified ships at tab_pin inside folder."""
+    if not folder.is_dir() or folder.is_symlink():
+        return []
+    verified = []
+    for marker in sorted(folder.glob("*/.done.json")):
+        ship_dir = marker.parent
+        name = ship_dir.name
+        if name in skip_names or ship_dir.is_symlink() or marker.is_symlink():
+            continue
+        try:
+            doc = _io_retry(bake.read, marker, retry_not_found=True)
+        except Exception as exc:
+            if _is_io_error(exc):
+                raise
+            continue
+        if not isinstance(doc, dict) or doc.get("git_sha") != tab_pin:
+            continue
+        code = doc.get("code")
+        if isinstance(code, str) and code and _check_ship(folder, name, code, tab_pin) is not None:
+            verified.append((name, code))
+    return verified
+
+
+def _extra_saved_ships(bakes_root, jid, targets, tab_pin):
+    """Return verified ship names at tab_pin already saved for jid that are missing from targets."""
+    extras = set()
+    for folder in _job_bakes(bakes_root, jid):
+        for name, _ in _folder_verified_ships(folder, tab_pin, skip_names=targets):
+            extras.add(name)
+    return sorted(extras)
+
+
+def _copy_ship_dir(sd, target_dir):
+    """Copy a single verified ship folder without wrapping OSErrors into shutil.Error."""
+    bake.require(not sd.is_symlink(), f"Link in {sd}")
+    if not sd.is_dir():
+        raise FileNotFoundError(sd)
+    sd_root = sd.resolve()
+    entries = sorted(sd.rglob("*"))
+    bake.require(all(not p.is_symlink() and p.resolve().is_relative_to(sd_root) for p in entries), f"Link in {sd}")
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for src_path in entries:
+        if src_path.name.endswith(".tmp"):
+            continue
+        dst_path = target_dir / src_path.relative_to(sd)
+        if src_path.is_dir():
+            dst_path.mkdir(parents=True, exist_ok=True)
+        else:
+            dst_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src_path, dst_path)
+
+
+def _stage_verified(found, manifest, dst, spec, targets, tab_pin, inp, allow_vanished=False):
     """Copy checkpoint-verified ships safely into dst and write a consistent run_manifest.json."""
     if not found:
         return []
@@ -261,12 +314,29 @@ def _stage_verified(found, manifest, dst, spec, targets, tab_pin, inp):
     _io_retry(dst.mkdir, parents=True, exist_ok=True)
     for name, (src, rec) in found.items():
         sd = _io_retry(bake.safe_file, src, name)
-        bake.require(all(not p.is_symlink() and p.resolve().is_relative_to(sd.resolve()) for p in sd.rglob("*")), f"Link in {sd}")
         target_dir = _io_retry(bake.safe_file, dst, name)
-        _io_retry(shutil.copytree, sd, target_dir, dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.tmp"))
-        _io_retry(bake.checkpoint, dst, name, targets[name], tab_pin, retry_not_found=True)
+        try:
+            _io_retry(_copy_ship_dir, sd, target_dir, retry_not_found=True)
+        except (FileNotFoundError, shutil.Error) as exc:
+            if not allow_vanished:
+                raise
+            if target_dir.exists() and not target_dir.is_symlink():
+                shutil.rmtree(target_dir, ignore_errors=True)
+            print(f"WARN seed {name}: source vanished during copy ({exc}), will rebake", flush=True)
+            continue
+        try:
+            _io_retry(bake.checkpoint, dst, name, targets[name], tab_pin, retry_not_found=True)
+        except (FileNotFoundError, ValueError) as exc:
+            if not allow_vanished or (sd.is_dir() and _check_ship(src, name, targets[name], tab_pin) is not None):
+                raise
+            if target_dir.exists() and not target_dir.is_symlink():
+                shutil.rmtree(target_dir, ignore_errors=True)
+            print(f"WARN seed {name}: source disappeared mid-copy ({exc}), will rebake", flush=True)
+            continue
         done[name] = rec
         pins[name] = rec["inputs"]
+    if not done and allow_vanished:
+        return []
     for name in targets:
         if name in done:
             continue
@@ -290,8 +360,7 @@ def _stage_verified(found, manifest, dst, spec, targets, tab_pin, inp):
 def _seed_attempt(bakes_root, jid, attempt_dir, spec, targets, tab_pin, inp):
     srcs = _job_bakes(bakes_root, jid, exclude=attempt_dir)
     found, manifest = _collect_verified(srcs, spec, targets, tab_pin)
-    if found:
-        _stage_verified(found, manifest, attempt_dir, spec, targets, tab_pin, inp)
+    if found and _stage_verified(found, manifest, attempt_dir, spec, targets, tab_pin, inp, allow_vanished=True):
         return
     if inp is None:
         return
@@ -328,14 +397,13 @@ def _safe_cleanup_attempts(bakes_root, jid, out_dir, targets, tab_pin):
                 shutil.rmtree(folder, ignore_errors=True)
             continue
         can_delete = True
-        for name, code in targets.items():
-            try:
-                if _check_ship(folder, name, code, tab_pin) is not None and _check_ship(out_dir, name, code, tab_pin) is None:
+        try:
+            for name, code in _folder_verified_ships(folder, tab_pin):
+                if _check_ship(out_dir, name, code, tab_pin) is None:
                     can_delete = False
                     break
-            except OSError:
-                can_delete = False
-                break
+        except OSError:
+            can_delete = False
         if can_delete:
             shutil.rmtree(folder, ignore_errors=True)
 
@@ -374,6 +442,9 @@ def _inspect(dirs, bakes_root, jid, lease_sec, pin, rem):
                         pins.add(sha)
     if pins and pins != {pin}:
         return "skip", f"pinned to {sorted(pins)[0]} (set PIN={sorted(pins)[0]} in cell 3)", None, None, targets, pend, cp
+    if (extras := _extra_saved_ships(bakes_root, jid, targets, pin)):
+        msg = f"saved folder already has verified ship(s) not in this selection: {', '.join(extras)} (use a new job_id or include all ships)"
+        return "skip", msg, None, None, targets, pend, cp
     if len(targets) > rem:
         return "skip", f"needs {len(targets)} ship(s) (budget {rem})", None, None, targets, pend, cp
     return "ready", old, raw, spec, targets, pend, cp
@@ -555,8 +626,7 @@ def run_loop(drive_root, pin="", max_ships=5, lease_sec=5400, worker_id=None, gp
         with _job_lock(dirs, jid, worker_id, lease_sec, wait_sec=5.0) as held:
             st = claim_state(dirs, jid, cp, worker_id, claim["nonce"], 4) if held else "unknown"
             if lost_evt.is_set() or st == "lost":
-                print(f"LOST {jid}: lease lost, discarded attempt", flush=True)
-                shutil.rmtree(attempt_dir, ignore_errors=True)
+                print(f"LOST {jid}: lease lost, leaving attempt for successor cleanup", flush=True)
                 continue
             try:
                 if not held or st != "owned":
