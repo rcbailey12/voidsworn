@@ -7,6 +7,8 @@ const SFX := preload("res://audio/sfx.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const SH := preload("res://fx/fx_shaders.gd")
+const CORE := preload("res://fx/layers/core.gd")
+const BREACH := preload("res://fx/fx_breach.gd")
 
 var failures := 0
 var fx: FX
@@ -183,6 +185,7 @@ func _run() -> void:
 	check(sounds.count("shield_sputter") == 1, "one sputter plays for the strained hit")
 	s.shield_hit(fx, Vector3.RIGHT, fx.now, 1.0, 5.0, 0.5, 0.0)
 	check(s._hitw[s._hit_i].w == 0.0, "an empty pool leaves the collapse unstrained")
+	_check_burn_state(world, box)
 	_check_bio_palettes(fx.ship(attacker.id), s, world, box)
 	_check_contact_mist_window(_add_test_hull("mist_target", "hullbreakers", Vector3(8, 4, -14), world, box))
 	_check_armor_share(api, attacker, target)
@@ -409,3 +412,48 @@ func _check_mist_submission(ship: SHIP, expected: Vector3) -> void:
 func _same_hue(rgb: Vector3, expected: Vector3) -> bool:
 	# Volley power can scale all three channels together.
 	return rgb.normalized().is_equal_approx(expected.normalized())
+
+
+func _check_burn_state(world: Node3D, box: Mesh) -> void:
+	check(CORE.warm_mats(fx).any(func(m: Material) -> bool: return m is ShaderMaterial and m.get_meta("burn_state_warm", false) == true and CORE.is_core_mat(m)), "core warms burn_state quad material")
+	var shapes := {}; var facs := ["sunward", "hullbreakers", "meridian", "chorus", "glasswrights", "eclipse"]; var mid3 := {"eng": {"hp": 100.0, "max": 100.0}, "mid": {"hp": 30.0, "max": 100.0}, "prow": {"hp": 100.0, "max": 100.0}}
+	for fi in facs.size():
+		var fac := str(facs[fi]); var sh := _add_test_hull("burn_" + fac, fac, Vector3(40.0 + float(fi) * 22.0, 4.0, -30.0), world, box); var fl0 := fx.flash_log.size()
+		fx.sync_ship(sh.id, {"hp": 25.0, "maxHp": 100.0, "burning": true, "sec": mid3, "st": {"fire": 0}}); check(not sh._burn.shown(), fac + ": raw boss flag with fire=0 stays dark")
+		fx.sync_ship(sh.id, {"hp": 25.0, "maxHp": 100.0, "burning": false, "sec": mid3, "st": {"acid": 2}}); fx.step(0.35); check(not sh._burn.shown() and (sh._acid_mist != null if sh.acid_vapour_allowed() else sh._acid_mist == null), fac + ": acid-only stays dark for fire")
+		var rng0 := int(fx.rng.state); fx.sync_ship(sh.id, {"hp": 25.0, "maxHp": 100.0, "burning": true, "sec": mid3, "st": {"acid": 0}}); fx.step(0.05)
+		var mat: ShaderMaterial = sh._burn._mat; var atlas: Texture2D = mat.get_shader_parameter("atlas") as Texture2D if mat != null else null
+		check(sh._burn.shown() and mat != null and not CORE.is_core_mat(mat) and atlas != null and atlas.resource_path.ends_with("damage_vent_color.png") and mat.get_shader_parameter("heat_atlas") == null and int(fx.rng.state) == rng0 and fx.flash_log.size() == fl0, fac + ": rooted burn wisp uses shared vent color only with zero RNG or flash")
+		if mat != null: shapes[str(mat.get_shader_parameter("shape"))] = true
+		if fac in ["sunward", "chorus", "eclipse"]:
+			fx.sync_ship(sh.id, {"hp": 25.0, "maxHp": 100.0, "sec": mid3, "st": {"acid": 2}}); fx.step(0.35); check(sh._burn.shown() and (sh._acid_mist != null if fac != "chorus" else sh._acid_mist == null), fac + ": partial acid sync preserves fire and coexists")
+			fx.sync_ship(sh.id, {"hp": 25.0, "maxHp": 100.0, "burning": false, "sec": mid3, "st": {"acid": 2}}); fx.step(0.05); check(not sh._burn.shown() and (sh._acid_mist != null if fac != "chorus" else sh._acid_mist == null) and fx.flash_log.size() == fl0 and (not sh._damage_emitters.is_empty() if fac == "sunward" else true), fac + ": clearing fire keeps acid and wound intact")
+			fx.sync_ship(sh.id, {"hp": 25.0, "maxHp": 100.0, "burning": true, "sec": mid3, "st": {"acid": 0}}); fx.step(0.05)
+	check(shapes.size() == 6, "all six canonical factions use distinct wisp silhouettes")
+	var sun: SHIP = fx.ship("burn_sunward"); var a0 := float(sun._burn._mat.get_shader_parameter("anim_t")); var b0 := float(sun._burn._mat.get_shader_parameter("born"))
+	fx.step(0.10); var a1 := float(sun._burn._mat.get_shader_parameter("anim_t")); fx.reduce_motion = true; fx.step(0.10); var a2 := float(sun._burn._mat.get_shader_parameter("anim_t"))
+	check(a1 > a0 and is_equal_approx(a2, a1) and float(sun._burn._mat.get_shader_parameter("calm_u")) == 0.0 and is_equal_approx(float(sun._burn._mat.get_shader_parameter("born")), b0), "Reduce Motion freezes motion at full light without restart")
+	fx.reduce_motion = false; fx.reduce_flashing = true; fx.step(0.10); var a3 := float(sun._burn._mat.get_shader_parameter("anim_t"))
+	check(is_equal_approx(a3, a2) and float(sun._burn._mat.get_shader_parameter("calm_u")) == 1.0 and is_equal_approx(float(sun._burn._mat.get_shader_parameter("born")), b0), "Reduce Flashing freezes motion at 60 percent light")
+	fx.reduce_flashing = false; fx.step(0.10); check(float(sun._burn._mat.get_shader_parameter("anim_t")) > a3 and float(sun._burn._mat.get_shader_parameter("calm_u")) == 0.0, "comfort off resumes motion cleanly")
+	var old_p: Vector3 = sun._burn._site["p"]; var cut: BREACH.Ent = BREACH.hole(sun.hull, old_p, Vector3.UP, sun.hull.L * 0.08, 1.0, 0.14, 1.0); cut.sec = 1; sun._ents[1].append(cut); sun.damage_revision += 1; fx.step(0.05)
+	check(sun._burn.shown() and (sun._burn._site["p"] as Vector3).distance_to(old_p) >= cut.R * 1.15 and (sun._burn._site["n"] as Vector3).y >= 0.35, "hull cut re-anchors burn wisp off open mouth onto upper plating")
+	var cap0: float = fx.cap_k; fx.cap_k = 0.5; sun.weight = 1; sun.set_stages(fx, [3, 3, 0]); fx.step(0.05); check(not sun._burn.shown() and sun.damage_counts().fire == 2 and sun._burning, "full fire cap hides burn wisp without evicting wounds or quenching")
+	sun.set_stages(fx, [0, 3, 0]); fx.step(0.10); check(not sun._burn.shown() and sun.damage_counts().fire == 2, "fading fire slot still counts against burn wisp cap")
+	fx.step(0.80); check(sun._burn.shown() and sun.damage_counts().fire == 2, "burn wisp retries once fading fire slot frees")
+	fx.cap_k = cap0; fx.compat = true; fx.step(0.05); check(sun._burn.shown(), "burn wisp stays visible under Compatibility")
+	fx.compat = false; sun.root.visible = false; fx.step(0.05); check(not sun._burn.shown(), "hidden ship hides burn wisp")
+	sun.root.visible = true; sun.squadron = true; fx.step(0.05); check(not sun._burn.shown(), "squadron exclusion hides burn wisp")
+	sun.squadron = false; fx.sync_ship(sun.id, {"hp": 25.0, "maxHp": 100.0, "burning": false, "sec": mid3}); sun.busy_until = fx.now + 0.4
+	fx.sync_ship(sun.id, {"hp": 25.0, "maxHp": 100.0, "burning": true, "sec": mid3}); fx.step(0.05); check(not sun._burn.shown(), "busy_until holds fire onset until shot settles")
+	fx.step(0.45); check(sun._burn.shown(), "burn wisp applies once busy_until settles")
+	sun.flush_damage(fx); sun.hull.tm = null; sun.damage_revision += 1; fx.step(0.05); check(not sun._burn.shown() and sun._burn.misses > 0 and sun._burning, "missing surface records miss without quenching")
+	var load_ids: Array[String] = []
+	for i in 20:
+		var bid := "burn_load_%d" % i; load_ids.append(bid); var _bs := _add_test_hull(bid, str(facs[i % 6]), Vector3(-40.0 - float(i) * 20.0, 4.0, -60.0), world, box); fx.sync_ship(bid, {"burning": true, "hp": 25.0, "maxHp": 100.0})
+	fx.step(0.05); check(load_ids.all(func(bid: String) -> bool: var bs: SHIP = fx.ship(bid); return bs._burn.shown() and bs.damage_counts().fire <= bs.damage_caps(fx.cap_k).x), "20 burning hulls stay within fire caps")
+	var reuse_root: Node3D = fx.ship("burn_eclipse").root; fx.sync_ship("burn_eclipse", {"fled": true}); check(not fx.ship("burn_eclipse")._burn.shown(), "flee retires burn wisp")
+	fx.remove_ship("burn_eclipse"); fx.add_ship("burn_eclipse", reuse_root, {"faction": "eclipse", "meshes": [reuse_root.get_child(0)]}); check(not fx.ship("burn_eclipse")._burn.shown() and not fx.ship("burn_eclipse")._burning, "ID reuse starts clear of stale burn state")
+	for bid in load_ids + ["burn_sunward", "burn_hullbreakers", "burn_meridian", "burn_chorus", "burn_glasswrights", "burn_eclipse"]:
+		var dead_s: SHIP = fx.ship(bid); fx.remove_ship(bid)
+		if dead_s != null and is_instance_valid(dead_s.root): dead_s.root.queue_free()

@@ -2,6 +2,7 @@ extends RefCounted
 
 const PILOT := preload("res://fx/layers/pilot.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
+const BURN_STATE := preload("res://fx/layers/burn_state.gd")
 const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
 const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 const FactionIds := preload("res://rules/faction_ids.gd")
@@ -341,6 +342,7 @@ void fragment() {
 
 
 static func is_core_mat(m: Material) -> bool:
+	if m is ShaderMaterial and m.get_meta("burn_state_warm", false) == true: return true
 	return m is ShaderMaterial and (m as ShaderMaterial).shader != null \
 		and (m as ShaderMaterial).shader.code.ends_with(CORE_FLIPBOOK)
 
@@ -526,7 +528,7 @@ static func warm_mats(fx, only_factions: Array = []) -> Array:
 	var m := _material(fx, "sunward_hit")
 	m.set_shader_parameter("born", fx.now)
 	m.set_shader_parameter("intensity", 0.01)
-	var out: Array = [m, DEATH.BEATS.loom_material(fx)]
+	var out: Array = [m, DEATH.BEATS.loom_material(fx), BURN_STATE.warm_mat(fx)]
 	out.append_array(DEATH_VFX.warm_mats(fx))
 	out.append_array(MERIDIAN.warm_mats(fx))
 	if facs.is_empty() or "chorus" in facs:
