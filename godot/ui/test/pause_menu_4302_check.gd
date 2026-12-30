@@ -27,6 +27,8 @@ const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const KeyBindings := preload("res://ui/theme/key_bindings.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const Tips := preload("res://ui/campaign/campaign_tips.gd")
+const HelpDiagrams := preload("res://ui/theme/help_diagrams.gd")
+const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
 
 const SIZES: Array[Vector2i] = [Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const SCALES: Array[float] = [1.0, 1.15, 1.3]
@@ -341,7 +343,7 @@ func _check_help(m: PauseMenu, tag: String, in_battle: bool) -> void:
 	check(view.grow(1.0).encloses(m.help_panel.get_global_rect()), "%s: How to Play is whole on screen" % tag)
 	check((m.help_topic == PauseMenu.BATTLE_TOPIC) == in_battle, "%s: the battle's keys come first in battle (%s)" % [tag, m.help_topic])
 	var tabs := m.help_panel.find_child("HelpTopics", true, false).find_children("*", "Button", true, false)
-	check(tabs.size() >= 5, "%s: the help topics are listed (%d)" % [tag, tabs.size()])
+	check(tabs.size() == (14 if in_battle else 13) and (tabs[0] as Button).text == ("Battle Controls" if in_battle else "The Run") and (tabs[1] as Button).text == "Field Manual" and (tabs[-1] as Button).text == "Rules Reference", "%s: help tab count and order (%d)" % [tag, tabs.size()])
 	var body := m.help_panel.find_child("HelpBody", true, false) as Control
 	var said := {}
 	for t: Button in tabs:
@@ -349,14 +351,41 @@ func _check_help(m: PauseMenu, tag: String, in_battle: bool) -> void:
 		said[t.text] = " ".join(body.find_children("*", "Label", true, false).filter(func(l): return not l.is_queued_for_deletion()).map(func(l): return l.text))
 		check(body.get_child_count() >= 2, "%s: the topic %s has words" % [tag, t.text])
 		check(_title_case(t.text), "%s: the topic button \"%s\" is in Title Case" % [tag, t.text])
-		if t.text != "Rules Reference" and m.help_topic != PauseMenu.BATTLE_TOPIC:
+		if m.help_topic == HelpDiagrams.TOPIC:
+			var man := body.find_child("FieldManualUpper", true, false) as Control
+			var caps: Array = body.find_children("*", "Label", true, false).filter(func(l: Node) -> bool: return not l.is_queued_for_deletion() and l.has_meta("help_caption")).map(func(l: Node) -> String: return (l as Label).text)
+			check(caps == [HelpDiagrams.CAPTION_A1, HelpDiagrams.CAPTION_A2, HelpDiagrams.CAPTION_B1, HelpDiagrams.CAPTION_B2] and man != null and not man.find_children("*", "Control", true, false).any(func(c: Node) -> bool: return (c as Control).focus_mode != Control.FOCUS_NONE or (c as Control).mouse_filter != Control.MOUSE_FILTER_IGNORE), "%s: Field Manual has 4 exact captions and no focus traps (%s)" % [tag, str(caps)])
+		elif t.text != "Rules Reference" and m.help_topic != PauseMenu.BATTLE_TOPIC:
 			for l: Label in body.get_children().slice(1):
 				check(l.text.right(1) in [".", ")"], "%s: a %s paragraph ends with its sentence" % [tag, t.text])
 	# Issue 4328: the same keys the battle's own list names. Enter or Space plays a plan; Space or G ends the ship.
 	check(str(said.get("Your Turn", "")).contains("press Enter or Space to play the plan"), "%s: Your Turn says Enter or Space plays the plan" % tag)
 	check(str(said.get("Keys", "")).contains("Enter or Space plays the whole plan") and str(said.get("Keys", "")).contains("Space or G ends the ship"), "%s: Keys names Enter or Space, and Space or G (%s)" % [tag, said.keys()])
+	if tag.ends_with("1920x1080 at 1.30"):
+		await _check_help_manual(m, tag, in_battle)
 	await _esc()
 	check(not is_instance_valid(m.help_panel) and m.card.visible and _menu() == m, "%s: Esc steps from How to Play to the menu" % tag)
+
+func _check_help_manual(m: PauseMenu, tag: String, in_battle: bool) -> void:
+	(m._help_tabs[HelpDiagrams.TOPIC] as Button).pressed.emit(); await _frames(3)
+	var sc: ScrollContainer = m._help_scroll; var sr: Rect2 = sc.get_global_rect(); var man := m._help_body.find_child("FieldManualUpper", true, false) as Control
+	var mod_pd := InputEventKey.new(); mod_pd.keycode = KEY_PAGEDOWN; mod_pd.physical_keycode = KEY_PAGEDOWN; mod_pd.ctrl_pressed = true; mod_pd.pressed = true; root.push_input(mod_pd); await _frames(2)
+	check(man != null and man.get_global_rect().position.x >= sr.position.x - 2.0 and man.get_global_rect().end.x <= sr.end.x + 2.0 and sc.get_h_scroll_bar().max_value <= sc.size.x + 2.0 and sc.scroll_vertical == 0, "%s: manual fits well and ignores Ctrl+PageDown" % tag)
+	var after_pd := 0; var after_end := 0; var after_pu := 0
+	_key(KEY_PAGEDOWN); await _frames(2); after_pd = sc.scroll_vertical; _key(KEY_END); await _frames(2); after_end = sc.scroll_vertical
+	var b2 := m._help_body.find_children("*", "Label", true, false).filter(func(l: Node) -> bool: return not l.is_queued_for_deletion() and str(l.get_meta("help_caption", "")) == "B2")
+	var b2_ok: bool = b2.size() == 1 and sr.grow(2.0).encloses((b2[0] as Control).get_global_rect())
+	_key(KEY_PAGEUP); await _frames(2); after_pu = sc.scroll_vertical; _key(KEY_HOME); await _frames(2)
+	check(after_pd > 0 and after_end >= after_pd and after_pu < after_end and sc.scroll_vertical == 0 and b2_ok, "%s: PageDown/End/PageUp/Home scroll manual cleanly" % tag)
+	var last_tab: Button = m._help_tabs["Rules reference"] as Button; last_tab.grab_focus(); await _frames(2)
+	var tab_ok: bool = (m.help_panel.find_child("HelpTopics", true, false) as Control).get_global_rect().grow(2.0).encloses(last_tab.get_global_rect())
+	var kept_scale := false; var focus_back := false; var fb: Dictionary = {}
+	UiScale.set_player(1.15); m.rebuild(); await _frames(3); kept_scale = is_instance_valid(m.help_panel) and m.help_topic == HelpDiagrams.TOPIC
+	UiScale.set_player(1.3); m.rebuild(); await _frames(3); m.close_help(); await _frames(2); focus_back = m.button("HowToPlay").has_focus()
+	CampaignUI.help_manual_disabled = true; m.open_help(HelpDiagrams.TOPIC); await _frames(3); fb = m._help_topics()
+	check(tab_ok and kept_scale and focus_back and m.help_topic == (PauseMenu.BATTLE_TOPIC if in_battle else PauseMenu.RUN_TOPIC) and not fb.has(HelpDiagrams.TOPIC) and fb.size() == (13 if in_battle else 12) and str(fb["Your turn"]).contains("Flank weapons deal 10%") and str(fb["Firing arcs"]).contains("120 degree front cone") and str(fb["Shields and flanking"]).contains("Stern hits halve armor"), "%s: Pause tab reach, scale rebuild, focus restore, and fallback" % tag)
+	CampaignUI.help_manual_disabled = false; m.close_help(); await _frames(2); m.button("HowToPlay").pressed.emit(); await _frames(3)
+	check(is_instance_valid(m.help_panel) and m.help_topic == (PauseMenu.BATTLE_TOPIC if in_battle else PauseMenu.RUN_TOPIC), "%s: reopening Help restores default tab" % tag)
 
 
 # Issue 4328: How to Play follows the player's own keys, and drops Space where Space is another order's.
