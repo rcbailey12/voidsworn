@@ -586,6 +586,25 @@ func _check_long_key() -> void:
 		L.blockers.pop_back()
 		tight.queue_free()
 		await _frames()
+	var m7: Array = [["Nebula", "#ed8ca6", "", {"kinds": ["neb"], "solid": false}], ["Debris", "#d4bf86", "", {"kinds": ["debris"], "solid": false}],
+		["Ion storm", "#2e8ff5", "", {"kinds": ["storm"], "solid": false}], ["Asteroids, Wreck", "#f28f3d", "", {"kinds": ["rock", "hulk"], "solid": false, "cross_mode": "all_ordinary"}],
+		["Wreck", "#f28f3d", "", {"kinds": ["hulk"], "solid": false, "cross_mode": "mixed"}], ["Moonlet (solid)", "#f28f3d", "", {"kinds": ["moon"], "solid": true}],
+		["Derelict capital", "#f28f3d", "", {"kinds": ["hulk"], "solid": true}]]
+	for cfg: Array in [[Vector2i(1280, 800), 1.4], [Vector2i(1280, 1024), 1.3]]:
+		var sz: Vector2i = cfg[0]; var mh: HUD = await _hud(sz, float(cfg[1])); _old_deck(mh); _feed_breakthrough(mh)
+		mh.legend_open = true; mh.set_legend("Breakthrough", BREAK_AIM, m7); mh.show_tipcard("move", "Moving and facing", FULL_TIP); await _frames(4)
+		var mkey: Rect2 = mh.legend.get_global_rect(); var mtip: Rect2 = mh.tipcard.get_global_rect()
+		var ms: ScrollContainer = mh.legend.get_child(0); var mv: Control = ms.get_child(0); var mt: String = "mapped 7-row %dx%d@%.1f" % [sz.x, sz.y, float(cfg[1])]
+		check(mkey.size.y <= floorf(float(sz.y) * HUD.LEGEND_MAX_SHARE) + 1.0 and mv.get_combined_minimum_size().x <= ms.size.x + 1.0 and Rect2(Vector2.ZERO, Vector2(sz)).encloses(mkey) and not mkey.intersects(mtip), "%s: <=60%% height, no overflow, clear of tipcard (%s)" % [mt, str(mkey)])
+		for _i in 60: await _click(mkey.get_center(), MOUSE_BUTTON_WHEEL_DOWN)
+		check(ms.scroll_vertical > 0 and ms.get_global_rect().grow(1.0).encloses((mv.get_child(-1) as Control).get_global_rect()), "%s: wheel scroll reaches row 7" % mt)
+		var fb: Vector2 = _fleet_button(mh).get_center()
+		await _click(fb); check(mh.ledger.fleet_collapsed and mh.legend_open, "%s: fold fleet keeps key open" % mt)
+		await _click(fb); check(not mh.ledger.fleet_collapsed and mh.legend.get_global_rect() == mkey and mh.tipcard.get_global_rect() == mtip, "%s: unfold restores key and tipcard rects" % mt)
+		mh.pin_target(FOE, Vector2(sz) * 0.5, Rect2(Vector2(sz) * 0.5, Vector2(140, 84) * mh.k)); await _frames(4)
+		var pkey: Rect2 = mh.legend.get_global_rect(); var pin_r: Rect2 = mh.target_card.pinned_rect()
+		check(pin_r.has_area() and not pkey.intersects(pin_r) and not pkey.intersects(mh.tipcard.get_global_rect()) and pkey.size.y <= floorf(float(sz.y) * HUD.LEGEND_MAX_SHARE) + 1.0, "%s: clear of pinned target and tipcard (%s vs %s)" % [mt, str(pkey), str(pin_r)])
+		mh.queue_free(); await _frames()
 	finished += 1
 
 

@@ -2889,6 +2889,7 @@ func _sync(v: Dictionary) -> void:
 	V = v
 	_v_rev += 1
 	_index_view()
+	if _legend_state_sig() != _legend_sig: _legend_dirty = true
 	_music_feed()
 	for u in V["units"]:
 		if not views.has(u["id"]):
@@ -11109,7 +11110,9 @@ func _hole_rows(present: Dictionary) -> Array:
 		var fx := str(info.get("hole_fx", TI.get("station", {}).get("fx", "")))
 		if not named.has(word):
 			named[word] = true
-			rows.append([word, Color(Board.SOLID_EDGE_C, 1.0).to_html(false), fx])   # the solid outline's colour
+			var row: Array = [word, Color(Board.SOLID_EDGE_C, 1.0).to_html(false), fx]   # the solid outline's colour
+			if kind in ["moon", "comet", "asteroid", "hulk", "station", "planet", "deadstar"]: row.append({"kinds": [kind], "solid": true})
+			rows.append(row)
 	return rows
 
 
@@ -11119,6 +11122,23 @@ func _key_swatch(kind: String, info: Dictionary) -> String:
 	if kind == "storm":
 		return Color(Board.LS.ROLE["bolt_corona"], 1.0).to_html(false)
 	return Color(Board.EDGE_C[kind], 1.0).to_html(false) if Board.ZONE_TINT.has(kind) else str(info.get("col", "#888888"))
+
+
+func _player_cross_mode() -> String:
+	var mb: Variant = TBL.get("MOVE_BASE", {}); var mr: Variant = TBL.get("MOVE_RULES", {}); var us: Variant = V.get("units", [])
+	var def_o: float = float((mb as Dictionary).get("over", 1.0)) if mb is Dictionary else 1.0
+	var fold: bool = false; var ord: bool = false
+	for u: Variant in (us as Array if us is Array else []):
+		if not (u is Dictionary) or str(u.get("side", "")) != "player" or bool(u.get("dead", false)) or bool(u.get("fled", false)) or bool(u.get("squadron", false)): continue
+		var fr: Variant = (mr as Dictionary).get(str(u.get("fac", "")), {}) if mr is Dictionary else {}
+		if (float((fr as Dictionary).get("over", def_o)) if fr is Dictionary else def_o) <= 0.0: fold = true
+		else: ord = true
+	return "mixed" if (fold and ord) else ("all_fold" if fold else ("all_ordinary" if ord else "none"))
+func _legend_state_sig() -> String:
+	var seen: Dictionary = {}; var tv: Variant = V.get("terrain", {})
+	for k: Variant in ((tv as Dictionary).values() if tv is Dictionary else []): seen[str(k)] = true
+	var ks: Array = seen.keys(); ks.sort()
+	return "%s|%s" % [",".join(PackedStringArray(ks)), _player_cross_mode()]
 
 
 func _legend() -> void:
@@ -11144,17 +11164,19 @@ func _legend() -> void:
 			continue
 		var info: Dictionary = TI[k]
 		if BL.has(k):
-			# All block fire, but only some block movement. Share a row for identical rules.
-			var fx := str(info.get("fx", ""))
-			if not blockers.has(fx):
-				blockers[fx] = {"names": [], "col": Color(Board.SOLID_EDGE_C, 1.0).to_html(false)}
-			blockers[fx].names.append(str(info.get("n", k)))
+			var fx := str(info.get("fx", "")); var solid: bool = not (str(k) in ["rock", "hulk"]); var bk: String = "%s|%d" % [fx, int(solid)]
+			if not blockers.has(bk): blockers[bk] = {"names": [], "kinds": [], "solid": solid, "fx": fx, "col": Color(Board.SOLID_EDGE_C, 1.0).to_html(false)}
+			(blockers[bk]["names"] as Array).append(str(info.get("n", k))); (blockers[bk]["kinds"] as Array).append(str(k))
 			continue
-		var swatch := _key_swatch(str(k), info)
-		rows.append([str(info.get("n", k)), swatch, str(info.get("fx", ""))])
+		var row: Array = [str(info.get("n", k)), _key_swatch(str(k), info), str(info.get("fx", ""))]
+		if str(k) in ["neb", "debris", "storm"]: row.append({"kinds": [str(k)], "solid": false})
+		rows.append(row)
 	rows.append_array(_hole_rows(present))
-	for fx in blockers:
-		rows.append([", ".join(blockers[fx].names), blockers[fx].col, fx])
+	var cross_mode: String = _player_cross_mode()
+	for bk: Variant in blockers:
+		var g: Dictionary = blockers[bk]; var meta: Dictionary = {"kinds": g["kinds"], "solid": bool(g["solid"])}
+		if not bool(g["solid"]): meta["cross_mode"] = cross_mode
+		rows.append([", ".join(g["names"]), g["col"], g["fx"], meta])
 	var o = V.get("obj")
 	var o_type := str(o.get("type")) if o is Dictionary else "rout"
 	var E = TBL.get("ENCOUNTERS", {}).get(o_type, null)
@@ -11169,6 +11191,7 @@ func _legend() -> void:
 		desc += " Board: %s." % board_name
 	var mods: Array = _R().storyModifierLines()
 	if not mods.is_empty(): desc += "\n" + " ".join(PackedStringArray(mods))
+	_legend_sig = _legend_state_sig(); _legend_dirty = false
 	hud.set_legend(title, desc.strip_edges(), rows)
 
 
@@ -12036,6 +12059,7 @@ var _arrival_side := "enemy"
 var _arrival_round := 0
 var _pursuit_keys := {}
 var _pursuit_round := 0
+var _legend_sig: String = ""; var _legend_dirty: bool = false
 
 
 func _entry_state() -> Array:
@@ -12045,8 +12069,8 @@ func _entry_state() -> Array:
 func _sync_arrival() -> void:
 	var was := _entry_state()
 	_read_arrival()
-	if was != _entry_state() and V.has("terrain") and hud.has_method("set_legend"):
-		_legend()   # the edge came, went or changed its round: the key says so at once
+	if (was != _entry_state() or _legend_dirty) and V.has("terrain") and hud.has_method("set_legend"):
+		_legend()   # the edge, terrain or drive mix changed: the key says so at once
 
 
 func _read_arrival() -> void:

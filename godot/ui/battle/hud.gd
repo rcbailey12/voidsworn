@@ -15,6 +15,7 @@ const Ledger := preload("res://ui/battle/ledger.gd")
 const TargetCard := preload("res://ui/battle/target_card.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const Kit := preload("res://ui/theme/t3_kit.gd")
+const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const WeaponCard := preload("res://ui/theme/t3/t3_weapon_card.gd")
 const ThreatPill := preload("res://ui/battle/threat_pill.gd")
 const BattlePlanCard := preload("res://ui/battle/battle_plan_card.gd")
@@ -2108,6 +2109,72 @@ func _swatch(col: String) -> Control:
 	return c
 
 
+func _legend_swatch(col: String, style: String) -> Control:
+	if style == "": return _swatch(col)
+	var sw := Control.new()
+	sw.custom_minimum_size = Vector2(s(12), s(12)); sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER; sw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sw.set_meta("swatch_style", style)
+	var tint := Color(col)
+	sw.draw.connect(func() -> void:
+		var lw: float = maxf(1.5, 1.5 * k); var r := Rect2(Vector2.ZERO, sw.size); var h: float = lw * 0.5
+		sw.draw_rect(r, Color(tint, 0.42 if style == "solid" else 0.22))
+		if style == "solid": sw.draw_rect(r.grow(-h), tint, false, lw)
+		else:
+			var d: float = maxf(2.5, r.size.x * 0.34); var w: float = r.size.x; var ht: float = r.size.y
+			for seg: Array in [[Vector2(0, h), Vector2(d, h)], [Vector2(w - d, h), Vector2(w, h)], [Vector2(0, ht - h), Vector2(d, ht - h)], [Vector2(w - d, ht - h), Vector2(w, ht - h)],
+					[Vector2(h, 0), Vector2(h, d)], [Vector2(h, ht - d), Vector2(h, ht)], [Vector2(w - h, 0), Vector2(w - h, d)], [Vector2(w - h, ht - d), Vector2(w - h, ht)]]:
+				sw.draw_line(seg[0], seg[1], tint, lw))
+	return sw
+
+
+func _legend_icon(id: String, col: Color) -> TextureRect:
+	var ir := TextureRect.new()
+	ir.texture = Icons.glyph(id, true); ir.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; ir.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	ir.custom_minimum_size = Vector2(s(18), s(18)); ir.self_modulate = col
+	ir.size_flags_vertical = Control.SIZE_SHRINK_CENTER; ir.mouse_filter = Control.MOUSE_FILTER_IGNORE; ir.set_meta("icon_id", id)
+	return ir
+
+
+func _legend_pair(icon_id: String, col: Color, right: Control) -> HBoxContainer:
+	var g := HBoxContainer.new()
+	g.add_theme_constant_override("separation", s(4)); g.size_flags_vertical = Control.SIZE_SHRINK_CENTER; g.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	g.add_child(_legend_icon(icon_id, col)); g.add_child(right)
+	return g
+
+
+func _legend_mapped_row(r: Array, meta: Dictionary) -> Control:
+	var solid: bool = bool(meta.get("solid", false)); var kv: Variant = meta.get("kinds", [])
+	var k0: String = str((kv as Array)[0]) if kv is Array and not (kv as Array).is_empty() else ""
+	if not solid and not (k0 in ["neb", "debris", "storm", "rock", "hulk"]): return null
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", s(4)); col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL; col.custom_minimum_size.x = s(356); col.set_meta("terrain_row_meta", meta)
+	var ttl := _label(str(r[0]), 18, S_TEXT, font_semi)
+	ttl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; ttl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; col.add_child(ttl)
+	var strip := HFlowContainer.new()
+	strip.add_theme_constant_override("h_separation", s(6)); strip.add_theme_constant_override("v_separation", s(4))
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE; strip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if solid:
+		col.set_meta("swatch_style", "solid")
+		strip.add_child(_legend_pair("no_move", S_TEXT2, _label("Move", 17, S_TEXT2)))
+		strip.add_child(_legend_pair("no_fire", S_TEXT2, _label("Line of fire", 17, S_TEXT2)))
+	elif k0 == "neb": strip.add_child(_legend_pair("reticle", S_TEXT2, Kit.stat_pill("-15%", "hit into cover", &"neutral", "nebula", k)))
+	elif k0 == "debris": strip.add_child(_legend_pair("reticle", S_TEXT2, Kit.stat_pill("-10%", "hit into cover", &"neutral", "breach", k)))
+	elif k0 == "storm":
+		strip.add_child(_legend_pair("storm_eye", Kit.colour(&"warn"), Kit.stat_pill("-10%", "aim", &"warn", "reticle", k)))
+		strip.add_child(_legend_pair("hunter_clock", S_TEXT2, Kit.stat_pill("-10", "shield", &"shield", "shield", k)))
+	else:
+		col.set_meta("swatch_style", "dashed")
+		var cm: String = str(meta.get("cross_mode", "none"))
+		if cm == "all_ordinary": strip.add_child(Kit.stat_pill("+1", "to cross", &"neutral", "move", k))
+		elif cm == "mixed": strip.add_child(_legend_icon("move", S_TEXT2))
+		strip.add_child(_legend_pair("no_move", S_TEXT2, _label("End move", 17, S_TEXT2)))
+		strip.add_child(_legend_pair("no_fire", S_TEXT2, _label("Line of fire", 17, S_TEXT2)))
+	col.add_child(strip)
+	return col
+
+
 func _draw_legend() -> void:
 	for c in legend.get_children():
 		legend.remove_child(c)
@@ -2148,11 +2215,16 @@ func _draw_legend() -> void:
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", s(8))
 		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		h.add_child(_swatch(str(r[1])))
-		var t := _rich(recol("[b]%s:[/b] %s" % [str(r[0]), str(r[2])]), 18)   # issue 4054 A9: "Debris: Ships...", never "Debris Ships..."
-		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		t.custom_minimum_size.x = s(356)
-		h.add_child(t)
+		var meta: Dictionary = r[3] as Dictionary if r.size() >= 4 and r[3] is Dictionary else {}
+		var mapped: Control = _legend_mapped_row(r, meta) if not meta.is_empty() else null
+		h.add_child(_legend_swatch(str(r[1]), str(mapped.get_meta("swatch_style", "")) if mapped != null else ""))
+		if mapped != null:
+			h.add_child(mapped)
+		else:
+			var t := _rich(recol("[b]%s:[/b] %s" % [str(r[0]), str(r[2]) if r.size() > 2 else ""]), 18)   # issue 4054 A9: "Debris: Ships...", never "Debris Ships..."
+			t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			t.custom_minimum_size.x = s(356)
+			h.add_child(t)
 		v.add_child(h)
 	_seat_legend(v)
 
