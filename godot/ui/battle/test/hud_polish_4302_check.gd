@@ -684,6 +684,33 @@ func _check_live() -> void:
 		tones[str(r[0])] = Color(r[1])
 	b.V["terrain"] = kept
 	b._legend()
+	var km: Variant = b.V["map"]; var ku: Array = b.V["units"]; var kfac: String = str(api.R.RUN.get("fac", "sunward"))
+	b.V["terrain"] = {"0,0": "storm", "1,0": "debris", "2,0": "rock", "3,0": "hulk", "4,0": "station"}; b.V["map"] = {"holes": [{"kind": "hulk", "cells": [[6, 6]]}]}; b._legend()
+	var by_n: Dictionary = {}
+	for r: Variant in b.hud._legend.rows: by_n[str((r as Array)[0])] = r
+	for pair: Array in [["Ion storm", "storm", false], ["Debris", "debris", false], ["Station", "station", true], ["Derelict capital", "hulk", true]]:
+		var exp_s: bool = bool(pair[2]); var rr: Array = by_n.get(pair[0], [])
+		var rm: Dictionary = rr[3] as Dictionary if rr.size() == 4 and rr[3] is Dictionary else {}
+		check(rr.size() == 4 and rm.get("kinds", []) == [pair[1]] and bool(rm.get("solid", not exp_s)) == exp_s, "live: key meta for %s (%s)" % [pair[0], str(rr)])
+	var loose_r: Array = by_n.get("Asteroids, Wreck", [])
+	var loose_m: Dictionary = loose_r[3] as Dictionary if loose_r.size() == 4 and loose_r[3] is Dictionary else {}
+	check(loose_r.size() == 4 and loose_m.get("kinds", []) == ["rock", "hulk"] and not bool(loose_m.get("solid", true)) and str(loose_m.get("cross_mode", "")) == "all_ordinary", "live: loose rock/hulk stays separate from solid Derelict capital (%s)" % str(loose_r))
+	b.V["terrain"] = {"0,0": "debris"}; b.V["map"] = {"holes": []}; b._legend()
+	b.V["terrain"] = {"0,0": "debris", "1,0": "hulk"}; b._sync(b.V)
+	check(b._legend_dirty, "live: _sync marks terrain key dirty on new hulk without reading rules")
+	b._refresh_ui()
+	check(not b._legend_dirty and b.hud._legend.rows.any(func(r: Array) -> bool: return str(r[0]) == "Wreck"), "live: _refresh_ui flushes dirty key safely after worker release")
+	b.V["terrain"] = {"0,0": "rock"}; b.hud.legend_open = true
+	for c: Array in [["all_fold", "sunward", [{"side": "player", "fac": "eclipse", "dead": false, "fled": false, "squadron": false}]],
+			["all_ordinary", "eclipse", [{"side": "player", "fac": "sunward", "dead": false, "fled": false, "squadron": false}, {"side": "player", "fac": "eclipse", "dead": true, "fled": false, "squadron": false}]],
+			["mixed", "sunward", [{"side": "player", "fac": "sunward", "dead": false, "fled": false, "squadron": false}, {"side": "player", "fac": "eclipse", "dead": false, "fled": false, "squadron": false}]],
+			["none", "sunward", [{"side": "player", "fac": "sunward", "dead": false, "fled": false, "squadron": true}, {"side": "player", "fac": "eclipse", "dead": false, "fled": true, "squadron": false}]]]:
+		api.R.RUN["fac"] = c[1]; b.V["units"] = c[2]; b._legend()
+		var txts: PackedStringArray = PackedStringArray(b.hud.legend.find_children("*", "Label", true, false).map(func(l: Node) -> String: return (l as Label).text))
+		var mv: bool = b.hud.legend.find_children("*", "TextureRect", true, false).any(func(t: Node) -> bool: return str(t.get_meta("icon_id", "")) == "move")
+		var pills: int = b.hud.legend.find_children("*", "PanelContainer", true, false).filter(func(p: Node) -> bool: return bool(p.get_meta("t3_e3_pill", false))).size()
+		check(b._player_cross_mode() == str(c[0]) and not " ".join(txts).to_lower().contains("free to cross") and pills == (1 if c[0] == "all_ordinary" else 0) and ("+1" in txts) == (c[0] == "all_ordinary") and ("to cross" in txts) == (c[0] == "all_ordinary") and mv == (c[0] == "mixed") and ("End move" in txts) and ("Line of fire" in txts), "live: cross_mode %s (%s, mv=%s, pills=%d)" % [c[0], str(txts), str(mv), pills])
+	b.hud.legend_open = false; api.R.RUN["fac"] = kfac; b.V["units"] = ku; b.V["map"] = km; b.V["terrain"] = kept; b._legend()
 	check(int(b.r_audit["violations"]) == misread, "live: this check never reads the rules while a worker owns them (%s)" % b.r_audit["first"])
 	var debris: Color = tones.get("Debris", Color.BLACK)
 	var rock: Color = tones.get("Asteroids", Color.BLACK)
