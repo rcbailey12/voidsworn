@@ -7,8 +7,6 @@ import math
 import sys
 from pathlib import Path
 
-import numpy as np
-
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[4]
 CODE = 'ithar_GP1'
@@ -37,6 +35,7 @@ BRIDGE_ENCLOSURES = dict(zip((f'{CODE}_bridge_aft', f'{CODE}_bridge_fwd'), BRIDG
 O1_PIVOT = (2.2, 0., 1.36)
 ZONES = ('gw_pearl', 'gw_silver', 'gw_mosaic', 'gw_light', 'gw_smoke',
          'gw_in_frame', 'gw_in_violet', 'gw_in_light')
+LIGHT_ZONE = ZONES.index('gw_light')
 
 
 def hk(name):
@@ -50,7 +49,34 @@ def hk(name):
     return sys.modules[key]
 
 
+def radius(x):
+    t = min(1.0, max(0.0, (x - XS) / (XB - XS)))
+    body = max(0.0, math.sin(math.pi * min(1.0, t * 0.78 + 0.11))) ** 0.45      # long, full, rounded at the stern
+    nose = 1.0 - 0.80 * max(0.0, (t - 0.80) / 0.20) ** 1.6                        # drawn to the bow lens collar
+    stern = 1.0 - 0.32 * max(0.0, (0.06 - t) / 0.06) ** 1.4
+    return max(0.04, R * body * nose * stern)
+
+
+def pod(side):
+    def skin(x, a, inset=0.0):
+        r = max(0.02, radius(x) - inset)
+        return (x, side * YP + r * math.cos(a), 0.86 * r * math.sin(a))
+    return skin
+
+
+def bridge_centre(x, y):
+    u = y / YP
+    return x, 0.68 + 0.16 * max(0.0, 1.0 - u * u)
+
+
+def bridge_skins(objects, scale=1.0):
+    from room_skin_check import BridgeSkin
+    return {name: BridgeSkin(objects[name], lambda y, x=x: bridge_centre(x, y), scale)
+            for name, x in BRIDGE_ENCLOSURES.items()}
+
+
 def sheet(v):
+    import numpy as np
     return np.asarray(v)[..., [0, 2, 1]] * [1., -1., 1.]
 
 
@@ -67,14 +93,15 @@ LOCKED_TRIANGLES = frozenset((
 
 
 def packet():
+    import numpy as np
     path = Path(__file__).with_name(MESH_PACKET)
     with np.load(path, allow_pickle=False) as data:
         xyz, tri, zone = data['V'], data['F'], data['zone']
         opened = data['opened']
-        nodes = {n['name']: n for n in json.loads(str(data['nodes']))}
+        nodes = {n['name']: n for n in json.loads(data['nodes'].item())}
         parts = {}
         a = b = 0
-        for m in json.loads(str(data['meta'])):
+        for m in json.loads(data['meta'].item()):
             nv, nf = m['nv'], m['n']
             v = xyz[a:a + nv]
             f = tri[b:b + nf] - a
@@ -92,9 +119,21 @@ def packet():
 
 
 def field(me, name, values, kind='FLOAT'):
+    import numpy as np
     attr = me.attributes.new(name, kind, 'POINT')
     attr.data.foreach_set({'FLOAT': 'value', 'FLOAT_VECTOR': 'vector', 'FLOAT_COLOR': 'color'}[kind],
                           np.ascontiguousarray(values, dtype='f').ravel())
+
+
+CANES = 11                    # drawn canes round each pod
+CANE_TWIST = 0.17             # radians per unit along the pod (the spiral), opposite hands on the two pods
+CANE_FILL = 0.55              # cane width share: coves open on about 0.40 of each pod (Neon 3037, Muse 3043: core share 0.28 to 0.36)
+CREST, COVE = 0.05, 0.12      # canes stand this proud of the old skin; coves sink this far (Muse 3043 recess band 0.08 to 0.14)
+LANCE_R = 1.13 * 0.25         # the drawn lance's barrel (run 12's rolled flute radius)
+MOUTH_R = 0.205               # the mouth's pocket, the Iris's seat
+RAKE = 1.2                    # the mouth is cut on a bevel that faces up to the battle camera (weapons.IRIS_RAKE was 2.2)
+NET = 0.022                   # surface net spacing in sheet units
+LIP_MARGIN = 0.006
 
 
 def marble(P, a, seed, gap, depth):
@@ -133,6 +172,7 @@ def marble(P, a, seed, gap, depth):
 
 
 def paint(me, p, zones):
+    import numpy as np
     # One continuous coordinate field across all ribs, reveals and shoulder joins.
     x, y, z = p.T
     angle = np.arctan2(z, abs(y) - YP)
@@ -149,6 +189,7 @@ def paint(me, p, zones):
 
 
 def fairing_surface(v, f, zones):
+    import numpy as np
     # Back wall and edge returns in the packet are the CPU proxy only.
     # Only the optical fairings need a generated skin. The room shells
     # and their fracture walls are already closed solids.
@@ -156,6 +197,13 @@ def fairing_surface(v, f, zones):
     assert np.all(zones[:1440] == 0) and np.all(zones[1440:] == 4)
     assert f[:1440].max() == 799
     return v[:800], f[:1440], zones[:1440]
+
+
+def submesh(v, f, zones, mask):
+    import numpy as np
+    sub = f[mask]
+    keep, inv = np.unique(sub, return_inverse=True)
+    return v[keep], inv.reshape(-1, 3), zones[mask]
 
 
 def skin_fairing(ob):
@@ -166,8 +214,17 @@ def skin_fairing(ob):
     skin.use_even_offset = False
 
 
-def geometry(K, create, name, record, group='hull', object_name=None):
+def geometry(K, create, name, record, group='hull', object_name=None, parent=None):
+    import numpy as np
     v, f, zones, role, delta = record
+    if role != 'interior':
+        light = zones == LIGHT_ZONE
+        if light.any() and not light.all():
+            assert delta is None
+            base = object_name or CODE + '_' + name
+            body = geometry(K, create, name, (*submesh(v, f, zones, ~light), role, None), group, base, parent)
+            geometry(K, create, name, (*submesh(v, f, zones, light), role, None), group, base + '_light', parent)
+            return body
     fairing = role == 'fairing'
     if fairing:
         v, f, zones = fairing_surface(v, f, zones)
@@ -210,6 +267,8 @@ def geometry(K, create, name, record, group='hull', object_name=None):
     if group != 'hull':
         ob['machine'] = 1
         ob['part_kind'] = 'engine' if group.startswith('E') else 'gun'
+    if parent is not None:
+        ob.parent = parent
     return ob
 
 
@@ -237,7 +296,9 @@ def fit_receiver(K, parts, nodes):
         blade = geometry(K, create, fid, parts[fid + '_iris'], fid, fid + '_iris_blades')
         blade['gw_iris'] = fid
         blade['gw_iris_exit'] = nodes['iris_' + fid]['extras']['gw_iris_exit']
-        bearing = next(o for o in K.coll.objects if o.name.startswith(CODE + '_' + side + '_bearing_'))
+        bearing = next((o for o in K.coll.objects if o.name.startswith(CODE + '_' + side + '_bearing_')), None)
+        if bearing is None:
+            raise ValueError('GP1 bearing object missing for ' + side)
         blade['contact_hosts'] = bearing.name
         sc['gw_fit_bounds'] = nodes['I15_11']['extras']['weapon_fit_bounds']
         if not pending:
@@ -249,6 +310,7 @@ def fit_receiver(K, parts, nodes):
 
 def build(K):
     import bpy
+    import numpy as np
     hl = hk('hull')
     hl.material_setup(CODE, LENGTH)
     nodes, parts = packet()
@@ -285,9 +347,8 @@ def build(K):
         group = 'O1' if name in ('turret_o1', 'seat_o1') else 'hull'
         if '_drive_' in name:
             group = 'E1' if name.startswith('port') else 'E2'
-        ob = geometry(K, K._obj, name, record, group, aliases.get(name))
-        if name == 'turret_o1':
-            ob.parent = pivot
+        ob = geometry(K, K._obj, name, record, group, aliases.get(name),
+                      pivot if name == 'turret_o1' else None)
         if name in ('bridge_a', 'bridge_f', 'port_pane_hull', 'stbd_pane_hull'):
             K.mass(name, ob, 'vaulted bridge' if name.startswith('bridge') else 'ribbon hull')
     K.mark('flowing_hull', 'hull', ['bevel', 'step', 'overhang'])
