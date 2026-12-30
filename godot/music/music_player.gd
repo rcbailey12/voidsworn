@@ -60,6 +60,8 @@ var _min_hot_gain := 0.0            # belongs to the playing stems, including th
 var _single_gain := 0.0
 var _single_target := 0.0
 var _single_fade_dur := XFADE
+var _single_base := 0.0             # P5-08: recovered normalized linear gain [0..1] when reclaiming a live title/preview tail
+var _preview_chain := false         # P5-08: true only across uninterrupted title/preview single requests
 var _single_pos := 0.0              # tracked single-track playback position (s) for parked map resume
 var _single_db := 0.0
 var _calm_db := 0.0
@@ -482,24 +484,41 @@ func _play_single(id: String, mode: String, fade_dur := XFADE, start_pos := 0.0)
 		_carry_sting = false
 	else:
 		_stop_sting()
+	var menu_mode: bool = mode == "title" or mode == "preview"
 	if id != "" and _single != null and _single.playing and _single.get_meta("id", "") == id:
 		_mode = mode
+		_preview_chain = menu_mode
 		_retreat_calm = false
 		_single_target = 1.0
 		_battle_target = 0.0
 		return
+	var can_reclaim: bool = _preview_chain and menu_mode
 	var dur := maxf(fade_dur, 1e-4)
 	_fade_out_single(dur)
 	_battle_target = 0.0
 	_boss = false
 	_retreat_calm = false
 	_mode = mode
+	_preview_chain = menu_mode
 	_single_fade_dur = dur
 	_single_pos = 0.0
+	_single_base = 0.0
 	var s := _stream(id, true)
 	if s == null:
 		return
+	var reclaimed: Dictionary = _take_reusable_tail(id, mode, s) if can_reclaim else {}
 	_retire_old_same(id, s)
+	if not reclaimed.is_empty():
+		var rp: AudioStreamPlayer = reclaimed["p"]
+		_single = rp
+		_single_db = _gain(id)
+		_single_base = clampf(db_to_linear(rp.volume_db - _single_db), 0.0, 1.0)
+		_single_gain = 0.0
+		_single_target = 1.0
+		var rlen: float = s.get_length()
+		var adv: float = float(reclaimed.get("pos", 0.0)) + float(reclaimed.get("t", 0.0))
+		_single_pos = fposmod(adv, rlen) if rlen > 0.0 else adv
+		return
 	var pos := start_pos
 	var slen := s.get_length()
 	if pos > 0.0 and slen > 0.0:
@@ -518,7 +537,7 @@ func _play_single(id: String, mode: String, fade_dur := XFADE, start_pos := 0.0)
 
 func _fade_out_single(dur: float) -> void:
 	if _single != null:
-		_old.append({"p": _single, "from": _single.volume_db, "t": 0.0, "dur": dur})
+		_old.append({"p": _single, "from": _single.volume_db, "t": 0.0, "dur": dur, "mode": _mode, "pos": _single_pos})
 		_single = null
 
 
@@ -558,6 +577,25 @@ func _fade_out_battle(dur: float) -> void:
 	_bed = _handoff_player(_bed, dur)
 
 
+func _take_reusable_tail(id: String, mode: String, s: AudioStream) -> Dictionary:
+	if id == "" or s == null or (mode != "title" and mode != "preview"):
+		return {}
+	if s is AudioStreamOggVorbis and not (s as AudioStreamOggVorbis).loop:
+		return {}
+	for i in range(_old.size() - 1, -1, -1):
+		var o: Dictionary = _old[i]
+		if str(o.get("mode", "")) != mode:
+			continue
+		var raw_p: Variant = o.get("p")
+		if not is_instance_valid(raw_p) or not (raw_p is AudioStreamPlayer):
+			continue
+		var p: AudioStreamPlayer = raw_p as AudioStreamPlayer
+		if not p.is_queued_for_deletion() and p.playing and String(p.get_meta("id", "")) == id and p.stream == s:
+			_old.remove_at(i)
+			return o
+	return {}
+
+
 func _retire_old_same(id: String, s: AudioStream) -> void:
 	for i in range(_old.size() - 1, -1, -1):
 		var o: Dictionary = _old[i]
@@ -576,6 +614,8 @@ func play_battle(player_fac := "", enemy_fac := "", boss := false) -> void:
 	_clear_parked_map()
 	_fade_out_single(FADE_IN)
 	_fade_out_battle(TRANSITION_FADE_S)
+	_single_base = 0.0
+	_preview_chain = false
 	_mode = "battle"
 	_boss = boss
 	_retreat_calm = false
@@ -763,6 +803,8 @@ func _sting_play(kind: String, slot := "") -> bool:
 	_boss = false
 	_retreat_calm = false
 	_fade_out_single(1.2)
+	_single_base = 0.0
+	_preview_chain = false
 	_mode = "sting"
 	# issue 4212: a muted master is silence too (the music bus is muted), so the sting reports finished now
 	if not on or vol <= 0.001 or master <= 0.001:
@@ -820,6 +862,8 @@ func stop(dur := 2.0) -> void:
 	_retreat_calm = false
 	_ending = false
 	_accents.clear()
+	_single_base = 0.0
+	_preview_chain = false
 	_mode = ""
 
 
@@ -842,6 +886,8 @@ func release() -> void:
 	_last_pair.clear()
 	_clear_parked_map()
 	_single_pos = 0.0
+	_single_base = 0.0
+	_preview_chain = false
 	_map_sector = 0
 	_yard_sector = 0
 	_boss = false
@@ -879,7 +925,11 @@ func _process(dt: float) -> void:
 	# Unrelated single tracks crossfade on equal-power (sin/cos) curves so the midpoint never dips by -6 dB.
 	_single_gain = _approach(_single_gain, _single_target, dt / maxf(_single_fade_dur, 1e-4))
 	if _single != null:
-		_single.volume_db = _db(equal_power_in(_single_gain)) + _single_db
+		var s_env: float = equal_power_in(_single_gain)
+		if _single_base > 0.0:
+			var c_env: float = equal_power_out(_single_gain)
+			s_env = sqrt(s_env * s_env + _single_base * _single_base * c_env * c_env)
+		_single.volume_db = _db(s_env) + _single_db
 		if _single.playing:
 			var slen := _single.stream.get_length() if _single.stream != null else 0.0
 			_single_pos += dt
