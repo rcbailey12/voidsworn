@@ -115,19 +115,22 @@ function blastSummary(rows) {
     escape_rate_pct: share(t.ships_escaped_lock, t.ships_with_exit), brace_lock_pct: share(t.ships_braced_lock, t.ships_acted_in_lock) };
 }
 
-function metricsError(r, m, hasDec = false) {
-  const obj = v => v && typeof v === 'object' && !Array.isArray(v);
+function runTelemetryError(r) {
+  if (r.terminal_reason === 'timeout' && (r.error === 'Campaign step limit reached.' || r.battle_timeouts === 0)) return 'campaign step-limit timeout (800-step cap)';
+  if (r.error !== undefined) return 'campaign error: ' + r.error;
+  if (r.battle_timeouts !== undefined && (!isCount(r.battle_timeouts) || r.battle_timeouts > r.battles_fought)) return 'invalid battle_timeouts';
+  const obj = v => v && typeof v === 'object' && !Array.isArray(v), p = r.pace, m = r.sim_metrics;
+  if (p !== undefined && (!obj(p) || ![p.rounds, p.idle_rounds, p.positions, p.sheltered, p.unused_abilities].every(isCount) || p.idle_rounds > p.rounds || p.sheltered > p.positions)) return 'invalid pacing counts';
+  if (m === undefined) return '';
   if (!obj(m) || !Array.isArray(m.battle_rounds) || m.battle_rounds.length !== r.battles_fought || !m.battle_rounds.every(x => isCount(x) && x >= 1 && x <= 30)) return 'invalid sim_metrics battle_rounds';
-  const rSum = sum(m.battle_rounds), rMax = m.battle_rounds.length ? Math.max(...m.battle_rounds) : 0;
-  const bossLost = (r.terminal_reason === 'lost' || r.terminal_reason === 'timeout') && r.sector === 3;
+  const rSum = sum(m.battle_rounds), rMax = m.battle_rounds.length ? Math.max(...m.battle_rounds) : 0, bossLost = (r.terminal_reason === 'lost' || r.terminal_reason === 'timeout') && r.sector === 3;
   const ok = m.max_battle_rounds === rMax && [m.idle_rounds, m.kited_rounds].every(v => isCount(v) && v <= rSum) && Number.isFinite(m.hull_loss_delta) && m.hull_loss_delta >= 0 &&
     Number.isFinite(m.min_fleet_hull_pct) && m.min_fleet_hull_pct >= 0 && m.min_fleet_hull_pct <= 100 && [m.min_fleet_ships, m.sub35_dips, m.mk2_plus, m.mk3_plus].every(isCount) &&
     m.sub35_dips <= r.battles_fought && m.mk3_plus <= m.mk2_plus && [m.comeback_win, m.s3_boss_loss, m.keystone_ii].every(v => typeof v === 'boolean') &&
-    (!m.comeback_win || (r.terminal_reason === 'won' && m.sub35_dips >= 1)) && (!m.s3_boss_loss || bossLost) && (r.economy === undefined || m.s3_boss_loss === (bossLost && r.economy.s3_boss != null)) &&
+    (!m.comeback_win || (r.terminal_reason === 'won' && m.sub35_dips >= 1)) && (!m.s3_boss_loss || bossLost) && (r.economy === undefined || m.s3_boss_loss === (bossLost && r.economy?.s3_boss != null)) &&
     [m.duos, m.boss_relics].every(a => Array.isArray(a) && a.every(isText)) && (m.keystone === null || isText(m.keystone)) && (m.shop_visits === undefined || isCount(m.shop_visits)) &&
     (m.acquisition_battle === undefined || (obj(m.acquisition_battle) && Object.values(m.acquisition_battle).every(v => isCount(v) && v <= r.battles_fought)));
-  if (!ok) return 'invalid sim_metrics counts';
-  return hasDec && (r.pace.rounds !== rSum || r.pace.idle_rounds !== m.idle_rounds) ? 'sim_metrics disagrees with pace' : '';
+  return !ok ? 'invalid sim_metrics counts' : p !== undefined && (p.rounds !== rSum || p.idle_rounds !== m.idle_rounds) ? 'sim_metrics disagrees with pace' : '';
 }
 
 function metricsSummary(rows) {
@@ -236,7 +239,7 @@ function readArm(path) {
     const rowPersona = row.persona ?? 'baseline';
     if ((persona ??= rowPersona) !== rowPersona) throw new Error(`${prefix} expected persona ${persona}, got ${rowPersona}`);
     if (row.bot_lock_react_effective !== undefined && (typeof row.bot_lock_react_effective !== 'boolean' || row.bot_lock_react_effective !== effReact(rowPersona, rowReact))) throw new Error(`${prefix} invalid bot_lock_react_effective ${row.bot_lock_react_effective}`);
-    if (type === 'RUN' && row.sim_metrics !== undefined) { const me = metricsError(row, row.sim_metrics); if (me) throw new Error(`${prefix} ${me}`); }
+    if (type === 'RUN') { const te = runTelemetryError(row); if (te) throw new Error(`${prefix} ${te}`); }
     arm ??= row.arm;
     if (arm !== row.arm) throw new Error(`${prefix} expected arm ${arm}, got ${row.arm}`);
     if (rows.has(key)) throw new Error(`${prefix} duplicate ${type} key ${key}`);
@@ -363,7 +366,7 @@ function summarize(paths) {
   }
 }
 
-module.exports = { ledgerError, isCounts, pilots, effReact, p95, blastSummary, metricsError, metricsSummary };
+module.exports = { ledgerError, isCounts, pilots, effReact, p95, blastSummary, runTelemetryError, metricsSummary };
 if (require.main === module) try {
   const args = process.argv.slice(2);
   if (args[0] === '--summary' && args.length > 1) {

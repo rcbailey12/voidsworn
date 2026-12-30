@@ -11,7 +11,7 @@ const pct = (n, d) => d ? (100 * n / d).toFixed(1) + '%' : '-';
 const sample = r => JSON.stringify([r.faction, r.admiral, r.seed]);
 const outcomes = ['won', 'lost', 'bot_concession', 'timeout'];
 const { parseArgs } = require('node:util');
-const { ledgerError, isCounts, pilots: PILOTS, effReact, blastSummary, metricsError, metricsSummary } = require('./compare_trials');
+const { ledgerError, isCounts, pilots: PILOTS, effReact, blastSummary, runTelemetryError, metricsSummary } = require('./compare_trials');
 const ENUMS = { persona: [PILOTS, 'baseline'], cohort: [['fresh', 'playtest_unlock'], 'fresh'], turn_mode: [['alternating', 'classic'], 'alternating'], difficulty: [['standard', 'veteran']] };
 const streamOf = r => JSON.stringify([r.arm, r.cohort, r.turn_mode, r.bot_lock_react]);
 const cellOf = r => JSON.stringify([r.cohort, r.turn_mode, r.bot_lock_react, r.bot_lock_react_effective, r.persona, r.difficulty]);
@@ -23,21 +23,19 @@ const groupBy = (rows, fn) => [...rows.reduce((m, r) => { const k = fn(r); (m.ge
 
 function validate(r) {
   need(object(r) && [r.faction, r.admiral].every(text) && [1, 2, 3].includes(r.sector) && outcomes.includes(r.terminal_reason) && [r.seed, r.battles_fought, r.battle_timeouts, r.retreats].every(count) && r.battle_timeouts <= r.battles_fought, 'invalid campaign or engine error');
-  need(!(r.terminal_reason === 'timeout' && (r.error === 'Campaign step limit reached.' || r.battle_timeouts === 0)), 'campaign step-limit timeout (800-step cap)');
-  need(r.error === undefined, 'campaign error: ' + r.error);
+  const te = runTelemetryError(r); need(!te, te);
   const norm = { ...r, arm: r.arm ?? 'single', bot_lock_react: r.bot_lock_react ?? false };
   need(r.arm !== null && r.bot_lock_react !== null && text(norm.arm) && typeof norm.bot_lock_react === 'boolean', 'invalid arm or bot_lock_react');
   for (const [k, [vals, def]] of Object.entries(ENUMS)) { const v = r[k] === undefined && def !== undefined ? def : r[k]; need(vals.includes(v), `invalid ${k} ${r[k]}`); norm[k] = v; }
   const eff = effReact(norm.persona, norm.bot_lock_react);
   need(r.bot_lock_react_effective === undefined || (typeof r.bot_lock_react_effective === 'boolean' && r.bot_lock_react_effective === eff), 'contradictory bot_lock_react_effective');
   norm.bot_lock_react_effective = eff;
-  const le = r.economy !== undefined ? ledgerError(r.economy) : '';
-  need(!le, 'unbalanced economy ledger: ' + le);
+  const le = r.economy !== undefined ? ledgerError(r.economy) : ''; need(!le, 'unbalanced economy ledger: ' + le);
   for (const k of ['shop_buys', 'blast_stats']) need(r[k] === undefined || isCounts(r[k]), 'invalid ' + k);
-  const hasDec = r.decisions !== undefined, hasPace = r.pace !== undefined, hasMet = r.sim_metrics !== undefined;
+  const hasDec = r.decisions !== undefined, hasPace = r.pace !== undefined;
   need(hasDec === hasPace, 'decisions and pace must appear together');
-  need(hasDec || hasMet, 'missing telemetry (use DECISION_LOG=1 or SIM_METRICS=1)');
-  if (!hasDec) { const me = metricsError(r, r.sim_metrics, false); need(!me, me); return norm; }
+  need(hasDec || r.sim_metrics !== undefined, 'missing telemetry (use DECISION_LOG=1 or SIM_METRICS=1)');
+  if (!hasDec) return norm;
   if (!object(r.pace) || !object(r.decisions) || !object(r.decisions.combat)) {
     throw Error('missing telemetry (use DECISION_LOG=1)');
   }
@@ -54,7 +52,6 @@ function validate(r) {
       }
     }
   }
-  if (r.sim_metrics !== undefined) { const me = metricsError(r, r.sim_metrics, true); need(!me, me); }
   return norm;
 }
 
@@ -95,8 +92,8 @@ function summarize(rows) {
   const losses = [1, 2, 3].map(s => cnt(r => r.terminal_reason === 'lost' && r.sector === s && !(s === 3 && isS3BossLoss(r))));
   const concessions = cnt(r => r.terminal_reason === 'bot_concession'), terminal_timeouts = cnt(r => r.terminal_reason === 'timeout' && !isS3BossLoss(r));
   const hasMet = rows.every(r => r.sim_metrics !== undefined), hasPace = rows.every(r => r.pace !== undefined), hasShop = rows.every(r => r.shop_buys !== undefined);
-  const rounds_total = hasMet ? total(rows, r => total(r.sim_metrics.battle_rounds, x => x)) : hasPace ? total(rows, r => r.pace.rounds) : null;
-  const idle_rounds = hasMet ? total(rows, r => r.sim_metrics.idle_rounds) : hasPace ? total(rows, r => r.pace.idle_rounds) : null;
+  const rounds_total = rows.every(r => r.sim_metrics || r.pace) ? total(rows, r => r.sim_metrics ? total(r.sim_metrics.battle_rounds, x => x) : r.pace.rounds) : null;
+  const idle_rounds = rows.every(r => r.sim_metrics || r.pace) ? total(rows, r => r.sim_metrics ? r.sim_metrics.idle_rounds : r.pace.idle_rounds) : null;
   const mk_bought = hasShop ? total(rows, r => r.shop_buys.mk ?? 0) : null;
   return { n, wins, rate: wins / n, losses, s3_boss, concessions, terminal_timeouts, other: concessions + terminal_timeouts, battles,
     retreats: total(rows, r => r.retreats), timeouts: total(rows, r => r.battle_timeouts), rounds_total, rounds: rounds_total !== null && battles ? rounds_total / battles : null,
@@ -244,8 +241,7 @@ function report(res, { markdown = false, json = false } = {}) {
     }
   }
   head('Outlier Flags', '###');
-  if (!res.outlier_flags.length) console.log('None');
-  res.outlier_flags.forEach(f => console.log('OUTLIER_FLAG ' + JSON.stringify(f)));
+  (res.outlier_flags.length ? res.outlier_flags.map(f => 'OUTLIER_FLAG ' + JSON.stringify(f)) : ['None']).forEach(l => console.log(l));
   if (res.insufficient_n.length) console.log(`INSUFFICIENT_N ${res.insufficient_n.length} undersized check(s)`);
 }
 

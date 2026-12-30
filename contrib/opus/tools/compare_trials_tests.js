@@ -180,6 +180,40 @@ try {
     [mRun('treatment', 1), mRun('treatment', 2), runDone], /invalid sim_metrics battle_rounds/);
   rejects([mRun('control', 1, { sim_metrics: mkMetrics({ duos: null }) }), mRun('control', 2), runDone],
     [mRun('treatment', 1), mRun('treatment', 2), runDone], /invalid sim_metrics counts/);
+  // Astra R1 Blocker 2: compare_trials.js paired and --summary must reject conflicting pace/sim_metrics and 800-step timeouts.
+  const pace29 = { rounds: 29, idle_rounds: 1, positions: 10, sheltered: 0, unused_abilities: 0 };
+  const pace28 = { rounds: 28, idle_rounds: 1, positions: 10, sheltered: 0, unused_abilities: 0 };
+  const paceBadIdle = { rounds: 28, idle_rounds: 2, positions: 10, sheltered: 0, unused_abilities: 0 };
+  const paceM14 = mkMetrics({ battle_rounds: [14, 14], max_battle_rounds: 14, idle_rounds: 1 });
+  const badCmpRows = [
+    [mRun('control', 1, { sim_metrics: paceM14, pace: pace29 }), /sim_metrics disagrees with pace/],
+    [mRun('control', 1, { sim_metrics: paceM14, pace: paceBadIdle }), /sim_metrics disagrees with pace/],
+    [mRun('control', 1, { sim_metrics: paceM14, pace: null }), /invalid pacing counts/],
+    [mRun('control', 1, { terminal_reason: 'timeout', error: 'Campaign step limit reached.', battle_timeouts: 0 }), /800-step cap/],
+    [mRun('control', 1, { terminal_reason: 'timeout', error: 'Campaign step limit reached.', battle_timeouts: 1 }), /800-step cap/],
+    [mRun('control', 1, { terminal_reason: 'timeout', battle_timeouts: 0 }), /800-step cap/],
+    [mRun('control', 1, { error: 'Unhandled campaign modal: bogus' }), /campaign error/],
+  ];
+  for (const [badRow, re] of badCmpRows) {
+    rejects([badRow, mRun('control', 2), runDone], [mRun('treatment', 1), mRun('treatment', 2), runDone], re);
+    fs.writeFileSync(controlPath, [badRow, 'RUNS_COMPLETE 1'].join('\n') + '\n');
+    const badSum = spawnSync(process.execPath, [comparator, '--summary', controlPath], { encoding: 'utf8' });
+    assert.equal(badSum.status, 1, `expected --summary rejection (${re}), got ${badSum.stdout || badSum.stderr}`);
+    assert.match(badSum.stderr, re);
+    assert.equal(badSum.stdout, '');
+  }
+  // Positive controls: matching pace+sim_metrics and genuine boss battle timeout (battle_timeouts >= 1, no error) still pass paired and --summary.
+  const validPaceBoss = mRun('control', 1, {
+    terminal_reason: 'timeout', sector: 3, battle_timeouts: 1,
+    economy: { ...econ, s3_boss: { funds: 0, ships: 1, slots_filled: 0, slots: 2 } },
+    sim_metrics: mkMetrics({ battle_rounds: [14, 14], max_battle_rounds: 14, idle_rounds: 1, s3_boss_loss: true }),
+    pace: pace28, decisions: { combat: { move: [2, 2] } },
+  });
+  const validCmp = run([validPaceBoss, mRun('control', 2), runDone], [mRun('treatment', 1), mRun('treatment', 2), runDone]);
+  assert.equal(validCmp.status, 0, validCmp.stderr);
+  fs.writeFileSync(controlPath, [validPaceBoss, 'RUNS_COMPLETE 1'].join('\n') + '\n');
+  const validSum = spawnSync(process.execPath, [comparator, '--summary', controlPath], { encoding: 'utf8' });
+  assert.equal(validSum.status, 0, validSum.stderr);
   // Implicit + explicit baseline accepted in one arm.
   const baseMixOk = run(
     [mRun('control', 1), mRun('control', 2, { persona: 'baseline' }), runDone],
@@ -418,6 +452,37 @@ try {
     ]);
     const kmFlag = JSON.parse(kMeanHi.stdout).outlier_flags.find(f => f.flag === 'KITE_STALL_EXPLOIT');
     assert.ok(kmFlag && kmFlag.reasons.includes('mean>1.35x_baseline') && kmFlag.reasons.includes('idle>baseline+15pp'));
+
+    // Astra R1 Blocker 1: mixed telemetry shards (seed 1 DECISION_LOG-only + seed 2 SIM_METRICS-only) still flag KITE_STALL_EXPLOIT & kite pacing, while keeping p95 null without complete fight lengths.
+    const decOnly = (persona, seed, rounds, idle) => {
+      const row = m({ persona, seed, battles_fought: 2, pace: { rounds, idle_rounds: idle, positions: 10, sheltered: 0, unused_abilities: 0 }, decisions: { combat: { move: [2, 2] } } });
+      delete row.sim_metrics;
+      return row;
+    };
+    const mixShard1 = writeLog(`${mode}_mix_dec.log`, [decOnly('baseline', 1, 20, 2), decOnly('kite', 1, 28, 8)]);
+    const mixShard2 = writeLog(`${mode}_mix_met.log`, [
+      m({ persona: 'baseline', seed: 2, sim_metrics: { battle_rounds: [10, 10], max_battle_rounds: 10, idle_rounds: 2 } }),
+      m({ persona: 'kite', seed: 2, sim_metrics: { battle_rounds: [14, 14], max_battle_rounds: 14, idle_rounds: 8 } }),
+    ]);
+    const mixJsonRes = runReport(['--json', mixShard1, mixShard2]);
+    assert.equal(mixJsonRes.status, 0, mixJsonRes.stderr);
+    const mixJson = JSON.parse(mixJsonRes.stdout);
+    const mixKiteFlag = mixJson.outlier_flags.find(f => f.flag === 'KITE_STALL_EXPLOIT');
+    assert.ok(mixKiteFlag && mixKiteFlag.reasons.includes('mean>1.35x_baseline') && mixKiteFlag.reasons.includes('idle>baseline+15pp'));
+    assert.equal(mixKiteFlag.p95, null);
+    assert.ok(mixJson.streams[0].gradients.some(g => g.startsWith('standard kite pacing vs baseline FLAG') && g.includes('long fights') && g.includes('stalling')));
+    const mixPlain = runReport([mixShard1, mixShard2]);
+    assert.equal(mixPlain.status, 0, mixPlain.stderr);
+    assert.match(mixPlain.stdout, /14\.00\/N\/A\/N\/A/);
+    // Negative control: partial fight lengths must NOT trigger p95>=18 even when the SIM_METRICS-only shard has round 18.
+    const mixNoP95A = writeLog(`${mode}_mix_nop95_a.log`, [decOnly('baseline', 1, 20, 2), decOnly('kite', 1, 10, 1)]);
+    const mixNoP95B = writeLog(`${mode}_mix_nop95_b.log`, [
+      m({ persona: 'baseline', seed: 2, sim_metrics: { battle_rounds: [10, 10], max_battle_rounds: 10, idle_rounds: 2 } }),
+      m({ persona: 'kite', seed: 2, sim_metrics: { battle_rounds: [18, 10], max_battle_rounds: 18, idle_rounds: 2 } }),
+    ]);
+    const mixNoP95 = runReport(['--json', mixNoP95A, mixNoP95B]);
+    assert.equal(mixNoP95.status, 0, mixNoP95.stderr);
+    assert.equal(JSON.parse(mixNoP95.stdout).outlier_flags.filter(f => f.flag === 'KITE_STALL_EXPLOIT').length, 0);
 
     // SKILL_GRADIENT_BROKEN: novice>=baseline, baseline>=minmax, hoard>spend+15pp (n>=6); exact 15pp control clean.
     const sgRows = [];
