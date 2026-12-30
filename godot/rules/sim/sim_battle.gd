@@ -24,6 +24,8 @@ var enemy_abilities := {}
 var enemy_ai := new_enemy_ai()
 var campaign_alternating := true
 var blast_stats := new_blast_stats()
+var kited_rounds := 0
+var _round_snap := {"uids": {}, "hp": 0.0}
 var _resolving_lock := {}
 var _identity := {}
 var _speed := 1.0
@@ -56,6 +58,7 @@ func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 	enemy_abilities = {}
 	enemy_ai = new_enemy_ai()
 	blast_stats = new_blast_stats(); _resolving_lock = {}
+	kited_rounds = 0
 	super.startBattle(cfg, pick_skills)
 
 
@@ -109,9 +112,27 @@ func player_abilities_fired() -> Dictionary:
 	return B.usage.ab.duplicate()
 
 
+func player_hull(entry := {}) -> Dictionary:
+	var out := {"hp": 0.0, "max": 0.0, "ships": 0, "uids": {}}
+	for u in B.units:
+		if u.side == "player" and not jt(u.get("isSq")) and u.get("ship") is Dictionary and (entry.is_empty() or entry.has(str(u.ship.uid))):
+			out.uids[str(u.ship.uid)] = float(u.maxHp)
+			out.max += float(u.maxHp)
+			if not jt(u.get("dead")) or jt(u.get("exited")):
+				out.hp += maxf(0.0, float(u.hp))
+				out.ships += 1
+	return out
+
+func _sample_round() -> void:
+	var cur := float(player_hull(_round_snap.uids).hp)
+	kited_rounds += int(not _round_snap.uids.is_empty() and not caps("enemy").is_empty() and cur >= float(_round_snap.hp))
+	_round_snap.hp = cur
+
 func fight(bot: Bot, alternating: bool) -> void:
 	B.alt = alternating
 	bot.begin_battle()
+	kited_rounds = 0
+	_round_snap = player_hull()
 	if not alternating:
 		_classic_fight(bot)
 		return
@@ -155,6 +176,7 @@ func fight(bot: Bot, alternating: bool) -> void:
 				JSM.ssort(enemies, func(a, b): return b["speed"] - a["speed"])
 				batch.append(aiPickActivation(enemies))
 			_enemy_batch(batch, player_has_ships)
+		_sample_round()
 		_finish_timed_round(round_start)
 		if jt(B.over):
 			break
@@ -222,6 +244,7 @@ func _classic_fight(bot: Bot) -> void:
 			B.side = "enemy"
 			turnStart("enemy")
 			if not jt(B.over): _classic_enemy_turn()
+		_sample_round()
 		_finish_timed_round(round_start)
 		if jt(B.over):
 			break

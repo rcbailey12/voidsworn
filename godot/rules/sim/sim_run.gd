@@ -247,6 +247,8 @@ var retreats: Dictionary
 var persona: Persona
 var ledger: Ledger
 var alternating := true
+var _metrics := {}
+var _first_dip := 0
 # Compatibility for existing drivers. These inputs all use the game defaults.
 var balance_pack := ""
 
@@ -277,12 +279,17 @@ func new_record(faction: String, difficulty: String, admiral: String, seed: int,
 		"battle_timeouts": 0, "retreats": 0}
 
 
-func play(row: Dictionary, log_decisions := false) -> void:
+func play(row: Dictionary, log_decisions := false, collect_metrics := false) -> void:
 	record = row
 	var id: String = row.get("persona", "baseline")
 	persona = Persona.new(id, row.seed, log_decisions) if log_decisions or id != "baseline" else null
 	bot.persona = persona
 	policy.persona = persona
+	var want_metrics: bool = collect_metrics or OS.get_environment("SIM_METRICS") == "1"
+	_metrics = {"battle_rounds": [], "max_battle_rounds": 0, "idle_rounds": 0, "kited_rounds": 0, "hull_loss_delta": 0.0,
+		"min_fleet_hull_pct": 100.0, "min_fleet_ships": 0, "sub35_dips": 0, "shop_visits": 0, "acquisition_battle": {}} if want_metrics else {}
+	_first_dip = 0
+	if want_metrics: row.bot_lock_react_effective = bot._lock_react_active()
 	if log_decisions:
 		row.persona = id
 		row.decisions = persona.decisions
@@ -292,6 +299,7 @@ func play(row: Dictionary, log_decisions := false) -> void:
 	if ledger != null:
 		ledger.close()
 		row.economy = ledger.book
+		if not _metrics.is_empty(): _scan_run(ledger.run, true, row)
 		ledger = null
 
 
@@ -301,6 +309,7 @@ func _act(action: String, arg = "") -> void:
 		campaign.act(action, arg)
 	else:
 		ledger.act(action, arg)
+		if not _metrics.is_empty(): _scan_run(ledger.run, false)
 
 
 func _play_campaign(row: Dictionary) -> void:
@@ -331,6 +340,9 @@ func _play_campaign(row: Dictionary) -> void:
 		row.error = "Campaign could not start."
 		return
 	ledger = Ledger.new(campaign)
+	if not _metrics.is_empty():
+		_metrics.min_fleet_ships = ledger.run.fleet.size()
+		_scan_run(ledger.run, false)
 	var aspects: Array = campaign.page.data.opts
 	var aspect := policy.pick_effect(aspects, campaign.ASPECTS)
 	_pick("aspect", aspects, aspect)
@@ -352,6 +364,7 @@ func _play_campaign(row: Dictionary) -> void:
 				row.error = "Unhandled campaign modal: " + str(campaign.modal_d.kind)
 				return
 		elif campaign.page.kind == "shipyard":
+			if not _metrics.is_empty(): _metrics.shop_visits = int(_metrics.shop_visits) + 1
 			policy.shop(campaign.page.data.node, _buy)
 		elif campaign.page.kind == "map":
 			policy.maybe_verb()
@@ -385,10 +398,12 @@ func _fight() -> String:
 			record.boss_credits = run.credits
 			record.boss_biomass = run.get("bio", 0)
 			ledger.enter_last_boss()
+	var start := battle.player_hull() if not _metrics.is_empty() else {}
 	battle.fight(bot, alternating)
 	if not battle.not_ported.is_empty():
 		record.error = battle.not_ported
 		return "engine_error"
+	var end_snap := battle.player_hull(start.uids) if not start.is_empty() else {}
 	SimBattle.add_counts(record.abilities_fired, battle.player_abilities_fired())
 	SimBattle.add_counts(record.enemy_abilities_fired, battle.enemy_abilities)
 	SimBattle.add_counts(record.enemy_ai, battle.enemy_ai)
@@ -407,6 +422,7 @@ func _fight() -> String:
 		record.error = "Unexpected battle result: " + str(result)
 		return "engine_error"
 	ledger.finish_battle(cfg, result, battle.B)
+	if not _metrics.is_empty(): _record_fight_metrics(start, end_snap, str(battle.B.get("campaignResult", result)))
 	if timed_out and boss:
 		return "timeout"
 	if not campaign.ended and battle.B.get("campaignResult") == "retreat":
@@ -505,3 +521,44 @@ func _buy(action: String, arg, kind: String) -> void:
 	_act(action, arg)
 	if run.credits + run.get("bio", 0) < funds:
 		record.shop_buys[kind] = record.shop_buys.get(kind, 0) + 1
+
+func _record_fight_metrics(start: Dictionary, end_snap: Dictionary, settled: String) -> void:
+	var rounds := mini(int(battle.B.round), SimBattle.MAX_ROUNDS)
+	var end_hull := float(end_snap.get("hp", 0.0))
+	var entry_max := float(start.get("max", 0.0))
+	(_metrics.battle_rounds as Array).append(rounds)
+	_metrics.merge({"max_battle_rounds": maxi(int(_metrics.max_battle_rounds), rounds),
+		"idle_rounds": int(_metrics.idle_rounds) + rounds - bot.firing_rounds.size(),
+		"kited_rounds": int(_metrics.kited_rounds) + battle.kited_rounds,
+		"hull_loss_delta": snappedf(float(_metrics.hull_loss_delta) + maxf(0.0, float(start.get("hp", 0.0)) - end_hull), 0.1)}, true)
+	if settled in ["win", "retreat"] and entry_max > 0.0:
+		var dipped := 100.0 * end_hull < 35.0 * entry_max
+		var pct := snappedf(100.0 * end_hull / entry_max, 0.1)
+		_metrics.merge({"min_fleet_hull_pct": minf(float(_metrics.min_fleet_hull_pct), 34.9 if dipped and pct >= 35.0 else pct),
+			"min_fleet_ships": mini(int(_metrics.min_fleet_ships), int(end_snap.ships)), "sub35_dips": int(_metrics.sub35_dips) + int(dipped)}, true)
+		if dipped and _first_dip == 0: _first_dip = int(record.battles_fought)
+
+func _scan_run(run: Dictionary, finish: bool, row := {}) -> void:
+	var acq: Dictionary = _metrics.acquisition_battle
+	var duos: Array = []
+	var relics: Array = []
+	for b in run.get("boons", []):
+		var info: Dictionary = campaign.BOONS.get(str(b.id), {})
+		if campaign.jt(info.get("duo")) and str(b.id) not in duos: duos.append(str(b.id))
+		if (campaign.jt(info.get("duo")) or campaign.jt(info.get("leg"))) and not acq.has(str(b.id)): acq[str(b.id)] = int(record.battles_fought)
+	for r in run.get("relics", []):
+		if campaign.jt(campaign.RELICS.get(str(r), {}).get("boss")):
+			if str(r) not in relics: relics.append(str(r))
+			if not acq.has(str(r)): acq[str(r)] = int(record.battles_fought)
+	var ks: Variant = run.get("keystone")
+	var ks_id: Variant = ks if ks is String and not ks.is_empty() else null
+	if ks_id != null and not acq.has(ks_id): acq[ks_id] = int(record.battles_fought)
+	if not finish: return
+	duos.sort()
+	relics.sort()
+	var fleet: Array = run.get("fleet", [])
+	_metrics.merge({"comeback_win": row.terminal_reason == "won" and _first_dip > 0 and _first_dip < int(row.battles_fought),
+		"s3_boss_loss": row.terminal_reason in ["lost", "timeout"] and int(row.sector) == 3 and ledger.book.s3_boss != null,
+		"mk2_plus": fleet.filter(func(s): return int(s.get("mk", 1)) >= 2).size(), "mk3_plus": fleet.filter(func(s): return int(s.get("mk", 1)) >= 3).size(),
+		"duos": duos, "keystone": ks_id, "keystone_ii": run.get("keystoneII") == true, "boss_relics": relics}, true)
+	row.sim_metrics = _metrics
