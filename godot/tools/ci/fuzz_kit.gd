@@ -114,11 +114,30 @@ static func shrink(ops: Array, law: String, play: Callable, budget := 200) -> Ar
 
 static func law_of(said: String) -> String: return said.get_slice(":", 0)
 
-static func options() -> Dictionary:   # --case=x --seed=3 --ops=boss.0.0, as the failure prints them
-	var out := {}
-	for arg in OS.get_cmdline_user_args():
-		if arg.begins_with("--") and "=" in arg: out[arg.get_slice("=", 0).trim_prefix("--")] = arg.substr(arg.find("=") + 1)
+static func options() -> Dictionary:   # --case=x --seed=3 --ops=boss.0.0 --seed-offset=100, as the failure prints them
+	var out: Dictionary = {}
+	var args: PackedStringArray = OS.get_cmdline_user_args()
+	var i: int = 0
+	while i < args.size():
+		var arg: String = args[i]
+		if arg.begins_with("--") and "=" in arg:
+			out[arg.get_slice("=", 0).trim_prefix("--")] = arg.substr(arg.find("=") + 1)
+		elif arg == "--seed-offset" and i + 1 < args.size() and not args[i + 1].begins_with("--"):
+			out["seed-offset"] = args[i + 1]
+			i += 1
+		i += 1
 	return out
+
+static func _parse_offset(raw: String) -> int:
+	var text: String = raw.strip_edges()
+	if text == "" or not text.is_valid_int(): return 0
+	var val: int = text.to_int()
+	return val if val >= 0 else 0
+
+static func seed_offset(opts: Dictionary = {}) -> int:
+	if opts.has("seed-offset"): return _parse_offset(str(opts["seed-offset"]))
+	if opts.has("seed_offset"): return _parse_offset(str(opts["seed_offset"]))
+	return _parse_offset(OS.get_environment("VS_FUZZ_SEED_OFFSET"))
 
 # Plays one line. The first line to break each law is replayed on fresh rules, shrunk and printed with its command. Later ones are
 # only counted, so one bad rule does not fill the log or the time limit. After ten lines with engine errors the rest are not played.

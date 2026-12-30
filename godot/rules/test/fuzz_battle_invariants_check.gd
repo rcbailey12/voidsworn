@@ -40,6 +40,7 @@ var K
 var R:   # the kit loads fresh rules after an error
 	get: return K.R
 var bad := 0
+var _seed_offset: int = 0
 
 func _init() -> void:
 	GUARD.arm(self, "fuzz_battle_invariants_check")
@@ -52,6 +53,8 @@ func _init() -> void:
 		var said: String = K.run(func(ops: Array) -> String: return play(int(one.get("seed", 0)), ops), KIT.unpack(one.get("ops", "")))
 		print("clean: this line breaks no law" if said == "" else "BROKEN " + said)
 		K.close(); quit(1 if said != "" else 0); return
+	_seed_offset = KIT.seed_offset(one)
+	if _seed_offset > 0: print("seed_offset=%d" % _seed_offset)
 	section("each law names the one bad state that breaks it, and a seed always plays the same", c_laws)
 	section("%d battles of %d orders between all six factions, 12 of them real boss fights" % [LINES, STEPS], c_battles)
 	print("Issue 4696 battle invariants fuzz: %d FAIL, %.1f s" % [bad, (Time.get_ticks_msec() - started) / 1000.0])
@@ -84,14 +87,21 @@ func play(seed_n: int, ops: Array) -> String:
 	return ""
 
 func c_battles() -> String:
+	var stride: int = _seed_offset * LINES
 	for seed_n in LINES:
-		var ops: Array = KIT.line(seed_n + 100, ORDERS, STEPS)
+		var eff: int = seed_n + stride
+		var ops: Array = KIT.line(eff + 100, ORDERS, STEPS)
 		if seed_n >= 36:   # a real boss burns from step 12, or from the start in its second fight, and dies in the last step
 			ops[0 if seed_n >= 42 else 12] = ["burn", 0, 0]; ops[-1] = ["slay", ops[-1][1], 0]
-		K.hunt("battle", seed_n, ops, func(line: Array) -> String: return play(seed_n, line))
-	return K.floors(each("used ", ABLE, 15).merged(each("hits on a ship with ", STATUSES, 40)).merged(each("your Command, ", commands(), 6)).merged(each("boss Command, ", R.BOSS_CMD.keys(), 6))
+		K.hunt("battle", eff, ops, func(line: Array) -> String: return play(eff, line))
+	var floor_rows: Dictionary = (each("used ", ABLE, 15).merged(each("hits on a ship with ", STATUSES, 40)).merged(each("your Command, ", commands(), 6)).merged(each("boss Command, ", R.BOSS_CMD.keys(), 6))
 		.merged(each("steps on a burning boss, ", R.BOSS_CMD.keys(), 30)).merged({"rams": 60, "blows at a last point of hull": 20, "two ships that killed each other": 15, "ships that rose": 20,
 		"steps with a reserve off the board": 30, "orders of a pinned ship": 40, "hits sent back": 15, "repairs that had to be marked": 20, "real bosses killed": 8, "ships whose damage was added up": 3000}))
+	if _seed_offset != 0:
+		var note: String = K.floors(floor_rows)
+		print("info  fuzz_battle_invariants seed_offset=%d coverage (%s)" % [_seed_offset, "all default floors met" if note == "" else "below default floors: " + note])
+		return ""
+	return K.floors(floor_rows)
 
 func each(what: String, names: Array, floor_n: int) -> Dictionary:   # one floor for each. A shared one would let the common ones hide one that never happens
 	var out := {}

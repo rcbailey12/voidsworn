@@ -162,14 +162,27 @@ static func debt(ship: Dictionary) -> float: return float(ship["hpOwed"][0]) if 
 static func owed(c, ship: Dictionary) -> float: return float(c.derive(ship)["maxHp"]) - float(ship["hp"]) + debt(ship)
 
 # ---------------- command line ----------------
+static func _parse_offset(raw: String) -> int:
+	var text: String = raw.strip_edges()
+	if text == "" or not text.is_valid_int(): return 0
+	var val: int = text.to_int()
+	return val if val >= 0 else 0
+
 static func options(cases: int) -> Dictionary:
-	var out := {"cases": cases, "case": -1, "step": -1}
-	var args := OS.get_cmdline_user_args()
-	for i in args.size():
-		if args[i] == "--cases" and i + 1 < args.size(): out["cases"] = int(args[i + 1])
-		if args[i] == "--replay" and i + 2 < args.size():
-			out["case"] = int(args[i + 1])
-			out["step"] = int(args[i + 2])
+	var out: Dictionary = {"cases": cases, "case": -1, "step": -1, "seed_offset": _parse_offset(OS.get_environment("VS_FUZZ_SEED_OFFSET"))}
+	var args: PackedStringArray = OS.get_cmdline_user_args()
+	var i: int = 0
+	while i < args.size():
+		var arg: String = args[i]
+		if arg == "--cases" and i + 1 < args.size():
+			out["cases"] = int(args[i + 1]); i += 1
+		elif arg == "--replay" and i + 2 < args.size():
+			out["case"] = int(args[i + 1]); out["step"] = int(args[i + 2]); i += 2
+		elif arg == "--seed-offset" and i + 1 < args.size() and not args[i + 1].begins_with("--"):
+			out["seed_offset"] = _parse_offset(args[i + 1]); i += 1
+		elif arg.begins_with("--seed-offset="):
+			out["seed_offset"] = _parse_offset(arg.trim_prefix("--seed-offset="))
+		i += 1
 	return out
 
 # ---------------- report ----------------

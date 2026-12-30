@@ -43,11 +43,15 @@ func _run() -> void:
 		kit.close()
 		quit(int(said != ""))
 		return
-	var seeds := 240 if wide else 40
+	var off: int = KIT.seed_offset(args)
+	if off > 0:
+		print("seed_offset=%d" % off)
+	var seeds: int = 240 if wide else 40
 	for n in range(1, seeds + 1):
+		var eff: int = n + off
 		# Spread the paired lines over all three starting hulls and both turn modes.
-		var paired := n % 9 in [1, 5, 6]
-		if kit.hunt("paired" if paired else "single", n, _generate(n), _line.bind(n, paired)):
+		var paired: bool = eff % 9 in [1, 5, 6]
+		if kit.hunt("paired" if paired else "single", eff, _generate(eff), _line.bind(eff, paired)):
 			# Count each seed once, never its comparison run or the shrinker's probes.
 			for key in coverage:
 				kit.count(key, coverage[key])
@@ -75,11 +79,14 @@ func _run() -> void:
 	var floors := FLOORS.duplicate()
 	for kind in KEYS.keys() + CLICKS + BUTTONS + ["gun", "right", "hold", "free", "late", "frame", "settle"]:
 		floors["op " + kind] = 1
-	var missing := kit.floors(floors)
-	var bad := not kit.fails.is_empty() or missing != ""
-	if missing != "" and kit.fails.is_empty():
+	var missing: String = kit.floors(floors)
+	var floor_fail: bool = off == 0 and missing != ""
+	var bad: bool = not kit.fails.is_empty() or floor_fail
+	if floor_fail and kit.fails.is_empty():
 		printerr("FAIL coverage: ", missing)
 		printerr("  repro: godot --headless --path godot --script %s -- --case=%s --seed=1 --ops=" % [SCRIPT, "wide" if wide else "sweep"])
+	elif off != 0:
+		print("info  fuzz_battle_input seed_offset=%d coverage (%s)" % [off, "all default floors met" if missing == "" else "below default floors: " + missing])
 	var totals := {}
 	for key in FLOORS:
 		totals[key] = kit.seen.get(key, 0)

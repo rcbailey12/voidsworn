@@ -19,6 +19,8 @@ const loop = 'contrib/opus/LOOP.md';
 const mainEnv = { ...process.env, CLAUDE_PROJECT_DIR: work };
 delete mainEnv.VOIDSWORN_CLAUDE_SEAT;
 delete mainEnv.VOIDSWORN_BOARD_SESSION_ID;
+delete mainEnv.VOIDSWORN_CLOUD_MERGE;
+const cloudMergeEnv = { ...mainEnv, VOIDSWORN_CLOUD_MERGE: '1' };
 // Fenced seat: a launch that names a non-main seat keeps the contrib/<seat>/ fence.
 const fencedEnv = { ...mainEnv, VOIDSWORN_CLAUDE_SEAT: 'fable' };
 const opusEnv = { ...mainEnv, VOIDSWORN_CLAUDE_SEAT: 'opus' };
@@ -309,17 +311,26 @@ try {
   deny(shell('gh api -X PUT repos/team/game/contents/README.md -f message=x -f content=eA==', main), /Direct writes to main/);
   permit(shell('gh api -X PUT repos/team/game/contents/README.md -f message=x -f content=eA== -f branch=opus/issue-1660', main));
   permit(shell('gh api -X GET repos/team/game/git/refs/heads/main', main));
-  deny(shell('gh api -X POST repos/team/game/merges -f base=main -f head=opus/issue-1660', main), /pull request/);
-  deny(shell('gh api repos/team/game/merges -f base=main -f head=opus/issue-1660', main), /pull request/);
-  deny(shell('gh api -XPOST repos/team/game/merges --input payload.json', main), /pull request/);
-  deny(shell('gh api --raw-field base=main --method=POST "repos/{owner}/{repo}/merges?test=1" -f head=opus/issue-1660', main), /pull request/);
+  deny(shell('gh api -X POST repos/team/game/merges -f base=main -f head=opus/issue-1660', main), /review_verdict\.js/);
+  deny(shell('gh api repos/team/game/merges -f base=main -f head=opus/issue-1660', main), /review_verdict\.js/);
+  deny(shell('gh api -XPOST repos/team/game/merges --input payload.json', main), /review_verdict\.js/);
+  deny(shell('gh api --raw-field base=main --method=POST "repos/{owner}/{repo}/merges?test=1" -f head=opus/issue-1660', main), /review_verdict\.js/);
+  deny(shell('gh api -X POST repos/team/game/merges -f base=main -f head=opus/issue-1660', { env: cloudMergeEnv }), /review_verdict\.js/);
   for (const flag of ['-f', '-F', '--field', '--raw-field']) {
     permit(shell('gh api ' + flag + ' body="blocks /merges; /contents; /git/refs/heads/main" repos/team/game/issues/1/comments', main));
   }
   permit(shell('gh api repos/team/game/issues/1/comments --raw-field=body="see /merges"', main));
   permit(shell('gh api repos/team/game/contents/merges -F branch=opus/issue-1660 -f message="branch=main"', main));
   deny(shell('gh api repos/team/game/git/refs -f ref=refs/heads/main -f sha=abc', main), /Direct writes to main/);
-  permit(shell('gh api -X PUT repos/team/game/pulls/1660/merge', main));
+  deny(shell('gh api -X PUT repos/team/game/pulls/1660/merge', main), /review_verdict\.js/);
+  deny(shell('gh api repos/team/game/pulls/1660/merge -f merge_method=squash', main), /review_verdict\.js/);
+  deny(shell('gh api -X PUT repos/team/game/pulls/$n/merge', main), /review_verdict\.js/);
+  deny(shell('gh api -X PUT "repos/team/game/pulls/${pr}/merge"', main), /review_verdict\.js/);
+  deny(shell('for n in 1660 1661; do gh api -X PUT repos/team/game/pulls/$n/merge; done', main), /review_verdict\.js/);
+  permit(shell('gh api -X PUT repos/team/game/pulls/1660/merge', { env: cloudMergeEnv }));
+  permit(shell('gh api -X GET repos/team/game/pulls/1660/merge', main));
+  permit(shell('gh api -X GET repos/team/game/pulls/$n/merge', main));
+  permit(shell('gh api repos/team/game/pulls/1660/merge', main));
   console.log('PASS main guard: force, delete, mirror, unverifiable and direct API writes to main blocked; branch writes allowed');
 
   git('switch', '-q', 'main');

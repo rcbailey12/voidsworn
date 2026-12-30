@@ -477,7 +477,10 @@ function ghApiPolicy(segment) {
   if (!writes) return;
   const route = /^(?:https?:\/\/[^/]+\/)?\/?repos\/[^/]+\/[^/]+(\/[^?#]*)/i.exec(endpoint || '')?.[1] || '';
   if (/^\/merges(?:\/|$)/i.test(route)) {
-    return 'Merge through a pull request (pulls/<n>/merge), not the branch merges API.';
+    return 'Merge through a pull request via tools/pc/review_verdict.js, not the branch merges API.';
+  }
+  if (/^\/pulls\/[^/]+\/merge(?:\/|$)/i.test(route) && process.env.VOIDSWORN_CLOUD_MERGE !== '1') {
+    return 'Merge through tools/pc/review_verdict.js (not bare gh api pulls/<n>/merge). Set VOIDSWORN_CLOUD_MERGE=1 only for a documented RULEBOOK 2.2 cloud merge.';
   }
   const contents = /^\/contents(?:\/|$)/i.test(route);
   const refs = /^\/git\/(?:refs|matching-refs)(?:\/|$)/i.test(route);
