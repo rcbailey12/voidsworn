@@ -176,6 +176,9 @@ var _tracks := {}                 # TRACKS key -> {"bar", "mark", "now", "rest",
 var _strip: VBoxContainer
 var _cp_view: Control
 var _slot_view: Control
+var _sale_flagship: HBoxContainer
+var _sale_btn: Button = null
+var _sale_flags := 0
 var _funds_row: VBoxContainer
 var _funds: Dictionary = {}
 var _strip_warn: Label
@@ -214,6 +217,7 @@ static func is_ultrawide(view: Vector2) -> bool:
 func setup(owner_ui, shared_state: Dictionary) -> void:
 	ui = owner_ui
 	C = ui.C
+	C.changed.connect(_on_campaign_changed)
 	k = ui.k
 	state = shared_state
 	_generation = int(state.get("generation", 0)) + 1
@@ -944,6 +948,7 @@ func _seat_toasts(bottom := 0.0) -> void:
 
 
 func _exit_tree() -> void:
+	if C != null and C.changed.is_connected(_on_campaign_changed): C.changed.disconnect(_on_campaign_changed)
 	if is_instance_valid(ui.toast_box) and ui.toast_box.get_meta("yard_owner", 0) == get_instance_id():
 		_seat_toasts()
 		ui.toast_box.remove_meta("yard_owner")
@@ -1223,6 +1228,7 @@ func _build_inspector() -> void:
 	_arm_auto_scrolled = false
 	_arm_scroll_before = 0
 	_damage_pill = null
+	_sale_flagship = null; _sale_btn = null; _sale_flags = 0
 	_full_specs_btn = null
 	_insp_outer_scroll = null
 	_insp_body_host = null
@@ -1993,6 +1999,7 @@ func _mount_orders(lower: Control, on: bool) -> void:
 	_full_specs_btn.custom_minimum_size.x = px(110) if on else 0
 	_full_specs_btn.size_flags_vertical = SIZE_SHRINK_CENTER if on else SIZE_FILL
 	if _action_well:
+		if (_sale_flags & 4) != 0: _clear_sale_preview(true)
 		for id in _preview_buttons.keys():
 			if is_instance_valid(_preview_buttons[id]) and _action_well.is_ancestor_of(_preview_buttons[id]):
 				_preview_buttons.erase(id)
@@ -2123,6 +2130,11 @@ func _build_actions(action_col: BoxContainer) -> void:
 	var apart := _with_reason(action_col, b, ("Keep at least one bio-ship." if is_ch else "Keep at least one ship.") if b.disabled else how, b.disabled)
 	apart.name = "ApartRow"
 	if _plan_on: apart.size_flags_stretch_ratio = 1.2
+	_sale_btn = b; _sale_flags = 0; b.set_meta("sale_base_tip", b.tooltip_text)
+	if not b.disabled:
+		b.mouse_entered.connect(_on_sale_signal.bind(uid, 1, true)); b.mouse_exited.connect(_on_sale_signal.bind(uid, 1, false))
+		b.focus_entered.connect(_on_sale_signal.bind(uid, 2, true)); b.focus_exited.connect(_on_sale_signal.bind(uid, 2, false))
+		b.visibility_changed.connect(_on_campaign_changed)
 
 
 # The flagship carries the run's aspect (rules/derive.gd), so the order says what moves with the flag.
@@ -2419,6 +2431,7 @@ func _clear_preview(id: String, restore := true) -> void:
 	if id.is_empty() or id != _preview_key:
 		return
 	_preview_key = ""
+	if id.begins_with("sale:"): _sale_flags = 0
 	_preview_args = []
 	_sync_compare_words()
 	_pending_model += 1
@@ -3195,6 +3208,7 @@ func _dress_compare() -> void:
 
 func _unhandled_key_input(e: InputEvent) -> void:
 	var key := e as InputEventKey
+	if key != null and key.pressed and not key.echo and key.keycode == KEY_ESCAPE and (_sale_flags & 4) != 0: _clear_sale_preview(true); return
 	if key == null or not key.pressed or key.echo or key.keycode != KEY_C:
 		return
 	if key.ctrl_pressed or key.alt_pressed or key.meta_pressed or key.shift_pressed:
@@ -3395,6 +3409,15 @@ func _build_strip(parent: VBoxContainer, t: Dictionary) -> void:
 		_slot_view = _gauge_group(line, "GRAFTS" if is_ch else "REFITS", float(mods.size()), float(slots),
 			"%s slots: %d of %d used. %s work hull-wide, never on one gun.%s" % ["Graft" if is_ch else "Refit", mods.size(), slots,
 			"Grafts" if is_ch else "Refits", ("\n" + "\n".join(names)) if not names.is_empty() else ""])
+	_sale_flagship = _row(6); _sale_flagship.name = "SaleFlagship"; _sale_flagship.size_flags_vertical = SIZE_SHRINK_CENTER
+	var sil := TextureRect.new(); sil.name = "SaleFlagSil"; sil.custom_minimum_size = Vector2(px(30), px(18)); sil.size_flags_vertical = SIZE_SHRINK_CENTER
+	sil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; sil.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED; sil.self_modulate = Color(SYTheme.TEXT, 0.9)
+	var crest := Control.new(); crest.name = "SaleFlagDiamond"; crest.custom_minimum_size = Vector2.ONE * px(12); crest.size_flags_vertical = SIZE_SHRINK_CENTER
+	crest.draw.connect(func(): GS.diamond(crest, crest.size * 0.5, float(px(6)), GS.INK); GS.diamond(crest, crest.size * 0.5, float(px(5)), T3.colour(&"act_core")))
+	var fn := _line("", SYTheme.TEXT); fn.name = "SaleFlagName"; fn.size_flags_vertical = SIZE_SHRINK_CENTER
+	for part: Control in [sil, crest, fn]: _sale_flagship.add_child(part)
+	_ignore_input(_sale_flagship); _sale_flagship.hide(); line.add_child(_sale_flagship); line.resized.connect(_fit_sale_flagship)
+	if is_instance_valid(_insp_outer_scroll): _insp_outer_scroll.resized.connect(_fit_sale_flagship); _insp_outer_scroll.get_v_scroll_bar().visibility_changed.connect(_fit_sale_flagship)
 	parent.add_child(_strip)
 
 
@@ -3490,11 +3513,16 @@ func _gauge_group(flow: HBoxContainer, caption: String, used: float, cap: float,
 	var rest := "%s / %s" % [C.numstr(used), C.numstr(cap)]
 	var now := _line(rest, SYTheme.TEXT, Kit.mono_font())
 	grp.add_child(now)
+	var sale_ro: HBoxContainer = null
+	if caption == "CP":
+		sale_ro = _row(0); sale_ro.name = "SaleCpReadout"; sale_ro.size_flags_vertical = SIZE_SHRINK_CENTER
+		var sa := _line("", GS.VERD, Kit.mono_font()); sa.name = "SaleCpAfter"; var sc := _line("", SYTheme.TEXT, Kit.mono_font()); sc.name = "SaleCpCap"
+		sale_ro.add_child(sa); sale_ro.add_child(sc); _ignore_input(sale_ro); sale_ro.hide(); grp.add_child(sale_ro)
 	var mark := DeltaMark.new(k, Kit.mono_font())
 	mark.size_flags_vertical = SIZE_SHRINK_CENTER
 	mark.hide()
 	grp.add_child(mark)
-	view.set_meta("readout", {"mark": mark, "now": now, "rest": rest, "overlay": over})
+	view.set_meta("readout", {"mark": mark, "now": now, "rest": rest, "overlay": over, "sale_ro": sale_ro})
 	flow.add_child(grp)
 	return view
 
@@ -3508,6 +3536,11 @@ func _set_gauge(view: Control, after: float) -> void:
 		return
 	var ro: Dictionary = view.get_meta("readout")
 	view.set_meta("after", after)
+	var sale_ro: Control = ro.get("sale_ro") as Control
+	if view == _cp_view and after < used and is_instance_valid(sale_ro):
+		ro["mark"].hide(); ro["now"].hide(); (sale_ro.get_child(0) as Label).text = C.numstr(after); (sale_ro.get_child(1) as Label).text = "/%s" % C.numstr(cap)
+		sale_ro.show(); ro["overlay"].queue_redraw(); return
+	if is_instance_valid(sale_ro): sale_ro.hide(); ro["now"].show()
 	ro["mark"].set_dir(after > used, after <= cap, C.numstr(absf(after - used)))
 	ro["mark"].visible = view != _cp_view
 	ro["now"].text = "%s / %s" % [C.numstr(after), C.numstr(cap)]
@@ -3515,6 +3548,10 @@ func _set_gauge(view: Control, after: float) -> void:
 
 
 func _reset_strip() -> void:
+	_sale_flags &= ~4
+	if is_instance_valid(_sale_flagship): _sale_flagship.hide()
+	if is_instance_valid(_slot_view) and is_instance_valid(_slot_view.get_parent()): (_slot_view.get_parent() as Control).show()
+	if is_instance_valid(_sale_btn) and _sale_btn.has_meta("sale_base_tip"): _sale_btn.tooltip_text = str(_sale_btn.get_meta("sale_base_tip", ""))
 	for view in [_cp_view, _slot_view]:
 		if not is_instance_valid(view) or not view.has_meta("readout"):
 			continue
@@ -3522,6 +3559,8 @@ func _reset_strip() -> void:
 		if view.has_meta("after"):
 			view.remove_meta("after")
 		ro["mark"].hide()
+		var sale_ro: Control = ro.get("sale_ro") as Control
+		if is_instance_valid(sale_ro): sale_ro.hide(); ro["now"].show()
 		ro["now"].text = ro["rest"]
 		ro["overlay"].queue_redraw()
 	if is_instance_valid(_funds_row):
@@ -3531,6 +3570,58 @@ func _reset_strip() -> void:
 		_funds_row.set_meta("funds_state", "rest")
 	if is_instance_valid(_strip_warn):
 		_strip_warn.hide()
+
+
+func _sale_successor(ship: Dictionary) -> Dictionary:
+	var flag: Variant = C.flagshipOf(); var fleet: Array = C.RUN["fleet"] if C.RUN is Dictionary and C.RUN.has("fleet") else []
+	var uid: String = str(ship.get("uid", ""))
+	if not (flag is Dictionary) or str((flag as Dictionary).get("uid", "")) != uid or fleet.size() <= 1: return {}
+	var best: Dictionary = {}; var best_cp := -INF; var best_hp := -INF
+	for cand: Dictionary in fleet:
+		if str(cand.get("uid", "")) == uid: continue
+		var cp: float = float(C.or_(C.HULLS[cand["tpl"]].get("cp"), 1)); var hp: float = float(C.derive(cand)["maxHp"])
+		if best.is_empty() or cp > best_cp or (cp == best_cp and hp > best_hp): best = cand; best_cp = cp; best_hp = hp
+	return best
+func _on_sale_signal(uid: String, bit: int, on: bool) -> void:
+	_sale_flags = (_sale_flags | bit) if on else (_sale_flags & ~bit)
+	if (_sale_flags & 3) != 0: _preview_sale(uid)
+	else: _clear_sale_preview()
+func _on_campaign_changed() -> void:
+	if (_sale_flags & 4) != 0 and (C.modal_d != null or _generation != int(state.get("generation", -1)) or not is_same(C.page, _page) or not is_instance_valid(_sale_btn) or _sale_btn.disabled or not _sale_btn.is_visible_in_tree()): _clear_sale_preview(true)
+func _preview_sale(uid: String) -> void:
+	var fleet: Array = C.RUN["fleet"] if C.RUN is Dictionary and C.RUN.has("fleet") else []
+	if not is_instance_valid(_sale_btn) or _sale_btn.disabled or not _sale_btn.is_visible_in_tree() or selected.is_empty() or str(selected.get("uid", "")) != uid or _generation != int(state.get("generation", -1)) or C.modal_d != null or not is_same(C.page, _page) or fleet.size() <= 1:
+		_clear_sale_preview(true); return
+	_hide_weapon_hover(); var key := "sale:" + uid
+	if not _preview_key.is_empty() and _preview_key != key: _clear_preview(_preview_key)
+	_preview_key = key; _sale_flags |= 4
+	_set_gauge(_cp_view, maxf(0.0, C.fleetCP() - float(C.HULLS[selected["tpl"]]["cp"])))
+	if is_instance_valid(_slot_view) and is_instance_valid(_slot_view.get_parent()): (_slot_view.get_parent() as Control).hide()
+	var succ: Dictionary = _sale_successor(selected); var base_tip: String = str(_sale_btn.get_meta("sale_base_tip", _sale_btn.tooltip_text))
+	var asp: Dictionary = C.ASPECTS.get(C.RUN.get("aspect"), {}) if not succ.is_empty() else {}
+	_sale_btn.tooltip_text = base_tip if succ.is_empty() else "%s\nNext flagship: %s takes the flag%s.%s" % [base_tip, str(succ["name"]), "" if asp.is_empty() else " and its aspect", "" if asp.is_empty() else "\n%s: %s" % [asp["n"], asp["d"]]]
+	if is_instance_valid(_sale_flagship):
+		var sil: TextureRect = _sale_flagship.get_child(0) as TextureRect; var nm: Label = _sale_flagship.get_child(2) as Label
+		var tpl: String = str(succ.get("tpl", "")); var tex: Texture2D = null if tpl.is_empty() else Kit.silhouette(HT.code_for(C.factionOfTpl(tpl), str(C.HULLS[tpl]["cls"])))
+		sil.texture = tex; sil.visible = tex != null; nm.text = str(succ.get("name", "")); _fit_sale_flagship()
+func _clear_sale_preview(drop_flags := false) -> void:
+	if drop_flags: _sale_flags = 0
+	if _preview_key.begins_with("sale:"): _clear_preview(_preview_key)
+	elif (_sale_flags & 4) != 0: _reset_strip()
+	if not drop_flags: _show_picked_offer()
+func _fit_sale_flagship() -> void:
+	if not is_instance_valid(_sale_flagship) or not is_instance_valid(_cp_view) or not is_instance_valid(_strip): return
+	var row: HBoxContainer = _strip.get_child(0) as HBoxContainer; var nm: Label = _sale_flagship.get_child(2) as Label
+	if (_sale_flags & 4) == 0 or nm.text.is_empty() or row == null: _sale_flagship.hide(); return
+	var cp_grp: Control = _cp_view.get_parent() as Control; var sil: TextureRect = _sale_flagship.get_child(0) as TextureRect
+	var font: Font = nm.get_theme_font("font"); var gap: float = float(_sale_flagship.get_theme_constant("separation"))
+	var nw: float = maxf(ceilf(font.get_string_size(nm.text, HORIZONTAL_ALIGNMENT_LEFT, -1, nm.get_theme_font_size("font_size")).x) if font != null else 0.0, nm.get_combined_minimum_size().x)
+	var fw: float = (sil.custom_minimum_size.x if sil.visible else 0.0) + float(px(12)) + nw + gap * (2.0 if sil.visible else 1.0)
+	var room: float = row.size.x if row.size.x > 1.0 else INF
+	if is_instance_valid(_insp_outer_scroll) and _insp_outer_scroll.size.x > 1.0:
+		var sb: VScrollBar = _insp_outer_scroll.get_v_scroll_bar(); room = minf(room, _insp_outer_scroll.size.x - (sb.size.x if sb != null and sb.visible else 0.0))
+	elif is_instance_valid(_inspector) and _inspector.size.x > 1.0: room = minf(room, _inspector.size.x)
+	_sale_flagship.visible = room < INF and room > 1.0 and ((cp_grp.get_combined_minimum_size().x if cp_grp != null else 0.0) + float(row.get_theme_constant("separation")) + fw) <= room - 1.0
 
 
 func _project_strip(plan: Dictionary, action: String, after: Dictionary) -> void:
@@ -3705,7 +3796,7 @@ class GaugeOverlay extends Control:
 				return Rect2(r.position.x + r.size.x * f0, r.position.y, r.size.x * (f1 - f0), r.size.y)
 			var keep: Rect2 = span.call(0.0, minf(used, after))
 			if keep.size.x >= 1.0:
-				T3.draw_fill(self, keep, T3.colour(&"text_quiet"), k)
+				T3.draw_fill(self, keep, SYTheme.TEXT if after < used else T3.colour(&"text_quiet"), k)
 			if after > used:
 				var add: Rect2 = span.call(used, after)
 				if add.size.x >= 1.0:
@@ -3713,8 +3804,8 @@ class GaugeOverlay extends Control:
 			elif after < used:
 				var gone: Rect2 = span.call(after, used)
 				if gone.size.x >= 1.0:
-					T3.draw_hatch(self, gone, T3.colour(&"edge_lit"), k)
-			if not is_equal_approx(after, used) and after >= c0 and (after <= c0 + per or i == cells - 1):
+					T3.draw_fill(self, gone, GS.VERD, k)
+			if after > used and after >= c0 and (after <= c0 + per or i == cells - 1):
 				if pin_x < 0.0:
 					pin_x = r.position.x + r.size.x * clampf((after - c0) / per, 0.0, 1.0)
 		if pin_x >= 0.0:

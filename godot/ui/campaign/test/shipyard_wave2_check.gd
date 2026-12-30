@@ -78,6 +78,7 @@ func _run() -> void:
 	await _check_warnings()
 	await _check_scales()
 	await _check_equipped()
+	await _check_sale_preview()
 	print("Shipyard Wave 2B: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(1 if fails > 0 else 0)
 
@@ -572,6 +573,59 @@ func _check_equipped() -> void:
 	var holds := yard._offers.hexes.filter(func(b): return b.get_meta("offer_hex", {}).get("held", false))
 	check(holds.size() == C.RUN.inventory.size() and not seat.is_ancestor_of(yard._offers), "held candidates stay apart from fitted slots")
 	check(yard._slot_view.get_meta("readout")["now"].text == "1 / %d" % int(C.HULLS["ascendant"]["slots"]), "the refit-slot cells count the fitted refit")
+
+
+func _check_sale_preview() -> void:
+	C.newRun("vex", "sunward"); C.RUN["cpCap"] = 10; C.RUN["aspect"] = "bulwark"; C.modal_d = null
+	var f0: Dictionary = C.newShip("penitent"); var f1: Dictionary = C.newShip("warden"); var f2: Dictionary = C.newShip("warden"); var f3: Dictionary = C.newShip("warden")
+	f1["name"] = "First Watch"; f2["name"] = "Bright Censure"; f2["mods"] = ["prow"]; f3["name"] = "Last Watch"
+	C.RUN["fleet"] = [f0, f1, f2, f3]; C.RUN["flagUid"] = f0["uid"]; C.shipyardScreen(stop); await _resize(Vector2i(1920, 1080), 1.0)
+	var yard := _yard(); var before := _snapshot(); var sell := _button("sellShip", str(f0["uid"]))
+	var row: Control = yard.find_child("StripRow", true, false) as Control; var ro: Dictionary = yard._cp_view.get_meta("readout", {})
+	var rest_h: float = row.size.y; var sell_r: Rect2 = sell.get_global_rect()
+	var sa: Label = yard.find_child("SaleCpAfter", true, false) as Label; var sc: Label = yard.find_child("SaleCpCap", true, false) as Label
+	var sf: Control = yard.find_child("SaleFlagship", true, false) as Control; var fn: Label = yard.find_child("SaleFlagName", true, false) as Label
+	check(ro["now"].visible and ro["now"].text == "6 / 10" and not sa.is_visible_in_tree() and not sf.is_visible_in_tree(), "sale preview starts at rest 6 / 10")
+	sell.mouse_entered.emit(); await _frames()
+	var cp_txt := " ".join((yard.find_child("Strip_CP", true, false) as Control).find_children("*", "Label", true, false).filter(func(l): return l.is_visible_in_tree()).map(func(l): return l.text))
+	check(is_equal_approx(float(yard._cp_view.get_meta("after", -1.0)), 3.0) and sa.is_visible_in_tree() and sa.text == "3" and sa.get_theme_color("font_color").is_equal_approx(GS.VERD) and sc.text == "/10" and not ro["now"].visible and not ro["mark"].visible, "sale hover shows green 3/10 readout")
+	check(not cp_txt.contains("->") and not cp_txt.contains("free") and not cp_txt.contains("-"), "sale CP readout omits arrows and extra tags: " + cp_txt)
+	check(sf.is_visible_in_tree() and fn.text == "Bright Censure" and not fn.clip_text and fn.get_line_count() == 1 and fn.get_theme_font_size("font_size") >= ui.px(17), "CP tie breaks by derived maxHp before transfer")
+	check(sell.tooltip_text.contains("Bright Censure") and sell.tooltip_text.contains("Bulwark Frame"), "sale tooltip names successor and active Aspect")
+	check(absf(row.size.y - rest_h) <= 1.0 and sell.get_global_rect().position.distance_to(sell_r.position) <= 1.0 and sell.get_global_rect().size.distance_to(sell_r.size) <= 1.0, "sale preview keeps single-line StripRow height and hold button rect")
+	check(_overlaps(row.get_children().filter(func(c): return c.visible).map(func(c): return c.get_global_rect())) == 0 and _overlaps(sf.get_children().filter(func(c): return c.visible).map(func(c): return c.get_global_rect())) == 0, "sale strip has zero overlaps")
+	sell.focus_entered.emit(); sell.mouse_exited.emit()
+	check(is_equal_approx(float(yard._cp_view.get_meta("after", -1.0)), 3.0) and sf.is_visible_in_tree(), "pointer leave keeps preview while button holds focus")
+	sell.focus_exited.emit()
+	check(not yard._cp_view.has_meta("after") and ro["now"].visible and ro["now"].text == "6 / 10" and not sf.is_visible_in_tree() and (yard._slot_view.get_parent() as Control).visible, "blur restores rest strip")
+	sell.focus_entered.emit(); sell.mouse_entered.emit(); sell.focus_exited.emit()
+	check(is_equal_approx(float(yard._cp_view.get_meta("after", -1.0)), 3.0), "blur keeps preview while pointer hovers")
+	var esc := InputEventKey.new(); esc.keycode = KEY_ESCAPE; esc.pressed = true; yard._unhandled_key_input(esc)
+	check(not yard._cp_view.has_meta("after") and ro["now"].visible, "Esc clears active sale preview")
+	sell.mouse_entered.emit(); C.show_modal("sell", {}, []); check(not yard._cp_view.has_meta("after") and not sf.is_visible_in_tree(), "modal open clears sale preview"); C.modal_d = null
+	check(_snapshot() == before, "flagship sale preview is strictly read-only")
+	_pick(str(f1["uid"])); await _frames(); yard = _yard(); before = _snapshot()
+	var non_sell := _button("sellShip", str(f1["uid"])); non_sell.mouse_entered.emit()
+	check(is_equal_approx(float(yard._cp_view.get_meta("after", -1.0)), 5.0) and (yard.find_child("SaleCpAfter", true, false) as Label).text == "5" and not (yard.find_child("SaleFlagship", true, false) as Control).is_visible_in_tree(), "non-flagship sale previews CP without SaleFlagship")
+	non_sell.mouse_exited.emit(); check(_snapshot() == before, "non-flagship sale preview is read-only")
+	f2["mods"] = []; check(str(yard._sale_successor(f0).get("uid", "")) == str(f1["uid"]), "equal CP and maxHp tie breaks by stable fleet order")
+	f2["mods"] = ["prow"]; f2["name"] = "Sunward Martyr of the Ninth Pyre Watch"
+	_pick(str(f0["uid"])); await _frames(); await _resize(Vector2i(1280, 1024), 1.0); yard = _yard(); sell = _button("sellShip", str(f0["uid"]))
+	sell.mouse_entered.emit(); await _frames()
+	check(not (yard.find_child("SaleFlagship", true, false) as Control).is_visible_in_tree() and sell.tooltip_text.contains(str(f2["name"])) and sell.tooltip_text.contains("Bulwark Frame"), "tight width hides SaleFlagship while keeping full tooltip")
+	sell.mouse_exited.emit(); await _resize(Vector2i(1920, 1080), 0.8); yard = _yard(); sell = _button("sellShip", str(f0["uid"]))
+	sell.mouse_entered.emit(); await _frames()
+	check((yard.find_child("SaleFlagship", true, false) as Control).is_visible_in_tree() and (yard.find_child("SaleFlagName", true, false) as Label).text == str(f2["name"]), "wider width restores full SaleFlagship cleanly")
+	sell.mouse_exited.emit(); C.RUN["cpCap"] = 24; C.shipyardScreen(stop); await _resize(Vector2i(1920, 1080), 1.0); yard = _yard(); sell = _button("sellShip", str(f0["uid"])); sell.focus_entered.emit()
+	check((yard._cp_view.find_child("T3LevelGauge", true, false) as Control).get_child_count() == 1 and is_equal_approx(float(yard._cp_view.get_meta("after", -1.0)), 3.0) and (yard.find_child("SaleCpCap", true, false) as Label).text == "/24", "cap > 12 continuous gauge previews freed CP")
+	sell.focus_exited.emit(); C.META["admirals"]["matriarch"] = true; C.newRun("matriarch", "chorus"); C.modal_d = null; C.shipyardScreen(stop); await _resize(Vector2i(1920, 1080), 1.0)
+	yard = _yard(); before = _snapshot(); var ch_flag: Dictionary = C.flagshipOf(); var ch_sell := _button("sellShip", str(ch_flag["uid"]))
+	ch_sell.mouse_entered.emit(); var ch_after: float = C.fleetCP() - float(C.HULLS[ch_flag["tpl"]]["cp"])
+	check(ch_sell.text.to_lower().contains("reabsorb") and is_equal_approx(float(yard._cp_view.get_meta("after", -1.0)), ch_after) and (yard.find_child("SaleCpAfter", true, false) as Label).get_theme_color("font_color").is_equal_approx(GS.VERD), "Chorus Reabsorb previews green CP")
+	ch_sell.mouse_exited.emit(); check(_snapshot() == before, "Chorus Reabsorb preview is read-only")
+	C.RUN["fleet"] = [ch_flag]; C.shipyardScreen(stop); await _resize(Vector2i(1920, 1080), 1.0); yard = _yard(); ch_sell = _button("sellShip", str(ch_flag["uid"]))
+	ch_sell.mouse_entered.emit(); ch_sell.focus_entered.emit()
+	check(ch_sell.disabled and not yard._cp_view.has_meta("after") and not (yard.find_child("SaleCpReadout", true, false) as Control).is_visible_in_tree(), "disabled last ship shows no sale preview")
 
 
 # ---------------------------------------------------------------- independent arc arithmetic (rules.gd only)

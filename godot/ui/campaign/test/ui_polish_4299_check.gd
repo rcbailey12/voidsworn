@@ -368,10 +368,12 @@ func _check_yard(tag: String) -> void:
 			await _check_catalog(yard, hulls, at)
 			await _check_orders(yard, ["buyHull", "buyHull", "restoreCore", "buyFitMod", "buyMod"], at)
 		_check_points(yard, at)
+		await _check_sale_strip(yard, at)
 	_new_chorus_run()
 	var grown: Array = C.HULLS.keys().filter(func(h): return C.factionOfTpl(h) == "chorus" and C.jt(C.HULLS[h].get("cost"))).slice(0, 3)
 	var cradle: Yard = await _yard({"id": "SY-CH", "type": "shipyard", "stock": {"hulls": grown, "cap": [], "mods": ["prow"], "sold": [], "late": C.lateStock({"col": 3})}})
 	await _check_orders(cradle, ["buyHull", "buyHull", "buyHull", "buyFitMod", "buyMod", "lateBuy", "lateBuy", "lateBuy"], tag + ", growth cradle")
+	await _check_sale_strip(cradle, tag + ", growth cradle")
 	await _check_paid_hovers(tag)
 	await _check_repair_price(tag)
 	await _check_enter_target(tag)
@@ -765,6 +767,26 @@ func _check_points(yard: Yard, at: String) -> void:
 	for i in spots.size():
 		for j in range(i + 1, spots.size()):
 			check(not spots[i].grow(-1.0).intersects(spots[j]), "%s: the bar, its figures and the refit slots stand apart (%s, %s)" % [at, spots[i], spots[j]])
+
+
+func _check_sale_strip(yard: Yard, at: String) -> void:
+	var sell_btns: Array = _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") == "sellShip")
+	check(not sell_btns.is_empty(), "%s: sellShip button is in sight" % at)
+	if sell_btns.is_empty(): return
+	var sell: Button = sell_btns[0] as Button; var before: String = _state()
+	var row: Control = _named(yard, "StripRow"); var row_h: float = row.size.y; var sell_r: Rect2 = sell.get_global_rect()
+	var cap: float = C.commandCap(); var want_after: float = maxf(0.0, C.fleetCP() - float(C.HULLS[yard.selected["tpl"]]["cp"]))
+	var succ: Dictionary = yard._sale_successor(yard.selected)
+	sell.focus_entered.emit(); await _frames(2)
+	var sa: Label = _named(yard, "SaleCpAfter") as Label; var sc: Label = _named(yard, "SaleCpCap") as Label
+	var sf: Control = _named(yard, "SaleFlagship")
+	var cp_txt: String = " ".join(_shown(_named(yard, "Strip_CP")).map(func(l): return l.text))
+	check(is_equal_approx(float(yard._cp_view.get_meta("after", -1.0)), want_after) and sa.is_visible_in_tree() and sa.text == C.numstr(want_after) and sa.get_theme_color("font_color").is_equal_approx(GS.VERD) and sc.text == "/%s" % C.numstr(cap), "%s: sale preview shows green %s/%s" % [at, C.numstr(want_after), C.numstr(cap)])
+	check(not cp_txt.contains("->") and not cp_txt.contains("free") and not cp_txt.contains("-"), "%s: sale readout has no arrow or extra tags (%s)" % [at, cp_txt])
+	check(absf(row.size.y - row_h) <= 1.0 and sell.get_global_rect().position.distance_to(sell_r.position) <= 1.0 and sell.get_global_rect().size.distance_to(sell_r.size) <= 1.0, "%s: sale preview moves neither StripRow nor hold button" % at)
+	check(succ.is_empty() or (sell.tooltip_text.contains(str(succ["name"])) and (not sf.is_visible_in_tree() or (_named(sf, "SaleFlagName") as Label).text == str(succ["name"]))), "%s: sale preview names exact next flagship" % at)
+	sell.focus_exited.emit(); await _frames(2)
+	check(not yard._cp_view.has_meta("after") and not sa.is_visible_in_tree() and not sf.is_visible_in_tree() and _state() == before, "%s: sale preview clears cleanly without mutating state" % at)
 
 
 func _check_catalog(yard: Yard, hulls: Array, at: String) -> void:
