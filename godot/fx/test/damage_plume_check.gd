@@ -168,6 +168,62 @@ func _check_wounds(faction: String) -> void:
 	await _end()
 
 
+func _check_scorch_fire_clear() -> void:
+	_setup()
+	var s = _ship("sunward")
+	_check(DEATH.rupture_palette(s).is_empty(), "scorch fire-clear check uses a generic non-rupture hull")
+	var mid_unit := func(eng_hp: float, mid_hp: float, burning: bool) -> Dictionary:
+		return {
+			"hp": 100.0, "maxHp": 100.0, "burning": burning,
+			"sec": {
+				"eng": {"hp": eng_hp, "max": 100.0, "broken": false},
+				"mid": {"hp": mid_hp, "max": 100.0, "broken": false},
+				"prow": {"hp": 100.0, "max": 100.0, "broken": false},
+			},
+		}
+	# Grade 1 (~70% mid HP) on a generic non-rupture hull spawns one cold scorch puff.
+	s.sync(fx, mid_unit.call(100.0, 70.0, false))
+	_check(s.stage == [0, 1, 0] and s._damage_emitters.size() == 1
+		and s._damage_emitters[0].id == "smoke1" and s._damage_emitters[0].form == PLUME.Form.SCORCH,
+		"70% mid HP enters grade 1 with one stage-1 scorch puff")
+	var first_scorch: Dictionary = s._damage_emitters[0]
+	fx.step(PLUME.SCORCH_LIFE + 0.01)
+	await process_frame
+	_check(not is_instance_valid(first_scorch.node) and s.damage_counts().smoke == 0,
+		"stage-1 scorch expires cleanly before fire toggles")
+	# Fire off -> on -> off with no new wound must not replay the spent scorch puff.
+	s.sync(fx, mid_unit.call(100.0, 70.0, true))
+	_check(s.stage == [0, 1, 0] and s._damage_emitters.size() == 1
+		and s._damage_emitters[0].id == "fire1" and s._damage_emitters[0].form == PLUME.Form.WOUND,
+		"fire ignition swaps mid to fire1 while real damage grade stays 1")
+	s.sync(fx, mid_unit.call(100.0, 70.0, false))
+	var replayed: Array = s._damage_emitters.filter(func(e: Dictionary) -> bool:
+		return e.id == "smoke1" or e.get("form") == PLUME.Form.SCORCH)
+	_check(s.stage == [0, 1, 0] and replayed.is_empty() and s.damage_counts().smoke == 0
+		and s._dmg_root.get_node_or_null("fx_damage_smoke1") == null,
+		"clearing fire at grade 1 does not replay a spent stage-1 scorch puff")
+	fx.step(0.81)
+	await process_frame
+	_check(s._fading_emitters.is_empty() and s.damage_counts().particles == 0,
+		"cleared fire finishes fading with zero lingering damage emitters")
+	# Healing back to grade 0 and wounding 0 -> 1 must still spawn one fresh scorch puff.
+	s.sync(fx, mid_unit.call(100.0, 100.0, false))
+	_check(s.stage == [0, 0, 0] and s._damage_emitters.is_empty(),
+		"healing mid to 100% returns real section grade to 0")
+	s.sync(fx, mid_unit.call(100.0, 70.0, false))
+	_check(s.stage == [0, 1, 0] and s._damage_emitters.size() == 1
+		and s._damage_emitters[0].id == "smoke1" and s._damage_emitters[0].form == PLUME.Form.SCORCH
+		and is_instance_valid(s._damage_emitters[0].node) and s.damage_counts().smoke == 1,
+		"genuine 0 -> 1 crossing after healing spawns one fresh stage-1 scorch puff")
+	var fresh_node: Node = s._damage_emitters[0].node
+	# Unrelated section damage while the fresh scorch is still live must keep it alive.
+	s.sync(fx, mid_unit.call(50.0, 70.0, false))
+	_check(is_instance_valid(fresh_node) and not fresh_node.is_queued_for_deletion(),
+		"unrelated section damage preserves a live stage-1 scorch puff")
+	s.flush_damage(fx)
+	await _end()
+
+
 func _check_wing() -> void:
 	_setup()
 	var view := VIEW.new()
@@ -411,6 +467,7 @@ func _run() -> void:
 	_check_damage_plume_uv_span()
 	for faction in FACTIONS:
 		await _check_wounds(faction)
+	await _check_scorch_fire_clear()
 	await _check_wing()
 	await _check_pool_reuse()
 	await _check_shared_quad_isolation()
