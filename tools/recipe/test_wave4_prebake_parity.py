@@ -189,11 +189,13 @@ class Wave4PrebakeParityTests(unittest.TestCase):
 
     def test_wave4_base_color_factor_profiles_and_isolation(self):
         clean = dict(R209_LOOK_VARIANT='', R209_PAINT_VARIANT='', R209_STAGE1='', R209_SHIP='')
-        for faction, want in (('voidsworn', {'hull': (0.25, 0.25, 0.25), 'parts': (0.31, 0.31, 0.31)}),
-                              ('eclipse', {'hull': (0.189, 0.128, 0.258), 'parts': (0.207, 0.154, 0.285)})):
+        sun_want = {'hull': (0.25, 0.25, 0.25), 'parts': (0.31, 0.31, 0.31)}
+        for faction, want in (('voidsworn', sun_want), ('eclipse', None)):
             pairs, anchor, _ = WAVE4[faction]; st = STACKS[faction]
             for stem, code in pairs:
-                with patch.dict(os.environ, {**clean, 'R209_SHIP': f'{stem}.json'}): self.assertEqual(getattr(st.for_ship(code), 'BASE_COLOR_FACTOR', None), want)
+                with patch.dict(os.environ, {**clean, 'R209_SHIP': f'{stem}.json'}):
+                    prof = st.for_ship(code); self.assertIsNotNone(prof)
+                    self.assertEqual(getattr(prof, 'BASE_COLOR_FACTOR', None), want)
                 for v in VARIANTS:
                     with patch.dict(os.environ, {**clean, 'R209_SHIP': f'{stem}.json', **v}): self.assertIsNone(getattr(st.for_ship(code), 'BASE_COLOR_FACTOR', None))
             for extra in ({}, {'R209_STAGE1': '1'}, *VARIANTS):
@@ -225,6 +227,11 @@ class Wave4PrebakeParityTests(unittest.TestCase):
         call_if = [n for n in tree.body if isinstance(n, ast.If) and ast.unparse(n.test) == 'not UNBAKED'
                    and any('apply_base_color_factors(g, CODE)' in ast.unparse(c) for c in ast.walk(n))]
         self.assertTrue(len(call_if) == 1 and load_line < call_if[0].lineno < guard_line)
+        block, died = compile(ast.Module([call_if[0]], []), 'export7.py', 'exec'), []
+        bad_doc = {'materials': [{'name': 'V16_37_hull', 'extras': {'base_color_factor': [True, 0.2, 0.2]}}]}
+        exec(block, {'UNBAKED': False, 'export_map_policy': EMP, 'g': bad_doc, 'CODE': 'V16_37', 'die': died.append})
+        exec(block, {'UNBAKED': True, 'export_map_policy': EMP, 'g': bad_doc, 'CODE': 'V16_37', 'die': died.append})
+        self.assertEqual(len(died), 1)
 
 
 if __name__ == '__main__': unittest.main()

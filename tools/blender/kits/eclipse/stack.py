@@ -334,8 +334,7 @@ def for_ship(code):
             z['scuff'] = min(z['scuff'], .045)
     extras = dict(rim=.018, rim_tint=.86, ao_light=.74, coat=0.)
     return SimpleNamespace(**{**globals(), 'LAYERS': layers, 'ZONES': zones, 'AO_FLOOR': 87 / 255,
-                              'AUTHORED_EXTRAS': extras,
-                              'BASE_COLOR_FACTOR': {'hull': (0.189, 0.128, 0.258), 'parts': (0.207, 0.154, 0.285)}})
+                              'AUTHORED_EXTRAS': extras})
 
 
 def frame_finish(c, col, amount, finish):
