@@ -10,7 +10,7 @@ const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const entries = Object.entries;
 const own = Object.hasOwn;
 const BASELINE = { short: 44, synth: 263, pj: 101, idleTail: 92, unknown: 0 };
-const LIT_2D = /^\s*&?(["'])(?:ui|ambient)\1\s*$/;
+const LIT_2D = /^\s*&?(["'])(?:ui|ambient)\1\s*$/, END_STMT = /^[ \t]*(?:#[^\r\n]*)?(?:[;\r\n]|$)/;
 // 13 shipped 2D UI/ambient stereo clip sets (15 files). Combat usage overrides this allowlist.
 const STEREO_2D = new Set([
   'ambient', 'ui_reward_vault', 'ui_confirm_latch', 'ui_turn_start', 'ui_enemy_turn', 'ui_boss_arrival_long',
@@ -32,9 +32,8 @@ const STEREO_PINS = new Set([
 ].map(t => t.join('\0')));
 
 function readHeader(file) {
-  const fd = fs.openSync(path.join(root, 'audio/clips', file), 'r'), b = Buffer.alloc(312);
+  let fd = fs.openSync(path.join(root, 'audio/clips', file), 'r'), b = Buffer.alloc(312), off = 0, n = 0;
   try {
-    let off = 0, n = 0;
     while (off < 312 && (n = fs.readSync(fd, b, off, 312 - off, off)) > 0) off += n;
     return b.subarray(0, off);
   } finally { fs.closeSync(fd); }
@@ -42,19 +41,16 @@ function readHeader(file) {
 
 function oggChannels(b, where) {
   const p = Buffer.isBuffer(b) && b.length >= 28 ? 27 + b[26] : -1;
-  need(p >= 28 && b.length >= p + 30 && b.toString('latin1', 0, 4) === 'OggS' &&
-    b[4] === 0 && (b[5] & 3) === 2 && b.readUInt32LE(18) === 0 && b[26] > 0 && b[27] === 30 &&
-    b[p] === 1 && b.toString('latin1', p + 1, p + 7) === 'vorbis' &&
-    b.readUInt32LE(p + 7) === 0 && b.readUInt32LE(p + 12) > 0 && (b[p + 29] & 1) === 1,
-    where + ': invalid Ogg/Vorbis header');
+  need(p >= 28 && b.length >= p + 30 && b.toString('latin1', 0, 4) === 'OggS' && b[4] === 0 && (b[5] & 3) === 2 &&
+    b.readUInt32LE(18) === 0 && b[26] > 0 && b[27] === 30 && b[p] === 1 && b.toString('latin1', p + 1, p + 7) === 'vorbis' &&
+    b.readUInt32LE(p + 7) === 0 && b.readUInt32LE(p + 12) > 0 && (b[p + 29] & 1) === 1, where + ': invalid Ogg/Vorbis header');
   return b[p + 11];
 }
 
 function braceEnd(text, start) {
   let depth = 0;
   for (const m of text.slice(start).matchAll(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[{}]/g))
-    if (m[0] === '{') depth++;
-    else if (m[0] === '}' && --depth === 0) return start + m.index + 1;
+    if (m[0] === '{') depth++; else if (m[0] === '}' && --depth === 0) return start + m.index + 1;
   return -1;
 }
 
@@ -169,14 +165,17 @@ function inspect({ references, calls, sfx, music, layout, cues, index, files, st
   }
 
   // Extra cues installed by _read_data must not shadow JSON ids.
-  const sfx2D = [];
-  for (const m of sfx.matchAll(/_cue_data\[\s*&?["'](\w+)["']\s*\]\s*=(?:\s*(\{|\w+(?=\s*(?:[;\r\n]|$))))?/g)) {
+  const sfx2D = [], cueRefs = id => [...sfx.matchAll(new RegExp(`(?:_cue_data|\\bcues)(?:\\[\\s*|\\.\\s*get\\s*\\(\\s*)&?["']${id}["']`, 'g'))].length;
+  for (const m of sfx.matchAll(/_cue_data\[\s*&?["'](\w+)["']\s*\]\s*=(?:\s*(\{|\w+(?=[ \t]*(?:#[^\r\n]*)?(?:[;\r\n]|$))))?/g)) {
     need(!ids.has(m[1]), 'duplicate runtime cue ' + m[1]);
     ids.add(m[1]);
     const def = m[2] && m[2] !== '{' && new RegExp(`\\b(?:const|var)\\s+${m[2]}\\s*(?::\\s*\\w+\\s*)?:?=\\s*\\{`).exec(sfx);
     const open = m[2] === '{' ? m.index + m[0].length - 1 : def ? def.index + def[0].length - 1 : -1;
     const end = open >= 0 ? braceEnd(sfx, open) : -1;
-    const bs = end > open ? [...sfx.slice(open, end).matchAll(/&?["']bus["']\s*:\s*([^,}]+)(?=[,}])/g)] : [];
+    const bare = def && [...sfx.matchAll(new RegExp(`_cue_data\\[\\s*&?["'](\\w+)["']\\s*\\]\\s*=\\s*${m[2]}(?=[ \\t]*(?:#[^\\r\\n]*)?(?:[;\\r\\n]|$))`, 'g'))];
+    const safe = end > open && END_STMT.test(sfx.slice(end)) && (bare ? [...sfx.matchAll(new RegExp(`\\b${m[2]}\\b`, 'g'))].length === 1 + bare.length &&
+      bare.every(b => cueRefs(b[1]) === 1) : cueRefs(m[1]) === 1);
+    const bs = safe ? [...sfx.slice(open, end).matchAll(/&?["']bus["']\s*:\s*([^,}]+)(?=[,}])/g)] : [];
     if (bs.length && bs.every(b => LIT_2D.test(b[1]))) sfx2D.push([open, end]);
   }
   for (const m of sfx.matchAll(/&?["']s["']\s*:\s*&?["']([^"']+)["']/g)) clips(m[1], 'sfx.gd', !sfx2D.some(([a, b]) => m.index >= a && m.index < b));

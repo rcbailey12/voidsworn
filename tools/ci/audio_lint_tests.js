@@ -189,6 +189,22 @@ plant((c, i, a) => {
     'func _install_merged():\n\t_cue_data["merged_probe"] = UI_BASE.merged({"bus": "weapons"})\n';
 }, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
 plant((c, i, a) => {
+  a.sfx = a.sfx.replace('_cue_data["shot_pass_by"] = PASS_BY_CUE',
+    '_cue_data["shot_pass_by"] = {"s": "ui_click_switch", "bus": "ui"}.merged({"bus": "weapons"}, true)');
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
+  a.sfx += '\nconst SHARED_UI := {"bus": "ui", "layers": [{"s": "ui_click_switch"}]}\n' +
+    'func _install_shared():\n\t_cue_data["shared_ui_probe"] = SHARED_UI\n\t_cue_data["shared_combat_probe"] = SHARED_UI.merged({"bus": "weapons"}, true)\n';
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
+  a.sfx += '\nfunc _install_mutated_inline():\n\t_cue_data["mut_inline_probe"] = {"bus": "ui", "layers": [{"s": "ui_click_switch"}]}\n' +
+    '\t_cue_data["mut_inline_probe"]["bus"] = "weapons"\n';
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
+  a.sfx += '\nconst MUT_BASE := {"bus": "ui", "layers": [{"s": "ui_click_switch"}]}\n' +
+    'func _install_mut_base():\n\t_cue_data["mut_a"] = MUT_BASE\n\t_cue_data["mut_b"] = MUT_BASE\n\t_cue_data["mut_b"]["bus"] = "weapons"\n';
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
   a.sfx += '\nfunc _probe_combat_clip():\n\tvar p := AudioStreamPlayer3D.new()\n\tp.stream = clips["ui_click_switch"][0]\n\tp.bus = "weapons"\n';
 }, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
 plant((c, i, a) => {
