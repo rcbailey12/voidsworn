@@ -1,5 +1,5 @@
 """Pure-CPU parity tests for Wave 4 pre-bake glow, baseColorFactor and margin parity (Refs #5194, #5225)."""
-import ast, importlib, os, sys, unittest
+import ast, importlib, json, os, sys, unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import MagicMock, patch
@@ -12,8 +12,8 @@ _W4_SUN = lambda p: (p is not None and getattr(p, 'AO_FLOOR', 0) == 71 / 255
 WAVE4 = {
     'voidsworn': ((('voidsworn_S10', 'V16_37'), ('voidsworn_S11', 'V15_37'), ('voidsworn_V18', 'V18_51'),
                    ('voidsworn_S8', 'V1b_r_23'), ('voidsworn_S9O', 'V14_23')), ('voidsworn_V17', 'V17_37'), _W4_SUN),
-    'hegemony': ((('hegemony_H9E', 'H9_23'), ('hegemony_IM5', 'H4_11'), ('hegemony_H8', 'H8_23'),
-                  ('hegemony_H7', 'H7_23')), ('hegemony_H10', 'H10_23'), _NN),
+    'hegemony': ((('hegemony_H9E', 'H9_23'), ('hegemony_H9E_gunship', 'h_vanguard_g'), ('hegemony_IM5', 'H4_11'),
+                  ('hegemony_H8', 'H8_23'), ('hegemony_H7', 'H7_23')), ('hegemony_H10', 'H10_23'), _NN),
     'eclipse': ((('deathless_E11', 'D22_23'), ('deathless_E12', 'D21_23'), ('deathless_E12_turreted', 'd_harvester_t'),
                  ('deathless_E13', 'D9_23'), ('deathless_E13_sentinel', 'd_scythe_s'), ('deathless_E14', 'D20_23'),
                  ('deathless_E14_guard', 'd_jackal_h')), ('deathless_E15', 'E15'), _NN),
@@ -232,6 +232,22 @@ class Wave4PrebakeParityTests(unittest.TestCase):
         exec(block, {'UNBAKED': False, 'export_map_policy': EMP, 'g': bad_doc, 'CODE': 'V16_37', 'die': died.append})
         exec(block, {'UNBAKED': True, 'export_map_policy': EMP, 'g': bad_doc, 'CODE': 'V16_37', 'die': died.append})
         self.assertEqual(len(died), 1)
+
+    def test_h9_gunship_stencil_and_finish_parity(self):
+        st = STACKS['hegemony']
+        gunship = json.loads((ROOT / 'tools' / 'recipe' / 'ships' / 'hegemony_H9E_gunship.json').read_text(encoding='utf-8'))
+        stencil = ''.join(ch for ch in str(gunship['cell']).upper() if ch in st._FONT)
+        self.assertEqual(stencil, 'H9')
+        self.assertNotEqual(stencil, 'H9HI')
+        clean = dict(R209_LOOK_VARIANT='', R209_PAINT_VARIANT='', R209_STAGE1='')
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': 'hegemony_H9E.json'}):
+            base_prof = st.for_ship('H9_23')
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': 'hegemony_H9E_gunship.json'}):
+            gun_prof = st.for_ship('h_vanguard_g')
+        self.assertIsNotNone(base_prof)
+        self.assertIsNotNone(gun_prof)
+        self.assertEqual((gun_prof.LAYERS, gun_prof.ZONES, gun_prof.AO_FLOOR),
+                         (base_prof.LAYERS, base_prof.ZONES, base_prof.AO_FLOOR))
 
 
 if __name__ == '__main__': unittest.main()

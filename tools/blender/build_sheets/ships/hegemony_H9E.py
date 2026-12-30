@@ -352,7 +352,19 @@ def viewport(K, HP, fid, x, side, slope):
                     aperture=0.5)
 
 
+def check_gunship(K):
+    # variants.build calls this after the sheet. T3 must exist before finish_shell lays its plates.
+    if any(p['kind'] == 'bay' for p in K.points):
+        raise ValueError('Vector has no hangar')
+    if [f['id'] for f in K.fitdata if f.get('slot') == 'T' and f['kind'] == 'gun'] != ['T1', 'T2', 'T3']:
+        raise ValueError('Vector needs three plasma lances in slot order')
+
+
+VARIANTS = {'h_vanguard_g': check_gunship}
+
+
 def fittings(K, HP):
+    gunship = K.variant == 'h_vanguard_g'
     for i, y in enumerate((1.92, -1.92), 1):
         x = 2.43
         deck = section(x)[1]
@@ -360,19 +372,28 @@ def fittings(K, HP):
               'hgrey2', r1=0.51, n=8, grp='hull')
         K.gun(f'T{i}', (x, y, deck + 0.325), 0, barrels=2, cal=0.085, blen=0.49,
               size=0.72, slot='T', weapon='turbo', inv='lance', note='one of the rules-listed Plasma lances')
+    if gunship:
+        # Same sleeve and supported ring as the forward pair. Give the plates a real keep-out.
+        x = -5.36
+        deck = section(x)[1]
+        K.cyl('H9E_lance_seat_3', (x, 0, deck - 0.06), (x, 0, deck + 0.20), 0.55,
+              'hgrey2', r1=0.51, n=8, grp='hull')
+        K.gun('T3', (x, 0, deck + 0.325), 0, barrels=2, cal=0.085, blen=0.49,
+              size=0.72, slot='T', weapon='turbo', inv='lance', note='Vector aft Plasma lance')
     # The rectangular exhaust check tests each opening against its own rim.
     for i, y in enumerate((1.50, 0.50, -0.50, -1.50), 1):
         K.engine(f'E{i}', (STERN + 0.02, y, -0.02), 0.30, 0.70, bell=1.0, body_r=0.40,
                  kw=dict(w=0.74, h=0.62), inv='engines', note='rectangular blue-white nozzle in the transom row')
     x = -5.36
-    K.organ('A1', HP.antenna(0.15, L=1.05, t=0.22), (x, 0, section(x)[1]), (0, 0, 1),
+    K.organ('A1', HP.antenna(0.15, L=1.05, t=0.22), (x, 1.405 if gunship else 0, section(x)[1]), (0, 0, 1),
             kind='antenna', inv='sensor_fin', what='one low sensor fin')
     for side, tag in ((1, 'p'), (-1, 's')):
-        x = -5.37
-        w = section(x)[0]
-        K._surface_part('D' + tag, HP.bay(0.37, 1.09), (x, side * w, 0.25), (0, side, 0), (1, 0, 0),
-                        'drone_doors', 'flush drone doors', 'bay', 'picture', 'one hangar, mirrored exit doors')
-        K.point('bay', 'hp_bay_' + tag, (x, side * (w + 0.064), 0.25), dir=(0, side, 0))
+        if not gunship:
+            x = -5.37
+            w = section(x)[0]
+            K._surface_part('D' + tag, HP.bay(0.37, 1.09), (x, side * w, 0.25), (0, side, 0), (1, 0, 0),
+                            'drone_doors', 'flush drone doors', 'bay', 'picture', 'one hangar, mirrored exit doors')
+            K.point('bay', 'hp_bay_' + tag, (x, side * (w + 0.064), 0.25), dir=(0, side, 0))
         x = 5.93
         tf = K.thruster('Q' + tag, (x, side * section(x)[0], -0.12), (0.40, side * 0.92, 0),
                         inv='thrusters', r=0.10)
@@ -435,7 +456,7 @@ def finish_shell(K, HP):
     for i, (hi, lo) in enumerate(zip(edges, edges[1:]), 1):
         for side in (1, -1):
             if i == 3:
-                # Break the aft blue waist race cleanly around the Dp/Ds drone bay doors at x = -5.37.
+                # Reserve the same service break on Vector's sealed flanks.
                 flank_light(K, '3a', side, hi - 0.145, -4.74)
                 flank_light(K, '3b', side, -6.00, lo + 0.23)
             else:
@@ -563,11 +584,12 @@ def meridian_trim(K, HP):
             K, 'H9E_fs_louver_waist_%s' % sn, p_w, (1.0, 0.0, 0.0), n_w,
             0.94, 0.28, slats=7, depth=0.048, sink=0.026, slat_deg=32.0, spine=True, scale=0.76,
         )
-        p_s, n_s = surf_deck(-5.36, side * 1.26)
-        ID.recessed_louver_bank(
-            K, 'H9E_fs_louver_stern_%s' % sn, p_s, (1.0, 0.0, 0.0), n_s,
-            1.16, 0.38, slats=8, depth=0.052, sink=0.028, slat_deg=32.0, spine=True, scale=0.80,
-        )
+        if side < 0 or K.variant != 'h_vanguard_g':  # Vector uses the port recess for its sensor.
+            p_s, n_s = surf_deck(-5.36, side * 1.26)
+            ID.recessed_louver_bank(
+                K, 'H9E_fs_louver_stern_%s' % sn, p_s, (1.0, 0.0, 0.0), n_s,
+                1.16, 0.38, slats=8, depth=0.052, sink=0.028, slat_deg=32.0, spine=True, scale=0.80,
+            )
         p_bf, n_bf, t_bf = surf_bevel(4.25, side, upper=True, frac=0.48)
         ID.recessed_louver_bank(
             K, 'H9E_fs_louver_bfwd_%s' % sn, p_bf, t_bf, n_bf,
@@ -597,7 +619,7 @@ def meridian_trim(K, HP):
         base_out=0.038, crown_out=0.062, sink=-0.024,
     )
     # 3c. Stern command deck armor frame, aft registry plate and flank registry plates.
-    p_cmd, n_cmd = surf_deck(-5.36, 0.0)
+    p_cmd, n_cmd = surf_deck(-5.36, 1.405 if K.variant == 'h_vanguard_g' else 0.0)
     ID.armor_plate_frame(
         K, 'H9E_fs_cmdframe', p_cmd, (1.0, 0.0, 0.0), n_cmd,
         length=1.34, width=0.56, border=0.056, height=0.036, sink=0.022, registry_bars=False, scale=0.76,
@@ -640,12 +662,13 @@ def meridian_trim(K, HP):
     # 5. Restrained cool blue-white naval approach markers (flanking Dp/Ds drone bay doors + bow/stern corners).
     for side in (1, -1):
         sn = 'p' if side > 0 else 's'
-        for k, mx in enumerate((-4.60, -6.12)):
-            p_m, n_m, t_m = surf_flank(mx, side, 0.25)
-            ID.naval_approach_marker(
-                K, 'H9E_fs_marker_bay%d_%s' % (k, sn), p_m, t_m, n_m,
-                length=0.14, width=0.048, height=0.026, sink=0.018,
-            )
+        if K.variant != 'h_vanguard_g':
+            for k, mx in enumerate((-4.60, -6.12)):
+                p_m, n_m, t_m = surf_flank(mx, side, 0.25)
+                ID.naval_approach_marker(
+                    K, 'H9E_fs_marker_bay%d_%s' % (k, sn), p_m, t_m, n_m,
+                    length=0.14, width=0.048, height=0.026, sink=0.018,
+                )
         for tag, mx, yin in (('bow', 5.74, 0.16), ('stern', -6.32, 0.22)):
             p_m, n_m = surf_deck(mx, side * (section(mx)[0] - 0.32 - yin))
             ID.naval_approach_marker(
@@ -676,7 +699,8 @@ def interior(K):
     K.room('plasma_distribution', 'magazine', -0.85, 0.30, 0.39, 0.88, -0.62, -0.47)
     K.room('reactor', 'core', -2.39, -0.92, -0.38, 0.38, -0.65, -0.45)
     K.room('engine_room', 'engroom', -6.60, -5.61, -1.08, 1.08, -0.15, 0.29)
-    K.room('drone_handling', 'hold', -5.58, -4.03, -1.24, 1.24, -0.15, 0.29)
+    store, kind = ('lance_magazine', 'magazine') if K.variant == 'h_vanguard_g' else ('drone_handling', 'hold')
+    K.room(store, kind, -5.58, -4.03, -1.24, 1.24, -0.15, 0.29)
     K.point('core', 'hp_core', (-1.68, 0, -0.52))
     K.armour('saddle', SHELL, 'inward shell and dark liner, behind the plate grid')
     K.armour('canyon walls and floor', SHELL, 'the canyon floor carries the plant; its walls shield it')
@@ -727,8 +751,29 @@ def build(K):
     K.change('3955: the separate bow block (narrower than the hull, a hair above the ridges, its aft wall closing the canyon) is gone; the hull and both ridges run on at the one ridge datum to the blunt bow face, the canyon closes in to the open-roofed ion trench, and the forward capacitor bank and power trunks feed the accelerator through a manifold at its back',
              'Ryan Dec 14: "it just looks like there\'s a little blue cap at the top of the ship", and "ensure that the change to spineguard still matches how the other ships in meridian function with the ion cannon": the same ion_trench, I1 slot and blunt bow face as H8, H10 and IM5, with IM5\'s bowframe')
     K.change('Flatten the deep keel and segment the light line.', 'Picket and Cordon set the faceted belly and panel language.')
-    K.change('Add launch origins to the two flush flank doors.', 'Both serve the one hangar already in the Vanguard rules.')
+    if K.variant == 'h_vanguard_g':
+        K.change('Use the aft magazine for T3. Move the sensor to port.', 'Vector trades its hangar for a third lance.')
+    else:
+        K.change('Add launch origins to the two flush flank doors.', 'Both serve the one hangar already in the Vanguard rules.')
     K.fix('2094 run 6: the saddle and jacket plates were bare raised tiles with no milled detail, unlike Picket H7 and Cordon H8',
           '3122 run 1: the same R540/R551 register as H7 and H8: milled service slots and counterbores with dark well floors and return walls cut into each plate')
     K.fix('2094 run 6: the 0.74 wide nozzles sat on a 1.0 pitch, so a doubled test mouth landed on its neighbour lip and the stage 7 self-test passed a broken export (failed on main too)',
           '3122: restored 0.74 by 0.62 rectangular mouths on a 1.00 pitch, in one flat row of four filling the transom')
+
+    # Keep the live kit's weapon, seam and point registration. The approved
+    # geometry already carries ribs, double decks, liner and machined fittings.
+    import importlib.util
+    from pathlib import Path
+    # Literal relative paths let stale_bakes trace both receiver packets.
+    root = Path(__file__).resolve().parent
+    files = ('h9_hybrid/install.py', 'h9_hybrid/surface.py', 'h9_hybrid/fittings.py',
+             'h9_hybrid/H9_23.npz', 'h9_hybrid/H9_23.json',
+             'h9_hybrid/h_vanguard_g.npz', 'h9_hybrid/h_vanguard_g.json')
+    for dependency in files:
+        if not (root / dependency).is_file():
+            raise FileNotFoundError(root / dependency)
+    path = root / files[0]
+    spec = importlib.util.spec_from_file_location('h9_install', path)
+    hybrid = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hybrid)
+    hybrid.install(K, kit)
