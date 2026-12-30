@@ -499,6 +499,58 @@ func _made_choices() -> void:
 	check(_word(_rows()[0], "consequence").text.contains(c.modName(c.RUN["inventory"][0])), "and the row names the one it takes")
 	c.RUN["inventory"] = []
 	check(await _shown(_made({"loseMod": 1, "relic": 1})) == [[true, ["crate", "+1"]]] and _word(_rows()[0], "consequence").text == "The keeper offers the salvage for free.", "with neither, the row says that the salvage is free")
+	# Issue 5125: 1-stop follow-ups draw 2 hexes (38 design px) and 2-stop follow-ups keep 3 hexes (58 design px).
+	var q1_opt := {"r": {"queue": {"evId": "x", "afterStops": 1}}}
+	var q2_opt := {"r": {"queue": {"evId": "x", "afterStops": 2}}}
+	var wq1_opt := {"r": {"fight": "eclipse", "winQueue": {"evId": "x", "afterStops": 1}}}
+	var wq2_opt := {"r": {"fight": "eclipse", "winQueue": {"evId": "x", "afterStops": 2}}}
+	check(ui._taught_chips(q1_opt)[0][4].get("next") == 1 and ui._taught_chips(q2_opt)[0][4].get("next") == 2, "queue passes exact stop count in next field")
+	check(ui._taught_chips(wq1_opt)[1][4].get("next") == 1 and ui._taught_chips(wq2_opt)[1][4].get("next") == 2, "winQueue passes exact stop count in next field")
+	var tender_ev: Dictionary = c.EVENTS.filter(func(ev: Dictionary) -> bool: return ev["id"] == "chain_tender_1")[0]
+	check(ui._taught_chips(tender_ev["o"][0])[1][4].get("next") == 2, "Ghost carrier escort passes next: 2")
+	await _shown(_made_all([q1_opt["r"], q2_opt["r"], wq1_opt["r"], wq2_opt["r"]]))
+	var stop_marks: Array[Equation.Mark] = []
+	for row: Node in _rows():
+		var found: Array = row.find_children("*", "Control", true, false).filter(func(item: Node) -> bool: return item is Equation.Mark and (item as Equation.Mark).kind == "next")
+		check(found.size() == 1, "each follow-up choice renders one next mark")
+		if not found.is_empty(): stop_marks.append(found[0] as Equation.Mark)
+	var w38 := float(Scale.px(38.0, ui.k))
+	var w58 := float(Scale.px(58.0, ui.k))
+	check(stop_marks.size() == 4 and stop_marks[0].stops == 1 and stop_marks[1].stops == 2 and stop_marks[2].stops == 1 and stop_marks[3].stops == 2, "next marks store 1 and 2 stops")
+	check(stop_marks.size() == 4 and stop_marks[0].custom_minimum_size.x == w38 and stop_marks[2].custom_minimum_size.x == w38, "1-stop next marks size to 38 design px")
+	check(stop_marks.size() == 4 and stop_marks[1].custom_minimum_size.x == w58 and stop_marks[3].custom_minimum_size.x == w58, "2-stop next marks preserve 58 design px width")
+	check(stop_marks.size() == 4 and stop_marks[0].custom_minimum_size.x < stop_marks[1].custom_minimum_size.x and stop_marks[2].custom_minimum_size.x < stop_marks[3].custom_minimum_size.x, "1-stop next mark is narrower than 2-stop")
+	var bool_pill := Equation._pill(ui, ["Follow-up", Color.WHITE, Color.WHITE, "Later encounter in 2 stops.", {"side": "gain", "next": true}], false)
+	var bool_found: Array = bool_pill.find_children("*", "Control", true, false).filter(func(item: Node) -> bool: return item is Equation.Mark and (item as Equation.Mark).kind == "next")
+	var bool_mark: Equation.Mark = bool_found[0] as Equation.Mark if not bool_found.is_empty() else null
+	check(bool_mark != null and bool_mark.stops == 2 and bool_mark.custom_minimum_size.x == w58, "bool next falls back safely to 2 stops (58 design px)")
+	bool_pill.free()
+	# Issue 5125: weakened boss-grade vault fight puts Weaker on cost side with good tone and one arrow; picket silenced: true stays gain.
+	c.RUN["flags"]["chain_vault_2"] = "silence"
+	var vault_ev: Dictionary = c.EVENTS.filter(func(ev: Dictionary) -> bool: return ev["id"] == "chain_vault_3")[0]
+	var vault_opt: Dictionary = vault_ev["o"][0]
+	var vault_chips: Array = ui._taught_chips(vault_opt)
+	check(c.eventFightWeakened(vault_opt["r"]) and vault_chips.size() == 3, "weakened chain_vault_3 has 3 pills")
+	check(vault_chips.map(func(chip: Array) -> Array: return chip.slice(0, 4)) == ui.main_taught_chips(vault_opt), "weakened chain_vault_3 keeps main's first 4 chip entries")
+	check(vault_chips[1][4] == {"side": "cost", "tone": &"good", "icon": "gate_skull", "word": "Weaker"}, "Guard weakened sits on cost side with good tone")
+	check(await _shown(vault_ev) == [[false, ["gate_skull", "Boss"]], [false, ["gate_skull", "Weaker"]], [true, ["refit", "+1"]]], "weakened vault fight draws [Boss, Weaker] dark and [+1 refit] light")
+	var vault_row: Control = _rows()[0]
+	var vault_pills: Array = _pills(vault_row)
+	var weaker_pill: Control = vault_pills[1]
+	check(weaker_pill.get_meta("t3_pill_tone", &"") == &"good", "Weaker pill wears good tone on dark face")
+	var vault_parts: Array = vault_row.find_child("Equation", true, false).find_children("*", "Control", true, false).filter(func(item: Node) -> bool: return item is Chip or item.has_meta("glyph"))
+	vault_parts.sort_custom(func(a: Control, b: Control) -> bool: return a.global_position.x < b.global_position.x)
+	var vault_order: Array = vault_parts.map(func(part: Control) -> String: return "arrow" if part.has_meta("glyph") else _words_of(part))
+	check(vault_order == ["Boss-grade battle", "Guard weakened", "arrow", "Win: salvage + refit"], "weakened vault fight draws one arrow between [Boss, Weaker] and [+1 refit]: %s" % [vault_order])
+	_pill_reads(weaker_pill, vault_chips[1][4], true, "weakened vault ")
+	var picket_ev: Dictionary = c.EVENTS.filter(func(ev: Dictionary) -> bool: return ev["id"] == "chain_vault_2")[0]
+	var picket_weaker: Array = ui._taught_chips(picket_ev["o"][0]).filter(func(chip: Array) -> bool: return chip[4].get("word", "") == "Weaker")
+	check(picket_weaker.size() == 1 and picket_weaker[0][4].get("side") == "gain", "picket silenced: true keeps Weaker on gain side")
+	check(await _shown(picket_ev) == [[false, ["hull", "bracket", "1/3", "-8%"]], [true, ["next"]], [true, ["gate_skull", "Weaker"]]], "picket silence keeps next and Weaker on gain side")
+	var picket_row: Control = _rows()[0]
+	var picket_found: Array = picket_row.find_children("*", "Control", true, false).filter(func(item: Node) -> bool: return item is Equation.Mark and (item as Equation.Mark).kind == "next")
+	var picket_mark: Equation.Mark = picket_found[0] as Equation.Mark if not picket_found.is_empty() else null
+	check(picket_mark != null and picket_mark.stops == 1 and picket_mark.custom_minimum_size.x == w38, "picket 1-stop follow-up draws 38 design px next mark")
 	sections += 1
 
 
