@@ -216,6 +216,7 @@ func _fit_width() -> void:
 		card.custom_minimum_size.x = card_w
 	var room := card_w - Kit.px(SIDE_PAD, k) * 2.0
 	_fit_names(room)
+	for entry: Dictionary in _card_layouts: _align_bars(entry, room)
 	if _dock_compact:
 		for well in _wells:
 			well.custom_minimum_size = Vector2(Kit.px(ART_W_DOCK, k), Kit.px(ART_H_DOCK.y, k))
@@ -438,11 +439,11 @@ func _card(ship: Dictionary, active: bool, is_flag: bool) -> Control:
 	var shield_bar: HBoxContainer = _bar("Shield", 1.0, SYTheme.GLACIER, bar_label_w) if has_shield else HBoxContainer.new()
 	shield_bar.name = "ShieldBar"
 	shield_bar.visible = has_shield
-	var slots_row := slot_row(C, ship, k, SYTheme.TEXT2)
+	var slots_row := slot_row(C, ship, k, SYTheme.TEXT2, bar_label_w, 8.0)
 
 	var layout_entry := {
 		"slot": slot, "foot": foot, "inset": inset, "col": col, "v_body": v_body, "h_body": h_body, "mid_col": mid_col, "bar_col": bar_col,
-		"class_line": class_line, "well": well, "hull_bar": hull_bar, "shield_bar": shield_bar, "slots_row": slots_row,
+		"class_line": class_line, "well": well, "hull_bar": hull_bar, "shield_bar": shield_bar, "slots_row": slots_row, "bar_label_w": bar_label_w,
 	}
 	_card_layouts.append(layout_entry)
 	_apply_card_layout(layout_entry)
@@ -509,6 +510,26 @@ func _apply_card_layout(entry: Dictionary) -> void:
 		well.size_flags_horizontal = SIZE_EXPAND_FILL
 		well.size_flags_vertical = SIZE_EXPAND_FILL
 		well.custom_minimum_size.x = 0.0
+	_align_bars(entry)
+
+
+func _align_bars(entry: Dictionary, room := -1.0) -> void:
+	var bar_w: float = entry["bar_label_w"]; var col_w := bar_w; var sep := 8.0
+	var slots_row: HBoxContainer = entry["slots_row"]; var slot_w := 50.0 if _dock_compact else bar_w; var slot_sep := 6.0 if _dock_compact else 8.0
+	if not _dock_compact and room > 0.0:
+		var tail: float = (slots_row.get_child(1) as Control).get_combined_minimum_size().x + (slots_row.get_child(2) as Control).get_combined_minimum_size().x
+		if float(Kit.px(col_w, k)) + float(Kit.px(sep, k)) * 2.0 + tail > room + 0.5:
+			var tight_w := 74.0 if bar_w > 60.0 else 50.0
+			if float(Kit.px(tight_w, k)) + float(Kit.px(6.0, k)) * 2.0 + tail <= room + 0.5:
+				col_w = tight_w; sep = 6.0; slot_w = tight_w; slot_sep = 6.0
+			else: slot_w = 50.0; slot_sep = 6.0
+	_set_row_cols(entry["hull_bar"], col_w, sep); _set_row_cols(entry["shield_bar"], col_w, sep); _set_row_cols(slots_row, slot_w, slot_sep)
+
+
+func _set_row_cols(row_box: HBoxContainer, label_w: float, sep: float) -> void:
+	if row_box.get_child_count() == 0: return
+	row_box.add_theme_constant_override("separation", Kit.px(sep, k))
+	(row_box.get_child(0) as Control).custom_minimum_size.x = Kit.px(label_w, k)
 
 
 static func _move_child(child: Node, target: Node) -> void:
@@ -549,15 +570,15 @@ func _lines(ship: Dictionary, d: Dictionary, hull: Dictionary, hull_word: String
 
 ## A ship's refit slots in one line, "Refits, two pips, 1/2": how many are taken and how many she has. Every screen that
 ## asks which ship should take a refit uses it.
-static func slot_row(campaign, ship: Dictionary, scale_k: float, ink: Color) -> HBoxContainer:
+static func slot_row(campaign, ship: Dictionary, scale_k: float, ink: Color, label_w := 50.0, sep := 6.0) -> HBoxContainer:
 	var total := int(campaign.z0(campaign.HULLS[ship["tpl"]].get("slots")))
 	var used: int = (ship["mods"] as Array).size() if ship.get("mods") is Array else 0
 	var line := HBoxContainer.new()
 	line.name = "SlotRow"
 	line.mouse_filter = MOUSE_FILTER_IGNORE
-	line.add_theme_constant_override("separation", Kit.px(6, scale_k))   # three slots still fit the narrowest card
+	line.add_theme_constant_override("separation", Kit.px(sep, scale_k))   # three slots still fit the narrowest card
 	var words := Kit.label("Grafts" if campaign._is_chorus() else "Refits", 17, scale_k, ink, null, false)
-	words.custom_minimum_size.x = Kit.px(50, scale_k)
+	words.custom_minimum_size.x = Kit.px(label_w, scale_k)
 	line.add_child(words)
 	line.add_child(T3.slot_pips(scale_k, used, total))
 	var figure := Kit.label("%d/%d" % [used, total], 17, scale_k, ink, Kit.mono_font(), false)

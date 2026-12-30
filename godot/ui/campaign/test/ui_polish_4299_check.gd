@@ -791,38 +791,28 @@ func _check_sale_strip(yard: Yard, at: String) -> void:
 
 
 func _check_strip_shieldless(tag: String) -> void:
-	for spec: Array in [["chorus", "matriarch", "b_razor", 78.0, false], ["eclipse", "sekhmar", "d_harvester", 54.0, false], ["sunward", "vex", "penitent", 54.0, true]]:
-		var fac: String = spec[0]; var adm: String = spec[1]; var tpl: String = spec[2]
-		var want_w: float = spec[3]; var want_sh: bool = spec[4]
+	for spec: Array in [["chorus", "matriarch", "b_brood", 78.0, false], ["eclipse", "sekhmar", "d_harvester", 54.0, false], ["sunward", "vex", "penitent", 54.0, true]]:
+		var fac: String = spec[0]; var adm: String = spec[1]; var tpl: String = spec[2]; var want_w: float = spec[3]; var want_sh: bool = spec[4]
 		_new_run(); C.META["admirals"][adm] = true; C.newRun(adm, fac); C.modal_d = null
-		var ship: Dictionary = C.newShip(tpl)
-		var uid := str(ship["uid"])
-		C.RUN["fleet"] = [ship]; C.RUN["flagUid"] = uid
+		var ship: Dictionary = C.newShip(tpl); var uid := str(ship["uid"]); C.RUN["fleet"] = [ship]; C.RUN["flagUid"] = uid
 		var strip := Yard.FleetCardStrip.new()
-		root.add_child(strip)
-		strip.setup(C, ui.k)
-		strip.size = Vector2(ui.px(900), ui.px(240))
-		strip.show_fleet(C.RUN["fleet"], uid, uid)
-		await _frames(3)
-		var card: Button = strip.card_for(uid)
+		root.add_child(strip); strip.setup(C, ui.k); strip.size = Vector2(ui.px(900), ui.px(240)); strip.show_fleet(C.RUN["fleet"], uid, uid); await _frames(3)
+		var card: Button = strip.card_for(uid); var at := "%s, strip %s" % [tag, fac]
 		var shield_bar: Control = card.find_child("ShieldBar", true, false) as Control
-		var hull_lbl := (card.find_child("HullBar", true, false) as Control).get_child(0) as Label
-		var at := "%s, strip %s" % [tag, fac]
+		var hull_bar: Control = card.find_child("HullBar", true, false) as Control; var slots_row: Control = card.find_child("SlotRow", true, false) as Control
+		var track_x: float = (hull_bar.get_child(1) as Control).global_position.x; var pips_x: float = (slots_row.get_child(1) as Control).global_position.x
 		check(shield_bar != null and shield_bar.visible == want_sh, at + ": ShieldBar visibility matches shMax")
+		check(is_equal_approx((hull_bar.get_child(0) as Label).custom_minimum_size.x, float(Yard.Kit.px(want_w, ui.k)))
+			and absf(track_x - pips_x) <= 1.0 and card.get_global_rect().grow(1.0).encloses(slots_row.get_global_rect()),
+			"%s: HullBar track (%.1f) aligns with SlotRow pips (%.1f) inside card" % [at, track_x, pips_x])
 		strip.set_dock_compact(true); await _frames(2)
-		check(shield_bar != null and shield_bar.visible == want_sh, at + ": compact layout keeps ShieldBar visibility")
+		check(shield_bar != null and shield_bar.visible == want_sh and is_equal_approx((slots_row.get_child(0) as Control).custom_minimum_size.x, float(Yard.Kit.px(50.0, ui.k)))
+			and card.get_global_rect().grow(1.0).encloses(slots_row.get_global_rect()), at + ": compact keeps ShieldBar state and compact SlotRow")
 		strip.set_dock_compact(false); await _frames(2)
-		check(is_equal_approx(hull_lbl.custom_minimum_size.x, float(Yard.Kit.px(want_w, ui.k))),
-			"%s: HullBar label width is %.0fd (got %.1f)" % [at, want_w, hull_lbl.custom_minimum_size.x])
-		if fac == "chorus":
-			var probe: HBoxContainer = strip._bar("Shield", 1.0, SYTheme.GLACIER, 78.0)
-			check(is_equal_approx((probe.get_child(0) as Label).custom_minimum_size.x, hull_lbl.custom_minimum_size.x),
-				at + ": Carapace bar label width aligns with uniform 78d width")
-			probe.free()
 		var lines: Array = strip._facts[uid]
-		check(str(lines[0]).contains("Shield ") == want_sh and str(lines[1]).contains("Shield ") == want_sh
-			and not str(lines[0]).contains("Shield 0") and not str(lines[1]).contains("Shield 0"),
-			at + ": summary matches shield presence (%s)" % str(lines[0]))
+		check(absf((hull_bar.get_child(1) as Control).global_position.x - (slots_row.get_child(1) as Control).global_position.x) <= 1.0
+			and str(lines[0]).contains("Shield ") == want_sh and str(lines[1]).contains("Shield ") == want_sh and not str(lines[0]).contains("Shield 0") and not str(lines[1]).contains("Shield 0"),
+			at + ": restored vertical aligns and summary matches shield presence")
 		strip.queue_free(); await _frames(2)
 
 

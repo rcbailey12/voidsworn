@@ -270,36 +270,25 @@ func _card(card: Button, ship: Dictionary, count: int, tag: String) -> void:
 
 func _wide_hull_and_units() -> void:
 	_start(2, false, false)
-	var dread: Dictionary = C.newShip("ascendant")
-	dread["mk"] = 3; dread["mods"] = ["prow", "prow"]
+	var dread: Dictionary = C.newShip("ascendant"); dread["mk"] = 3; dread["mods"] = ["prow", "prow"]
 	C.RUN.fleet[0] = dread; C.RUN.flagUid = dread["uid"]; C.RUN.aspect = "bulwark"; C.RUN.cpCap = 40
-	var full: float = float(C.derive(dread)["maxHp"])
-	dread["hp"] = 1000.0
-	C.shipyardScreen(C.yard_node)
+	var full: float = float(C.derive(dread)["maxHp"]); dread["hp"] = 1000.0; C.shipyardScreen(C.yard_node)
 	check(full >= 1000.0, "4-digit dreadnought hull fixture (%.0f)" % full)
 	for combo: Array in [[HD, 1.0], [Vector2i(2560, 1440), 1.0], [Vector2i(3440, 1440), 1.3], [Vector2i(3440, 1440), 1.4], [Vector2i(5120, 2160), 1.3]]:
-		await _render(combo[0], combo[1])
-		var tag := "4-digit %s x%s" % [combo[0], combo[1]]
+		await _render(combo[0], combo[1]); var tag := "4-digit %s x%s" % [combo[0], combo[1]]
 		check(yard._fleet_scroll is Yard.YardFleetColumn, tag + " uses YardFleetColumn")
 		if not (yard._fleet_scroll is Yard.YardFleetColumn): continue
 		var card: Button = yard._fleet_scroll.card_for(str(dread["uid"]))
-		var hull_lbl := card.get_node("HullLeft") as Label
-		var slots := card.get_node("RefitSlots") as Control
-		var shield_lbl := card.get_node("ShieldPool") as Label
-		var repair := card.get_node("CardRepair") as Button
-		check(hull_lbl.text == "1000/%s" % C.hull_text(full) and not hull_lbl.get_global_rect().intersects(slots.get_global_rect())
-			and not slots.get_global_rect().intersects(repair.get_global_rect()) and card.get_global_rect().grow(1).encloses(repair.get_global_rect()),
-			tag + " 4-digit hull clears RefitSlots and CardRepair fits")
-		check(shield_lbl.horizontal_alignment == HORIZONTAL_ALIGNMENT_RIGHT and repair.text.ends_with(" cr"),
-			tag + " ShieldPool right-aligned and cr unit: " + repair.text)
+		var hl := card.get_node("HullLeft") as Label; var sl := card.get_node("RefitSlots") as Control
+		var sh := card.get_node("ShieldPool") as Label; var rp := card.get_node("CardRepair") as Button
+		check(hl.text == "1000/%s" % C.hull_text(full) and not hl.get_global_rect().intersects(sl.get_global_rect())
+			and not sl.get_global_rect().intersects(rp.get_global_rect()) and card.get_global_rect().grow(1).encloses(rp.get_global_rect()), tag + " 4-digit hull clears RefitSlots and CardRepair fits")
+		check(sh.horizontal_alignment == HORIZONTAL_ALIGNMENT_RIGHT and rp.text.ends_with(" cr"), tag + " ShieldPool right-aligned and cr unit: " + rp.text)
 	_start(2, true, false)
-	C.RUN.fleet[0] = C.newShip("b_brood"); C.RUN.flagUid = C.RUN.fleet[0]["uid"]; C.RUN.fleet[0]["hp"] = 100.0; C.RUN.cpCap = 40
-	C.shipyardScreen(C.yard_node)
+	C.RUN.fleet[0] = C.newShip("b_brood"); C.RUN.flagUid = C.RUN.fleet[0]["uid"]; C.RUN.fleet[0]["hp"] = 100.0; C.RUN.cpCap = 40; C.shipyardScreen(C.yard_node)
 	await _render(HD, 1.0)
-	var bio_card: Button = yard._fleet_scroll.card_for(str(C.RUN.fleet[0]["uid"]))
-	var bio_repair := bio_card.get_node("CardRepair") as Button
-	check(bio_repair.text.ends_with(" bio") and bio_card.get_global_rect().grow(1).encloses(bio_repair.get_global_rect()),
-		"Chorus CardRepair shows bio unit inside card: " + bio_repair.text)
+	var bc: Button = yard._fleet_scroll.card_for(str(C.RUN.fleet[0]["uid"])); var br := bc.get_node("CardRepair") as Button
+	check(br.text.ends_with(" bio") and bc.get_global_rect().grow(1).encloses(br.get_global_rect()), "Chorus CardRepair shows bio unit inside card: " + br.text)
 
 
 func _proof(dir: String) -> void:
