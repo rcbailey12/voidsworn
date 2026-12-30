@@ -25,10 +25,11 @@ func _meeting(n: Dictionary) -> bool:
 func danger(n: Dictionary) -> Dictionary:
 	return _danger(n, _meeting(n))
 
-func _danger(n: Dictionary, hunter: bool) -> Dictionary:
+func _danger(n: Dictionary, hunter: bool, projected_kind: String = "") -> Dictionary:
 	var t = n["type"]
 	if not (t in ["battle", "elite", "boss"]) and not hunter: return {}   # issue 1175: he can hold a rest or event stop in column 4
-	var R = C.TB["RAMP"]; var s = int(C.RUN["sector"]); var kind = C.battle_node_kind(n, hunter)
+	var R = C.TB["RAMP"]; var s = int(C.RUN["sector"])
+	var kind: String = projected_kind if projected_kind != "" else str(C.battle_node_kind(n, hunter))
 	var P = fleet_power()
 	var mod = n.get("mod") if kind != "boss" else null
 	var teaching := BattleAPI.RulesScript.is_teaching_encounter(C.node_teaching_battle(n, kind))
@@ -119,6 +120,7 @@ func path_stats(p: Array) -> Dictionary:
 	var hunter_met: bool = not hunter_live
 	var clock: float = float(C.hunterClockGet())
 	var strike: bool = bool(C.jt(C.RUN.get("hunterStrike")))
+	var pending_ambush: bool = bool(C.jt(C.RUN.get("ambush")))
 	var clock_mult := float(C.or_(View.hunter_beh(C, N).get("clock"), 1)) if hunter_live else 1.0
 	var c4 := float(C.RUN["map"]["cols"].size() - 3)
 	var st = {"fights": 0, "elites": 0, "repairs": 0, "shops": 0, "events": 0, "boons": 0, "refits": 0, "credits": 0, "relics": 0, "danger": 0.0, "worst": 0, "worst_name": "None", "running": [], "repair_before_boss": false}
@@ -140,9 +142,14 @@ func path_stats(p: Array) -> Dictionary:
 				clock = float(C.clampv(C.jsround((clock + clock_mult) * 2.0) / 2.0, 0, C.HUNTER_CLOCK))
 				if clock >= float(C.HUNTER_CLOCK):
 					strike = true
+			# Issue 5153: one armed ambush promotes only the first unfinished non-Hunter ordinary patrol.
+			var promoted: bool = pending_ambush and not meeting and not C.jt(n.get("done")) and t == "battle"
+			if promoted:
+				pending_ambush = false
+			var kind: String = "elite" if (t == "elite" or meeting or promoted) else str(t)
 			st["fights"] += 1
-			if t == "elite" or meeting: st["elites"] += 1; st["relics"] += 1
-			var d := _danger(n, meeting)
+			if kind == "elite": st["elites"] += 1; st["relics"] += 1
+			var d := _danger(n, meeting, kind)
 			if not d.is_empty():
 				st["danger"] += d["ratio"]; var bi = band_index(d["band"])
 				if bi > st["worst"] or st["worst_name"] == "None":

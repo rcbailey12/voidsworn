@@ -84,6 +84,7 @@ func _run() -> void:
 	await _hover_sync()
 	await _diamonds()
 	await _invariance()
+	_ambush_once()
 	await _r177()
 	await _scales()
 	await _hurt()
@@ -552,6 +553,129 @@ func _invariance() -> void:
 		_check(n > 3 and _snapshot() == before, "I hovering, focusing and leaving every stop (%d) and row changes no save, random number, uid or Hunter (clock %s, strike %s)" % [n, str(sc[0]), str(sc[1])])
 	_hunter(0.0, false)
 	await _refresh()
+
+
+# ---------------------------------------------------------------- A: issue 5153 single-use ambush route intel
+func _ambush_fixture(src_c, src_intel) -> Array:
+	var fc = Campaign.new(); var ferr: String = fc.load_tables()
+	_check(ferr == "", "A isolated fixture loads tables (%s)" % ferr)
+	if ferr != "": return []
+	fc.persist_on = false; fc.fixed_clock = true; fc.teaching_tips = false
+	fc.RUN = src_c.RUN.duplicate(true)
+	fc.SAVED_RUN = src_c.SAVED_RUN.duplicate(true) if src_c.SAVED_RUN != null else null
+	fc.rng.rng_s = src_c.rng.rng_s; fc.UID = src_c.UID
+	fc.RUN["sector"] = 2; fc.RUN["heat"] = []; fc.RUN["eventQueue"] = []; fc.RUN.erase("teachingGate")
+	var fi = Map3D.Intel.new(fc); fi.ai_level = src_intel.ai_level
+	return [fc, fi]
+func _set_ambush_map(col_types: Array, edges: Array, ambush, pos := "1-0") -> void:
+	var cols := []
+	for ci in col_types.size():
+		var col := []; var ts: Array = col_types[ci]
+		for ri in ts.size():
+			col.append({"id": "%d-%d" % [ci, ri], "col": ci, "row": ri, "n": ts.size(), "y": (float(ri) + 0.5) / float(ts.size()), "type": str(ts[ri]), "done": false})
+		cols.append(col)
+	c.RUN["map"] = {"fac": c.RUN["map"]["fac"], "cols": cols, "edges": edges.duplicate(true)}; c.RUN["pos"] = pos
+	if ambush == null: c.RUN.erase("ambush")
+	else: c.RUN["ambush"] = ambush
+func _ambush_snap() -> Array: return [_snapshot(), JSON.stringify(c._enc(c.RUN)), c.RUN.duplicate(true)]
+func _ambush_same(b: Array) -> bool: return _snapshot() == b[0] and JSON.stringify(c._enc(c.RUN)) == b[1] and c.RUN == b[2]
+func _ambush_counts(st: Dictionary, f: int, e: int, r: int, v: int) -> bool: return st["fights"] == f and st["elites"] == e and st["relics"] == r and st["value"] == v
+func _ambush_inc(st: Dictionary, i: int) -> float: return float(st["running"][i]["danger"]) - (float(st["running"][i - 1]["danger"]) if i > 0 else 0.0)
+func _ambush_stats(path: Array, tag: String) -> Dictionary:
+	var s0 := _ambush_snap(); var a: Dictionary = intel.path_stats(path); var ok1 := _ambush_same(s0)
+	var b: Dictionary = intel.path_stats(path)
+	_check(ok1 and _ambush_same(s0) and a == b, "A %s: two path_stats reads match and keep snapshot/RUN/RNG invariant" % tag)
+	return a
+func _ambush_walk_ok(path: Array, want_id: String, tag: String) -> void:
+	var s0 := _ambush_snap(); var walk: Dictionary = intel.hunter_walk(path); var ok_ro := _ambush_same(s0)
+	var ref := _rules_walk(path)
+	var clocks: Array = walk["steps"].map(func(s): return float(s["clock"]))
+	var meets: int = walk["steps"].filter(func(s): return bool(s["meeting"])).size()
+	_check(ok_ro and walk["hunter_node_id"] == want_id and walk["hunter_node_id"] == ref["hunter"] and walk["armed_id"] == ref["armed"] and clocks == ref["clocks"] and meets == 1,
+		"A %s: hunter_walk matches rules with 1 meeting at %s" % [tag, want_id])
+func _ambush_once() -> void:
+	var orig_c = c; var orig_intel = intel; var orig_snap := _snapshot(); var orig_run := JSON.stringify(c._enc(c.RUN))
+	var pair := _ambush_fixture(orig_c, orig_intel)
+	if pair.is_empty(): return
+	c = pair[0]; intel = pair[1]
+	var lin := [["0-0", "1-0"], ["1-0", "2-0"], ["2-0", "3-0"], ["3-0", "4-0"], ["4-0", "5-0"], ["5-0", "6-0"]]
+	var fork_e := [["0-0", "1-0"], ["1-0", "2-0"], ["1-0", "2-1"], ["2-0", "3-0"], ["2-1", "3-0"], ["3-0", "4-0"], ["4-0", "5-0"], ["5-0", "6-0"]]
+	var base := [["shipyard"], ["battle"], ["battle"], ["battle"], ["drydock"], ["shipyard"], ["boss"]]
+	var el_cols := [["shipyard"], ["battle"], ["elite"], ["battle"], ["drydock"], ["shipyard"], ["boss"]]
+	var full := ["2-0", "3-0", "4-0", "5-0", "6-0"]; var p_ev := ["2-1", "3-0", "4-0", "5-0", "6-0"]
+	_hunter(0.0, false, 2.0)
+	var hr = c.hunterRead()
+	_check(hr is Dictionary and is_equal_approx(float(hr["met"]), 2.0), "A Sector 2 fixture has met == 2 commander")
+	# 1. Clear baseline B_2/B_3 via public danger(n) before armed snapshot, then clear (false and absent) prefix.
+	_set_ambush_map(base, lin, false)
+	var b2 := float(intel.danger(c.findNode("2-0"))["ratio"]); var b3 := float(intel.danger(c.findNode("3-0"))["ratio"])
+	_check(b2 > 0.0 and b3 > 0.0, "A clear Sector 2 patrols yield positive baseline ratios")
+	for cv in [false, null]:
+		_set_ambush_map(base, lin, cv)
+		var sc := _ambush_stats(["2-0", "3-0"], "clear %s" % str(cv))
+		_check(_ambush_counts(sc, 2, 0, 0, 0) and is_equal_approx(_ambush_inc(sc, 0), b2) and is_equal_approx(_ambush_inc(sc, 1), b3),
+			"A clear (%s) prefix prices B_2 then B_3 with 0 elites/relics/value" % str(cv))
+	# 2. Armed prefix, standalone danger(n), and full route via routes_through.
+	_set_ambush_map(base, lin, true)
+	var st_pre := _ambush_stats(["2-0", "3-0"], "armed prefix")
+	_check(_ambush_counts(st_pre, 2, 1, 1, 4) and c.RUN.get("ambush") == true and is_equal_approx(_ambush_inc(st_pre, 0), 1.3125 * b2) and is_equal_approx(_ambush_inc(st_pre, 1), b3),
+		"A armed prefix: 1.3125 B_2 then B_3, 1 elite/relic, value 4, live flag armed")
+	var sd0 := _ambush_snap(); var solo3 := float(intel.danger(c.findNode("3-0"))["ratio"])
+	_check(_ambush_same(sd0) and is_equal_approx(solo3, 1.3125 * b3), "A standalone danger(n) keeps reading live ambush")
+	var st_full := _ambush_stats(full, "armed full")
+	var sr0 := _ambush_snap(); var rts: Array = intel.routes_through("2-0")
+	var ww: int = maxi(int(intel.band_index(intel._danger(c.findNode("2-0"), false, "elite")["band"])), int(intel.band_index(intel._danger(c.findNode("3-0"), false, "battle")["band"])))
+	_check(_ambush_same(sr0) and rts.size() == 1 and rts[0]["name"] == "Safest" and rts[0]["st"] == st_full and _ambush_counts(st_full, 2, 1, 1, 6)
+		and st_full["repairs"] == 2 and st_full["shops"] == 1 and bool(st_full["repair_before_boss"]) and is_equal_approx(_ambush_inc(st_full, 0), 1.3125 * b2)
+		and is_equal_approx(_ambush_inc(st_full, 1), b3) and ww >= 0 and st_full["worst"] == ww and st_full["worst_name"] == Map3D.Intel.BANDS[ww][1],
+		"A full armed route: Safest only, value 6, 2 repairs, 1 shop, repair_before_boss, worst band")
+	# 3. Shared 3-0 after ordinary vs event sibling in both orders.
+	_set_ambush_map([["shipyard"], ["battle"], ["battle", "event"], ["battle"], ["drydock"], ["shipyard"], ["boss"]], fork_e, true)
+	for run_ord in [[full, p_ev, "ord-first"], [p_ev, full, "ev-first"]]:
+		var m := {}
+		for p in [run_ord[0], run_ord[1]]: m[p[0]] = _ambush_stats(p, "sibling %s %s" % [run_ord[2], p[0]])
+		var so: Dictionary = m["2-0"]; var se: Dictionary = m["2-1"]
+		_check(_ambush_counts(so, 2, 1, 1, 6) and is_equal_approx(_ambush_inc(so, 0), 1.3125 * b2) and is_equal_approx(_ambush_inc(so, 1), b3)
+			and _ambush_counts(se, 1, 1, 1, 7) and se["events"] == 1 and is_zero_approx(_ambush_inc(se, 0)) and is_equal_approx(_ambush_inc(se, 1), 1.3125 * b3),
+			"A shared 3-0 (%s): ordinary pays at 2-0, event pays at 3-0" % run_ord[2])
+	# 4. Native Elite then ordinary preserves ambush (2 opportunities).
+	_set_ambush_map(el_cols, lin, true)
+	var st_el := _ambush_stats(["2-0", "3-0"], "native elite then patrol")
+	_check(_ambush_counts(st_el, 2, 2, 2, 8) and is_equal_approx(_ambush_inc(st_el, 0), 1.3125 * b2) and is_equal_approx(_ambush_inc(st_el, 1), 1.3125 * b3),
+		"A native Elite preserves pending ambush for ordinary 3-0")
+	# 5. Early Hunter strike on ordinary then ordinary (2 opportunities, 1 Hunter) and Hunter on native Elite counts once.
+	_set_ambush_map(base, lin, true); _hunter(1.0, true, 1.0); _ambush_walk_ok(full, "2-0", "early strike")
+	var h2 := float(intel._danger(c.findNode("2-0"), true)["ratio"]); var h3 := float(intel._danger(c.findNode("3-0"), true)["ratio"])
+	var st_hs := _ambush_stats(["2-0", "3-0"], "hunter strike then patrol")
+	_check(_ambush_counts(st_hs, 2, 2, 2, 8) and h2 > 1.3125 * b2 and is_equal_approx(_ambush_inc(st_hs, 0), h2)
+		and is_equal_approx(_ambush_inc(st_hs, 1), 1.3125 * b3) and _ambush_inc(st_hs, 1) < h3, "A early Hunter strike owns 2-0 with Hunter modifiers, ambush owns 3-0 without them")
+	_set_ambush_map(el_cols, lin, true)
+	var st_he := _ambush_stats(["2-0"], "hunter on native elite"); var st_he2 := _ambush_stats(["2-0", "3-0"], "hunter native elite then patrol")
+	_check(_ambush_counts(st_he, 1, 1, 1, 4) and _ambush_counts(st_he2, 2, 2, 2, 8) and is_equal_approx(_ambush_inc(st_he2, 0), h2) and is_equal_approx(_ambush_inc(st_he2, 1), 1.3125 * b3),
+		"A Hunter on native Elite counts once and preserves ambush")
+	# 6. Unmet Hunter at column-4 Drydock, then yard and gate.
+	_set_ambush_map(base, lin, true, "3-0"); _hunter(0.0, false, 1.0); _ambush_walk_ok(["4-0", "5-0", "6-0"], "4-0", "col4 drydock")
+	var h4 := float(intel._danger(c.findNode("4-0"), true)["ratio"]); var st_d4 := _ambush_stats(["4-0", "5-0", "6-0"], "col4 hunter drydock")
+	_check(_ambush_counts(st_d4, 1, 1, 1, 6) and st_d4["repairs"] == 2 and st_d4["shops"] == 1 and bool(st_d4["repair_before_boss"])
+		and is_equal_approx(_ambush_inc(st_d4, 0), h4) and is_zero_approx(_ambush_inc(st_d4, 1)) and is_zero_approx(_ambush_inc(st_d4, 2)),
+		"A unmet Hunter at col-4 Drydock keeps repairs/shop with no extra Elite at yard or gate")
+	# 7. Repair or event then ordinary, gate alone, and retreat rearm on a fresh fixture.
+	_hunter(0.0, false, 2.0)
+	_set_ambush_map([["shipyard"], ["battle"], ["drydock", "event"], ["battle"], ["drydock"], ["shipyard"], ["boss"]], fork_e, true)
+	for svc in [["2-0", 1, 0, 4, "repair"], ["2-1", 0, 1, 5, "event"]]:
+		var ss := _ambush_stats([svc[0], "3-0"], "%s then patrol" % svc[4])
+		_check(_ambush_counts(ss, 1, 1, 1, svc[3]) and ss["repairs"] == svc[1] and ss["events"] == svc[2]
+			and is_zero_approx(_ambush_inc(ss, 0)) and is_equal_approx(_ambush_inc(ss, 1), 1.3125 * b3), "A %s then ordinary consumes ambush on 3-0" % svc[4])
+	var st_gate := _ambush_stats(["6-0"], "gate alone")
+	_check(_ambush_counts(st_gate, 0, 0, 0, 0) and is_zero_approx(float(st_gate["danger"])) and st_gate["worst_name"] == "None" and c.RUN.get("ambush") == true,
+		"A gate alone adds zero fights and keeps ambush armed")
+	var pair2 := _ambush_fixture(orig_c, orig_intel)
+	if not pair2.is_empty():
+		c = pair2[0]; intel = pair2[1]; _hunter(0.0, false, 2.0); _set_ambush_map(base, lin, false); c.RUN["ambush"] = true
+		var st_re := _ambush_stats(["2-0", "3-0"], "retreat rearm")
+		_check(st_re == st_pre and c.RUN.get("ambush") == true, "A rearming a fresh fixture reproduces the armed prefix")
+	c = orig_c; intel = orig_intel
+	_check(_snapshot() == orig_snap and JSON.stringify(c._enc(c.RUN)) == orig_run, "A original harness run, RNG, UID and picked state stay untouched")
 
 
 # ---------------------------------------------------------------- R: R177 Say Less
