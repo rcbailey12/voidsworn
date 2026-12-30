@@ -62,7 +62,7 @@ func step(fx, ship) -> void:
 	var rel := _rel_t0 >= 0.0 and age >= 0.0 and age < 0.40
 	if not rel: _rel_t0 = -1.0
 	var cf := bool(fx.reduce_flashing)
-	var cm := bool(fx.reduce_motion) or ship._reduce_motion()
+	var cm: bool = bool(fx.reduce_motion) or bool(ship._reduce_motion())
 	var wave := smoothstep(0.0, 0.12, age) if age < 0.12 else 1.0 - smoothstep(0.12, 0.40, age)
 	var hidden: bool = ship._view != null and not ship._view.visible
 	var pearl: bool = not hidden and rel and _rel_pearl and _cam(fx) != null and not cf and not cm
@@ -73,8 +73,8 @@ func step(fx, ship) -> void:
 	_update_marks(fx, ship, 0.0 if hidden or pearl else ((0.65 if cm else wave) if rel else (1.0 if _armed else 0.0)), 0.60 if rel and cf else 1.0)
 func _update_marks(fx, ship, env: float, light_k: float) -> void:
 	var sv = ship._view
-	var won := sv == null or (is_instance_valid(sv.marker) and sv.marker.visible) or (is_instance_valid(sv.ring) and sv.ring.visible)
-	var fade := 0.0 if env <= 0.0 or not won else clampf((1.0 if sv == null else float(sv._cut_overlay_alpha) * float(sv._board_mark_alpha)) * env * light_k, 0.0, 1.0)
+	var won: bool = sv == null or (is_instance_valid(sv.marker) and sv.marker.visible) or (is_instance_valid(sv.ring) and sv.ring.visible)
+	var fade: float = 0.0 if env <= 0.0 or not won else clampf((1.0 if sv == null else float(sv._cut_overlay_alpha) * float(sv._board_mark_alpha)) * env * light_k, 0.0, 1.0)
 	if fade <= 0.001:
 		for m in _pairs:
 			if is_instance_valid(m): m.visible = false
@@ -132,7 +132,7 @@ func _sync_proxy(ship, env: float) -> void:
 			_zero_mat = LOOK.duplicate() as ShaderMaterial
 			_zero_mat.set_shader_parameter("fade", 0.0)
 		_proxy_mat.set_shader_parameter("fade", clampf(env, 0.0, 1.0))
-		var fresh := not is_instance_valid(_proxy) or _proxy.is_queued_for_deletion() or _proxy.get_parent() != src
+		var fresh: bool = not is_instance_valid(_proxy) or _proxy.is_queued_for_deletion() or _proxy.get_parent() != src
 		if fresh:
 			_clear_proxy()
 			_proxy = _new_mi("fx_phase_fold", src)

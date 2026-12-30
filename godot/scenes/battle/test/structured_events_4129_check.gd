@@ -325,7 +325,7 @@ func _check_phase_fold(b, p_id: String, e_id: String) -> void:
 	_check(is_equal_approx(f._rel_t0, t0) and not f._rel_pearl and f._proxy == null, "fold live comfort toggle drops pearl without restarting")
 	b.gfx.step(0.40)
 	b.gfx.reduce_flashing = false
-	var mats_ok := e_ship.meshes.map(mat_sig) == snap
+	var mats_ok: bool = e_ship.meshes.map(mat_sig) == snap
 	b.gfx.sync_ship(e_id, {"fold": true})
 	b.gfx.remove_ship(e_id)
 	_check(mats_ok and sv.find_children("fx_phase_fold*", "", true, false).is_empty(), "fold keeps hull materials untouched and tears down cleanly")
