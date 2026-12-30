@@ -228,9 +228,108 @@ func _check_structured_playback() -> void:
 	# 14. Runtime verification of the 3 P0 stale-Esc copy fixes (no source-text file reads).
 	_check_stale_esc_copy(b, p_id)
 	_check_readouts(b, p_id)
+	await _check_phase_fold(b, p_id, e_id)
 
 	b.queue_free()
 	await process_frame
+
+
+func _fold_miss(b, e_id: String) -> void:
+	b._reset_batch_callouts()
+	await b._play_event({"t": "death_save", "unit": e_id, "kind": "fold_miss", "hp": 16.0})
+
+
+func _check_phase_fold(b, p_id: String, e_id: String) -> void:
+	if b.gfx == null: return
+	var e_ship = b.gfx.ship(e_id)
+	var sv = b.views.get(e_id)
+	var eu = b.api.unit(e_id)
+	var f = e_ship._fold
+	_check(b.api.view()["units"].all(func(u): return u.has("fold") and u["fold"] == false), "fold view export defaults false")
+	eu["fold"] = true
+	_check(b.api.view()["units"].any(func(u): return str(u["id"]) == e_id and u.get("fold") == true), "fold view export reflects true")
+	e_ship.wait_damage(b.gfx, Time.get_ticks_msec() + 2000)
+	b.gfx.manual = true
+	b.gfx.sync_ship(e_id, {"hp": eu["maxHp"], "maxHp": eu["maxHp"]})
+	for _i in 3: b.gfx.step(1.0)
+	var mat_sig := func(m): return [m.material_override, m.material_overlay, range(m.get_surface_override_material_count()).map(func(i): return m.get_surface_override_material(i))]
+	var snap: Array = e_ship.meshes.map(mat_sig)
+	sv.step_board_mark_alpha(0.0, 1.0)
+	sv.set_mark_visibility(true, false)
+	var lev0: int = b.gfx._lev.size()
+	var lsrc0: int = b.gfx._lsrc.size()
+	var mark_on := func() -> bool: return f._pairs.size() == 2 and is_instance_valid(f._pairs[0]) and f._pairs[0].visible
+	var mark_fade := func() -> float: return float((f._pairs[0].mesh.surface_get_material(1) as ShaderMaterial).get_shader_parameter("fade"))
+	b.gfx.sync_ship(e_id, {"fold": true})
+	_check(f._armed and f._rel_t0 < 0.0 and mark_on.call() and f._proxy == null and b.gfx._lev.size() == lev0 and b.gfx._lsrc.size() == lsrc0, "fold 3B rest: slashes only, quiet restore, no hull veil or wash light")
+	sv.step_board_mark_alpha(0.0, 0.0)
+	f.step(b.gfx, e_ship)
+	_check(not mark_on.call() and f._proxy == null, "fold 3B close zoom fades slashes and keeps armor clean")
+	sv.step_board_mark_alpha(0.0, 1.0)
+	sv.set_mark_visibility(true, false)
+	f.step(b.gfx, e_ship)
+	b.gfx.sync_ship(e_id, {"hp": eu["maxHp"], "maxHp": eu["maxHp"]})
+	_check(f._armed and mark_on.call(), "fold partial sync without fold key preserves armed state")
+	b.gfx.sync_ship(e_id, {"fold": null})
+	var null_ok: bool = not f._armed and f._rel_t0 < 0.0 and not mark_on.call()
+	b.gfx.sync_ship(e_id, {"fold": true})
+	b.gfx.sync_ship(e_id, {"fold": false})
+	_check(null_ok and not f._armed and f._rel_t0 < 0.0, "fold explicit null and false expiry are quiet")
+	b.gfx.sync_ship(e_id, {"fold": true})
+	b._reset_batch_callouts()
+	var org := {"q": int(b.VU[p_id]["q"]), "r": int(b.VU[p_id]["r"])}
+	for kind in ["ram_splash", "pyre_nova", "ionpulse"]:
+		await b._play_event({"t": "aoe_blast", "kind": kind, "origin": org, "faction": "meridian", "targets": [{"unit": e_id, "hull": 2.0, "shield": 0.0}]})
+	await b._play_event({"t": "status_apply", "unit": e_id, "kind": "fire", "turns": 1, "value": 4.0})
+	_check(eu.get("fold") == true and f._armed and f._rel_t0 < 0.0, "fold bypasses (ram, nova, ionpulse, burn) keep fold armed")
+	b.gfx.step(1.5)
+	lev0 = b.gfx._lev.size()
+	b.gfx.dstate["hit_log"] = []
+	await _fold_miss(b, e_id)
+	_check(not f._armed and not mark_on.call() and f._rel_t0 >= 0.0 and f._rel_pearl and is_instance_valid(f._proxy) and b.gfx._lev.size() == lev0 and (b.gfx.dstate["hit_log"] as Array).any(func(r): return r.get("status") == "fold"), "fold_miss drops slashes, books pearl proxy, retires light, logs cue")
+	b.gfx.sync_ship(e_id, {"fold": false})
+	b.gfx.step(0.12)
+	var mid_fade := float(f._proxy_mat.get_shader_parameter("fade"))
+	b.gfx.step(0.35)
+	_check(mid_fade > 0.5 and f._rel_t0 < 0.0 and f._proxy == null, "fold false sync lets release finish")
+	b.gfx.step(1.5)
+	await _fold_miss(b, e_id)
+	sv.step_board_mark_alpha(0.0, 1.0)
+	sv.set_mark_visibility(true, false)
+	b.gfx.sync_ship(e_id, {"fold": true})
+	_check(f._armed and f._rel_t0 < 0.0 and f._proxy == null and mark_on.call(), "fold rearm cancels active release")
+	b.gfx.reduce_flashing = true
+	await _fold_miss(b, e_id)
+	sv.step_board_mark_alpha(0.0, 1.0)
+	sv.set_mark_visibility(true, false)
+	b.gfx.step(0.12)
+	var rf: float = mark_fade.call()
+	_check(not f._rel_pearl and f._proxy == null and rf > 0.0 and rf <= 0.61, "fold Reduce Flashing 60% mark-only release")
+	b.gfx.step(0.35)
+	b.gfx.reduce_flashing = false
+	b.gfx.reduce_motion = true
+	await _fold_miss(b, e_id)
+	sv.step_board_mark_alpha(0.0, 1.0)
+	sv.set_mark_visibility(true, false)
+	b.gfx.step(0.05)
+	var rm0: float = mark_fade.call()
+	b.gfx.step(0.20)
+	_check(not f._rel_pearl and f._proxy == null and is_equal_approx(rm0, float(mark_fade.call())) and rm0 > 0.0, "fold Reduce Motion stays static")
+	b.gfx.step(0.30)
+	b.gfx.reduce_motion = false
+	b.gfx.step(1.5)
+	await _fold_miss(b, e_id)
+	var t0: float = f._rel_t0
+	b.gfx.reduce_flashing = true
+	b.gfx.step(0.06)
+	_check(is_equal_approx(f._rel_t0, t0) and not f._rel_pearl and f._proxy == null, "fold live comfort toggle drops pearl without restarting")
+	b.gfx.step(0.40)
+	b.gfx.reduce_flashing = false
+	var mats_ok := e_ship.meshes.map(mat_sig) == snap
+	b.gfx.sync_ship(e_id, {"fold": true})
+	b.gfx.remove_ship(e_id)
+	_check(mats_ok and sv.find_children("fx_phase_fold*", "", true, false).is_empty(), "fold keeps hull materials untouched and tears down cleanly")
+	b.gfx.manual = false
 
 
 func _check_regen_ui() -> void:
