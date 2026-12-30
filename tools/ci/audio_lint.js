@@ -165,7 +165,8 @@ function inspect({ references, calls, sfx, music, layout, cues, index, files, st
   }
 
   // Extra cues installed by _read_data must not shadow JSON ids.
-  const sfx2D = [], cueRefs = id => [...sfx.matchAll(new RegExp(`(?:_cue_data|\\bcues)(?:\\[\\s*|\\.\\s*get\\s*\\(\\s*)&?["']${id}["']`, 'g'))].length;
+  const sfx2D = [], cueRefs = id => [...sfx.matchAll(new RegExp(`&?["']${id}["']|\\.${id}\\b`, 'g'))]
+    .filter(r => !/(?:^|[^\w.])play\s*\(\s*$/.test(sfx.slice(Math.max(0, r.index - 20), r.index))).length;
   for (const m of sfx.matchAll(/_cue_data\[\s*&?["'](\w+)["']\s*\]\s*=(?:\s*(\{|\w+(?=[ \t]*(?:#[^\r\n]*)?(?:[;\r\n]|$))))?/g)) {
     need(!ids.has(m[1]), 'duplicate runtime cue ' + m[1]);
     ids.add(m[1]);

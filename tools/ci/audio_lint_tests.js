@@ -205,6 +205,34 @@ plant((c, i, a) => {
     'func _install_mut_base():\n\t_cue_data["mut_a"] = MUT_BASE\n\t_cue_data["mut_b"] = MUT_BASE\n\t_cue_data["mut_b"]["bus"] = "weapons"\n';
 }, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
 plant((c, i, a) => {
+  a.sfx = a.sfx.replace('var catalog_cues := _cue_data.duplicate()',
+    'var catalog_cues := _cue_data.duplicate()\n\tcatalog_cues["combat_probe"]["bus"] = "weapons"') +
+    '\nvar ALIAS_MUT := {"bus": "ui", "layers": [{"s": "ui_click_switch"}]}\n' +
+    'func _install_alias_mut():\n\t_cue_data["ui_probe"] = ALIAS_MUT\n\t_cue_data["combat_probe"] = ALIAS_MUT\n';
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
+  a.sfx += '\nvar MEM_MUT := {"bus": "ui", "layers": [{"s": "ui_click_switch"}]}\n' +
+    'func _install_mem_mut():\n\t_cue_data["ui_probe"] = MEM_MUT\n\t_cue_data["combat_probe"] = MEM_MUT\n\t_cue_data.combat_probe["bus"] = "weapons"\n';
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
+  a.sfx = a.sfx.replace('var catalog_cues := _cue_data.duplicate()',
+    'var catalog_cues := _cue_data.duplicate()\n\tcatalog_cues.combat_probe.bus = "weapons"') +
+    '\nvar MEM_ALIAS := {"bus": "ui", "layers": [{"s": "ui_click_switch"}]}\n' +
+    'func _install_mem_alias():\n\t_cue_data["ui_probe"] = MEM_ALIAS\n\t_cue_data["combat_probe"] = MEM_ALIAS\n';
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
+  a.sfx = a.sfx.replace('var catalog_cues := _cue_data.duplicate()',
+    'var catalog_cues := _cue_data.duplicate()\n\tcatalog_cues.get("combat_probe")["bus"] = "weapons"') +
+    '\nvar GET_ALIAS := {"bus": "ui", "layers": [{"s": "ui_click_switch"}]}\n' +
+    'func _install_get_alias():\n\t_cue_data["ui_probe"] = GET_ALIAS\n\t_cue_data["combat_probe"] = GET_ALIAS\n';
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
+  a.sfx = a.sfx.replace('var catalog_cues := _cue_data.duplicate()',
+    'var catalog_cues := _cue_data.duplicate()\n\tvar key := "combat_probe"\n\tcatalog_cues[key]["bus"] = "weapons"') +
+    '\nvar VAR_KEY_ALIAS := {"bus": "ui", "layers": [{"s": "ui_click_switch"}]}\n' +
+    'func _install_var_key():\n\t_cue_data["ui_probe"] = VAR_KEY_ALIAS\n\t_cue_data["combat_probe"] = VAR_KEY_ALIAS\n';
+}, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
+plant((c, i, a) => {
   a.sfx += '\nfunc _probe_combat_clip():\n\tvar p := AudioStreamPlayer3D.new()\n\tp.stream = clips["ui_click_switch"][0]\n\tp.bus = "weapons"\n';
 }, /ui_click_switch\[0\].*stereo clip not allowed in combat/);
 plant((c, i, a) => {
@@ -260,7 +288,7 @@ assert.doesNotThrow(() => audit(cloneInput((c, i, a) => {
 }), limits));
 assert.doesNotThrow(() => audit(cloneInput((c, i, a) => {
   a.sfx += '\nconst UI_PROBE := {\n\t"layers": [{"s": "ui_click_switch", "d": 0.0, "g": 1.0, "r": 1.0, "pj": null}],\n\t"bus": "ui"\n}\n' +
-    'func _install_ui_probe():\n\t_cue_data["ui_probe_builtin"] = UI_PROBE\n' +
+    'func _install_ui_probe():\n\t_cue_data["ui_probe_builtin"] = UI_PROBE\n\tplay("ui_probe_builtin")\n' +
     'func _probe_2d_with_if():\n\tvar p := AudioStreamPlayer.new()\n\tp.stream = clips.get(&"ui_click_switch", [])[0]\n\tp.bus = "ui"\n\tif legacy:\n\t\tpass\n';
 }), limits));
 let headerRead = false;
