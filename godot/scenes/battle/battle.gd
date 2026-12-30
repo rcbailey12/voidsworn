@@ -7404,6 +7404,8 @@ func _usable(u: Dictionary) -> bool:
 
 
 func select(id: String, how := "pick") -> void:
+	if opening and how == "roster":
+		opening = false   # explicit fleet-list pick supersedes the opening camera beat
 	if id != sel:
 		tip_slot = "%s:player:%s" % [str(V.get("round", 1)), id]
 		# Issue 4554: the rules send no activation when your next ship comes up (only with its first order, and none in Classic),
@@ -9293,19 +9295,25 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	if _hud_key_bindings_open():
 		return
-	if opening and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed) or (e is InputEventKey and (e as InputEventKey).pressed)):
+	if opening and not _battle_modal_open() and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed) or (e is InputEventKey and (e as InputEventKey).pressed)):
 		_end_opening()
+		handed_t = Time.get_ticks_msec() / 1000.0
+		if e is InputEventMouseButton:
+			_cancel_gesture()
+		get_viewport().set_input_as_handled()
+		return
 	if _take_kill_press(e):
 		get_viewport().set_input_as_handled()
 		return
 	# Issue 4382: the victory banner is waiting for the last hull to break. A key or a click brings it now.
-	if _final_visual_hold and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]) or (e is InputEventKey and (e as InputEventKey).pressed and not (e as InputEventKey).echo)):
+	if _final_visual_hold and not _battle_modal_open() and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]) or (e is InputEventKey and (e as InputEventKey).pressed and not (e as InputEventKey).echo)):
 		_final_visual_hold = false
 		if gfx != null and gfx.has_method("skip_death_slowmo"):
 			gfx.skip_death_slowmo()
 		if e is InputEventMouseButton:
-			get_viewport().set_input_as_handled()
-			return
+			_cancel_gesture()
+		get_viewport().set_input_as_handled()
+		return
 	if e is InputEventMouseButton:
 		if e.button_index == MOUSE_BUTTON_LEFT and not e.pressed:
 			if _board_release and not hud.over_ui(e.position):
@@ -9332,6 +9340,7 @@ func _unhandled_input(e: InputEvent) -> void:
 
 
 func _on_key(k: int) -> void:
+	opening = false   # synthetic key dispatch bypasses _unhandled_input, so the opening beat is already past
 	var ev := InputEventKey.new()
 	ev.keycode = k as Key
 	ev.pressed = true
