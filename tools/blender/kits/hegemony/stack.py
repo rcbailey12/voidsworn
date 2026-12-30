@@ -663,8 +663,8 @@ def for_ship(code):
     if os.environ.get('R209_LOOK_VARIANT') or os.environ.get('R209_PAINT_VARIANT'):
         return None
     stem = Path(os.environ.get('R209_SHIP', '')).stem
-    if (stem, code) not in (('hegemony_H9E', 'H9_23'), ('hegemony_IM5', 'H4_11'),
-                            ('hegemony_H8', 'H8_23'), ('hegemony_H7', 'H7_23')):
+    if (stem, code) not in (('hegemony_H9E', 'H9_23'), ('hegemony_H9E_gunship', 'h_vanguard_g'),
+                            ('hegemony_IM5', 'H4_11'), ('hegemony_H8', 'H8_23'), ('hegemony_H7', 'H7_23')):
         return None
     # The shared graph mixes wear after the plate clamp. Keep both endpoints above 131.
     layers = dict(LAYERS, rough_floor=131 / 255, bare_roughness=139 / 255, rough_grain=.006,

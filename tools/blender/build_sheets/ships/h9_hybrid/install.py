@@ -63,7 +63,10 @@ def install(K, kit):
         for ob in list(collection.objects):
             if ob.type == 'MESH':
                 K.xunits.pop(ob.name, None)
+                data = ob.data
                 bpy.data.objects.remove(ob, do_unlink=True)
+                if data and data.users == 0:
+                    bpy.data.meshes.remove(data)
     bpy.context.view_layer.update()
     fittings.refit(K)
     for kind in ('breach', 'board'):
@@ -118,6 +121,12 @@ def install(K, kit):
                        ('BR3', 'Bridge deck 3'), ('chin', 'Armoured bow')]:
         ob = max(hull[tag], key=lambda obj: len(obj.data.polygons))
         ob['mass'] = 1
+        if tag == 'saddle':
+            md = ob.modifiers.new('skin', 'SOLIDIFY')
+            md.thickness = 0.15
+            md.offset = -1.0
+            md.use_rim = True
+            md.use_rim_only = True
         K.masses.append(dict(name=label, obj=ob.name, role='pale plate', src='H9 hybrid', note=''))
     K.change('Opus bridge, armour and drives. Astra accelerator, paired lances and rooms.',
              'H9-HYBRID-OPUS-LEAD. The aft race and sealed magazines belong to Vector only.')

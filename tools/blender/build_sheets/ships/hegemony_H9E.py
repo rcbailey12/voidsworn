@@ -14,6 +14,16 @@ CONCEPT_SHEET = 'docs/shots/issue-2094-codex/vanguard_sheet_e.png'
 CONCEPT_VIEWS = dict(top=dict(box=(114, 187, 565, 354), largest=True, flip=False),
                      side=dict(box=(114, 418, 565, 549), largest=True, flip=False))
 SHEET = dict(version=2, round='2094 run 5', date='2026-11-27', blend='built from recipe sheet')
+# Explicit model inputs for tools/colab/stale_bakes.py so edits to any hybrid helper or payload invalidate bakes.
+HYBRID_FILES = (
+    'h9_hybrid/install.py',
+    'h9_hybrid/fittings.py',
+    'h9_hybrid/surface.py',
+    'h9_hybrid/H9_23.json',
+    'h9_hybrid/H9_23.npz',
+    'h9_hybrid/h_vanguard_g.json',
+    'h9_hybrid/h_vanguard_g.npz',
+)
 
 BOW = LENGTH / 2
 STERN = -LENGTH / 2
@@ -764,7 +774,7 @@ def build(K):
     # geometry already carries ribs, double decks, liner and machined fittings.
     import importlib.util
     from pathlib import Path
-    path = Path(__file__).resolve().parent / 'h9_hybrid' / 'install.py'
+    path = Path(__file__).resolve().parent / HYBRID_FILES[0]
     spec = importlib.util.spec_from_file_location('h9_install', path)
     hybrid = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hybrid)

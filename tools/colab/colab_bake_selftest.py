@@ -506,13 +506,14 @@ class Tests(unittest.TestCase):
             self.assertIn(pattern, bad.stderr)
 
     def test_strict_verify_full_fleet(self):
-        for name in bake.discover():
+        targets = bake.discover()
+        for name in targets:
             (self.inputs / (name + "_b0.npz")).write_bytes(b"reference")
         with self.simulated_run("--strict"):
             bake.main()
         result = self.cli("--verify", "--strict", "--pin", PIN)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("PASS 45 verified", result.stdout)
+        self.assertIn(f"PASS {len(targets)} verified", result.stdout)
 
     def test_partial_verify_keeps_saved_ships_of_failed_batch(self):
         # A strict batch stops at its first failed ship; the ships saved before it stay usable.
@@ -605,11 +606,11 @@ class Tests(unittest.TestCase):
         for name in missing:
             (self.inputs / (name + "_b0.npz")).touch()
         ready = targets.keys() - missing
-        self.assertEqual(len(ready), 43)
+        self.assertEqual(len(ready), len(targets) - len(missing))
         for name in ready:
             (self.inputs / (name + "_b0.npz")).write_bytes(b"reference")
         with self.simulated_run("--faction", "all") as (_, build):
-            with self.assertRaisesRegex(ValueError, "Incomplete bake: 43/45"):
+            with self.assertRaisesRegex(ValueError, f"Incomplete bake: {len(ready)}/{len(targets)}"):
                 bake.main()
             self.assertCountEqual([call.args[0] for call in build.call_args_list], ready)
         manifest = bake.read(self.out / "run_manifest.json")
@@ -849,10 +850,11 @@ class Tests(unittest.TestCase):
             (cruiser / item).write_bytes(b"map")
         result = prepare()
         self.assertEqual(result.returncode, 0, result.stderr)
-        # 43 staged; issue 3910: a sheet-only recipe (hegemony_HB1) stages no reference and dumps its own sheet
-        sheet_only = {name for name in bake.discover() if bake.sheet_reference_only(name)}
-        self.assertEqual(sheet_only, {"hegemony_HB1"})
-        self.assertEqual(len(list(dest.glob("*_trellis.glb"))), 43 - len(sheet_only))
+        # Sheet-only recipes stage no reference and dump their own sheet (issue 3910).
+        targets = bake.discover()
+        sheet_only = {name for name in targets if bake.sheet_reference_only(name)}
+        self.assertEqual(sheet_only, {"hegemony_HB1", "hegemony_H9E_gunship"})
+        self.assertEqual(len(list(dest.glob("*_trellis.glb"))), len(targets) - len(missing) - len(sheet_only))
         for name in missing | sheet_only:
             self.assertIn(f"INFO {name}: using build sheet hull", result.stdout)
             self.assertIsNone(bake.reference(dest, name))
