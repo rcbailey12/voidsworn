@@ -62,7 +62,7 @@ func _thrash_title(shell: StandInMain) -> void:
 	var t := Title.new(); t.main = shell; shell.add_child(t); await _frames(3)
 	for step: Array in SWINGS:
 		var sz: Vector2i = step[0]; var sc: float = float(step[1])
-		root.size = sz; UiScale.set_player(sc); shell.settings["ui_scale"] = sc; t._rebuild(); await _frames(2)
+		root.size = sz; UiScale.set_player(sc); shell.settings["ui_scale"] = sc; t._rebuild(); await _frames(3)
 		_audit_tree(t.root, Rect2(Vector2.ZERO, Vector2(sz)), "Title %dx%d@%.2f" % [sz.x, sz.y, sc])
 	t.queue_free(); await _frames(3); _check(true, "Title survived %d swings" % SWINGS.size())
 func _thrash_campaign() -> void:
@@ -125,12 +125,15 @@ func _thrash_battle_hud() -> void:
 		_audit_tree(h.root, Rect2(Vector2.ZERO, Vector2(sz)), "BattleHUD %dx%d@%.2f" % [sz.x, sz.y, sc])
 	h.queue_free(); await _frames(3); _check(true, "Battle HUD survived same-height regression + %d swings" % SWINGS.size())
 func _thrash_pause_menu(shell: StandInMain) -> void:
-	var pm: PauseMenu = PauseMenu.open(shell, {"pause": false, "exits": [["Save and Quit", "", func() -> void: pass]]}) as PauseMenu; await _frames(2)
+	var pm: PauseMenu = PauseMenu.open(shell, {"pause": false, "exits": [["Save and Quit", "", func() -> void: pass]]}) as PauseMenu; await _frames(3)
 	for step: Array in SWINGS:
-		var sz: Vector2i = step[0]; var sc: float = float(step[1])
-		root.size = sz; UiScale.set_player(sc); shell.settings["ui_scale"] = sc; pm.rebuild(); await _frames(2)
+		var sz: Vector2i = step[0]; var sc: float = float(step[1]); var prev_vs: Vector2 = pm._built_vs
+		UiScale.set_player(sc); shell.settings["ui_scale"] = sc; root.size = sz
+		if Vector2(sz) == prev_vs: pm.rebuild()
+		await _frames(3)
 		_audit_tree(pm.root, Rect2(Vector2.ZERO, Vector2(sz)), "PauseMenu %dx%d@%.2f" % [sz.x, sz.y, sc])
-	pm.open_help(""); await _frames(2); root.size = Vector2i(1280, 800); UiScale.set_player(1.40); pm.rebuild(); await _frames(2)
+	pm.open_help(""); await _frames(3); UiScale.set_player(1.40); shell.settings["ui_scale"] = 1.40; root.size = Vector2i(1280, 800); await _frames(3)
+	_check(pm._built_vs == Vector2(1280, 800) and is_instance_valid(pm.help_panel), "PauseHelp rebuilt at 1280x800@1.40")
 	_audit_tree(pm.root, Rect2(Vector2.ZERO, Vector2(1280, 800)), "PauseHelp 1280x800@1.40")
 	pm.close(); await _frames(3); _check(true, "Pause Menu survived %d swings + compact Help" % SWINGS.size())
 
