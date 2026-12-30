@@ -35,7 +35,7 @@ func _setup_maw(b: Bare) -> Array:
 	PillCheck._warn(R); _show(b, str(R.caps("player")[0]["id"])); _feed(b); var want := [str(ec[0]["id"]), str(ec[1]["id"]), str(ec[2]["id"])]; var lo := Vector3(1e9, 0.0, 1e9); var hi := Vector3(-1e9, 0.0, -1e9)
 	for uid: String in want:
 		var u: Dictionary = R._unitById(uid); var p: Vector3 = b.board.hex_world(float(u["q"]), float(u["r"])); lo = lo.min(p); hi = hi.max(p)
-	b.cam.t = (lo + hi) * 0.5; b.cam.r = maxf(260.0, lo.distance_to(hi) * 2.5); b.cam.b = 0.5; b.cam.a = -PI * 0.5; b.cam.snap(); await _frames(3); return want
+	b.cam.r = maxf(320.0, lo.distance_to(hi) * 3.4); b.cam.t = (lo + hi) * 0.5 + Vector3(0.0, 0.0, b.cam.r * 0.05); b.cam.b = 0.5; b.cam.a = -PI * 0.5; b.cam.screen_shift = 0.0; b.cam.snap(); await _frames(3); return want
 func _check_focus_and_guards(b: Bare, want: Array) -> void:
 	var h: Hud = b.hud; var bf: BossFocus = h.boss_focus; var R = b.api.R; var before := var_to_bytes([R.B, R.RUN, R.META, R.UID, R.rng.rng_s, R.events, b.api.phase, b.api.version])
 	_check(bf.mouse_filter == Control.MOUSE_FILTER_IGNORE and bf.focus_mode == Control.FOCUS_NONE and bf.get_child_count() == 0 and b._sync_line == null and bf.get_index() < h.plates_root.get_index() and bf.get_index() < h.ledger.get_index() and bf.badges.is_empty() and not bf.visible, "layer contract")
@@ -64,11 +64,11 @@ func _check_placement_and_matrix(b: Bare, want: Array) -> void:
 	bf.sync(h.threat_pill.info, h._plan_spec, b, h.plates_root, h.hud_blockers() + [pr.grow(40.0)], vs, h.k); _check(bf.badges.is_empty() and not bf.visible, "unsafe anchor suppresses group"); h.plates_root.reset_encounter()
 	var ws := h.threat_pill.info.duplicate(true); var ps := h._plan_spec.duplicate(true); h.set_watch({}); h.set_plan({}); h.set_plan(ps); h.set_watch(ws); _focus_ok(h, want, "rev")
 	for row: Array in MATRIX:
-		root.size = Vector2i(int(row[0]), int(row[1])); Scale.set_player(float(row[2])); h._rebuild(); await _frames(3); _check(h.boss_focus.badges.is_empty() and not h.boss_focus.visible, "rebuild clean %s" % [row])
-		h.threat_pill.grab_focus(); await _frames(); var view := Rect2(Vector2.ZERO, Vector2(root.size)); var wd := roundf(BossFocus.BADGE_R * h.k) * 2.0; _check(_ids(h) == want, "matrix %s" % [row])
+		root.size = Vector2i(int(row[0]), int(row[1])); Scale.set_player(float(row[2])); h._rebuild(); b.cam.screen_shift = -float(root.size.x) * 0.14; b.cam.snap(); await _frames(3); _check(h.boss_focus.badges.is_empty() and not h.boss_focus.visible, "rebuild clean %s" % [row])
+		h.threat_pill.grab_focus(); await _frames(); var view := Rect2(Vector2.ZERO, Vector2(root.size)); var wd := roundf(BossFocus.BADGE_R * h.k) * 2.0; _check(_ids(h) == want, "matrix %s got %s" % [row, _ids(h)])
 		for i in h.boss_focus.badges.size():
 			var ri := h.boss_focus.badges[i]["rect"] as Rect2; _check(view.encloses(ri) and ri.size == Vector2(wd, wd) and not h.hud_blockers().any(func(o: Rect2) -> bool: return o.intersects(ri)), "fit %s" % [row])
 			for j in i: _check(not ri.intersects(h.boss_focus.badges[j]["rect"] as Rect2), "disjoint %s" % [row])
-	root.size = Vector2i(1920, 1080); Scale.set_player(1.0); h.reset_encounter(); b.api.new_battle_scenario({"seed": 5191, "sector": 1, "admiral": "vex", "fleet": ["penitent", "harrow"], "fac": "eclipse", "enemies": ["d_boss", "d_jackal"], "obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "boss"}); R.B["terrain"].clear(); b.api.take_events()
+	b.cam.screen_shift = 0.0; root.size = Vector2i(1920, 1080); Scale.set_player(1.0); h.reset_encounter(); b.api.new_battle_scenario({"seed": 5191, "sector": 1, "admiral": "vex", "fleet": ["penitent", "harrow"], "fac": "eclipse", "enemies": ["d_boss", "d_jackal"], "obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "boss"}); R.B["terrain"].clear(); b.api.take_events()
 	for sv in b.views.values(): sv.free()
 	b.views.clear(); R.caps("enemy")[0]["hp"] = 50.0; PillCheck._warn(R); _show(b, str(R.caps("player")[0]["id"])); _feed(b); await _frames(3); h.threat_pill.grab_focus(); await _frames(); _check(str(h.threat_pill.info.get("icon", "")) == "repair" and h.boss_focus.badges.is_empty(), "non-Maw quiet"); _item("PLACE_MATRIX", "projection, collision, reverse rebuild, matrix and non-Maw")
