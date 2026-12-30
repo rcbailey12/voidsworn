@@ -8,10 +8,13 @@ const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const Crest := preload("res://ui/campaign/crest.gd")
+const Hazards := preload("res://ui/theme/help_hazards.gd")
 const TOPIC := "Field manual"
 const CAPTION_A1 := "Guns fire within the shaded arcs."
 const CAPTION_A2 := "Moving 2+ hexes boosts flank guns."
-const CAPTIONS := {"A1": CAPTION_A1, "A2": CAPTION_A2}
+const CAPTION_B1 := Hazards.CAPTION_B1
+const CAPTION_B2 := Hazards.CAPTION_B2
+const CAPTIONS := {"A1": CAPTION_A1, "A2": CAPTION_A2, "B1": CAPTION_B1, "B2": CAPTION_B2}
 const HULL_CODE := "V16_37"
 const ARC_SPECS := [["F", "FORE", 0.0], ["P", "PORT", -90.0], ["S", "STBD", 90.0], ["T", "TURRET", 180.0]]
 static func rules() -> RefCounted: return RR.rules()
@@ -20,7 +23,10 @@ static func is_stern(r: RefCounted, deg: float) -> bool: return int(r._quad_at(d
 static func flank_bonus(r: RefCounted, fac: String, arc: String, hex_moved: int, is_wing := false, still_pct := false) -> float:
 	return float(r.rakeBonus({"fac": fac, "hexMoved": hex_moved, "isSq": is_wing, "fx": {"stillPct": 0.1} if still_pct else {}}, {"arc": arc}))
 static func layout_mode(width_px: float, k: float) -> Dictionary:
-	var dw: float = width_px / maxf(k, 0.1); return {"dial_cols": 4 if dw >= 736.0 else 2, "damage_cols": 2 if dw >= 736.0 else 1, "stack_facts": dw < 368.0, "tight": dw < 368.0}
+	var dw: float = width_px / maxf(k, 0.1); return {"dial_cols": 4 if dw >= 736.0 else 2, "damage_cols": 2 if dw >= 736.0 else 1, "stack_facts": dw < 384.0, "tight": dw < 384.0}
+static func manual_model(r: RefCounted = null) -> Dictionary:
+	var rr: RefCounted = r if r != null else rules(); var m: Dictionary = upper_model(rr); var lo: Dictionary = Hazards.lower_model(rr)
+	return {} if m.is_empty() or lo.is_empty() else m.merged(lo, false).merged({"tiles": [{"id": "A1", "caption": CAPTION_A1}, {"id": "A2", "caption": CAPTION_A2}, {"id": "B1", "caption": CAPTION_B1}, {"id": "B2", "caption": CAPTION_B2}]}, true)
 static func upper_model(r: RefCounted = null) -> Dictionary:
 	if r == null: r = rules()
 	if r == null: return {}
@@ -81,9 +87,10 @@ static func _caption(parent: Control, text: String, key: String, k: float) -> La
 	var l: Label = Kit.role_label(text, "Help", "label", k, GS.TEXT, Kit.medium_font()); l.custom_minimum_size = Vector2(0.0, float(Kit.px(26.0, k)))
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL; l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; l.clip_text = false; l.set_meta("help_caption", key); parent.add_child(l); return l
 static func apply_layout(root: Control, width_px: float, k: float) -> Dictionary:
-	var mode: Dictionary = layout_mode(width_px, k); var dials: GridContainer = root.get_meta("help_dials", null) as GridContainer; var dmg: GridContainer = root.get_meta("help_damage", null) as GridContainer
+	var mode: Dictionary = layout_mode(width_px, k); var dials: GridContainer = root.get_meta("help_dials", null) as GridContainer; var dmg: GridContainer = root.get_meta("help_damage", null) as GridContainer; var low: GridContainer = root.get_meta("help_lower", null) as GridContainer
 	if dials != null: dials.columns = int(mode["dial_cols"])
 	if dmg != null: dmg.columns = int(mode["damage_cols"])
+	if low != null: low.columns = int(mode["damage_cols"])
 	for item in (root.get_meta("help_fact_boxes", []) as Array):
 		if item is BoxContainer: (item as BoxContainer).vertical = bool(mode["stack_facts"])
 	for item in (root.get_meta("help_captions", []) as Array):
@@ -116,6 +123,8 @@ static func build_upper(parent: Control, k: float, r: RefCounted = null) -> VBox
 	var cap_a2: Label = _caption(t2[0] as Control, CAPTION_A2, "A2", k); root.set_meta("help_dials", dials); root.set_meta("help_damage", dmg); root.set_meta("help_fact_boxes", boxes); root.set_meta("help_captions", [cap_a1, cap_a2])
 	var _lm: Dictionary = apply_layout(root, parent.size.x if parent.size.x > 1.0 else 736.0 * k, k); root.resized.connect(_on_resize.bind(root, k)); _quiet(root); return root
 static func build_topic(parent: Control, k: float, lower_builder := Callable(), r: RefCounted = null) -> VBoxContainer:
-	var root: VBoxContainer = build_upper(parent, k, r)
-	if lower_builder.is_valid(): lower_builder.call(root, k, r); _quiet(root)
-	return root
+	var rr: RefCounted = r if r != null else rules(); var root: VBoxContainer = build_upper(parent, k, rr)
+	if rr != null:
+		if lower_builder.is_valid(): lower_builder.call(root, k, rr)
+		else: Hazards.build_lower(root, k, rr)
+	var _lm: Dictionary = apply_layout(root, parent.size.x if parent.size.x > 1.0 else 736.0 * k, k); _quiet(root); return root
