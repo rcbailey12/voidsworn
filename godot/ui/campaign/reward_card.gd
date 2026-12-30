@@ -15,6 +15,7 @@ const GS = preload("res://ui/theme/glass_shell.gd")
 const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const Icons = preload("res://ui/battle/icons/keel_icons.gd")
 const RewardFace = preload("res://ui/campaign/reward_face.gd")
+const ProtocolScope := preload("res://ui/campaign/protocol_scope.gd")
 const DeckParts := preload("res://ui/battle/deck_parts.gd")
 
 # Design px. The key's gutter and the pills' rail are one width on every card, so names, tags and pills line up down a list.
@@ -486,6 +487,15 @@ static func make(k: float, spec: Dictionary) -> PanelContainer:
 		tier_trim(b, k, tier)
 		b.accessibility_name = "%s, %s" % [spec["name"], tier.capitalize()]
 	full_text(b, str(spec.get("tip", "")), k, meta.scope)
+	var rec_v: Variant = spec.get("recipients", {})
+	var rec: Dictionary = rec_v if rec_v is Dictionary else {}
+	var strip: Control = ProtocolScope.build(k, rec, meta) if not rec.is_empty() else null
+	var hide_effect: bool = strip != null and bool(rec.get("all_ships", false)) and str(spec.get("effect", "")) == "All ships"
+	if strip != null:
+		var rnames: PackedStringArray = strip.get_meta("recipient_names", PackedStringArray())
+		if not rnames.is_empty():
+			var affect: String = "Affects: " + ", ".join(rnames)
+			b.accessibility_description = affect if b.accessibility_description.is_empty() else b.accessibility_description + "\n" + affect
 	var row := HBoxContainer.new()
 	row.name = "RewardRow"
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -523,7 +533,7 @@ static func make(k: float, spec: Dictionary) -> PanelContainer:
 			head.add_child(tag)
 		else: words.add_child(tag)
 	var said := str(spec["effect"])
-	if said != "":
+	if said != "" and not hide_effect:
 		var effect: Control = Dialog.effect(said, k, T3.colour(&"text")) if Dialog.has_drawback(said) \
 			else Kit.role_label(said, "Modals", str(spec.get("role", "detail")), k, T3.colour(&"text"), GS.sheet_body(), "detail")
 		effect.name = "RewardEffect"
@@ -537,7 +547,9 @@ static func make(k: float, spec: Dictionary) -> PanelContainer:
 		diagram.add_child(HexStrip.new(steps, TIERS[tier][1] if tier != "" else T3.colour(&"text"), k))
 		if steps.has("peak"): diagram.add_child(Kit.label(steps.peak, 17, k, T3.colour(&"good"), GS.num(), false))
 		words.add_child(diagram)
-	if str(spec.get("who", "")) != "":
+	if strip != null:
+		words.add_child(strip)
+	elif str(spec.get("who", "")) != "":
 		var who := Kit.role_label(str(spec["who"]), "Modals", "fleet fit", k, T3.colour(&"text_quiet"), GS.sheet_medium(), "hint")
 		who.name = "RewardWho"
 		who.size_flags_horizontal = Control.SIZE_EXPAND_FILL

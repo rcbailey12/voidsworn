@@ -514,6 +514,20 @@ func _boon_fleet_gain(id: String, rarity: int) -> PackedStringArray:
 		if fx.is_empty() or C._boon_has_room(C.derive(sh), fx):
 			out.append(str(sh["name"]))
 	return out
+const BOON_STRIP_IDS := ["i_broad", "h_wings", "h_chitin", "a_lance", "r_prow", "e_war"]
+func _boon_recipients(base_fleet: Array, id: String, r: int, fleet_line: String, max_w: float) -> Dictionary:
+	if base_fleet.is_empty() or not C.BOONS.has(id): return {}
+	var b: Dictionary = C.BOONS[id]; var is_plate: bool = id == "i_plate"; var fx_tiers: Variant = C.BOON_FX.get(id)
+	if C.jt(b.get("duo")) or C.jt(b.get("leg")) or (not is_plate and not (id in BOON_STRIP_IDS)) or not (fx_tiers is Array) or r < 0 or r >= (fx_tiers as Array).size() or not ((fx_tiers as Array)[r] is Dictionary): return {}
+	var fx: Dictionary = (fx_tiers as Array)[r]; var need: String = "" if is_plate else str(C.BOON_NEED.get(id, "")); var rel: Dictionary = {} if is_plate else C.boonFleetRelevance(id, r)
+	var expected: int = base_fleet.size() if is_plate else (rel.get("ships", PackedStringArray()) as PackedStringArray).size()
+	if (is_plate and (not fleet_line.is_empty() or _boon_fleet_gain(id, r).size() != expected)) or (not is_plate and (need == "" or not fleet_line.begins_with("Affects ") or rel.get("brace_blocked", false) or rel.has("refit") or rel.has("hull"))): return {}
+	var fleet: Array = C.RUN["fleet"]; var rows: Array = []; var hits: int = 0
+	if expected <= 0 or fleet.size() != base_fleet.size(): return {}
+	for i: int in base_fleet.size():
+		var sh: Dictionary = fleet[i]; var ok: bool = (fx.is_empty() or C._boon_has_room(C.derive(sh), fx)) if is_plate else C._boon_fits_ship(sh, need, fx)
+		rows.append((base_fleet[i] as Dictionary).merged({"eligible": ok})); hits += int(ok)
+	return {"ships": rows, "count": hits, "all_ships": is_plate, "max_w": max_w} if hits > 0 and hits == expected and (not is_plate or hits == base_fleet.size()) else {}
 
 func _toast(msg: String) -> void:   # a strip with a calm VERD bar (ui_style.md 3): toasts here are news, not warnings
 	var p = PanelContainer.new(); var sb = GS.strip(k, VERD); sb.content_margin_left = px(14); sb.content_margin_right = px(18); sb.content_margin_top = px(8); sb.content_margin_bottom = px(8)
@@ -3628,7 +3642,7 @@ func _modal(md: Dictionary) -> void:
 			RecoveredRefits.build_bought(self, v, md, m)
 		"boon":
 			var keystone: bool = d.get("keystone", false)
-			var pc := BONE
+			var pc := BONE; var odds_tip := ""
 			if keystone:
 				h2.call("Choose a flagship Keystone")
 				if R.sector == 1: p.call("Defeat the next flagship to unlock Mk II.", quiet)
@@ -3647,15 +3661,18 @@ func _modal(md: Dictionary) -> void:
 					core_name.mouse_filter = Control.MOUSE_FILTER_PASS; core_name.tooltip_text = qtip
 					core_theme.mouse_filter = Control.MOUSE_FILTER_PASS; core_theme.tooltip_text = qtip
 				hv.add_child(core_name); hv.add_child(core_theme)
-				if b_sync > 0 or int(C.META.stats.get("finishedRuns", 0)) > 0: hv.add_child(lbl(sync_line, 17, quiet))
+				var sync_lbl: Label = lbl(sync_line, 17, quiet) if (b_sync > 0 or int(C.META.stats.get("finishedRuns", 0)) > 0) else null
+				if sync_lbl != null: hv.add_child(sync_lbl)
 				hd.add_child(hv); v.add_child(hd)
 				var reroll := _find(acts, "boonReroll", _arg_of(acts, "boonReroll"))
 				if d.get("hunter") == true: p.call("Hunter weakness exploited: a bonus protocol.", VERD)
 				if not reroll.is_empty():
-					var odds: Dictionary = C.ordinaryRarity(d["patron"], int(str(reroll[1]).get_slice(":", 1)))
-					p.call("%s ordinary draws · Rare %d%% · Epic %d%%" % [P["short"], odds.rare, odds.epic], BONE2)
+					var odds: Dictionary = C.ordinaryRarity(d["patron"], int(str(reroll[1]).get_slice(":", 1))); odds_tip = "%s ordinary draws: Rare %d%%, Epic %d%%" % [str(P["short"]), int(odds["rare"]), int(odds["epic"])]
+					var odds_host: Label = sync_lbl if sync_lbl != null else core_theme; odds_host.mouse_filter = Control.MOUSE_FILTER_PASS; odds_host.tooltip_text = odds_tip if odds_host.tooltip_text == "" else odds_host.tooltip_text + "\n" + odds_tip
 				elif d.get("hunter") != true: p.call(str(C.REWARD_DEF["boon"]), quiet)
-			var offer = d["offer"]
+			var offer = d["offer"]; var fleet_base: Array = []
+			for sh_v: Variant in (R["fleet"] if (not keystone and d.get("hunter") != true and R != null and R.get("fleet") is Array) else []):
+				if sh_v is Dictionary: fleet_base.append({"uid": str((sh_v as Dictionary).get("uid", "")), "tpl": str((sh_v as Dictionary).get("tpl", "")), "code": Equation.code(C, str((sh_v as Dictionary).get("tpl", ""))) if C.HULLS.has((sh_v as Dictionary).get("tpl", "")) else "", "name": str((sh_v as Dictionary).get("name", ""))})
 			for i in range(offer.size()):
 				var o = offer[i]; var b = C.BOONS[o["id"]]; var r = int(C.z0(o.get("r"))); var R0 = C.RARITY[r]; var duo = b.get("duo")
 				var tag = ("Linked: " + " + ".join(PackedStringArray(duo.map(func(q): return str(C.PATRONS[q]["short"]))))) if C.jt(duo) else str(R0["n"])
@@ -3680,7 +3697,7 @@ func _modal(md: Dictionary) -> void:
 					pc = Color(C.PATRONS[duo[0] if C.jt(duo) else b.p].col)
 					if R.sector == 1: face.hover += "\nMk II: " + Rules.KEYSTONE_II[o.id][1] + "."
 				add(v, reward_card("takeBoon", i, acts, RewardCard.dress(face, k, pc).merged({"name": b["n"], "who": fleet_line,
-					"tag": tag, "tag_col": BONE if C.jt(duo) else Color(R0["col"])})))   # the core's letter stands once, in the head
+					"tag": tag, "tag_col": BONE if C.jt(duo) else Color(R0["col"]), "recipients": _boon_recipients(fleet_base, str(o["id"]), r, fleet_line, maxf(0.0, width - 410.0))})))   # the core's letter stands once, in the head
 			if keystone:
 				if not R.reward.relics.is_empty():
 					var vault = hbox(8)
@@ -3693,7 +3710,9 @@ func _modal(md: Dictionary) -> void:
 					v.add_child(vault)
 				v.add_child(foot([]))
 			else:
-				v.add_child(foot([abtn("Reroll the offer (" + C.numstr(d.get("rerollCost", 0)) + (C.shopWord(d.get("rerollCost", 0)) if C.shopWord(d.get("rerollCost", 0)) != "" else " credits") + ", once)", "boonReroll", _arg_of(acts, "boonReroll"), false, false, acts)]))   # issue 4049 Package 2A: no Decline
+				var reroll_btn: Button = abtn("Reroll the offer (" + C.numstr(d.get("rerollCost", 0)) + (C.shopWord(d.get("rerollCost", 0)) if C.shopWord(d.get("rerollCost", 0)) != "" else " credits") + ", once)", "boonReroll", _arg_of(acts, "boonReroll"), false, false, acts)
+				if reroll_btn != null and odds_tip != "": reroll_btn.tooltip_text = odds_tip if reroll_btn.tooltip_text == "" else odds_tip + "\n" + reroll_btn.tooltip_text
+				v.add_child(foot([reroll_btn]))   # issue 4049 Package 2A: no Decline
 		"eatCore":
 			h2.call("The bio-fleet hungers.")
 			p.call(C.coreEatPrompt(d["cores"]), BONE2)
