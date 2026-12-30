@@ -494,8 +494,8 @@ func _shield() -> void:
 		events.append({"t": "shield_down", "unit": id, "quad": 0})
 		await _hits(b, events)
 		var lefts: Array = b.sfx.hits.map(func(h: Array) -> float: return h[1])
-		_check(lefts == [0.66, -1.0, 0.33, 0.0] and b.sfx.hits.all(func(h: Array) -> bool: return h[0]),
-			"SHIELD: four hits on a %s pass the pool left, or -1 when it is not known (%s)" % [cls, str(lefts)])
+		_check(lefts == [0.66, -1.0, 0.33] and b.sfx.hits.all(func(h: Array) -> bool: return h[0]),
+			"SHIELD: three non-breaking hits on a %s pass the pool left, or -1 when it is not known, while the breaking hit emits only shield_break (%s)" % [cls, str(lefts)])
 		_check(b.sfx.breaks.size() == 1 and b.sfx.breaks[0][0] == "sunward" and b.sfx.breaks[0][1] > 0.0 and b.sfx.breaks[0][2] == -1.0 and b.sfx.breaks[0][3] == band,
 			"SHIELD: the break in that volley is heard once, as a %s's (%s)" % [band, str(b.sfx.breaks)])
 		b.clear()
@@ -509,7 +509,7 @@ func _shield() -> void:
 func _hits(b: Stage, events: Array) -> void:
 	await b._play_fire(events[0], events.slice(1))
 	var limit := Time.get_ticks_msec() + 5000
-	while b.sfx.hits.size() < 4 and Time.get_ticks_msec() < limit:
+	while (b.sfx.hits.size() < 3 or b.sfx.breaks.size() < 1) and Time.get_ticks_msec() < limit:
 		await process_frame
 
 

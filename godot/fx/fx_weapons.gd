@@ -643,7 +643,7 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 			origin["seat"] = m["seat"]
 		froms.append(origin)
 		impacts.append(float(r[0]) - T0)
-		surface_impacts.append(float(r[5]) - T0)
+		surface_impacts.append((float(fx.dstate["_shot_surface_at"]) if fx.dstate.has("_shot_surface_at") else float(r[0])) - T0)
 		fires.append(float(r[2]) - T0)
 		done = maxf(done, float(r[1]) - T0)
 		if Tg != null and hit:
@@ -1664,7 +1664,8 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			surface_at = _impact(fx, lk, w, Tg, tg, ti - hull_delay, col, dir, hd, kt, tend - ti, hero_torp, beam)
 		else:
 			tend = maxf(tend, _miss_fade(fx, lk, Tg, tg, from, tf, ti, col, dir, kt))
-	return [ti - hull_delay, tend + 0.3, tf, ti, beam_end, surface_at]
+	fx.dstate["_shot_surface_at"] = surface_at
+	return [ti - hull_delay, tend + 0.3, tf, ti, beam_end]
 
 
 # Issue 4183: shells, bolts and bombs used to fly to the point booked at the trigger, while _impact drew the hit on the
