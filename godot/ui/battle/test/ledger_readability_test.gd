@@ -514,17 +514,17 @@ func _tactical_reads(b: Battle, source: Dictionary) -> void:
 	check(Battle.movement_chips(rules, probe, pose, ex) == PackedStringArray(["FLANK +45%", "COVER -15%"]), "two hex Sunward bow cover and flank")
 	board.well = bow
 	ex.lethal = true
-	check(Battle.movement_chips(rules, probe, pose, ex) == PackedStringArray(["DEAD STAR -7", "1 enemy can fire", "FLANK +45%"]), "only lethal exposure gets a third chip")
+	check(Battle.movement_chips(rules, probe, pose, ex) == PackedStringArray(["DEAD STAR -7", "FLANK +45%", "COVER -15%"]), "only lethal exposure gets a third chip without prose")
 	ex.lethal = false
 	var rim: PackedStringArray = Battle.movement_chips(rules, probe, pose, {"now": 0, "was": 0, "lethal": false})
-	check(rim[0] == "DEAD STAR -7" and not rim.has("Safe"), "a spot on the dead star's rim is never called Safe")
+	check(rim == PackedStringArray(["DEAD STAR -7", "FLANK +45%"]) and not rim.has("Safe") and not rim.has("No enemy can fire"), "a spot on the dead star's rim never emits prose Safe")
 	var shot := {"shooter": "boss", "due_round": 3, "center": bow}
 	var quiet := {"now": 0, "was": 2, "lethal": false}
 	check(Battle.movement_chips(rules, probe, pose, quiet, shot) == PackedStringArray(["DEAD STAR -7", "DIRECT"]),
-		"the bow on center beats splash, benefits and No enemy can fire")
+		"the bow on center beats splash and move benefits")
 	ex.lethal = true
-	check(Battle.movement_chips(rules, probe, pose, ex, shot) == PackedStringArray(["DEAD STAR -7", "1 enemy can fire", "DIRECT"]),
-		"dead star, lethal guns and cannon fit ahead of benefits")
+	check(Battle.movement_chips(rules, probe, pose, ex, shot) == PackedStringArray(["DEAD STAR -7", "DIRECT", "FLANK +45%"]),
+		"dead star and cannon fit ahead of benefits without prose exposure")
 	ex.lethal = false
 	board.terrain.clear()
 	board.well = null
@@ -537,7 +537,7 @@ func _tactical_reads(b: Battle, source: Dictionary) -> void:
 		quiet.blast = {"zone": zone, "lethal": true}
 		check(Battle.movement_chips(rules, bare, pose, quiet) == PackedStringArray([zone]), "a lethal shell with zero guns never says Safe")
 	quiet.erase("blast")
-	check(Battle.movement_chips(rules, bare, pose, quiet) == PackedStringArray(["Safe"]), "no lock gives no cannon cue")
+	check(Battle.movement_chips(rules, bare, pose, quiet).is_empty(), "no lock and no benefits emit no prose Safe chip")
 	pose.move_hexes = 2
 	probe.fac = "glasswrights"
 	check(Battle.movement_chips(rules, probe, pose, ex).has("EVASIVE -18%"), "Glasswright second hex")

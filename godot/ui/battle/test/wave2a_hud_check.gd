@@ -203,10 +203,10 @@ func _check_forecast_math() -> void:
 
 
 func _check_exposure_math() -> void:
-	var att := {"1,1": ["e1", "e2"], "2,1": ["e1", "e3"], "0,0": ["e1"]}
+	var att := {"1,1": ["e1", "e1", "e2"], "2,1": ["e1", "e3"], "0,0": ["e1"]}
 	var dmg := {"1,1": 30.0, "2,1": 12.0}
 	var one := Battle.ghost_exposure(["1,1"], ["0,0"], att, dmg)
-	check(one.now == 2 and one.was == 1 and is_equal_approx(float(one.raw), 30.0), "exposure: one hex counts its enemies (2), where it stands (1) and its damage")
+	check(one.now == 2 and one.was == 1 and (one.ids as Array).count("e1") == 1 and is_equal_approx(float(one.raw), 30.0), "exposure: one hex dedupes enemies (2), counts where it stands (1) and its damage")
 	var two := Battle.ghost_exposure(["1,1", "2,1"], ["0,0"], att, dmg)
 	check(two.now == 3 and (two.ids as Array).count("e1") == 1 and is_equal_approx(float(two.raw), 42.0),
 		"exposure: a two-hex footprint counts each enemy once (3, not 4)")
@@ -852,8 +852,10 @@ func _check_exposure_figure_badge(h) -> void:
 	squeeze.call(h._wave_tag_size("DIRECT", true, true, "3 → 1").x); var s2: bool = h._visible_exp == "3 → 1" and h._visible_tag == "DIRECT"
 	squeeze.call(h._wave_tag_size("DIRECT", true, true, "1").x); var s3: bool = h._visible_exp == "1" and h._visible_tag == "DIRECT" and h.wave_tag_rect.has_area()
 	squeeze.call(h._wave_tag_size("", true, true).x); var s4: bool = h._visible_exp == "" and h._visible_tag == "" and h.wave_tag_rect.has_area()
+	h.set_wave_marks({"ghost": g, "lethal": false, "exp": {"now": 1, "was": 3, "move": true, "pending": false}, "chips": PackedStringArray(["DEAD STAR -7", "FLANK +45%"])})
+	squeeze.call(h._wave_tag_size("DEAD STAR -7", false, false).x); var s5: bool = h.wave_tag_rect.has_area() and h._visible_tag == "DEAD STAR -7" and h._visible_exp == ""
 	h.walls = []
-	check(s0 and s1 and s2 and s3 and s4, "exp: pressure sheds move benefits first, then compacts 3 -> 1 to 1, then lethal + blast glyph")
+	check(s0 and s1 and s2 and s3 and s4 and s5, "exp: pressure sheds move benefits, compacts 3 -> 1, keeps DEAD STAR ahead of non-lethal count, and keeps lethal + blast glyph")
 	var bad := PackedStringArray()
 	for res: Vector2i in [Vector2i(1024, 768), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160), Vector2i(3440, 1440)]:
 		root.size = res; await _frames(1); var sc_rect := Rect2(Vector2.ZERO, Vector2(res)); var cg := Vector2(res) * 0.5
@@ -1140,10 +1142,11 @@ func _check_live_battle() -> void:
 	b._wave_marks(vs)
 	var wm: Dictionary = b.hud.wave_marks()
 	var expected := Battle.movement_chips(rules, shooter, st, gt)
-	var tag_ok: bool = str(wm.get("tag", "")) == " · ".join(expected) and expected.size() <= (3 if gt.lethal else 2)
+	var exp_m: Dictionary = wm.get("exp", {})
+	var tag_ok: bool = str(wm.get("tag", "")) == " · ".join(expected) and expected.size() <= (3 if gt.lethal else 2) and int(exp_m.get("now", -1)) == want_now and int(exp_m.get("was", -1)) == b._danger_at(u) and bool(exp_m.get("move", false)) and not bool(exp_m.get("pending", true))
 	var seen_ids: Array = (gt.ids as Array).filter(func(id): return is_instance_valid(b.views.get(id)) and not b.views[id].dead and b.views[id].visible)
 	check(wm.has("ghost") and tag_ok and (wm.get("arcs", []) as Array).size() == seen_ids.size() and (want_now == 0 or not seen_ids.is_empty()),
-		"live: the world tag and one arc per reaching enemy (%s, %d arcs)" % [str(wm.get("tag", "")), (wm.get("arcs", []) as Array).size()])
+		"live: the world tag, exp figure and one arc per reaching enemy (%s, %d arcs)" % [str(wm.get("tag", "")), (wm.get("arcs", []) as Array).size()])
 	var lethal_arcs := (wm.get("arcs", []) as Array).filter(func(a): return bool(a.lethal))
 	check(lethal_arcs.all(func(a): return str(a.id) in gt.lethal_ids) and (not bool(wm.get("lethal", false)) or bool(gt.lethal)),
 		"live: only a potentially lethal arc takes the warning")
@@ -1155,14 +1158,15 @@ func _check_live_battle() -> void:
 	b._threat_version = -1
 	b._overlay()
 	b._wave_marks(vs)
-	check(not b._ghost_threat.is_empty() and not str(b.hud.wave_marks().get("tag", "")).contains("can fire"), "live: movement survives unavailable threat data without inventing exposure")
+	var pm: Dictionary = b.hud.wave_marks()
+	check(not b._ghost_threat.is_empty() and bool(pm.get("exp", {}).get("pending", false)) and b.hud._visible_exp == "" and not str(pm.get("tag", "")).contains("can fire"), "live: movement survives unavailable threat data without inventing exposure")
 	# Inject the public view only. No rules lock exists, and the gun map is still stale.
 	b.V.locked_blast = {"shooter": foe_id, "center": {"q": st.q, "r": st.r}, "due_round": 2}
 	b._index_view()
 	b._overlay()
 	b._wave_marks(vs)
 	var announced: Dictionary = b.hud.wave_marks()
-	check(announced.get("blast") == "DIRECT" and announced.arcs.is_empty() and not announced.tag.contains("Safe"), "live: only the public lock drives the warning")
+	check(announced.get("blast") == "DIRECT" and announced.arcs.is_empty() and bool(announced.get("exp", {}).get("pending", false)) and b.hud._visible_exp == "" and not announced.tag.contains("Safe"), "live: only the public lock drives the warning")
 	var mesh := b._blast_rim.mesh as ArrayMesh
 	var outside := 0
 	for rim_hex: Vector2i in b._rim_hexes:
@@ -1182,7 +1186,7 @@ func _check_live_battle() -> void:
 	b.reduce_flashing = flashing
 	b._ghost_threat.ver -= 1
 	b._wave_marks(vs)
-	check(not b.hud.wave_marks().has("tag"), "live: a stale version clears the tag")
+	check(not b.hud.wave_marks().has("tag") and not b.hud.wave_marks().has("exp"), "live: a stale version clears the tag and exp")
 	b._overlay()
 	b.VU[foe_id].dead = true
 	b._wave_marks(vs)
@@ -1316,6 +1320,7 @@ func _check_live_battle() -> void:
 	check(view_same and int(b.api.R.rng.rng_s) == rng_before and int(b.api.version) == ver_before,
 		"live: none of it changed the rules state, the RNG or the version (RULEBOOK 9.9) (view %s, rng %d was %d, version %d was %d, phase %s, halted '%s')"
 			% ["same" if view_same else "changed", int(b.api.R.rng.rng_s), rng_before, int(b.api.version), ver_before, str(b.api.phase), str(b.api.halted)])
+	await _check_at_rest_exposure(b, sid, foe_id, pick, vs)
 	await _check_marked_ship(b, sid, foe_id)
 	_check_focused_edges(b)
 	await _check_entry_edges(b, pick)
@@ -1326,6 +1331,55 @@ func _check_live_battle() -> void:
 	await _check_after_the_fight(b, foe_id)
 	b.queue_free()
 	await _frames(3)
+
+
+func _check_at_rest_exposure(b, sid: String, foe_id: String, pick: String, vs: Vector2) -> void:
+	var rules = b.api.R; var sh: Dictionary = b.api.unit(sid); var foe: Dictionary = b.api.unit(foe_id)
+	var saved := [rules.B.get("alt", true), sh["hp"], sh["cls"], sh["facing"], sh.get("turnsLeft", 1), b._danger_attackers.duplicate(true), b._threat_cache.duplicate(true), b._threat_version]
+	b.inspect = ""; b._cancel("esc"); b.hover = Vector2i(99999, 99999)
+	var sync_rest := func() -> Dictionary: b.V = b.api.view(); b._index_view(); b._overlay(); b._wave_marks(vs); return b.hud.wave_marks()
+	var u_key: String = b.board.key(int(sh["q"]), int(sh["r"])); var cut: float = 1.0 - clampf(float(rules.effectiveDefenses(sh).armor), 0.0, 1.0)
+	var ceil_f: float = b._raw_gun_ceiling(foe_id); var shell_dmg: float = rules.novaDamage(foe, sh, {"q": int(sh["q"]), "r": int(sh["r"])})
+	b._danger_attackers = {}; b._threat_cache = {}; b._threat_version = int(b.api.version); var wm: Dictionary = sync_rest.call(); var hbox: Rect2 = b._ship_hull_box(b.views[sid], vs)
+	check(b._ghost_threat.is_empty() and not b._rest_threat.is_empty() and wm.get("exp", {}) == {"now": 0, "was": 0, "move": false, "pending": false} and not wm.has("tag") and not bool(wm.get("lethal", false)) and (wm.get("arcs", []) as Array).is_empty() and not b.hud.wave_tag_rect.has_area() and b.hud._visible_exp == "" and (not hbox.has_area() or Rect2(wm.get("ghost_box", Rect2())).encloses(hbox)), "rest: silence at zero while standing and hull box merged")
+	sh["hp"] = ceil_f * cut; b._danger_attackers = {u_key: [foe_id, foe_id]}; b._threat_cache = {u_key: ceil_f}; wm = sync_rest.call()
+	var eq_ok: bool = int(wm.get("exp", {}).get("now", -1)) == 1 and not bool(wm.get("exp", {}).get("move", true)) and bool(wm.get("lethal", false)) and not wm.has("tag") and (wm.get("arcs", []) as Array).size() == 1 and b.hud._visible_exp == "1" and b.hud._visible_tag == "" and b.hud.wave_tag_rect.has_area()
+	sh["hp"] = ceil_f * cut + 1.0; wm = sync_rest.call(); check(eq_ok and not bool(wm.get("lethal", false)), "rest: gun-only lethal with empty tag, hull equality, and duplicate dedup")
+	b._danger_attackers = {}; b._threat_cache = {}; sh["hp"] = shell_dmg * cut; var lock_at := {"shooter": foe_id, "center": {"q": int(sh["q"]), "r": int(sh["r"])}, "due_round": 2}
+	b.V = b.api.view(); b.V["locked_blast"] = lock_at; b._index_view(); b._overlay(); b._wave_marks(vs); wm = b.hud.wave_marks()
+	var shell_ok: bool = wm.get("blast") == "DIRECT" and bool(wm.get("lethal", false)) and b.hud._visible_exp == "" and b.hud._visible_tag == "DIRECT"
+	sh["hp"] = (shell_dmg + ceil_f) * cut; b._danger_attackers = {u_key: [foe_id]}; b._threat_cache = {u_key: ceil_f}; b.V = b.api.view(); b.V["locked_blast"] = lock_at; b._index_view(); b._overlay(); b._wave_marks(vs); wm = b.hud.wave_marks()
+	var comb_ok: bool = not bool(b._rest_threat.get("lethal", true)) and bool(b._rest_threat.get("blast", {}).get("lethal", false)) and bool(wm.get("lethal", false)) and int(wm.get("exp", {}).get("now", -1)) == 1 and wm.get("blast") == "DIRECT"
+	b._threat_version = -1; b._overlay(); b._wave_marks(vs); wm = b.hud.wave_marks(); var pend_ok: bool = bool(wm.get("exp", {}).get("pending", false)) and (wm.get("arcs", []) as Array).is_empty() and b.hud._visible_exp == "" and wm.get("blast") == "DIRECT"
+	b._rest_threat["ver"] = int(b._rest_threat["ver"]) - 1; b._wave_marks(vs); var stale_ok: bool = b._rest_threat.is_empty() and not b.hud.wave_marks().has("exp"); b._threat_version = int(b.api.version); b.V["locked_blast"] = {}
+	check(shell_ok and comb_ok and pend_ok and stale_ok, "rest: shell alone, combined lethal, pending blank with live blast, and stale clear")
+	sh["cls"] = str(rules.TWO_HEX_CLS.keys()[0]); sh["turnsLeft"] = 2; sh["hp"] = float(saved[1]); var f0 := int(sh["facing"])
+	for fi in 6:
+		if rules.footFits(sh, sh["q"], sh["r"], fi) and rules.footFits(sh, sh["q"], sh["r"], (fi + 1) % 6): f0 = fi; break
+	var f1 := (f0 + 1) % 6; sh["facing"] = f0; var bow0: Dictionary = rules.footAt(int(sh["q"]), int(sh["r"]), f0)[1]; var bow1: Dictionary = rules.footAt(int(sh["q"]), int(sh["r"]), f1)[1]
+	var bk0: String = b.board.key(int(bow0["q"]), int(bow0["r"])); var bk1: String = b.board.key(int(bow1["q"]), int(bow1["r"]))
+	b._danger_attackers = {bk1: [foe_id]}; b._threat_cache = {bk1: ceil_f}; sync_rest.call(); var piv_before: bool = int(b._rest_threat.get("now", -1)) == 0
+	b._rotate(1); b._wave_marks(vs); wm = b.hud.wave_marks(); var piv_in: bool = b.plan != null and not b._ghost_threat.is_empty() and b._rest_threat.is_empty() and int(wm.get("exp", {}).get("was", -1)) == 0 and int(wm.get("exp", {}).get("now", -1)) == 1 and bool(wm.get("exp", {}).get("move", false)) and b.hud._visible_exp == "0 → 1"
+	b._danger_attackers = {bk0: [foe_id]}; b._threat_cache = {bk0: ceil_f}; b._overlay(); b._wave_marks(vs); wm = b.hud.wave_marks()
+	var piv_out: bool = int(wm.get("exp", {}).get("was", -1)) == 1 and int(wm.get("exp", {}).get("now", -1)) == 0 and b.hud._visible_exp == "0" and b.hud._visible_exp_neutral; b._cancel("esc")
+	check(piv_before and piv_in and piv_out and b._ghost_threat.is_empty() and int(b._rest_threat.get("now", -1)) == 1, "rest: 2-hex pivot in place updates exposure and cancel restores rest")
+	sh["cls"] = saved[2]; sh["facing"] = saved[3]; sh["turnsLeft"] = saved[4]; b._danger_attackers = {u_key: [foe_id]}; b._threat_cache = {u_key: ceil_f}; sync_rest.call(); b._update_reach()
+	b.inspect = foe_id; b._overlay(); var y_ins: bool = b._rest_threat.is_empty(); b.inspect = ""; b.armed = 0; b._overlay(); var y_arm: bool = b._rest_threat.is_empty(); b.armed = -1
+	b.mode = "ram"; b._overlay(); var y_mod: bool = b._rest_threat.is_empty(); b.mode = ""; b.target = foe_id; b._overlay(); var y_aim: bool = b._rest_threat.is_empty(); b.target = ""
+	b._hud_pin_target(b._ship_card_info(foe_id), b._ship_screen_pos(foe_id)); b._overlay(); var y_pin: bool = b._rest_threat.is_empty(); b._hud_unpin_target()
+	check(y_ins and y_arm and y_mod and y_pin and y_aim, "rest: yields on inspect, armed, mode, pin, and aim")
+	var st_p: Dictionary = b._hover_state(pick); b.hover = Vector2i(int(st_p["q"]), int(st_p["r"])); b._on_click(); b._clear_board_hover(); var plan_ok: bool = b.plan != null and not b._ghost_threat.is_empty() and b._rest_threat.is_empty()
+	b._plan_step(); b.target = foe_id; b._overlay(); b._plan_back(); var undo_plan: bool = b.plan != null and not b._ghost_threat.is_empty() and b._rest_threat.is_empty()
+	b._plan_back(); var undo_rest: bool = b.plan == null and b._ghost_threat.is_empty() and not b._rest_threat.is_empty()
+	b.hover = Vector2i(int(st_p["q"]), int(st_p["r"])); b._on_click(); b._clear_board_hover(); b._cancel("esc")
+	check(plan_ok and undo_plan and undo_rest and b.plan == null and b._ghost_threat.is_empty() and not b._rest_threat.is_empty(), "rest: undo and cancel restore move plan then rest")
+	var modes_ok := true
+	for alt_mode: bool in [false, true]:
+		rules.B["alt"] = alt_mode; wm = sync_rest.call(); modes_ok = modes_ok and not b._rest_threat.is_empty() and int(wm.get("exp", {}).get("now", -1)) == 1
+		b.VU[sid]["activated"] = true; b._overlay(); modes_ok = modes_ok and b._rest_threat.is_empty()
+	check(modes_ok, "rest: works in Classic and Alternating modes and yields when spent")
+	rules.B["alt"] = saved[0]; sh["hp"] = saved[1]; b._danger_attackers = saved[5]; b._threat_cache = saved[6]; b._threat_version = saved[7]
+	b.V = b.api.view(); b._index_view(); b._update_reach(); b._overlay(); await _wait_threat(b, 30000)
 
 
 # Issue 4630, review round 3: a Command can mark one ship so that its shield stops only the first hit of the round. The card's data

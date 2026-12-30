@@ -983,6 +983,7 @@ func _begin(a) -> void:
 	_end_enemy_follow()
 	_clear_target_silhouette()
 	_threat_version = -1
+	_ghost_threat = {}; _rest_threat = {}
 	_arrival_ver = -1
 	_pursuit.clear()
 	_threat_one_ver = -1
@@ -7241,6 +7242,7 @@ func _end_flow() -> void:
 	var volley := not _fire_aim.is_empty() or not aim.is_empty()
 	_fire_aim = {}
 	aim = {}
+	_ghost_threat = {}; _rest_threat = {}
 	_hud_unpin_target()
 	_clear_board_hover()
 	if volley and is_instance_valid(board) and board.fills != null and board.rings != null:
@@ -7790,7 +7792,7 @@ func _clear_overlay() -> void:
 	_reset_tactics()
 	_blast_outline([])
 	plate_odds = {}   # Artoo on PR 3161: no stale hit odds on the markers once planning ends
-	_ghost_threat = {}
+	_ghost_threat = {}; _rest_threat = {}
 	_fans("")
 	_enemy_fans("")
 	board.set_overlay({}, {})
@@ -7807,7 +7809,7 @@ func _clear_overlay() -> void:
 func _retire_blast() -> void:
 	V["locked_blast"] = {}
 	_blast_outline([])
-	_ghost_threat = {}
+	_ghost_threat = {}; _rest_threat = {}
 	hud.set_wave_marks({})
 	_overlay()
 	# The pill and open plan compare their previous dictionaries to decide when to redraw.
@@ -8030,9 +8032,10 @@ func _overlay() -> void:
 		arrow.rotation.y = ShipView.yaw_of(st.f)
 		if pst == null:
 			_path_dots(u, st)
-	# Issue 3999: the hovered move hex first, else the plan's spot; drawn each frame by _wave_marks.
+	# Issue 3999 / 5221: hovered move hex first, else planned spot, else selected controllable ship at rest.
 	_ghost_threat = _ghost_threat_for(u, spot) if spot != null else {}
-	if not _ghost_threat.is_empty() and not _threat_current(): _threat_request.call_deferred()
+	_rest_threat = _rest_threat_for(u) if _ghost_threat.is_empty() and _rest_exposure_ok(u, ability_mode) else {}
+	if (not _ghost_threat.is_empty() or not _rest_threat.is_empty()) and not _threat_current(): _threat_request.call_deferred()
 	var shot_target := _unit_at(hover.x, hover.y)
 	if shot_target.is_empty() and target != "": shot_target = VU.get(target, {})
 	if not shot_target.is_empty() and shot_target.get("side") == "enemy":
@@ -8329,7 +8332,7 @@ func _one_current() -> bool:
 
 
 func _threat_wanted() -> bool:
-	if (threat_on or _danger_shown() or not _ghost_threat.is_empty()) and not _threat_current():
+	if (threat_on or _danger_shown() or not _ghost_threat.is_empty() or not _rest_threat.is_empty()) and not _threat_current():
 		return true
 	return _one_want() != "" and not _one_current()
 
@@ -8353,7 +8356,7 @@ func _threat_request(under_cover := false) -> void:
 	if _clock_opening: LoadClock.mark("opening_threat")
 	# issue 1446: the fleet map only when an overlay needs it, the one enemy's map only when one is inspected; each has
 	# its own version, so inspecting an enemy with both fleet overlays off never pays for every enemy's reach
-	var all := (threat_on or _danger_shown() or not _ghost_threat.is_empty()) and not _threat_current()
+	var all := (threat_on or _danger_shown() or not _ghost_threat.is_empty() or not _rest_threat.is_empty()) and not _threat_current()
 	var one := _one_want() if not _one_current() else ""
 	_threat_one_pending = one
 	var rules = api
@@ -8460,6 +8463,7 @@ func _foot_danger(foot: Array) -> int:
 #   lethal_ids  the enemies whose own ceiling could end it alone (only their arcs take the warning)
 # Empty when the counts are off or the map is not in for this rules version: the tag never shows a made-up 0.
 var _ghost_threat := {}
+var _rest_threat := {}
 
 
 static func ghost_exposure(ghost_keys: Array, own_keys: Array, attackers: Dictionary, dmg: Dictionary) -> Dictionary:
@@ -8499,22 +8503,38 @@ func _raw_gun_ceiling(id: String) -> float:
 	return s
 
 
-func _ghost_threat_for(u: Dictionary, st) -> Dictionary:
-	if st == null or u.is_empty() or board == null or _R().moveHexCount(st) == 0:
+func _rest_exposure_ok(u: Dictionary, ability_mode: bool) -> bool:
+	return _usable(u) and not ability_mode and mode == "" and wing_sel == "" and armed < 0 and inspect == "" \
+		and target == "" and aims.is_empty() and _pinned_uid == "" and not _hud_is_target_pinned() \
+		and not busy and not thinking and not ended and not bot and not showcase and not _cinematic_mode \
+		and api != null and api.phase == "player"
+
+
+func _rest_threat_for(u: Dictionary) -> Dictionary:
+	if u.is_empty() or board == null or api == null: return {}
+	return _ghost_threat_for(u, {"q": int(u["q"]), "r": int(u["r"]), "f": int(u.get("facing", 0)), "move_hexes": 0}, true)
+
+
+func _ghost_threat_for(u: Dictionary, st, at_rest := false) -> Dictionary:
+	if u.is_empty() or board == null or (not at_rest and st == null):
 		return {}
-	var foot := _pose_foot(u, st)
+	var foot: Array = u.get("foot", [u]) if at_rest else _pose_foot(u, st)
 	var gkeys: Array = []
 	var world := Vector3.ZERO
 	var cells: Array = []   # each footprint hex's centre, for the spot's screen keep-out (_wave_marks)
 	for h in foot:
-		gkeys.append(board.key(h.q, h.r))
+		gkeys.append(board.key(int(h.q), int(h.r)))
 		cells.append(board.hex_world(int(h.q), int(h.r), 0.6))
 		world += cells[-1]
 	var okeys: Array = []
 	for h in u.get("foot", [u]):
-		okeys.append(board.key(h.q, h.r))
-	var ex := ghost_exposure(gkeys, okeys, _danger_attackers, _threat_cache) if _threat_current() else ghost_exposure([], [], {}, {})
-	var ru = api.unit(str(u["id"]))
+		okeys.append(board.key(int(h.q), int(h.r)))
+	var moved: int = _R().moveHexCount(st)
+	if not at_rest and moved == 0 and int(st.get("rot", 0)) == 0 and gkeys == okeys:
+		return {}
+	var pending: bool = not _threat_current()
+	var ex: Dictionary = ghost_exposure([], [], {}, {}) if pending else ghost_exposure(gkeys, okeys, _danger_attackers, _threat_cache)
+	var ru: Variant = api.unit(str(u["id"]))
 	var cut := 1.0 - clampf(float(_R().effectiveDefenses(ru).armor) if ru != null else 0.0, 0.0, 1.0)
 	var hp := float(u.get("hp", 0))
 	var caps := {}
@@ -8527,8 +8547,10 @@ func _ghost_threat_for(u: Dictionary, st) -> Dictionary:
 	for id in ex.ids:
 		if hp > 0.0 and minf(float(caps[id]), total) * cut >= hp:
 			lethal_ids.append(id)
-	ex["lethal"] = hp > 0.0 and total * cut >= hp
+	ex["lethal"] = not pending and hp > 0.0 and total * cut >= hp
 	ex["lethal_ids"] = lethal_ids
+	ex["move"] = not at_rest
+	ex["pending"] = pending
 	ex["world"] = world / float(maxi(1, foot.size()))
 	ex["cells"] = cells
 	ex["keys"] = gkeys
@@ -8538,8 +8560,15 @@ func _ghost_threat_for(u: Dictionary, st) -> Dictionary:
 	if not shot.is_empty() and ru != null:
 		var source: Dictionary = _blast_shooter if _blast_shooter.get("id") == shot.shooter else VU[shot.shooter]
 		ex.blast = ThreatWatch.blast_exposure(_R(), ru, st, shot, source, total, cut)
-	ex["chips"] = movement_chips(_R(), ru, st, ex)
-	ex["text"] = " · ".join(ex.chips)
+	var chips: PackedStringArray = movement_chips(_R(), ru, st, ex)
+	if moved <= 0 and ru != null:
+		var well: Variant = _R().B.get("well")
+		if well != null and not _R().jt(ru.get("isSq")) and _R().hdist(_R().posView(ru, st.q, st.r, st.f), well) <= _R().WELL_RIM:
+			chips.append("DEAD STAR -%d" % _R().WELL_DMG)
+		var bzone: String = str(ex.blast.get("zone", ""))
+		if bzone != "": chips.append(bzone)
+	ex["chips"] = chips
+	ex["text"] = " · ".join(chips)
 	ex["ver"] = int(api.version)
 	ex["unit"] = str(u["id"])
 	return ex
@@ -8554,9 +8583,8 @@ static func movement_chips(rules, ru, st, exposure: Dictionary, shot := {}) -> P
 	var well = rules.B.get("well")
 	if well != null and not rules.jt(ru.get("isSq")) and rules.hdist(projected, well) <= rules.WELL_RIM:
 		chips.append("DEAD STAR -%d" % rules.WELL_DMG)
-	if exposure.lethal and exposure.now > 0: chips.append(exposure_text(exposure.now, exposure.now))
 	if zone != "": chips.append(zone)
-	var limit := 3 if exposure.lethal or blast.get("lethal", false) else 2
+	var limit := 3 if bool(exposure.get("lethal", false)) or bool(blast.get("lethal", false)) else 2
 	if chips.size() >= limit: return chips
 	for w in projected.weapons:
 		var rake := roundi(100.0 * rules.rakeBonus(projected, w))
@@ -8567,10 +8595,6 @@ static func movement_chips(rules, ru, st, exposure: Dictionary, shot := {}) -> P
 	if cover > 0 and chips.size() < limit: chips.append("COVER -%d%%" % cover)
 	var evade := roundi(rules.motionHit(projected))
 	if evade < 0 and chips.size() < limit: chips.append("EVASIVE %d%%" % evade)
-	if not exposure.lethal and chips.size() < limit and (exposure.now > 0 or (exposure.was > 0 and zone == "")):
-		# "Safe" is about enemy guns, so a spot on the dead star's rim never says it beside the pull's own damage.
-		var rim := not chips.is_empty() and chips[0].begins_with("DEAD STAR")
-		chips.append("No enemy can fire" if rim and exposure.now == 0 else exposure_text(exposure.now, exposure.was))
 	return chips
 
 
@@ -10500,8 +10524,8 @@ func _plan_back() -> void:
 
 
 func _plan_clear() -> void:
-	if not _ghost_threat.is_empty() and is_instance_valid(hud) and hud.has_method("set_wave_marks"): hud.set_wave_marks({})
-	_ghost_threat = {}
+	if (not _ghost_threat.is_empty() or not _rest_threat.is_empty()) and is_instance_valid(hud) and hud.has_method("set_wave_marks"): hud.set_wave_marks({})
+	_ghost_threat = {}; _rest_threat = {}
 	_reset_tactics()
 	plan = null
 	plan_k = ""
@@ -13724,21 +13748,27 @@ func _wave_marks(vs: Vector2) -> void:
 			m["rear"] = _screen_at(board.hex_world(cell.q, cell.r, 0.6))
 			m["arrival"] = "R%d · x%d" % [_pursuit.round, _pursuit.hexes.size()]
 		if is_instance_valid(_sync_line) and _sync_line.visible and (busy or api.phase != "player"): _sync_line.hide()
-		var gt := _ghost_threat
-		if not gt.is_empty() and (int(gt.ver) != int(api.version) or api.phase != "player" or gt.unit != sel or gt.shot != _locked_blast()):
+		var shot := _locked_blast()
+		if not _ghost_threat.is_empty() and (int(_ghost_threat.ver) != int(api.version) or api.phase != "player" or _ghost_threat.unit != sel or _ghost_threat.shot != shot):
 			_ghost_threat = {}
-			gt = {}
+		if not _rest_threat.is_empty() and (int(_rest_threat.ver) != int(api.version) or api.phase != "player" or _rest_threat.unit != sel or _rest_threat.shot != shot):
+			_rest_threat = {}
+		var gt: Dictionary = _ghost_threat if not _ghost_threat.is_empty() else _rest_threat
 		if not busy and not thinking and not gt.is_empty():
 			var gp := _screen_at(gt.world)
 			if gp.is_finite():
 				m["ghost"] = gp
 				# Issue 3999 (hybrid, from Arm B): the spot's screen keep-out, so the pinned card and the tag stay off it
 				m["ghost_box"] = _spot_screen_box(gt.get("cells", []), gp)
+				if not bool(gt.get("move", true)) and is_instance_valid(views.get(sel)):
+					var hbox: Rect2 = _ship_hull_box(views[sel], vs)
+					if hbox.has_area(): m["ghost_box"] = hbox.merge(m["ghost_box"])
+				m["exp"] = {"now": int(gt.now), "was": int(gt.was), "move": bool(gt.get("move", true)), "pending": bool(gt.get("pending", false))}
+				m["lethal"] = bool(gt.lethal) or bool(gt.blast.get("lethal", false))
+				if not gt.blast.is_empty(): m["blast"] = gt.blast.zone
 				if not gt.chips.is_empty():
 					m["chips"] = gt.chips
 					m["tag"] = str(gt.text)
-					m["lethal"] = bool(gt.lethal) or gt.blast.get("lethal", false)
-					if not gt.blast.is_empty(): m["blast"] = gt.blast.zone
 				var arcs: Array = []
 				for id in gt.ids:
 					var sv = views.get(id)
