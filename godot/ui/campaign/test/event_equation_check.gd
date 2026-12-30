@@ -27,7 +27,7 @@ const Scale := preload("res://ui/ui_scale.gd")
 const WINDOWS := [Vector2i(1920, 1080), Vector2i(1280, 1024), Vector2i(1280, 720), Vector2i(1024, 768)]
 const FACTIONS := ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]
 const ICONS := ["coins", "bio_cost", "refit", "crate", "xp_award", "repair", "cp_slot", "wings", "focus", "hunter_clock", "war_banner",
-	"gate_skull", "crit", "chain", "command", "lock"]
+	"gate_skull", "crit", "chain", "command", "lock", "fleet_pill"]
 const DARK := Color("#141920")    # a pill's face in the kit's art
 const LIGHT := Color("#efe9dc")   # and what an event pays
 const PAD := 18.0                 # design px from a row's edge to what it holds
@@ -327,6 +327,8 @@ func _rows() -> Array:
 
 func _pills(row: Node) -> Array:
 	return row.find_children("*", "PanelContainer", true, false).filter(func(item: Node) -> bool: return item.has_meta("tactical_chip"))
+func _wins(row: Node) -> Array:
+	return row.find_children("*", "PanelContainer", true, false).filter(func(item: Node) -> bool: return item.has_meta("event_win"))
 
 
 func _word(row: Node, role: String) -> Label:
@@ -413,14 +415,14 @@ func _made_choices() -> void:
 		[{"payRelic": 1}, [[false, ["crate", "-1"]]]],
 		[{"payXp": 10}, [[false, ["xp_award", "flag", "-10"]]]],
 		[{"cred": 40}, [[true, ["coins", "+40"]]]],
-		[{"xp": 15}, [[true, ["xp_award", "+15"]]]],
-		[{"xpLow": 20}, [[true, ["xp_award", "+20"]]]],
-		[{"xpTop": 25}, [[true, ["xp_award", "+25"]]]],
+		[{"xp": 15}, [[true, ["xp_award", "fleet_pill", "x3", "+15"]]]],
+		[{"xpLow": 20}, [[true, ["xp_award", "low", "hull", "+20"]]]],
+		[{"xpTop": 25}, [[true, ["xp_award", "top", "hull", "+25"]]]],
 		[{"healAll": 0.15}, [[true, ["repair", "15%"]]]],
 		[{"healAll": 1}, [[true, ["repair", "100%"]]]],
-		[{"repairOne": 1}, [[true, ["repair", "x1", "100%"]]]],
-		[{"upgradeOne": 1}, [[true, ["repair", "x1", "100%", "+1 Mk"]]]],
-		[{"gamble": true}, [[true, ["50%", "repair", "30%"]]]],
+		[{"repairOne": 1}, [[true, ["hull", "repair", "100%"]]]],
+		[{"upgradeOne": 1}, [[true, ["hull", "repair", "100%", "+1 Mk"]]]],
+		[{"gamble": true}, [[true, ["disc", "50%", "sep", "fleet_pill", "x3", "repair", "30%"]]]],
 		[{"mod": 1}, [[true, ["refit", "+1"]]]],
 		[{"modId": c.MODULES.keys()[0]}, [[true, ["refit", "+1"]]]],
 		[{"relic": 1}, [[true, ["crate", "+1"]]]],
@@ -445,7 +447,7 @@ func _made_choices() -> void:
 		[{"dmgPctDown": 1}, [[false, ["crit", "-10%"]]]],
 		[{"syncDown": 1}, [[false, ["chain"]]]],
 		[{"core": 1}, [[true, ["command", "+1"]]]],
-		["derelictProbe", [[true, ["60%", "refit", "+1", "coins", "+40"]], [false, ["40%", "hull", "bracket", "1/3", "-25%"]], [true, ["coins", "+20"]]]],
+		["derelictProbe", [[true, ["disc", "60%", "sep", "refit", "+1", "coins", "+40"]], [false, ["disc", "40%", "sep", "hull", "bracket", "1/3", "-25%"]], [true, ["coins", "+20"]]]],
 		[{}, [[false, ["SAFE"]]]],
 	]
 	for from in range(0, cases.size(), 8):
@@ -477,7 +479,7 @@ func _made_choices() -> void:
 	c.RUN["relics"] = c.RELICS.keys()
 	check(await _shown(_made({"relic": 1})) == [[true, ["coins", "+80"]]], "no salvage left to find")
 	for ship: Dictionary in c.RUN["fleet"]: ship["mk"] = 3.0
-	check(await _shown(_made({"upgradeOne": 1})) == [[true, ["repair", "x1", "100%"]]], "no Mark left to gain")
+	check(await _shown(_made({"upgradeOne": 1})) == [[true, ["hull", "repair", "100%"]]], "no Mark left to gain")
 	check(await _shown(_made({"wingPerk": 1})) == [[false, ["No eligible carrier"]]], "no carrier to train")
 	# No room for a ship is a fact and never a gain, and what it pays instead has no arrow.
 	c.RUN["relics"] = []   # one of them adds a command point
@@ -538,10 +540,10 @@ func _made_choices() -> void:
 	var vault_pills: Array = _pills(vault_row)
 	var weaker_pill: Control = vault_pills[1]
 	check(weaker_pill.get_meta("t3_pill_tone", &"") == &"good", "Weaker pill wears good tone on dark face")
-	var vault_parts: Array = vault_row.find_child("Equation", true, false).find_children("*", "Control", true, false).filter(func(item: Node) -> bool: return item is Chip or item.has_meta("glyph"))
+	var vault_parts: Array = vault_row.find_child("Equation", true, false).find_children("*", "Control", true, false).filter(func(item: Node) -> bool: return item is Chip or item.has_meta("glyph") or item.has_meta("event_win"))
 	vault_parts.sort_custom(func(a: Control, b: Control) -> bool: return a.global_position.x < b.global_position.x)
-	var vault_order: Array = vault_parts.map(func(part: Control) -> String: return "arrow" if part.has_meta("glyph") else _words_of(part))
-	check(vault_order == ["Boss-grade battle", "Guard weakened", "arrow", "Win: salvage + refit"], "weakened vault fight draws one arrow between [Boss, Weaker] and [+1 refit]: %s" % [vault_order])
+	var vault_order: Array = vault_parts.map(func(part: Control) -> String: return "arrow" if part.has_meta("glyph") else ("event_win" if part.has_meta("event_win") else _words_of(part)))
+	check(vault_order == ["Boss-grade battle", "Guard weakened", "arrow", "event_win", "Win: salvage + refit"], "weakened vault fight draws one arrow between [Boss, Weaker] and [event_win, +1 refit]: %s" % [vault_order])
 	_pill_reads(weaker_pill, vault_chips[1][4], true, "weakened vault ")
 	var picket_ev: Dictionary = c.EVENTS.filter(func(ev: Dictionary) -> bool: return ev["id"] == "chain_vault_2")[0]
 	var picket_weaker: Array = ui._taught_chips(picket_ev["o"][0]).filter(func(chip: Array) -> bool: return chip[4].get("word", "") == "Weaker")
@@ -551,7 +553,59 @@ func _made_choices() -> void:
 	var picket_found: Array = picket_row.find_children("*", "Control", true, false).filter(func(item: Node) -> bool: return item is Equation.Mark and (item as Equation.Mark).kind == "next")
 	var picket_mark: Equation.Mark = picket_found[0] as Equation.Mark if not picket_found.is_empty() else null
 	check(picket_mark != null and picket_mark.stops == 1 and picket_mark.custom_minimum_size.x == w38, "picket 1-stop follow-up draws 38 design px next mark")
+	await _p6_04()
 	sections += 1
+
+
+func _p6_04() -> void:
+	var ev_of := func(id: String) -> Dictionary: return c.EVENTS.filter(func(ev: Dictionary) -> bool: return ev["id"] == id)[0]
+	var gauges := func(row: Node) -> Array: return row.find_children("*", "Control", true, false).filter(func(item: Node) -> bool: return item is Gauge)
+	_start("chorus", true, 3); c.mapScreen(); c.show_event(ev_of.call("tomb")); await settle(); check(_parts(_wins(_rows()[0])[0]) == ["bio_cost", "command", "crate"], "Chorus fight bio_cost")
+	_start("sunward", true, 3); c.mapScreen(); var nd: Dictionary = c.RUN["map"]["cols"][0][0]; nd["type"] = "event"; c.RUN["curNode"] = nd["id"]; nd.erase("rw"); nd.erase("relicOffer"); nd.erase("queuedEv")
+	for fid: String in ["moon", "tomb", "haven", "chain_factor_2", "chain_chart_2", "chain_vault_3"]:
+		var fev: Dictionary = ev_of.call(fid); var fi: int = range(fev["o"].size()).filter(func(idx: int) -> bool: return fev["o"][idx].get("r") is Dictionary and c.jt(fev["o"][idx]["r"].get("fight")))[0]
+		c.show_event(fev); await settle(); var fw: Array = _wins(_rows()[fi])
+		check(fw.size() == 1 and _parts(fw[0]) == ["coins", "command", "crate"], "P6-04 fight %s win strip" % fid)
+		if fid == "chain_chart_2": check(_pills(_rows()[fi]).map(_parts).filter(func(p: Array) -> bool: return "+80" in p).size() == 1 and (fw[0] as Control).global_position.x < (_pills(_rows()[fi])[1] as Control).global_position.x, "chart +80 after passive win")
+	var v_ev: Dictionary = ev_of.call("chain_vault_3"); c.RUN["flags"]["chain_vault_2"] = "silence"; nd["rw"] = {"k": "repair"}; nd["relicOffer"] = ["lattice"]; nd["queuedEv"] = {"evId": "chain_vault_3", "state": {"silenced": false}}
+	c.show_event(v_ev); await settle(); check(not c.eventFightWeakened(v_ev["o"][0]["r"]) and _parts(_wins(_rows()[0])[0]) == ["coins", "command", "crate"], "silenced:false priority + queued ignores node.rw")
+	c.RUN["relics"] = c.RELICS.keys().filter(func(id: String) -> bool: return id != "lattice"); c.RUN["fleet"] = [c.newShip("b_razor_s")]; c.RUN["flagUid"] = c.RUN["fleet"][0]["uid"]
+	c.show_event(v_ev); await settle(); check(c.relicPool().is_empty() and _parts(_wins(_rows()[0])[0]) == ["coins", "command"], "queued ignores stored offer on empty pool"); nd.erase("queuedEv")
+	for pair: Array in [["boon", ["coins", "command", "crate"]], ["mod", ["coins", "refit", "crate"]], ["repair", ["coins", "repair", "crate"]], ["cred", ["coins", "crate"]], ["bogus", ["coins", "crate"]]]:
+		nd["rw"] = {"k": pair[0]}; c.show_event(ev_of.call("tomb")); await settle(); check(_parts(_wins(_rows()[0])[0]) == pair[1], "node.rw %s + stored offer" % pair[0])
+	nd.erase("relicOffer"); nd.erase("rw"); c.show_event(ev_of.call("tomb")); await settle(); check(_parts(_wins(_rows()[0])[0]) == ["coins", "command"], "empty pool omits crate")
+	c.show_event({"id": "a_f", "arc": true, "t": "A", "b": "A.", "o": [{"l": "Engage", "r": {"fight": "eclipse"}, "s": "A."}]}); await settle(); check(_wins(_rows()[0]).is_empty(), "arc omits win strip")
+	c.show_event(_made_all([{"ambush": 1}, {"fight": "eclipse", "cost": 9999}])); await settle(); check(_wins(_rows()[0]).is_empty() and _wins(_rows()[1]).size() == 1 and not _light(_wins(_rows()[1])[0]), "ambush empty + disabled fight dark win"); _pill_reads(_wins(_rows()[1])[0], {"side": "then"}, false, "off win ")
+	_start("sunward", true, 3); c.mapScreen(); var snap := [JSON.stringify(c.RUN), JSON.stringify(c.META), c.rng.rng_s]
+	for _rep in 2: c.show_event(v_ev); await settle()
+	for ch: Control in _chips(_rows()[0]): ch._set_hover(true); await settle(1); ch._set_hover(false)
+	check(snap == [JSON.stringify(c.RUN), JSON.stringify(c.META), c.rng.rng_s] and c.cur_event == v_ev, "open/hover immutable"); var r1: float = c.rnd(); _start("sunward", true, 3); c.mapScreen(); check(r1 == c.rnd(), "same seed RNG")
+	for n: int in [1, 2, 3, 7]:
+		_start("sunward", false, n)
+		for idx in n: c.RUN["fleet"][idx]["cap"]["xp"] = float([20, 40, 20, 40][idx % 4])
+		await _shown(_made_all([{"xp": 25}, {"xpLow": 10}, {"xpTop": 15}])); var rws := _rows()
+		check(_read(rws[0]) == [[true, ["xp_award", "fleet_pill", "x%d" % n, "+25"]]] and _read(rws[1]) == [[true, ["xp_award", "low", "hull", "+10"] if n > 1 else ["xp_award", "hull", "+10"]]] and _read(rws[2]) == [[true, ["xp_award", "top", "hull", "+15"] if n > 1 else ["xp_award", "hull", "+15"]]], "XP n=%d" % n)
+		for ik: Array in [[1, "xpLow"], [2, "xpTop"]]:
+			var sv: Dictionary = c.RUN.duplicate(true); var bx: Array = c.RUN["fleet"].map(func(sh: Dictionary) -> float: return float(sh["cap"]["xp"])); c.applyOutcome({ik[1]: 10})
+			var gi: int = range(n).filter(func(j: int) -> bool: return float(c.RUN["fleet"][j]["cap"]["xp"]) > bx[j])[0]; check((gauges.call(rws[ik[0]])[0] as Gauge).spec["code"] == Equation.code(c, str(c.RUN["fleet"][gi]["tpl"])), "%s n=%d clone match" % [ik[1], n]); c.RUN = sv
+	c.RUN["fleet"] = [c.newShip("penitent"), c.newShip("penitent"), c.newShip("penitent")]; c.RUN["flagUid"] = c.RUN["fleet"][0]["uid"]; c.RUN["relics"] = ["logbook"]
+	var px0: float = float(c.RUN["fleet"][0]["cap"]["xp"]); var svl: Dictionary = c.RUN.duplicate(true); check(await _shown(_made({"xp": 25})) == [[true, ["xp_award", "fleet_pill", "x3", "+25"]]], "Log base XP + dup hulls"); c.applyOutcome({"xp": 25}); check(float(c.RUN["fleet"][0]["cap"]["xp"]) == px0 + 33.0, "Log +33"); c.RUN = svl
+	_start("sunward", false, 3); var fl3: Array = c.RUN["fleet"]
+	for idx in 3: fl3[idx]["hp"] = c.jsround(float(c.derive(fl3[idx])["maxHp"]) * [0.9, 0.5, 0.7][idx])
+	await _shown(_made_all([{"upgradeOne": 1, "repairOne": 1}, {"dmgOne": 0.1, "repairOne": 1}, {"healAll": 0.3}, {"queue": {"evId": "x", "afterStops": 3}}]))
+	var ug: Array = gauges.call(_rows()[0]); var m3: Equation.Mark = _rows()[3].find_children("*", "Control", true, false).filter(func(item: Node) -> bool: return item is Equation.Mark and (item as Equation.Mark).kind == "next")[0] as Equation.Mark
+	check(ug.size() == 2 and (ug[0] as Gauge).spec["code"] == Equation.code(c, str(fl3[2]["tpl"])) and (ug[1] as Gauge).spec["code"] == Equation.code(c, str(fl3[1]["tpl"])) and _read(_rows()[1])[1] == [true, ["repair", "x1", "100%"]] and _read(_rows()[2]) == [[true, ["repair", "30%"]]] and m3.stops == 3 and m3.custom_minimum_size.x == float(Scale.px(78.0, ui.k)), "upgrade+repair + mixed x1 + healAll + 3-stop")
+	_start("sunward", false, 1); await _shown(_made({"upgradeOne": 1, "repairOne": 1})); var ug1: Array = gauges.call(_rows()[0]); check(ug1.size() == 2 and (ug1[0] as Gauge).spec["code"] == (ug1[1] as Gauge).spec["code"], "solo upgrade+repair")
+	_start("sunward", false, 3); c.show_event(ev_of.call("shrine")); await settle(); check(_read(_rows()[1]) == [[true, ["disc", "50%", "sep", "fleet_pill", "x3", "repair", "30%"]]], "shrine gamble x3 undamaged"); var sw := false; var sl := false
+	for sd in range(1, 30):
+		var svg: Dictionary = c.RUN.duplicate(true); c.seed_rng(sd)
+		for idx in 3: c.RUN["fleet"][idx]["hp"] = c.jsround(float(c.derive(c.RUN["fleet"][idx])["maxHp"]) * [0.5, 0.9, 1.0][idx])
+		var pg: Array = c.RUN["fleet"].map(func(sh: Dictionary) -> float: return float(sh["hp"])); c.applyOutcome({"gamble": true}); var qg: Array = c.RUN["fleet"].map(func(sh: Dictionary) -> float: return float(sh["hp"]))
+		if qg == pg: sl = true
+		elif qg[0] > pg[0] and qg[1] == float(c.derive(c.RUN["fleet"][1])["maxHp"]) and qg[2] == pg[2]: sw = true
+		c.RUN = svg
+	var tight := MarginContainer.new(); ui.modal_box.add_child(tight); tight.add_child(Equation.head(ui, ui._plain("Tight choice", "Modals", "choice"), ui._taught_chips({"r": {"xpLow": 10}}), "", false, 350.0 * ui.k))
+	await settle(); check(sw and sl and _parts(_pills(tight)[0]) == ["xp_award", "low", "+10"], "gamble branches + tight drops opt_hull"); tight.queue_free(); await settle(1)
 
 
 # The ship on the pill is the ship the rules hit.
@@ -921,6 +975,8 @@ func _law(ev: Dictionary, tag: String) -> void:
 		# 1 and 2. The equation.
 		var sum := row.find_child("Equation", true, false) as Control
 		var pills := _pills(row)
+		var need_fac = o.get("need", {}).get("fac"); var want_win: bool = (not c.jt(need_fac) or c.needMet({"fac": need_fac})) and not c.jt(ev.get("arc")) and o.get("r") is Dictionary and c.jt(o["r"].get("fight"))
+		var wins := _wins(row); check(wins.size() == int(want_win), at + "passive victory strip count")
 		var drawn := pills.map(func(pill: Control) -> String: return pill.get_meta("outcome_words", ""))
 		drawn.sort()
 		var due := fields.keys()
@@ -929,7 +985,7 @@ func _law(ev: Dictionary, tag: String) -> void:
 		var arrows := {}
 		for line: Control in sum.get_children():
 			# The pills and the arrows themselves, wherever they hang, so a column round them cannot stand in for them.
-			var parts := line.find_children("*", "Control", true, false).filter(func(item: Node) -> bool: return item is Chip or item.has_meta("glyph"))
+			var parts := line.find_children("*", "Control", true, false).filter(func(item: Node) -> bool: return item is Chip or item.has_meta("glyph") or item.has_meta("event_win"))
 			parts.sort_custom(func(a: Control, b: Control) -> bool: return a.global_position.x < b.global_position.x)
 			var last := (parts[-1] as Control).get_global_rect()
 			check(not parts[-1].has_meta("glyph"), at + "a line ends on a pill")
@@ -942,9 +998,9 @@ func _law(ev: Dictionary, tag: String) -> void:
 				check(part.size.x <= part.get_combined_minimum_size().x + 0.5, at + "no part is stretched")
 				check(part.get_global_rect().position.x >= words.end.x + gap - 1.0, at + "the equation is clear of the label")
 			for j in parts.size():
-				if not parts[j].has_meta("glyph"): continue
+				if not parts[j].has_meta("glyph") or j + 1 >= parts.size(): continue
 				seen["arrow"] = seen.get("arrow", 0) + 1
-				var after: Dictionary = fields.get(_words_of(parts[j + 1]), {})
+				var after: Dictionary = {"side": "then"} if parts[j + 1].has_meta("event_win") else fields.get(_words_of(parts[j + 1]), {})
 				check(after.get("side") in ["gain", "then"], at + "an arrow points at what the choice pays")
 				var on: int = after.get("line", 0)
 				arrows[[on, after.get("side")]] = arrows.get([on, after.get("side")], 0) + 1
@@ -953,8 +1009,10 @@ func _law(ev: Dictionary, tag: String) -> void:
 		for field: Dictionary in fields.values():
 			var on: int = field.get("line", 0)
 			if field["side"] in ["gain", "then"] and fields.values().any(func(other: Dictionary) -> bool: return other["side"] == "cost" and other.get("line", 0) == on): wanted[[on, field["side"]]] = 1
+		if want_win and fields.values().any(func(other: Dictionary) -> bool: return other["side"] == "cost" and other.get("line", 0) == 0): wanted[[0, "then"]] = 1
 		check(arrows == wanted, at + "one arrow from cost to gain, and none without both: %s for %s" % [arrows, wanted])
 		for pill: Control in pills: _pill_reads(pill, fields[pill.get_meta("outcome_words", "")], open, at)
+		for w: Control in wins: _pill_reads(w, {"side": "then"}, open, at)
 	for list: Array in [edges, starts]:
 		if not list.is_empty(): check(list.max() - list.min() <= 0.5, tag + "%s share one edge: %s" % ["the equations" if is_same(list, edges) else "the labels", list])
 
@@ -981,6 +1039,7 @@ func _pill_reads(pill: Control, field: Dictionary, open: bool, at: String) -> vo
 		elif part is TextureRect: ink = part.self_modulate
 		elif part is Equation.Mark and part.kind != "flag": ink = part.ink   # the flagship's diamond has a dark rim of its own
 		if ink.a > 0.0: check(_contrast(ink, LIGHT if light else DARK) >= 4.5, at + "reads at %.2f to 1" % _contrast(ink, LIGHT if light else DARK))
+	if pill.has_meta("event_win"): check(not (pill.get_parent() is Chip) and pill.mouse_filter == Control.MOUSE_FILTER_IGNORE and pill.focus_mode == Control.FOCUS_NONE and not pill.has_meta("tactical_chip") and not pill.has_meta("outcome_words"), at + "passive win ignores input"); return
 	var hover: String = pill.get_parent().accessibility_description
 	check(pill.get_parent() is Chip and hover.ends_with(".") and hover.length() > 12 and not hover.contains("\u00b7"), at + "has a whole sentence on its hover: " + hover)
 

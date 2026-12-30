@@ -20,21 +20,21 @@ const DARK := Color("#141920")   # the face of the kit's pill
 
 ## The marks that no icon covers, in the kit's own strokes. face is the colour of the pill under them.
 class Mark extends Control:
-	const BOX := {"hunter": Vector2(16, 18), "flag": Vector2(12, 18), "bracket": Vector2(8, 24), "pips": Vector2(50, 18), "next": Vector2(58, 22)}
-	var kind: String; var k: float; var ink: Color; var face: Color; var pips: Array; var stops: int
+	const BOX := {"hunter": Vector2(16, 18), "flag": Vector2(12, 18), "bracket": Vector2(8, 24), "pips": Vector2(50, 18), "next": Vector2(58, 22), "low": Vector2(18, 18), "top": Vector2(18, 18), "disc": Vector2(16, 18), "sep": Vector2(2, 18)}
+	var kind: String; var k: float; var ink: Color; var face: Color; var pips: Array; var stops: int; var share: float
 
-	func _init(kind_: String, k_: float, ink_: Color, face_: Color, pips_: Array, stops_ := 2) -> void:
-		kind = kind_; k = k_; ink = ink_; face = face_; pips = pips_; stops = maxi(1, stops_)
+	func _init(kind_: String, k_: float, ink_: Color, face_: Color, pips_: Array, stops_ := 2, share_ := 0.5) -> void:
+		kind = kind_; k = k_; ink = ink_; face = face_; pips = pips_; stops = maxi(1, stops_); share = share_
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		var box: Vector2 = BOX[kind]
 		custom_minimum_size = Vector2(Kit.px(float(18 + stops * 20) if kind == "next" else box.x, k), Kit.px(box.y, k))
 
 	# A box with its left or right corners cut to a point: half a diamond, or a hex when it is drawn narrow.
-	static func point(on: Control, box: Rect2, col: Color, left := 99, right := 99) -> void:
+	static func point(on: Control, box: Rect2, col: Color, left := 99, right := 99, detail := 1, ring := 0) -> void:
 		var style := StyleBoxFlat.new()
-		style.bg_color = col
-		style.corner_detail = 1
+		style.bg_color = col; style.border_color = col; style.draw_center = ring == 0; style.set_border_width_all(ring)
+		style.corner_detail = detail
 		style.corner_radius_top_left = left; style.corner_radius_bottom_left = left
 		style.corner_radius_top_right = right; style.corner_radius_bottom_right = right
 		on.draw_style_box(style, box)
@@ -63,6 +63,24 @@ class Mark extends Control:
 				draw_set_transform(Vector2.ZERO)
 				var font: Font = T3.GS.num(); var tall := Kit.px(17, k)
 				draw_string(font, Vector2((stops * 20 - 1) * k, c.y + (font.get_ascent(tall) - font.get_descent(tall)) * 0.5), "?", HORIZONTAL_ALIGNMENT_CENTER, 20 * k, tall, face)
+			"low", "top":
+				var w := size.x * 0.27; var g := size.x * 0.095; var t := minf(maxf(1.0, 1.3 * k), w * 0.34)
+				for i in 3:
+					var h: float = size.y * [0.39, 0.67, 0.94][i]; var r := Rect2(i * (w + g), size.y - h, w, h); point(self, r, ink, 0, 0)
+					if i != (0 if kind == "low" else 2) and r.size.x > 2.0 * t and r.size.y > 2.0 * t: point(self, r.grow(-t), face, 0, 0)
+			"disc":
+				var r := minf(c.x, c.y) - 0.5 * k; var ri := r - 0.5; var f := clampf(share, 0.0, 1.0)
+				point(self, Rect2(c - Vector2(ri, ri), Vector2(2.0 * ri, 2.0 * ri)), ink if f >= 0.999 else face, 99, 99, 16)
+				if f > 0.001 and f < 0.999:
+					draw_set_transform(c, 0.0); point(self, Rect2(0.0, -ri, ri, 2.0 * ri), ink, 0, 99, 16)
+					if not is_equal_approx(f, 0.5):
+						draw_set_transform(c, (f - (0.5 if f > 0.5 else 0.0)) * TAU)
+						point(self, Rect2(0.0, -ri, ri, 2.0 * ri), ink if f > 0.5 else face, 0, 99, 16)
+					draw_set_transform(Vector2.ZERO)
+				point(self, Rect2(c - Vector2(r, r), Vector2(2.0 * r, 2.0 * r)), ink, 99, 99, 16, maxi(1, roundi(1.6 * k)))
+			"sep":
+				var w := minf(size.x, maxf(1.0, 1.2 * k))
+				point(self, Rect2((size.x - w) * 0.5, 1.0 * k, w, maxf(1.0, size.y - 2.0 * k)), ink, 0, 0)
 
 static func code(C, tpl: String) -> String:
 	return HullTable.code_for(str(C.or_(C.HULLS[tpl].get("fac"), C.RUN["fac"])), str(C.HULLS[tpl].get("cls", "")))
@@ -93,6 +111,8 @@ static func head(ui, label: Label, chips: Array, small: String, off: bool, insid
 		if chip[4].size() > 1:
 			fields.append(chip[4])
 			sum.add_child(_pill(ui, chip, off))
+			var win: Array = chip[4].get("win", [])
+			if not win.is_empty(): fields.append({"side": "then"}); sum.add_child(_win_pill(ui, win, off))
 		elif chip[3] != "" and not small.contains(chip[3]): said.append(chip[3])
 	var words: Control = label if said.is_empty() else ui._condition_chip(label, " ".join(said))
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -112,16 +132,20 @@ static func _arrange(sum: VBoxContainer, label: Label, fields: Array, inside: fl
 	var gap := Kit.px(GAP, k)
 	var keep := Kit.px(LABEL_MIN, k)   # and more when the label would need a third line
 	while keep < inside * 0.6 and font.get_multiline_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, keep, tall).y > font.get_height(tall) * 2.5: keep += gap
+	var room := inside - gap - keep
 	var groups := {}   # line -> [what it costs, what it pays, what a win pays on top]
 	var pills := sum.get_children()
 	for i in pills.size():
 		sum.remove_child(pills[i])
+		if pills[i].get_combined_minimum_size().x + (Kit.px(24, k) if fields[i]["side"] in ["gain", "then"] else 0.0) > room:
+			for g: Node in pills[i].find_children("*", "Control", true, false):
+				if g.has_meta("opt_hull"): g.get_parent().remove_child(g); g.free()
 		groups.get_or_add(fields[i].get("line", 0), [[], [], []])[{"gain": 1, "then": 2}.get(fields[i]["side"], 0)].append(pills[i])
 	for level: int in groups:
 		var paid := range(fields.size()).any(func(i: int) -> bool: return fields[i]["side"] == "cost" and fields[i].get("line", 0) == level)
 		for side: int in [1, 2]:
 			if paid and not groups[level][side].is_empty(): groups[level][side].push_front(T3.glyph(k, &"chevron"))
-		for parts: Array in lines(groups[level], gap, inside - gap - keep):
+		for parts: Array in lines(groups[level], gap, room):
 			sum.add_child(_box(HBoxContainer.new(), gap))
 			for part: Control in parts: sum.get_child(-1).add_child(part)
 
@@ -134,7 +158,7 @@ static func lines(groups: Array, gap: float, room: float) -> Array:
 	for group: Array in groups:
 		if not group.is_empty(): out.append([])
 		for part: Control in group:
-			if not out[-1].is_empty() and wide.call(out[-1] + [part]) > room: out.append([])
+			if not out[-1].is_empty() and not (out[-1].size() == 1 and out[-1][0].has_meta("glyph")) and wide.call(out[-1] + [part]) > room: out.append([])
 			out[-1].append(part)
 	return out
 
@@ -158,7 +182,7 @@ static func _pill(ui, chip: Array, off: bool) -> Control:
 		if figure or off or light: row.get_child(-1).add_theme_color_override("font_color", ink)
 	var next_val = field.get("next")
 	var next_stops := maxi(1, int(next_val)) if (next_val is int or next_val is float) else 2
-	var draw := func(kind: String, col: Color) -> void: row.add_child(Mark.new(kind, k, ink if off else col, IVORY if light else DARK, field.get("pips", []), next_stops))
+	var draw := func(kind: String, col: Color, share := 0.5) -> void: row.add_child(Mark.new(kind, k, ink if off else col, IVORY if light else DARK, field.get("pips", []), next_stops, share))
 	var icon := func(id: String) -> void:
 		var tex: TextureRect = T3._pill_icon(id, tone, k)
 		if id == "hunter": draw.call(id, mark)
@@ -166,14 +190,20 @@ static func _pill(ui, chip: Array, off: bool) -> Control:
 		tex.self_modulate = mark
 		if field.has("cut"): tex.draw.connect(func() -> void: T3.draw_vector(tex, tex.size * Vector2(0.1, 0.9), tex.size * Vector2(0.9, 0.1), Color.WHITE, k, 0.0, 1.0, false, false))
 		row.add_child(tex)
-	say.call(field.get("odds", ""))
+	var odds := str(field.get("odds", ""))
+	if odds != "": draw.call("disc", ink, odds.rstrip("%").to_float() / 100.0); say.call(odds); draw.call("sep", IVORY.lerp(INK, 0.7) if light else ink)
+	var icon_id := str(field.get("icon", "")); var xp_first := icon_id == "xp_award"
+	if xp_first: icon.call(icon_id)
+	if str(field.get("rank", "")) != "": draw.call(str(field["rank"]), ink)
+	if int(field.get("fleet", 0)) > 0: icon.call("fleet_pill"); say.call("x%d" % int(field["fleet"]))
 	if field.has("hull"):   # thin stripes may happen and thick ones will. A ship to win has none.
 		var lose: float = field.get("lose", 0.0)
 		row.add_child(Gauge.new())
 		row.get_child(-1).setup(k, {"code": field["hull"], "left": 1.0 - lose, "maybe" if field.get("of", 1) > 1 else "will": lose, "tone": &"groove" if light else &"hull"}, Vector2(58, 20))
 		row.get_child(-1).size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.get_child(-1).modulate.a = 0.6 if off else 1.0
-	icon.call(field.get("icon", ""))
+		if icon_id != "" and not field.has("lose"): row.get_child(-1).set_meta("opt_hull", true)
+	if not xp_first: icon.call(icon_id)
 	if field.get("of", 1) > 1:
 		draw.call("bracket", T3.colour(&"danger"))
 		say.call("1/%d" % field["of"])
@@ -186,6 +216,17 @@ static func _pill(ui, chip: Array, off: bool) -> Control:
 	icon.call(field.get("also", [""])[0])
 	say.call(field.get("also", ["", ""])[1], true)
 	return ui._condition_chip(shell, field["hover"] if field.has("hover") else chip[3])
+
+static func _win_pill(ui, win: Array, off: bool) -> Control:
+	var k: float = ui.k; var shell := T3.stat_pill("", "", &"neutral", "", k)
+	shell.set_meta("event_win", true); shell.mouse_filter = Control.MOUSE_FILTER_IGNORE; shell.focus_mode = Control.FOCUS_NONE
+	if not off: shell.self_modulate = Color.WHITE; shell.draw.connect(_ivory.bind(shell, k))
+	var row: Control = shell.get_child(0)
+	for id: String in win:
+		var tone: StringName = &"money" if id in ["coins", "bio_cost"] else &"good"
+		var tex: TextureRect = T3._pill_icon(id, tone, k)
+		if tex != null: tex.self_modulate = T3.colour(&"text_dim") if off else T3.colour(tone).darkened(0.6); row.add_child(tex)
+	return shell
 
 # The light face, over the dark one of the kit's pill and inside its rim. It is drawn narrow and stretched, so its corners cut at 60 degrees.
 static func _ivory(shell: Control, k: float) -> void:
