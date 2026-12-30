@@ -486,7 +486,8 @@ void fragment() {
 	float ts = th / max(r_shadow, 1e-4);         // in shadow radii
 	float across = abs(pd.x * ax2.y - pd.y * ax2.x);
 	// F4: a smooth change from the upper arc to the lower one (a hard step drew a seam at top-dead-centre, Argon 4.1)
-	float up = smoothstep(-0.35, 0.35, dot(pd, up2));
+	vec2 arch_up = map_stage > 0 ? vec2(ax2.y, -ax2.x) : up2;
+	float up = smoothstep(-0.35, 0.35, dot(pd, arch_up));
 	float w_out = mix(1.4, 1.62, up);
 	float band = smoothstep(1.035, 1.07, ts) * (1.0 - smoothstep(w_out - 0.12, w_out, ts));
 	float u = clamp((ts - 1.05) / (w_out - 1.05), 0.0, 1.0);
@@ -511,7 +512,7 @@ void fragment() {
 	vec3 arc_col = plasma_color(c) * arc * arc_gain;
 	if (map_stage > 0) {
 		float side_s = clamp(dot(pd, ax2), -1.0, 1.0) * (dopR < 0.0 ? -1.0 : 1.0);
-		arc_col = plasma_color(hs_map_crown_rgb(map_stage, c, u, side_s, clamp(dot(pd, up2), -1.0, 1.0), sp, band)) * arc_gain;
+		arc_col = plasma_color(hs_map_crown_rgb(map_stage, c, u, side_s, clamp(dot(pd, arch_up), -1.0, 1.0), sp, band)) * arc_gain;
 	}
 	// the shadow and the photon ring: thin, sharp, hugging the shadow, a little brighter on the approaching side
 	float sh = 1.0 - smoothstep(0.98, 1.02, ts);

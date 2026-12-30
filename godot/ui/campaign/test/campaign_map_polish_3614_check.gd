@@ -430,6 +430,67 @@ func _check_broken_crown() -> void:
 	holder.queue_free()
 
 
+func _check_map_crown_camera(chart: Control, sector: int, disc_r: float) -> void:
+	var sl := HS.shared_lens_shader(WS.LENS)
+	var uses_arch_up := sl.contains("vec2 arch_up = map_stage > 0 ? vec2(ax2.y, -ax2.x) : up2;") \
+		and sl.contains("float up = smoothstep(-0.35, 0.35, dot(pd, arch_up));") \
+		and sl.contains("hs_map_crown_rgb(map_stage, c, u, side_s, clamp(dot(pd, arch_up), -1.0, 1.0), sp, band)")
+	var tilt_node: Node3D = chart._sun_body["tilt"]
+	var db: Basis = tilt_node.global_transform.basis.orthonormalized()
+	var cam_w: Vector3 = chart.cam.global_position
+	var view_xf: Transform3D = chart.cam.global_transform.affine_inverse()
+	var sun_w: Vector3 = chart.sys.sun_pos
+	var n_d: Vector3 = db.y.normalized()
+	var vd: Vector3 = (sun_w - cam_w).normalized()
+	var fdir: Vector3 = vd - n_d * vd.dot(n_d)
+	fdir = fdir.normalized() if fdir.length() > 1e-4 else Vector3(0.0, 0.0, 1.0)
+	var ax_w: Vector3 = n_d.cross(vd)
+	ax_w = ax_w.normalized() if ax_w.length() > 1e-4 else db.x.normalized()
+	var r_core: float = float(chart.sys.sun_core_radius(Map3D.SUN_R))
+	var disc_r_mid: float = lerpf(r_core * 1.2, disc_r, 1.0 / 2.6)
+	var hv3: Vector3 = view_xf * sun_w
+	var hv := Vector2(hv3.x, hv3.y)
+	var uf3: Vector3 = view_xf * (sun_w + fdir * disc_r_mid)
+	var ua3: Vector3 = view_xf * (sun_w + ax_w * disc_r_mid)
+	var up2 := (Vector2(uf3.x, uf3.y) - hv + Vector2(0.0, 1e-5)).normalized()
+	var ax2 := (Vector2(ua3.x, ua3.y) - hv + Vector2(1e-5, 0.0)).normalized()
+	var arch_up := Vector2(ax2.y, -ax2.x)
+	var crown_dir := arch_up if uses_arch_up else up2
+	var sc_c: Vector2 = chart._screen(sun_w)
+	var sc_f: Vector2 = chart._screen(sun_w + fdir * disc_r_mid)
+	var true_up := Vector2(sc_f.x - sc_c.x, sc_c.y - sc_f.y).normalized()
+	var old_deg := absf(rad_to_deg(atan2(up2.x, up2.y)))
+	var crown_deg := absf(rad_to_deg(atan2(crown_dir.x, crown_dir.y)))
+	var true_diff := rad_to_deg(acos(clampf(crown_dir.dot(true_up), -1.0, 1.0)))
+	var endp: Vector3 = sun_w + ax_w * disc_r_mid
+	var q_e: Vector3 = db.transposed() * (endp - sun_w)
+	var t_w: Vector3 = db * Vector3(-q_e.z, 0.0, q_e.x)
+	var dop_r: float = t_w.normalized().dot((cam_w - endp).normalized())
+	var side_sgn: float = -1.0 if dop_r < 0.0 else 1.0
+	var mats: Dictionary = chart._sun_body.get("materials", {})
+	var lm_v: Variant = mats.get("lens", null)
+	var basis_ok := true
+	if lm_v is ShaderMaterial:
+		var db_u: Variant = (lm_v as ShaderMaterial).get_shader_parameter("disc_basis")
+		basis_ok = db_u is Basis and (db_u as Basis).is_equal_approx(db)
+	var s3_ok := true
+	if sector == 3:
+		var pd_l := Vector2(-0.46, 0.888).normalized()
+		var pd_r := Vector2(0.42, 0.908).normalized()
+		var pd_g := Vector2(0.04, 0.999).normalized()
+		var hi_l := _crown_mirror(3, 0.59, clampf(pd_l.dot(ax2), -1.0, 1.0) * side_sgn, clampf(pd_l.dot(crown_dir), -1.0, 1.0), 0.5)
+		var hi_r := _crown_mirror(3, 0.46, clampf(pd_r.dot(ax2), -1.0, 1.0) * side_sgn, clampf(pd_r.dot(crown_dir), -1.0, 1.0), 0.5)
+		var hi_g := _crown_mirror(3, 0.52, clampf(pd_g.dot(ax2), -1.0, 1.0) * side_sgn, clampf(pd_g.dot(crown_dir), -1.0, 1.0), 0.5)
+		var old_l := _crown_mirror(3, 0.59, clampf(pd_l.dot(ax2), -1.0, 1.0) * side_sgn, clampf(pd_l.dot(up2), -1.0, 1.0), 0.5)
+		var lo_l := _crown_mirror(3, 0.59, pd_l.x, pd_l.y, 0.5)
+		var lo_r := _crown_mirror(3, 0.46, pd_r.x, pd_r.y, 0.5)
+		s3_ok = hi_l.x > 0.70 and hi_r.x > 0.80 and hi_l.x > hi_g.x * 4.0 and hi_r.x > hi_g.x * 4.0 \
+			and absf(hi_l.x - hi_r.x) > 0.05 and absf(hi_l.x - lo_l.x) < 0.05 and absf(hi_r.x - lo_r.x) < 0.05 and old_l.x < 0.10
+	_check(uses_arch_up and basis_ok and old_deg > 40.0 and crown_deg < 10.0 and true_diff < 5.0 and ax2.x * side_sgn > 0.95 and s3_ok,
+		"Sector %d live map camera keeps High crown upright within 10 deg and matches Low parity (arch=%.2f deg, true_diff=%.2f deg, old_up2=%.2f deg)" % [
+			sector, crown_deg, true_diff, old_deg])
+
+
 func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	var orig_manifest_path: String = ShipView.manifest_path
@@ -543,8 +604,9 @@ func _run() -> void:
 		var disc_r: float = float(chart.sys.sun_core_radius(Map3D.SUN_R)) * float(chart.sys.approach["disc_outer"])
 		var crown_r: float = float(chart.sys.sun_core_radius(Map3D.SUN_R)) * 1.62
 		var sc_c: Vector2 = chart._screen(chart.sys.sun_pos)
+		var cam_b: Basis = chart.cam.global_transform.basis
 		var sc_r := Vector2(absf(chart._screen(chart.sys.sun_pos + Vector3(disc_r, 0.0, 0.0)).x - sc_c.x), absf(chart._screen(chart.sys.sun_pos + Vector3(0.0, 0.0, disc_r)).y - sc_c.y))
-		var cr_r := Vector2(absf(chart._screen(chart.sys.sun_pos + Vector3(crown_r, 0.0, 0.0)).x - sc_c.x), absf(chart._screen(chart.sys.sun_pos + Vector3(0.0, 0.0, crown_r)).y - sc_c.y))
+		var cr_r := Vector2(absf(chart._screen(chart.sys.sun_pos + cam_b.x * crown_r).x - sc_c.x), absf(chart._screen(chart.sys.sun_pos + cam_b.y * crown_r).y - sc_c.y))
 		var sun_rect: Rect2 = chart._sun_rect()
 		var crown_rect := Rect2(sc_c - cr_r, cr_r * 2.0).grow(ui.px(12))
 		var scale_k: float = ui.k
@@ -560,6 +622,7 @@ func _run() -> void:
 			and hit_c == boss_id and hit_e == boss_id and hit_i == boss_id,
 			"Sector %d boss crown, stop/hit area and Hollow Sun +12 scaled px exclusion box stay clear (vp=%s sun=%s icon=%s hits=%s/%s/%s)" % [
 				sector, str(root.size), str(sun_rect), str(boss_icon), hit_c, hit_e, hit_i])
+		_check_map_crown_camera(chart, sector, disc_r)
 		var compat := RenderingServer.get_current_rendering_method() == "gl_compatibility"
 		for qv in ["high", "low"]:
 			if qv == "low":
