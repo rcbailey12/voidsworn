@@ -700,7 +700,7 @@ def paint(obj, labels, faction):
     os.environ["R209_SHIP"] = str(recipe)
     code = json.loads(recipe.read_text(encoding="utf-8"))["game_code"]
     stack = importlib.import_module(KIT_DIR_NAME[faction] + ".stack")
-    S = (stack.for_ship(code) if hasattr(stack, "for_ship") else None) or stack
+    S = (stack.for_ship(code) if faction != "corsair" and hasattr(stack, "for_ship") else None) or stack
     sc = bpy.context.scene
     sc["r209_length_world"] = importlib.import_module(SHIP[faction]).LENGTH
     sc.cycles.samples = 2
