@@ -18,7 +18,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE: _drop(_pairs, _proxy, true)
 static func _cam(fx) -> Camera3D:
 	return fx.camera if fx.camera != null and is_instance_valid(fx.camera) and fx.camera.is_inside_tree() else null
-static func _drop(pairs: Array, proxy: MeshInstance3D, exiting: bool) -> void:
+static func _drop(pairs: Array, proxy: Variant, exiting: bool) -> void:
 	SILHOUETTE._free_proxy(proxy, exiting)
 	for m in pairs: SILHOUETTE._free_proxy(m, exiting)
 	pairs.clear()
@@ -52,7 +52,7 @@ func sync(fx, ship, u: Dictionary) -> void:
 		step(fx, ship)
 func spend(fx, ship) -> void:
 	_armed = false
-	if not _guard(fx, ship): return
+	if not _guard(fx, ship) or (_rel_t0 >= 0.0 and float(fx.now) - _rel_t0 >= 0.0 and float(fx.now) - _rel_t0 < 0.40): return
 	_rel_t0 = float(fx.now)
 	_rel_pearl = _cam(fx) != null and not bool(fx.reduce_flashing) and not (bool(fx.reduce_motion) or ship._reduce_motion()) and fx.flash_at(ship.to_world(ship.hull.c), _rel_t0, maxf(float(ship.hull.L), maxf(float(ship.hull.W), float(ship.hull.H))) / maxf(float(fx.unit), 1e-4), 0.0, 0.40, true)
 	step(fx, ship)
@@ -66,8 +66,8 @@ func step(fx, ship) -> void:
 	var wave := smoothstep(0.0, 0.12, age) if age < 0.12 else 1.0 - smoothstep(0.12, 0.40, age)
 	var hidden: bool = ship._view != null and not ship._view.visible
 	var pearl: bool = not hidden and rel and _rel_pearl and _cam(fx) != null and not cf and not cm
-	if pearl: _sync_proxy(ship, wave)
-	else:
+	if pearl and not _sync_proxy(ship, wave): pearl = false
+	if not pearl:
 		if not hidden: _rel_pearl = false
 		_clear_proxy()
 	_update_marks(fx, ship, 0.0 if hidden or pearl else ((0.65 if cm else wave) if rel else (1.0 if _armed else 0.0)), 0.60 if rel and cf else 1.0)
@@ -117,7 +117,7 @@ static func _non_armor(mat: Material) -> bool:
 	var src: Material = mat.get_meta("fx_hull_source", mat) if mat.get_meta("fx_hull_source", mat) is Material else mat
 	var nm := src.resource_name.to_lower()
 	return bool(src.get_meta("fx_authored_interior", false)) or bool(src.get_meta("fx_open_bay_trim", false)) or (src.get_meta("extras", {}) is Dictionary and (src.get_meta("extras", {}) as Dictionary).has("ps_glow")) or nm.contains("_inside_") or nm.begins_with("in_") or nm.contains("interior") or nm.ends_with("_glow") or nm.begins_with("p3_glow") or (src is BaseMaterial3D and (src as BaseMaterial3D).transparency != BaseMaterial3D.TRANSPARENCY_DISABLED)
-func _sync_proxy(ship, env: float) -> void:
+func _sync_proxy(ship, env: float) -> bool:
 	var src: MeshInstance3D = null
 	for raw in ship.meshes:
 		if not SILHOUETTE.is_exterior_mesh(raw): continue
@@ -145,3 +145,4 @@ func _sync_proxy(ship, env: float) -> void:
 				_proxy.set_surface_override_material(si, _zero_mat if skip else _proxy_mat)
 			if keep == 0: _clear_proxy()
 		if _proxy != null: _proxy.visible = src.visible
+	return _proxy != null

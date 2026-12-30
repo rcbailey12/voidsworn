@@ -457,7 +457,9 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 			_seed_campaign_scars(fx, kinds)
 	if idle_on:
 		_idle_refresh(fx)
-	_fold.sync(fx, self, info if info.has("fold") else (_view.u if _view != null and _view.u is Dictionary else {}))
+	var fold_u: Dictionary = info if info.has("fold") else (_view.u if _view != null and not _view.has_meta("fx_fold_seen") and _view.u is Dictionary else {})
+	if _view != null: _view.set_meta("fx_fold_seen", true)
+	_fold.sync(fx, self, fold_u)
 
 
 static func lossless_perf_enabled() -> bool:
