@@ -738,7 +738,13 @@ func _debrief_and_wreck() -> void:
 		var legend: Node = db.find_child("TimelineLegend", true, false)
 		check(legend != null and legend.find_child("Legend_tick", true, false) != null and legend.find_child("Legend_ring", true, false) != null
 			and legend.find_child("Legend_cross", true, false) != null, "B6: the timeline legend draws its marks, not typed |, O, x")
-		check(texts.contains("Renown earned this run") and texts.contains("Renown in the vault"), "B6: the renown figures name the currency")
+		var keep_ren: Control = db.find_child("KeepRenown", true, false) as Control
+		var ren_fig: Label = keep_ren.find_child("PillFigure", true, false) as Label if keep_ren != null else null
+		var ren_cap: Label = keep_ren.find_child("PillCaption", true, false) as Label if keep_ren != null else null
+		check(keep_ren != null and ren_fig != null and ren_cap != null and ren_fig.text == "+" + str(C.numstr(C.page["data"]["run"]["carry"]["ren"]))
+			and ren_cap.text == "Renown" and keep_ren.tooltip_text.begins_with("What this death bought:\n")
+			and texts.contains("Renown in the vault") and not texts.contains("Renown earned this run"),
+			"B6: lossless defeat names Renown on KeepRenown and the vault without the lower duplicate")
 		# Issue 4049 Package 2A: the heir cards became read-only bench cards, each on the flat 25% share
 		var rates: Array = db.find_children("BenchShare", "Label", true, false).map(func(l): return (l as Label).text)
 		check(rates.size() == bench.size() and rates.all(func(t): return t == "25% XP"), "A11: every bench card names the flat 25%% share (%s)" % str(rates))
@@ -755,6 +761,9 @@ func _debrief_and_wreck() -> void:
 	var cdb = cui.debrief
 	check(cdb != null and is_instance_valid(cdb) and cdb._compact, "B6 fixture: the debrief opens compact at 800x1000")
 	if cdb != null and is_instance_valid(cdb) and cdb._compact:
+		var ckeep: Control = cdb.find_child("KeepRenown", true, false) as Control
+		check(ckeep != null and ckeep.tooltip_text.begins_with("What this death bought:\n") and not _labels(cdb).contains("Renown +"),
+			"B6: compact lossless defeat keeps KeepRenown breakdown and drops the lower duplicate")
 		var rows: Array = cdb.find_children("Bench_*", "Control", true, false)
 		check(rows.size() == bench.size() and rows.all(func(r): return (r as Control).tooltip_text.contains("while benched (25% share)")),
 			"B6: compact bench rows carry the share hover (%d rows)" % rows.size())

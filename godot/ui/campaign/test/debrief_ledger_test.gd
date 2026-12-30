@@ -210,13 +210,26 @@ func all_tips(n: Node) -> String:
 	return t
 
 func _check_earned_hover(outcome: String, finale := false) -> void:
-	var carry: Dictionary = C.page.data.run.carry
-	var tip := ""
-	for label in ui.debrief.find_children("*", "Label", true, false):
-		if label.tooltip_text.begins_with("What this "):
-			check(label.mouse_filter == Control.MOUSE_FILTER_PASS and label.text == C.numstr(carry.ren),
-				outcome + ": earned figure accepts hover and matches the receipt")
-			tip = label.tooltip_text.get_slice("\nFull receipt B.", 0)
+	var run_d: Dictionary = C.page.data.run; var carry: Dictionary = run_d.carry; var ren_str: String = str(C.numstr(carry.ren)); var full_tip := ""
+	if outcome == "death":
+		var ov: Node = ui.debrief.overlay if is_instance_valid(ui.debrief.overlay) else null
+		var hits: Array = ui.debrief.find_children("KeepRenown", "Control", true, false).filter(func(n: Node) -> bool: return (ov == null or not ov.is_ancestor_of(n)) and (n as Control).is_visible_in_tree())
+		var pill: Control = hits[0] as Control if hits.size() == 1 else null
+		var fig: Label = pill.find_child("PillFigure", true, false) as Label if pill != null else null
+		check(pill != null and pill == ui.debrief._keep_renown and pill.mouse_filter == Control.MOUSE_FILTER_PASS and fig != null and fig.text == "+" + ren_str, outcome + ": visible KeepRenown shell accepts hover and shows +" + ren_str)
+		check(ui.debrief.find_children("*", "Label", true, false).all(func(n: Node) -> bool: return not (n as Label).tooltip_text.begins_with("What this ")), outcome + ": no bare label holds the defeat breakdown")
+		var rec_pill: Control = ov.find_child("KeepRenown", true, false) as Control if ov != null else null
+		check(rec_pill == null or not rec_pill.tooltip_text.begins_with("What this "), outcome + ": Record KeepRenown copy never takes the breakdown")
+		full_tip = pill.tooltip_text if pill != null else ""
+		if float(carry.ren) == 0.0: check(not full_tip.to_lower().contains("spend") and full_tip.contains("No Renown earned this run."), outcome + ": zero Renown has no spend promise")
+	else:
+		for node: Node in ui.debrief.find_children("*", "Label", true, false):
+			var label: Label = node as Label
+			if label.tooltip_text.begins_with("What this "):
+				check(label.mouse_filter == Control.MOUSE_FILTER_PASS and label.text == ren_str, outcome + ": earned figure accepts hover and matches the receipt")
+				full_tip = label.tooltip_text
+	check(full_tip.contains("Full receipt B."), outcome + ": hover names Full receipt B.")
+	var tip: String = full_tip.get_slice("\nFull receipt B.", 0)
 	check(tip.begins_with("What this %s bought:\n" % outcome), outcome + ": earned hover heading")
 	# Only the leading amounts in each component count, never the Threat level, multiplier or unlock prices.
 	var amounts := RegEx.new()
@@ -225,6 +238,10 @@ func _check_earned_hover(outcome: String, finale := false) -> void:
 	for part in amounts.search_all(tip):
 		total += int(part.get_string(1))
 	check(total == carry.ren, "%s: hover sums to %d of %s Renown\n%s" % [outcome, total, carry.ren, tip])
+	var hl: float = float(C.z0(carry.get("hl"))); var base: float = float(C.runRenownOf(run_d))
+	var threat_paid: bool = hl > 0.0 and not is_equal_approx(float(C.jsround(base * (1.0 + 0.1 * hl))), base)
+	var part_ren: float = float(C.z0(carry.get("participation"))); var part_line: String = "+%s Renown for combat participation." % str(C.numstr(part_ren))
+	check(tip.contains("for Threat ") == threat_paid and (tip.contains(part_line) if part_ren > 0.0 else not tip.contains("combat participation")) and (not (threat_paid and part_ren > 0.0) or tip.find("for Threat ") < tip.find(part_line)), outcome + ": Threat and participation order")
 	var payoff := "Renown from the victory payoff."
 	check(tip.count(payoff) == (1 if finale else 0), outcome + ": only a known finale pays once")
 	if finale:
@@ -608,6 +625,47 @@ func _playtime_checks() -> void:
 		"playtime: legacy >6h gap with 0 active ticks omits inflation and shows --")
 	C.fixed_clock = true
 
+func _payout_dedup_checks() -> void:
+	var cap: float = float(C.masteryXPCap("vex")); var heats: Array = [[], ["h_coffers"], ["h_hunted"]]; var m_pick: Array = [0.0, 10.0, cap - 1.25, cap - 0.04, cap]
+	for compact: bool in [false, true]:
+		var rng := RandomNumberGenerator.new(); rng.seed = 5177
+		UiScale.set_player(1.0); root.size = Vector2i(800, 1000) if compact else Vector2i(1920, 1080)
+		await frames(2); ui._rescale()
+		for i: int in 12:
+			C.META = C.migrateMeta(C.defaultMeta()); C.META["opts"]["playtestAll"] = false
+			C.META["renown"] = rng.randi_range(0, 60); C.META["stats"]["losses"] = 0 if i < 6 else 2; C.META["stats"]["wins"] = 1 if (i % 4) == 0 else 0
+			var kind: int = i % 6; var zero_c: bool = i == 0; var set_th: bool = i == 8
+			C.META["mastery"]["vex"] = 0.0 if zero_c else float(m_pick[i % 5])
+			C.tel_log.clear(); C.RUN = null; C.SAVED_RUN = null; C.META["admirals"]["vex"] = true
+			var heat: Array = [] if zero_c else (["h_hunted"] if set_th else heats[rng.randi_range(0, 2)])
+			C.newRun("vex", "sunward", {"heat": heat})
+			var R_run: Dictionary = C.RUN
+			R_run["sector"] = 1 if (zero_c or set_th) else (3 if kind == 4 else rng.randi_range(1, 3))
+			var b: int = 0 if (zero_c or set_th) else rng.randi_range(1, 5)
+			var e: int = 0 if b == 0 else rng.randi_range(0, mini(2, b))
+			var bo: int = 0 if b - e == 0 else rng.randi_range(0, mini(1, b - e))
+			R_run["stats"] = {"battles": b, "elites": e, "bosses": bo, "kills": 0 if zero_c else (24 if set_th else rng.randi_range(0, 28)), "lost": 0 if kind in [1, 4] else rng.randi_range(1, 3)}
+			if kind == 0: R_run["fleet"] = []; ui._end_last_flagship = {}
+			if kind == 2: R_run["last_battle_report"] = {"result": "loss"}
+			C.endRun(kind == 4, kind == 5); ui.render(); await frames(2)
+			var L = ui.debrief; var carry: Dictionary = C.page.data.run.carry; var tag: String = "p5177_%s_%d" % ["c" if compact else "f", i]
+			var xp_g: float = snappedf(float(C.z0(carry.get("mxGain"))), 0.1); var xp_s: String = str(C.numstr(xp_g)); var txt: String = all_text(L)
+			var keep_row: Control = L.find_child("RunKeeps", true, false) as Control; var keep_xp: Control = keep_row.find_child("KeepXp", false, false) as Control if keep_row != null else null
+			var out_n: String = "victory" if kind == 4 else ("run" if kind == 5 else "death")
+			check(L._compact == compact and ((keep_row != null and (keep_xp != null) == (xp_g > 0.0)) if kind < 4 else keep_row == null), tag + ": layout and RunKeeps")
+			if kind < 4:
+				check(not txt.contains("Renown earned this run") and not txt.contains("Renown +") and (compact or txt.contains("Renown in the vault")), tag + ": no lower duplicate")
+				check(txt.contains("Mastery XP") and (not txt.contains("+%s Mastery XP" % xp_s) if xp_g > 0.0 else txt.contains("+0 Mastery XP")), tag + ": mastery gain wording")
+				_check_earned_hover("death")
+			else:
+				check(txt.contains("+%s Mastery XP" % xp_s) and (txt.contains("Renown +" + str(C.numstr(carry.ren))) if compact else (txt.contains("Renown earned this run") and txt.contains("Renown in the vault"))), tag + ": non-defeat preserved")
+				if not compact: _check_earned_hover(out_n)
+			L.open_detail("record"); await frames(2)
+			if kind < 4: _check_earned_hover("death")
+			elif not compact: _check_earned_hover(out_n)
+			L.close_detail(); await frames(2)
+	root.size = Vector2i(1920, 1080); UiScale.set_player(1.0); await frames(2); ui._rescale()
+
 func run() -> void:
 	var args = OS.get_cmdline_user_args()
 	if args.size() == 2 and args[0] == "--shots":
@@ -901,6 +959,7 @@ func run() -> void:
 		await save_failure_checks()
 		await _progression_checks()
 		await _playtime_checks()
+		await _payout_dedup_checks()
 	print("DB1: " + ("PASS" if failures == 0 else "FAIL " + str(failures)))
 	ui.queue_free(); await frames(); preload("res://render/ship_view.gd").clear_static()
 	quit(0 if failures == 0 else 1)

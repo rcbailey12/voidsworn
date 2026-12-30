@@ -47,6 +47,8 @@ var sheet_content: Control
 var sheet_body: Control
 var sheet_footer: Control
 var _compact := false
+var _keep_renown: Control
+var _keep_xp_shown: bool = false
 # Wave 2D (issue 4015): the design widths the page gives its right column (bench cards) and the fleet row's middle box
 # (the named loss spotlight), worked from the same widths _build uses, so a row decides what fits before it is drawn.
 var _right_w := 1920.0
@@ -64,6 +66,7 @@ func setup(host, data: Dictionary) -> void:
 	width = vs.x / k
 	# Issue 4597 (P2-9): design px, never raw window px. Raw px gave 1024x768 the short page although it holds 1440 design px.
 	_compact = width < SHEET_MIN.x or vs.y / k < SHEET_MIN.y
+	_keep_renown = null; _keep_xp_shown = false
 	name = "DB1"; set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); theme = GS.ledger_theme(k)
 	var veil := TextureRect.new()
 	veil.texture = GS.ledger_veil()
@@ -325,6 +328,13 @@ static func keeps(C, R: Dictionary, k: float) -> HFlowContainer:
 		row.add_child(found)
 	return row
 
+func _add_keeps(parent: Control) -> void:
+	var row: HFlowContainer = keeps(C, R, k)
+	parent.add_child(row)
+	_keep_renown = row.find_child("KeepRenown", false, false) as Control
+	_keep_xp_shown = row.find_child("KeepXp", false, false) != null
+	if _keep_renown != null: hover(_keep_renown, _renown_breakdown())
+
 # The names of the Hunter weaknesses this run found, each once: the lessons they taught and every one revealed. The
 # Data broker's dossier names the weakness of a Hunter this run may never meet, so a meeting is not asked for.
 static func weaknesses(C, R: Dictionary) -> Array:
@@ -435,7 +445,7 @@ func _build() -> void:
 	if killed != "": _words_in(header, killed, 17, TXT2).name = "KilledBy"
 	if _defeat():
 		header.add_child(_gap(2.0))
-		header.add_child(keeps(C, R, k))
+		_add_keeps(header)
 	var ending: String = "" if _defeat() else str(C.runEnding(R, d["victory"], bool(d["abandoned"])))
 	if ending != "":
 		var end_lbl := _words_in(header, ending, 17, TXT2)
@@ -571,11 +581,11 @@ func _build_compact() -> void:
 	_compact_words(body, _outcome(), "outcome")
 	var killed := _killed_by(_last_loss())
 	if killed != "": _compact_words(body, killed, "hint").name = "KilledBy"
-	if _defeat(): body.add_child(keeps(C, R, k))
+	if _defeat(): _add_keeps(body)
 	var ending: String = "" if _defeat() else str(C.runEnding(R, d["victory"], bool(d["abandoned"])))
 	if ending != "": Kit.append_text(body, ending, "Run debrief", "ending", k)
 	_compact_words(body, "WHAT IT BOUGHT", "heading", TXT, GS.sheet_name(), "heading")
-	_compact_words(body, "Renown +" + C.numstr(R["carry"]["ren"]), "receipt", TXT)
+	if not _defeat(): _compact_words(body, "Renown +" + str(C.numstr(R["carry"]["ren"])), "receipt", TXT)
 	_left_w = width - 48.0
 	_unlock_progress(body, ui._end_afford(R))
 	_mastery_progress(body, receipt.flown)
@@ -1085,13 +1095,33 @@ func _mastery_progress(parent: VBoxContainer, line: Dictionary) -> void:
 	var total := float(line.next) if line.next != null else maxf(1, float(line.xp))
 	_meter_in(xp_row, float(line.xp), total).name = "NextMastery"
 	# Issue 4054 A11: XP figures at most one decimal place, and the threshold spaced as everywhere else ("a / b").
-	var text: String = "+%s Mastery XP" % C.numstr(snappedf(float(R.carry.mxGain), 0.1))
+	var gain: float = snappedf(float(C.z0(R["carry"].get("mxGain"))), 0.1)
+	var text: String = "Mastery XP" if _keep_xp_shown and gain > 0.0 else "+%s Mastery XP" % str(C.numstr(gain))
 	if line.next != null:
 		var perk: Dictionary = C.capstoneMasteryPerk(int(line.capLevel) + 1) if C.inheritanceNextIsCap(line) else C.masteryPerk(int(line.level) + 1)
 		text += " (%s / %s). Next perk: %s in %s XP." % [C.numstr(snappedf(float(line.xp), 0.1)), C.numstr(snappedf(float(line.next), 0.1)), perk.n, C.numstr(snappedf(float(line.remaining), 0.1))]
 	else:
 		text += ". Full mastery." if line.hasCap else ". Current level cap reached."
 	_words_in(parent, text, 18, TXT)
+
+func _renown_breakdown() -> String:
+	var cy: Dictionary = R["carry"]
+	var outcome: String = "victory" if d["victory"] else ("run" if d["abandoned"] else "death")
+	var breakdown: String = "What this %s bought:\n" % outcome
+	breakdown += str(C.numstr(float(R["stats"]["battles"]) * 2.0)) + " from battles, " + str(C.numstr(float(R["stats"]["elites"]) * 4.0)) + " from elites, " + str(C.numstr(float(R["stats"]["bosses"]) * 15.0)) + " from flagships, " + str(C.numstr(floor(float(R["stats"]["kills"]) / 4.0))) + " from kills, " + str(C.numstr((float(R["sector"]) - 1.0) * 5.0)) + " for sectors reached.\n"
+	# issue 3786: endRun pays round(base x Threat) first, then lifts a settled combat loss to 8. Show both steps in that
+	# order so the hover sums to the headline; the figures are worked the same way endRun works them.
+	var hl: float = float(C.z0(cy.get("hl")))
+	if hl > 0.0:
+		var base: float = float(C.runRenownOf(R))
+		var threat_add: float = float(C.jsround(base * (1.0 + 0.1 * hl))) - base
+		if threat_add != 0.0: breakdown += "%s%s for Threat %s (x%s, rounded).\n" % ["+" if threat_add > 0.0 else "", str(C.numstr(threat_add)), str(C.numstr(hl)), str(C.numstr(1.0 + 0.1 * hl))]
+	if float(C.z0(cy.get("participation"))) > 0.0: breakdown += "+%s Renown for combat participation.\n" % str(C.numstr(cy["participation"]))
+	var reward: Dictionary = C.VICTORY_REWARDS.get(cy.get("victoryReward", ""), {})
+	var finale_ren: int = int(reward.get("ren", 0))
+	if finale_ren > 0: breakdown += "+%s Renown from the victory payoff.\n" % str(C.numstr(finale_ren))
+	if _defeat() and float(C.z0(cy.get("ren"))) == 0.0: breakdown += "No Renown earned this run.\n"
+	return breakdown + "Full receipt B."
 
 func _build_renown(parent: VBoxContainer) -> void:
 	var block := _vbox(5.0)
@@ -1100,32 +1130,20 @@ func _build_renown(parent: VBoxContainer) -> void:
 	var cy: Dictionary = R["carry"]; var balance := float(C.META.get("renown", receipt["balance"]))
 	var nums_row := _hbox(16.0)
 	block.add_child(nums_row)
-	var left_pair := _vbox(0.0)
-	nums_row.add_child(left_pair)
-	var earned := _words_in(left_pair, C.numstr(cy["ren"]), 38, TXT, GS.num(), false)
-	_words_in(left_pair, "Renown earned this run", 17, TXT2, null, false)   # issue 4054 B6: name the currency
+	var earned: Label = null
+	if not _defeat():
+		var left_pair := _vbox(0.0)
+		nums_row.add_child(left_pair)
+		earned = _words_in(left_pair, str(C.numstr(cy["ren"])), 38, TXT, GS.num(), false)
+		_words_in(left_pair, "Renown earned this run", 17, TXT2, null, false)   # issue 4054 B6: name the currency
 	var right_pair := _vbox(0.0)
 	nums_row.add_child(right_pair)
-	var vault_num := _words_in(right_pair, C.numstr(balance), 38, TXT, GS.num(), false)
-	vault_num.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	var vault_align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT if _defeat() else HORIZONTAL_ALIGNMENT_RIGHT
+	var vault_num := _words_in(right_pair, str(C.numstr(balance)), 38, TXT, GS.num(), false)
+	vault_num.horizontal_alignment = vault_align
 	var vault_cap := _words_in(right_pair, "Renown in the vault", 17, TXT2, null, false)
-	vault_cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	var outcome := "victory" if d["victory"] else ("run" if d["abandoned"] else "death")
-	var breakdown := "What this %s bought:\n" % outcome
-	breakdown += C.numstr(float(R["stats"]["battles"]) * 2) + " from battles, " + C.numstr(float(R["stats"]["elites"]) * 4) + " from elites, " + C.numstr(float(R["stats"]["bosses"]) * 15) + " from flagships, " + C.numstr(floor(float(R["stats"]["kills"]) / 4)) + " from kills, " + C.numstr((float(R["sector"]) - 1) * 5) + " for sectors reached.\n"
-	# issue 3786: endRun pays round(base x Threat) first, then lifts a settled combat loss to 8. Show both steps in that
-	# order so the hover sums to the headline; the figures are worked the same way endRun works them.
-	var hl := float(C.z0(cy.get("hl")))
-	if hl > 0:
-		var base := float(C.runRenownOf(R))
-		var threat_add := float(C.jsround(base * (1.0 + 0.1 * hl))) - base
-		if threat_add != 0: breakdown += "%s%s for Threat %s (x%s, rounded).\n" % ["+" if threat_add > 0 else "", C.numstr(threat_add), C.numstr(hl), C.numstr(1 + 0.1 * hl)]
-	if float(C.z0(cy.get("participation"))) > 0: breakdown += "+%s Renown for combat participation.\n" % C.numstr(cy["participation"])
-	var reward: Dictionary = C.VICTORY_REWARDS.get(cy.get("victoryReward", ""), {})
-	var finale_ren := int(reward.get("ren", 0))
-	if finale_ren > 0: breakdown += "+%s Renown from the victory payoff.\n" % C.numstr(finale_ren)
-	breakdown += "Full receipt B."
-	hover(earned, breakdown)
+	vault_cap.horizontal_alignment = vault_align
+	if earned != null: hover(earned, _renown_breakdown())
 	var aff: Array = ui._end_afford(R); var target: Dictionary = aff[0]; var next: Dictionary = aff[3]; var affordable_now: Array = aff[4]
 	var bar := _unlock_progress(block, aff)
 	var detail: String = (str(target.get("n", "")) + " - " + C.numstr(target["cost"])) if not target.is_empty() else ("Playtest: everything unlocked. Earnings recorded." if C.playtestAll() else "All rewards owned")
@@ -1134,7 +1152,7 @@ func _build_renown(parent: VBoxContainer) -> void:
 	if float(cy["hl"]) > 0: reward_lines.append("Threat " + C.numstr(cy["hl"]) + ": renown paid at x" + C.numstr(1 + 0.1 * float(cy["hl"])) + ".")
 	if float(cy["ren"]) == 0: reward_lines.append("No renown earned this run.")
 	hover(bar, "\n".join(PackedStringArray(reward_lines)) + "\nSpend renown P. Full receipt B. View hull rewards V.")
-	earned.tooltip_text += "\n" + bar.tooltip_text
+	if earned != null: earned.tooltip_text += "\n" + bar.tooltip_text
 
 func _build_admiral_portrait(parent: Control) -> void:
 	var id := str(R["admiral"]); var line: Dictionary = receipt["flown"]
