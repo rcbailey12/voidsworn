@@ -660,6 +660,8 @@ def for_ship(code):
     """Dominion ceramic and trim for reviewed combat sheets only. Station and craft keep their own finish."""
     from pathlib import Path
     from types import SimpleNamespace
+    if os.environ.get('R209_LOOK_VARIANT') or os.environ.get('R209_PAINT_VARIANT'):
+        return None
     stem = Path(os.environ.get('R209_SHIP', '')).stem
     if (stem, code) not in (('hegemony_H9E', 'H9_23'), ('hegemony_IM5', 'H4_11'),
                             ('hegemony_H8', 'H8_23'), ('hegemony_H7', 'H7_23')):

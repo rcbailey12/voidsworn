@@ -1367,6 +1367,40 @@ def use(S):
     GLOW_ZONES.clear(); GLOW_ZONES.update(S.GLOW)
 
 
+def _assign_glow_materials(S, G, out, cell, res, samples):
+    """Assign calibrated glow materials before H/P bakes so bake_self_light never bounces blockout shaders."""
+    glow = {}
+    # Engine glow zones (default glow/ember), optional part_kind and extra_zones (issue 642).
+    has_eg = hasattr(S, 'ENGINE_GLOW')
+    ez = S.ENGINE_GLOW.get('zones', ('glow', 'ember')) if has_eg else ()
+    ek = S.ENGINE_GLOW.get('kind') if has_eg else None
+    ex = S.ENGINE_GLOW.get('extra_zones', ()) if has_eg else ()
+    eng = [o for o in G if (glow_zone(o) in ez and (ek is None or o.get('part_kind') == ek))
+           or glow_zone(o) in ex or o.get('emissive_zone') == 'plug'] if has_eg else []
+    if eng:
+        glow['engine'] = bake_engine_glow(S, eng, out, cell, max(256, int(res * S.ENGINE_GLOW.get('res_frac', .25))), samples)
+        glow['engine']['rim_soft'] = 1
+        hull_glow = getattr(S, 'GLOW_HULL', ())
+        # Separate hull trim material so only listed hull trim is exempt from breach clearance.
+        trim = [o for o in eng if o.get('role') == 'hull' and glow_zone(o) in hull_glow] if hull_glow else []
+        if trim:
+            glow['engine_hull'] = glow['engine'].copy(); glow['engine_hull'].name = 'p3_glow_hull'
+            glow['engine_hull']['hull_surface'] = 1
+            _apply_hull_glow_finish(glow['engine_hull'], S.ENGINE_GLOW)
+        for o in eng:
+            o.data.materials.clear(); o.data.materials.append(glow['engine_hull'] if o in trim else glow['engine'])
+    for o in G:
+        if o in eng: continue
+        z = glow_zone(o)
+        # Hull glow zones in GLOW_HULL get a hull_surface material (issue 642).
+        k = (z, 'hull') if o.get('role') == 'hull' and z in getattr(S, 'GLOW_HULL', ()) else z
+        if k not in glow: glow[k] = S.glow_material(z, hull=True) if isinstance(k, tuple) else S.glow_material(z)
+        o.data.materials.clear(); o.data.materials.append(glow[k])
+    mark_glow(glow.values())  # issue 2431: mark every stack glow material with ps_glow
+    INFO['glow_materials'] = sorted(m.name for m in glow.values())
+    return glow
+
+
 def run(S, out, cell, res, parts_res, samples, textures_dir=None):
     """paint the ship in the current scene with the faction stack S; returns the report dict"""
     from contrast_pilot import prepare, report_variant, reset
@@ -1429,6 +1463,7 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
         joints = list(zip(cuts, paths))
     maps = {}
     self_light = parts_emissive(S)
+    _assign_glow_materials(S, G, out, cell, res, samples)
     for group, objs, R in (('H', H, res), ('P', P, parts_res)):
         tones = part_module_tones(S, objs) if group == 'P' and not hasattr(S, 'surface_layers') else None
         plate_mesh = getattr(S, 'authored_panel_mesh', None) if group == 'H' else None
@@ -1494,43 +1529,7 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
         if atlas2: INFO.setdefault('micro_id', []).append(atlas_v2.write_micro_id(S, objs))
         for o in objs:
             o.data.materials.clear(); o.data.materials.append(M); o.data.polygons.foreach_set('material_index', np.zeros(len(o.data.polygons), np.int32))
-    glow = {}
-    # the engine glow's surfaces: the zones the stack names (default the throat and lining, glow and ember), only on the part kind
-    # it names when it names one (issue 642: the Eclipse engine ring is the corona zone, which is also every shade rim's line)
-    ez = S.ENGINE_GLOW.get('zones', ('glow', 'ember')) if hasattr(S, 'ENGINE_GLOW') else (); ek = S.ENGINE_GLOW.get('kind') if hasattr(S, 'ENGINE_GLOW') else None
-    ex = S.ENGINE_GLOW.get('extra_zones', ()) if hasattr(S, 'ENGINE_GLOW') else ()      # issue 642: lights of any part kind on the same map
-    eng = [o for o in G if (glow_zone(o) in ez and (ek is None or o.get('part_kind') == ek))
-           or glow_zone(o) in ex or o.get('emissive_zone') == 'plug'] if hasattr(S, 'ENGINE_GLOW') else []
-    if eng:      # the engine throats and linings: one surface, its own emission map (graded, hot spots, soot, each engine its own)
-        glow['engine'] = bake_engine_glow(S, eng, out, cell, max(256, int(res * S.ENGINE_GLOW.get('res_frac', .25))), samples); glow['engine']['rim_soft'] = 1
-        hull_glow = getattr(S, 'GLOW_HULL', ())
-        if hull_glow:
-            # One emission image, separate materials: only the hull's own listed trim is exempt from breach clearance.
-            # The engine rings, core and lens keep the unmarked material even when they use that same image.
-            trim = [o for o in eng if o.get('role') == 'hull' and glow_zone(o) in hull_glow]
-            if trim:
-                glow['engine_hull'] = glow['engine'].copy(); glow['engine_hull'].name = 'p3_glow_hull'
-                glow['engine_hull']['hull_surface'] = 1
-                _apply_hull_glow_finish(glow['engine_hull'], S.ENGINE_GLOW)
-        else:
-            trim = []
-        for o in eng:
-            o.data.materials.clear(); o.data.materials.append(glow['engine_hull'] if o in trim else glow['engine'])
-    for o in G:
-        if o in eng: continue
-        z = glow_zone(o)
-        # issue 642: a glow zone the stack lists in GLOW_HULL that the sheet puts on the hull itself (the Eclipse corona line on a
-        # shade rim) is hull trim, not a part: its own material, marked hull_surface, so the export check measures breach
-        # clearance from the parts and not from the hull's own rim line
-        k = (z, 'hull') if o.get('role') == 'hull' and z in getattr(S, 'GLOW_HULL', ()) else z
-        if k not in glow: glow[k] = S.glow_material(z, hull=True) if isinstance(k, tuple) else S.glow_material(z)
-        o.data.materials.clear(); o.data.materials.append(glow[k])
-    # issue 2431: every glow surface the stack hands out says so (ps_glow), whatever its name, so the surface check and the
-    # density report read it as a glow and not as an unpainted surface (the Hullbreaker slit lenses, p3_slit_a to c, were
-    # painted by the stack but failed the PC pilot bake as bare: the check only knew the fixed p3_glow, ember, light and lamp)
-    mark_glow(glow.values())
     for o in I: o.hide_render = False
-    INFO['glow_materials'] = sorted(m.name for m in glow.values())
     # the insides: an inside seen from outside (an opening, a gap) reads as the dark inner liner, never a sheet room colour (R99 Q1;
     # Ryan, Nov 12 16:32 CST: "a white square near the back and another white square underneath")
     if hasattr(S, 'inside_material'):

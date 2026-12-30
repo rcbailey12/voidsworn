@@ -401,9 +401,10 @@ def for_ship(code):
     # Only a named Wave 4 production recipe gets this profile. Keep the legacy code-only look.
     from pathlib import Path
     stem = Path(os.environ.get('R209_SHIP', '')).stem
-    if (stem, code) in (('voidsworn_S10', 'V16_37'), ('voidsworn_S11', 'V15_37'),
+    if (not (os.environ.get('R209_LOOK_VARIANT') or os.environ.get('R209_PAINT_VARIANT'))
+            and (stem, code) in (('voidsworn_S10', 'V16_37'), ('voidsworn_S11', 'V15_37'),
                         ('voidsworn_V18', 'V18_51'), ('voidsworn_S8', 'V1b_r_23'),
-                        ('voidsworn_S9O', 'V14_23')):
+                        ('voidsworn_S9O', 'V14_23'))):
         # The reference's 43-byte bare specks are not a safe floor for broad iron or exposed wear.
         layers.update(rough_floor=113 / 255, bare_roughness=113 / 255, rough_grain=.035,
                       coat_roughness=0., mottle_range=0.)
