@@ -25,6 +25,9 @@ func _initialize() -> void:
 	_reclaim_arrival()
 	_reclaim_guards()
 	_reclaim_boss()
+	_bastion_brace_5237()
+	_claim_barrage_still_5237()
+	_daybreak_nova_ram_5237()
 	print("battle AI-3: PASS" if failures == 0 else "battle AI-3: FAIL (%d)" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -276,3 +279,132 @@ func _reclaim_boss() -> void:
 	var live_u: Dictionary = r.makeUnit("enemy", "d_harvester", {"fac": "eclipse"}); live_u.merge({"q": 7, "r": 8, "hexMoved": 3}, true); r.B.units.append(live_u); u = live_u
 	_check(not r.canAbility(u) and not _used("aim") and boss["hp"] == 299, "live caster skips burning boss")
 	u["hp"] = float(u["maxHp"]) - 1.0; _check(r.canAbility(u) and not _used("aim") and boss["hp"] == 299 and u["abCd"] == 0, "live caster skips burning boss with scratch")
+
+
+func _scen_5237(cfg: Dictionary) -> void:
+	var spec: Dictionary = {"seed": 5237, "admiral": "vex", "fac_player": "sunward",
+		"fleet": ["penitent"], "fac": "meridian", "enemies": ["h_picket"],
+		"obj": "rout", "shape": "open", "map": "open", "dep": "line",
+		"kind": "battle", "sector": 1, "boons": [], "relics": []}
+	spec.merge(cfg, true); api.new_battle_scenario(spec); r = api.R; r.B["terrain"] = {}
+	var pcaps: Array = r.caps("player"); var ecaps: Array = r.caps("enemy")
+	p = pcaps[0]; u = ecaps[0]
+	p.merge({"q": 6, "r": 8, "facing": 0, "hexMoved": 0}, true)
+	u.merge({"q": 9, "r": 8, "facing": 3, "hexMoved": 0}, true)
+
+
+func _bstat_5237(id: String) -> int:
+	var bdict: Dictionary = r.B
+	var bs: Variant = bdict.get("boonStats")
+	return int(r.z0((bs as Dictionary).get(id))) if bs is Dictionary else 0
+
+
+func _bastion_brace_5237() -> void:
+	# BUG-01: manual Brace, d_jugg auto-Brace, and L_iron auto-Brace share _takes_refill + gained > 0.
+	_scen_5237({"boons": [{"id": "d_bastion", "r": 0}]})
+	r.damageSection(p, "mid", 999.0, u); r.giveOrder(p, "brace")
+	var pst0: Dictionary = p["st"]
+	_check(int(r.z0(pst0.get("shieldOff"))) == 999 and float(p["shp"]) == 0.0 and _bstat_5237("d_bastion") == 0,
+		"BUG-01 manual brace skips destroyed mid generator")
+	_scen_5237({"boons": [{"id": "d_bastion", "r": 0}]})
+	p.merge({"shp": 0.0, "burning": true}, true); r.syncShields(p); r.giveOrder(p, "brace")
+	_check(float(p["shp"]) == 0.0 and _bstat_5237("d_bastion") == 0, "BUG-01 manual brace skips burning ship")
+	_scen_5237({"boons": [{"id": "d_bastion", "r": 0}]})
+	p["shp"] = float(p["shMax"]); r.syncShields(p); r.giveOrder(p, "brace")
+	_check(is_equal_approx(float(p["shp"]), float(p["shMax"])) and _bstat_5237("d_bastion") == 0,
+		"BUG-01 manual brace skips phantom boonStats at full shields")
+	_scen_5237({"boons": [{"id": "d_jugg", "r": 0}, {"id": "d_bastion", "r": 0}]})
+	p.merge({"mp": 4, "shp": 0.0}, true); var pst1: Dictionary = p["st"]; pst1["shieldOff"] = 2
+	r.syncShields(p); u.merge({"hp": 500.0, "maxHp": 500.0}, true)
+	var ram_temp: bool = r.ramUnit(p)
+	_check(ram_temp and r.jt(p.get("braced")) and is_equal_approx(float(p["shp"]), float(p["shMax"])) and _bstat_5237("d_bastion") == 1,
+		"BUG-01 d_jugg auto-brace refills on temp shieldOff and logs d_bastion")
+	_scen_5237({"boons": [{"id": "d_jugg", "r": 0}, {"id": "d_bastion", "r": 0}]})
+	p["mp"] = 4; r.damageSection(p, "mid", 999.0, u); u.merge({"hp": 500.0, "maxHp": 500.0}, true)
+	var ram_dead: bool = r.ramUnit(p)
+	_check(ram_dead and r.jt(p.get("braced")) and float(p["shp"]) == 0.0 and _bstat_5237("d_bastion") == 0,
+		"BUG-01 d_jugg auto-brace skips destroyed mid generator")
+	_scen_5237({"boons": [{"id": "L_iron", "r": 3}, {"id": "d_bastion", "r": 0}]})
+	p.merge({"shp": 0.0, "hp": 0.0}, true); r.syncShields(p); r.killUnit(p, u)
+	_check(not r.jt(p.get("dead")) and r.jt(p.get("braced")) and is_equal_approx(float(p["shp"]), float(p["shMax"])) and _bstat_5237("d_bastion") == 1,
+		"BUG-01 L_iron auto-brace triggers d_bastion refill and telemetry")
+	_scen_5237({"boons": [{"id": "L_iron", "r": 3}, {"id": "d_bastion", "r": 0}]})
+	r.damageSection(p, "mid", 999.0, u); p["hp"] = 0.0; r.killUnit(p, u)
+	_check(not r.jt(p.get("dead")) and r.jt(p.get("braced")) and float(p["shp"]) == 0.0 and _bstat_5237("d_bastion") == 0,
+		"BUG-01 L_iron auto-brace skips destroyed mid generator")
+	_scen_5237({"fac_player": "glasswrights", "admiral": "vaelen", "fleet": ["i_song"], "boons": [{"id": "L_iron", "r": 3}]})
+	r.damageSection(p, "mid", 999.0, u); p["hp"] = 0.0; r.killUnit(p, u)
+	_check(not r.jt(p.get("dead")) and float(p["shp"]) == 0.0, "BUG-01 L_iron noBrace skips destroyed mid generator")
+
+
+func _claim_barrage_still_5237() -> void:
+	# BUG-04: b_claim movement earned during barrage / free-shot kills survives i_still clamp.
+	_scen_5237({"admiral": "vaelen", "fac_player": "glasswrights", "fleet": ["i_song"],
+		"enemies": ["h_dominion", "h_picket", "h_picket"], "boons": [{"id": "i_still", "r": 0}], "relics": ["b_claim"]})
+	var ecaps: Array = r.caps("enemy"); var e0: Dictionary = ecaps[0]; var e1: Dictionary = ecaps[1]; var e2: Dictionary = ecaps[2]
+	e0.merge({"q": 9, "r": 8, "hp": 500.0, "maxHp": 500.0, "shp": 0.0, "armor": 0.0, "ev": 0.0}, true)
+	e1.merge({"q": 9, "r": 9, "hp": 1.0, "maxHp": 500.0, "shp": 0.0, "armor": 0.0, "ev": 0.0}, true)
+	e2.merge({"q": 9, "r": 7, "hp": 1.0, "maxHp": 500.0, "shp": 0.0, "armor": 0.0, "ev": 0.0}, true)
+	r.syncShields(e0); r.syncShields(e1); r.syncShields(e2)
+	var lance: Dictionary = r.mkWeapon("pulsar", "F", {})
+	lance.merge({"acc": 999, "r": 8, "opt": 8, "dmg": 10, "shots": 1, "off": 0, "fired": false, "cdLeft": 0}, true)
+	var tur: Dictionary = r.mkWeapon("turret", "T", {})
+	tur.merge({"acc": 999, "r": 8, "opt": 8, "dmg": 20, "shots": 6, "off": 0, "fired": false, "cdLeft": 0}, true)
+	p["weapons"] = [lance, tur]
+	var shot0: bool = r.fireWeapon(p, 0, e0)
+	_check(shot0 and r.jt(p.get("postFire")) and p.get("stillMp") == null and is_equal_approx(float(r.postFireMp(p)), 3.0),
+		"BUG-04 non-still lance leaves postMp 3 without stillMp")
+	lance["off"] = 1; e0["q"] = 22; e2["q"] = 22
+	var cmd_ok: bool = r.useCommand("player")
+	_check(cmd_ok and r.jt(e1.get("dead")) and p.get("stillMp") == null and is_equal_approx(float(r.postFireMp(p)), 5.0),
+		"BUG-04 barrage still-gun kill keeps full +2 b_claim slip (5.0)")
+	e2["q"] = 9
+	var extra_kill: bool = r.treeExtraShot(p, 1, e2, {})
+	_check(extra_kill and r.jt(e2.get("dead")) and p.get("stillMp") == null and is_equal_approx(float(r.postFireMp(p)), 7.0),
+		"BUG-04 second free-shot kill adds another +2 b_claim slip (7.0)")
+	e0["q"] = 9
+	var extra_keep: bool = r.treeExtraShot(p, 1, e0, {})
+	_check(extra_keep and not r.jt(e0.get("dead")) and p.get("stillMp") == null and is_equal_approx(float(r.postFireMp(p)), 7.0),
+		"BUG-04 non-killing free still shot preserves 7.0 slip")
+
+
+func _daybreak_nova_ram_5237() -> void:
+	# BUG-05: b_daybreak Round 1 +25% scales Spinal Cannon and rams once across preview and resolution.
+	_scen_5237({"fleet": ["ascendant"], "enemies": ["h_picket", "h_picket"], "relics": ["b_daybreak"]})
+	var ecaps: Array = r.caps("enemy"); var e0: Dictionary = ecaps[0]; var e1: Dictionary = ecaps[1]
+	p.merge({"q": 4, "r": 8, "facing": 0, "dmg": 1.0, "abCd": 0, "crit": -999.0}, true)
+	e0.merge({"q": 8, "r": 8, "facing": 3, "hp": 500.0, "maxHp": 500.0, "shp": 0.0, "armor": 0.0, "dmg": 1.0}, true)
+	e1.merge({"q": 9, "r": 8, "facing": 3, "hp": 500.0, "maxHp": 500.0, "shp": 0.0, "armor": 0.0}, true)
+	r.syncShields(e0); r.syncShields(e1)
+	var center: Dictionary = {"q": 8, "r": 8}
+	var d_ctr: float = r.novaDamage(p, e0, center); var d_ring: float = r.novaDamage(p, e1, center)
+	var d_foe: float = r.novaDamage(e0, p, {"q": 4, "r": 8})
+	var prev: Array = api.nova_preview(str(p["id"]), 8, 8); var prev_ok: bool = prev.size() == 2
+	for row: Dictionary in prev:
+		var want: float = 50.0 if bool(row["centre"]) else 25.0
+		prev_ok = prev_ok and is_equal_approx(float(row["dmg"]), want)
+	var fired: bool = r.useAbility(p, {"hex": center})
+	_check(fired and is_equal_approx(d_ctr, 50.0) and is_equal_approx(d_ring, 25.0) and is_equal_approx(d_foe, 40.0)
+		and prev_ok and is_equal_approx(500.0 - float(e0["hp"]), 50.0) and is_equal_approx(500.0 - float(e1["hp"]), 25.0),
+		"BUG-05 b_daybreak Round 1 novaDamage matches preview and resolution (+25% player only)")
+	r.B["round"] = 2
+	_check(is_equal_approx(r.novaDamage(p, e0, center), 40.0) and is_equal_approx(r.novaDamage(p, e1, center), 20.0),
+		"BUG-05 b_daybreak novaDamage returns to base in Round 2")
+	_scen_5237({"fleet": ["penitent"], "enemies": ["h_picket"], "relics": []})
+	p.merge({"q": 6, "r": 8, "facing": 0, "mp": 4}, true)
+	u.merge({"q": 9, "r": 8, "facing": 3, "hp": 500.0, "maxHp": 500.0, "shp": 0.0, "armor": 0.0}, true); r.syncShields(u)
+	var base_est: Dictionary = r.ramEstimate(p, u, 2); var foe_ram0: Dictionary = r.ramEstimate(u, p, 2)
+	_scen_5237({"fleet": ["penitent"], "enemies": ["h_picket"], "relics": ["b_daybreak"]})
+	p.merge({"q": 6, "r": 8, "facing": 0, "mp": 4}, true)
+	u.merge({"q": 9, "r": 8, "facing": 3, "hp": 500.0, "maxHp": 500.0, "shp": 0.0, "armor": 0.0}, true); r.syncShields(u)
+	var r1_est: Dictionary = r.ramEstimate(p, u, 2); var foe_ram1: Dictionary = r.ramEstimate(u, p, 2)
+	var ri_v: Variant = r.ramInfo(p); var ri: Dictionary = ri_v; var ri_path: Array = ri["path"]
+	var run_est: Dictionary = r.ramRunEstimate(p, ri)
+	var ui_d: Dictionary = api.ui_info(str(p["id"])); var ui_ram: Dictionary = ui_d["ram"]
+	r.B["round"] = 2; var r2_est: Dictionary = r.ramEstimate(p, u, 2); r.B["round"] = 1
+	var rammed: bool = r.ramUnit(p)
+	_check(rammed and ri_path.size() == 2 and is_equal_approx(float(base_est["baseDmg"]), 49.0) and is_equal_approx(float(r1_est["baseDmg"]), 61.0)
+		and is_equal_approx(float(r2_est["baseDmg"]), 49.0) and is_equal_approx(float(r1_est["recoil"]), float(base_est["recoil"]))
+		and is_equal_approx(float(foe_ram1["baseDmg"]), float(foe_ram0["baseDmg"]))
+		and is_equal_approx(float(run_est["dmg"]), 61.0) and is_equal_approx(float(ui_ram["dmg"]), 61.0) and is_equal_approx(500.0 - float(u["hp"]), 61.0),
+		"BUG-05 b_daybreak Round 1 ramEstimate matches preview and ramUnit (+25% once, Round 1 player only)")
