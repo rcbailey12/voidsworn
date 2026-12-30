@@ -282,8 +282,11 @@ func _migrate(d: Dictionary, renamed: Array = []) -> Dictionary:
 		for title in a["titles"]: a["titles"][title] = _number(a["titles"][title])
 		for key in ["runs", "wins", "best", "battles", "kills", "lost"]: a[key] = _number(a.get(key))
 	var live: Dictionary = d["live"]
-	if live.has("key"):
-		if live["key"] is String: live["key"] = _norm_live_key(live["key"])
+	var live_key: Variant = live.get("key")
+	if not (live_key is String) or (live_key as String).is_empty():
+		d["live"] = {}
+	else:
+		live["key"] = _norm_live_key(live_key)
 		if live.get("fight") is String: live["fight"] = _id_text(live["fight"])
 		for key in ["arc_choices", "arc_labels"]:
 			if live.has(key) and not live[key] is Dictionary: live[key] = {}
@@ -742,29 +745,30 @@ static func _sum(d) -> float:
 	var s := 0.0
 	if d is Dictionary:
 		for v in d.values():
-			s += float(v)
-	return s
+			s += _number(v)
+	return s if is_finite(s) else 0.0
 
 
 # The numbers each title rule reads, from a live-run record.
 static func title_stats(L: Dictionary) -> Dictionary:
-	var kind: Dictionary = L.get("kind", {})
-	var fire: Dictionary = L.get("fire", {})
+	var kind: Dictionary = L["kind"] if L.get("kind") is Dictionary else {}
+	var fire: Dictionary = L["fire"] if L.get("fire") is Dictionary else {}
+	var ord: Dictionary = L["ord"] if L.get("ord") is Dictionary else {}
 	var tot := _sum(kind)
 	var ftot := _sum(fire)
-	var b := maxf(1.0, float(L.get("battles", 0)))
+	var b := maxf(1.0, _number(L.get("battles", 0)))
 	return {
-		"ram": float(L.get("ram", 0)),
-		"share_lance": (float(kind.get("lance", 0)) + float(kind.get("gauss", 0))) / tot if tot > 0 else 0.0,
-		"share_torp": float(kind.get("torp", 0)) / tot if tot > 0 else 0.0,
-		"share_sq": float(kind.get("sq", 0)) / tot if tot > 0 else 0.0,
-		"share_battery": float(kind.get("battery", 0)) / tot if tot > 0 else 0.0,
-		"share_broad": (float(fire.get("Port flank", 0)) + float(fire.get("Starboard flank", 0)) + float(fire.get("Port broadside", 0)) + float(fire.get("Starboard broadside", 0))) / ftot if ftot > 0 else 0.0,
-		"aimed": float(L.get("aim", 0)),
-		"braces": float(L.get("ord", {}).get("brace", 0)),
-		"unscarred": float(L.get("unscarred", 0)),
-		"kills_per_battle": float(L.get("kills", 0)) / b,
-		"abilities_per_battle": _sum(L.get("ab", {})) / b,
+		"ram": _number(L.get("ram", 0)),
+		"share_lance": (_number(kind.get("lance", 0)) + _number(kind.get("gauss", 0))) / tot if tot > 0 else 0.0,
+		"share_torp": _number(kind.get("torp", 0)) / tot if tot > 0 else 0.0,
+		"share_sq": _number(kind.get("sq", 0)) / tot if tot > 0 else 0.0,
+		"share_battery": _number(kind.get("battery", 0)) / tot if tot > 0 else 0.0,
+		"share_broad": (_number(fire.get("Port flank", 0)) + _number(fire.get("Starboard flank", 0)) + _number(fire.get("Port broadside", 0)) + _number(fire.get("Starboard broadside", 0))) / ftot if ftot > 0 else 0.0,
+		"aimed": _number(L.get("aim", 0)),
+		"braces": _number(ord.get("brace", 0)),
+		"unscarred": _number(L.get("unscarred", 0)),
+		"kills_per_battle": _number(L.get("kills", 0)) / b,
+		"abilities_per_battle": _sum(L.get("ab")) / b,
 	}
 
 
@@ -772,7 +776,7 @@ static func title_stats(L: Dictionary) -> Dictionary:
 func title_for(L: Dictionary, fac: String) -> Dictionary:
 	var fb: Dictionary = titles_data.get("fallback", {})
 	var best := {"id": str(fb.get("id", "steadfast")), "name": str(fb.get("n", {}).get(fac, "the Steadfast")), "rule": str(fb.get("rule", "")), "score": 0.0}
-	if float(L.get("battles", 0)) < float(titles_data.get("min_battles", 3)):
+	if _number(L.get("battles", 0)) < float(titles_data.get("min_battles", 3)):
 		return best
 	var st := title_stats(L)
 	for t in titles_data.get("titles", []):

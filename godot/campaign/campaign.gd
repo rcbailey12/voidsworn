@@ -465,7 +465,9 @@ func migrateRun(r, renamed: Array = []) -> Variant:
 func _migrate_ledger(run: Dictionary) -> void:
 	var relics = run.get("relics")
 	if relics is Array and relics.has("ledger2") and not run.get("ledgerBaseCap", false):
-		run["cpCap"] = float(run["cpCap"]) - 1
+		var cap = run.get("cpCap")
+		if (cap is int or cap is float) and is_finite(float(cap)):
+			run["cpCap"] = float(cap) - 1.0
 		run["ledgerBaseCap"] = true
 func runDefaults() -> Dictionary:
 	return {"fac": "sunward", "foes": null, "admiral": "vex", "credits": 0, "cpCap": 10, "sector": 1, "relics": [], "inventory": [], "fleet": [], "pos": null,
