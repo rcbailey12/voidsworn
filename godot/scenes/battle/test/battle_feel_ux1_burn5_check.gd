@@ -1158,7 +1158,7 @@ func _boss_warning(b: Bare) -> void:
 		"chorus": ["b_boss", "BIO-FLEET REGROWTH", "EVERY SHIP REPAIRS", "Every enemy ship repairs 35% of its hull."],
 		"eclipse": ["d_boss", "RESTORE FROM THE ARCHIVE", "EVERY SHIP REPAIRS", "Every enemy ship repairs 35% of its hull."],
 		"glasswrights": ["i_boss", "PRISM WARD", "SHIELDS REFILL", "All enemy shields refill and enemy ships take 50% less hull damage."],
-		"sunward": ["ascendant", "SUNWARD WRATH", "TORPEDOES RELOAD", "Torpedoes reload at once and every enemy ship deals +45% damage."]}
+		"sunward": ["ascendant", "SUNWARD WRATH", "WEAPONS +45%", "Torpedoes reload at once and every enemy ship deals +45% damage."]}
 	_check(b.TBL["BOSS_CMD"].size() == rows.size(), "every boss Command is read")
 	var shown := 0
 	for fac: String in rows:

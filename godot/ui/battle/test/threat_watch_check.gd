@@ -40,7 +40,7 @@ func _init() -> void:
 	var sections := [["only static functions, no state, and every word and icon it can say", c_words], ["6 bosses against 6 factions in both modes, opening to round 6", c_walks],
 		["%d seeded battles: the pill against what then happens" % BATTLES, c_battles], ["Brace cuts the real volley by the figure on the pill", c_brace],
 		["edges: no boss, a dead boss, a wreck that rises, a save, a lost pick", c_edges], ["the plan for 6 bosses", c_bosses], ["the plan for %d seeded Hunters" % HUNTERS, c_hunters],
-		["a weakness you have not found changes nothing on the card", c_secrets]]
+		["a weakness you have not found changes nothing on the card", c_secrets], ["Sunward wrath fact follows living enemy torpedoes", c_wrath_torp]]
 	var only: String = KIT.options().get("only", ""); var done := 0   # -- --only=4,5 plays those sections alone
 	for i in sections.size():
 		if only != "" and not str(i + 1) in only.split(","): continue
@@ -656,3 +656,52 @@ func c_secrets() -> void:
 			"hunter": hunter.merged({"fac": fac, "traits": [traits[n % traits.size()]], "revealed": [], "adapt": ["armor", "shields"] if n % 3 == 0 else [], "scars": n % 4}, true)})
 		n += 1
 	floors({"hidden flank": 30, "hidden ion": 40, "hidden torp": 40, "hidden brawl": 40, "hidden anchor": 40, "hidden slow": 35, "guns that feel the worn engines": 12, "real stern and bow pairs": 120})
+
+
+# ---------------------------------------------------------------- 9. Sunward wrath torpedoes (issue 5209)
+func _wrath_eq(where: String, icon: String, fact: String, alt: bool, ctr: String = "BRACE") -> Dictionary:
+	var before: String = state()
+	var got: Dictionary = facts("read")
+	var pl: Dictionary = facts("plan")
+	var tip: String = (Watch.BRACE_NEXT_ALTERNATING if alt else Watch.BRACE_NEXT_CLASSIC) if ctr == "BRACE" else ""
+	check(state() == before and pl.get("threat") == got and got.get("kind") == &"command" and got.get("icon") == icon and got.get("fact") == fact, "%s: wanted %s/%s, got %s" % [where, icon, fact, got])
+	check(got.get("say") == "Torpedoes reload at once and every enemy ship deals +45% damage." and got.get("when") == &"in" and int(got.get("rounds", -1)) == 1 and got.get("counter") == ctr and int(got.get("cut", -1)) == (40 if ctr == "BRACE" else 0) and got.get("counter_icon") == ("brace" if ctr == "BRACE" else "range") and got.get("when_tip") == tip, "%s: hover/timing/counter" % where)
+	return got
+
+
+func c_wrath_torp() -> void:
+	for alt: bool in [true, false]:
+		var m: String = "Alt" if alt else "Classic"
+		deal("sunward", "sunward", 26, {"alt": alt, "enemies": ["ascendant"]}); warn()
+		check((K.P[1]["weapons"] as Array).any(func(w: Dictionary) -> bool: return str(w.get("k", "")) == "torp"), m + " player Harrow")
+		var boss: Dictionary = K.boss(); boss["abCd"] = 0
+		var lone: Dictionary = _wrath_eq(m + " (a) lone", "focus", "WEAPONS +45%", alt)
+		check(Watch.timing(lone["cannon"] as Dictionary) == ["NO TARGET", "YET"], m + " seeking cannon")
+		R.B["locked_blast"] = {"shooter": boss["id"], "center": {"q": 12, "r": 8}, "due_round": 4}
+		var locked: Dictionary = _wrath_eq(m + " (a) locked", "focus", "WEAPONS +45%", alt)
+		check(Watch.timing(locked["cannon"] as Dictionary) == ["BOSS'S", "NEXT TURN"] and (locked["cannon"] as Dictionary).get("counter") == "MOVE CLEAR", m + " locked cannon")
+		R.B["cmdEUsed"] = true; var spent: Dictionary = facts("read")
+		check(spent == locked["cannon"] and spent.get("kind") == &"cannon" and facts("plan").get("threat") == spent, m + " spent leaves cannon")
+		deal("sunward", "glasswrights", 26, {"alt": alt, "enemies": ["ascendant"]}); warn()
+		_wrath_eq(m + " (a) glasswright", "focus", "WEAPONS +45%", alt, "BREAK RANGE")
+		deal("sunward", "sunward", 26, {"alt": alt, "enemies": ["ascendant", "penitent"]}); warn()
+		_wrath_eq(m + " (b) vigil", "focus", "WEAPONS +45%", alt)
+		deal("sunward", "sunward", 26, {"alt": alt, "enemies": ["ascendant", "harrow"]}); warn()
+		var torp: Dictionary = (K.E[1]["weapons"] as Array).filter(func(w: Dictionary) -> bool: return str(w.get("k", "")) == "torp")[0]
+		for st: Array in [["cdLeft", 2], ["fired", true], ["off", 999]]:
+			torp["cdLeft"] = 0; torp["fired"] = false; torp["off"] = 0; torp[st[0]] = st[1]
+			_wrath_eq("%s (c) %s" % [m, st[0]], "torpedo", "TORPEDOES RELOAD", alt)
+		K.E[1]["treeOff"] = 1; _wrath_eq(m + " (d) off-field", "focus", "WEAPONS +45%", alt)
+		K.E[1].erase("treeOff"); K.E[1]["dead"] = true; _wrath_eq(m + " (d) last dead", "focus", "WEAPONS +45%", alt)
+		deal("sunward", "sunward", 26, {"alt": alt, "enemies": ["ascendant", "harrow", "vs_harrow_t"]}); warn()
+		K.E[1]["dead"] = true; _wrath_eq(m + " (e) second torp", "torpedo", "TORPEDOES RELOAD", alt)
+		deal("sunward", "sunward", 26, {"alt": alt, "enemies": ["ascendant"]}); warn()
+		_wrath_eq(m + " (f) lone", "focus", "WEAPONS +45%", alt)
+		deal("sunward", "sunward", 26, {"alt": alt, "enemies": ["ascendant", "harrow"]}); warn()
+		_wrath_eq(m + " (f) escorted", "torpedo", "TORPEDOES RELOAD", alt)
+		check(Watch.COMMANDS["hunt"] == ["torpedo", "TORPEDOES RELOAD", "", ""], m + " COMMANDS untouched")
+		deal("meridian", "sunward", 26, {"alt": alt, "enemies": ["h_boss"]}); warn(); var bar: Dictionary = facts("read")
+		check(bar.get("icon") == "volley" and bar.get("fact") == "ALL SHIPS FIRE" and facts("plan").get("threat") == bar, m + " unrelated Command")
+		K.deal({"seed": 26, "alt": alt, "admiral": "vex", "fleet": ["penitent", "harrow"], "fac": "sunward", "enemies": ["penitent"],
+			"hunter": {"fac": "sunward", "name": "Valk", "title": "Marshal", "persona": "proud", "traits": ["gunnery"], "weak": [], "revealed": [], "adapt": [], "scars": 0}}); uncrown()
+		check(facts("read").is_empty() and (facts("plan").get("threat") as Dictionary).get("kind") == &"gun", m + " Hunter-only")

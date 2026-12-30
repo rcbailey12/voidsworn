@@ -43,6 +43,8 @@ const CASES := {
 		"Every enemy ship fires a free extra volley at the best target in range, with +25% damage.\n" + BRACE_NEXT],
 	"wrath": ["sunward", "vex", 3, "SUNWARD WRATH", "TORPEDOES RELOAD", "FIRES IN", "1 ROUND", "COUNTER", "BRACE -40%",
 		"Torpedoes reload at once and every enemy ship deals +45% damage.\n" + BRACE_NEXT],
+	"wrath, lone": ["sunward", "vex", 3, "SUNWARD WRATH", "WEAPONS +45%", "FIRES IN", "1 ROUND", "COUNTER", "BRACE -40%",
+		"Torpedoes reload at once and every enemy ship deals +45% damage.\n" + BRACE_NEXT],
 	"ram": ["hullbreakers", "vex", 3, "BURN AND RAM", "RAM AND CLOSE IN", "FIRES IN", "1 ROUND", "COUNTER", "FIRE NOW",
 		"Every enemy ship gains +3 movement and +1 turn, and your fire loses 20 accuracy against them."],
 	"ward": ["glasswrights", "vex", 3, "PRISM WARD", "SHIELDS REFILL", "FIRES IN", "1 ROUND", "COUNTER", "FIRE NOW",
@@ -204,7 +206,10 @@ static func _warn(R) -> void:
 
 func _read(id: String) -> Dictionary:
 	var row: Array = CASES[id]
-	K.deal(_boss_spec(row[0], row[1]))
+	var spec: Dictionary = _boss_spec(str(row[0]), str(row[1]))
+	if id == "wrath, lone":
+		spec["enemies"] = [(spec["enemies"] as Array)[0]]
+	K.deal(spec)
 	if row[2] == 0:   # no Command to announce, so the cannon is the threat. Its three clocks: two rounds, one, and loaded
 		K.R.B["cmdENext"] = null
 		K.boss()["abCd"] = int(row[6].get_slice(" ", 0)) if row[5] == "READY IN" else 0
@@ -268,12 +273,21 @@ func _words() -> void:
 				var want := [["crown", info.icon], [], [info.counter_icon]]
 				if info.has("cannon"): want.append(["nova"])
 				_check(icons == want or (info.has("cannon") and room < free.size.x and icons == [[], [], [], []]), "%s: glyphs or compact pair (%s)" % [at, icons])
+				if id == "wrath, lone":
+					if room == INF:
+						_check(icons == [["crown", "focus"], [], ["brace"], ["nova"]], "%s: lone wrath wide icons (%s)" % [at, icons])
+					elif is_equal_approx(room, 480.0 * k):
+						_check(icons == [[], [], [], []], "%s: lone wrath compact icons (%s)" % [at, icons])
 		var pill := Pill.new()
 		pill.info = info
 		_check(pill.words() == _hover(id), "%s: the hover says '%s'" % [id, pill.words()])
 		for dash: String in BANNED:
 			_check(not (str(info) + pill.words()).contains(dash), "%s: no long dash" % id)
 		pill.free()
+	var escorted: Dictionary = infos["wrath"]
+	var lone: Dictionary = infos["wrath, lone"]
+	_check(str(escorted.get("icon", "")) == "torpedo" and str(escorted.get("fact", "")) == "TORPEDOES RELOAD", "escorted wrath fact: %s" % [escorted])
+	_check(str(lone.get("icon", "")) == "focus" and str(lone.get("fact", "")) == "WEAPONS +45%", "lone wrath fact: %s" % [lone])
 	_check(scales.size() >= 14, "%d UI scales" % scales.size())
 	# A longer word makes its own segment wider and no other.
 	var short: Array = Pill.layout(infos["ward"], 1.0)["segments"]
