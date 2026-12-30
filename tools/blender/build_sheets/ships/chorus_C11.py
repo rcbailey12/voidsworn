@@ -590,6 +590,8 @@ def build(K):
         sys.path.append(kit._KITS)
     from chorus import plates
     kit.MATS.update(plates.MATERIALS)
+    kit.MATS.update(maw_amber=((0.99, 0.53, 0.11), 1.5),
+                    maw_amber_wet=((0.64, 0.25, 0.038), 0.51))
     from collections import defaultdict
     m = Model('b_razor').build()
     K.hull_sections = [(x,w,w,b,t) for x,w,t,b in stations[::-1]]
@@ -597,6 +599,13 @@ def build(K):
     K.p_top, K.p_bot, K.wobble = 2.,1.9,None
     # The authored hoops, septa and crypts replace automatic room dressing.
     K.interior_kit_off = True
+    def split_part(part,mask):
+        parts=[]
+        for sel in (~mask,mask):
+            sf=part.f[sel]
+            used,remap=np.unique(sf.ravel(),return_inverse=True)
+            parts.append(part._replace(v=part.v[used],f=remap.reshape(-1,3),uv=part.uv[sel]))
+        return parts
     buckets = defaultdict(list)
     for p in m.parts:
         inside = p.zone!='shell'
@@ -614,7 +623,16 @@ def build(K):
             mat='carapace'
         elif p.group.startswith(('M','E')):
             group = p.group
-            mat = 'bone' if p.name=='fang' else 'tissue'
+            if p.name=='vent':
+                require(len(p.v)==11*32+2,'vent profile')
+                outer,bore=split_part(p,(p.f>=7*32).all(axis=1))
+                buckets[group,'tissue',False].append(outer)
+                buckets[group,'bile',False].append(bore)
+                continue
+            if p.name.startswith('gland.'):
+                mat = 'maw_amber'
+            else:
+                mat = 'bone' if p.name=='fang' else 'tissue'
         elif p.name.startswith(('scapula','costal','sternite','sickle','blade','keel','root.')):
             mat = 'carapace_joint'
         elif p.name not in ('mantle','costal.9'):
@@ -685,7 +703,8 @@ def build(K):
         for material in me.materials:
             shader=material.node_tree.nodes.get('Principled BSDF')
             shader.inputs['Metallic'].default_value=0.
-            shader.inputs['Emission Strength'].default_value=0.
+            if mat not in ('maw_amber','bile'):
+                shader.inputs['Emission Strength'].default_value=0.
     K.mark('body','hull',['ridge','fold','pore'])
     K.mark('hide','plate',['pad','pore'])
     for fid,slot,weapon,muzzles in [
