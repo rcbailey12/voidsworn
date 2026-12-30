@@ -960,3 +960,152 @@ def sample_concept(path=None):
         return [(tuple(int(v) for v in C[j]), round(float((a == j).mean()), 3)) for j in np.argsort(C.mean(1))]
     return dict(mid=km(im[(L > 35) & (L < 200)], 10), red=km(im[(im[:, 0] > im[:, 1] * 1.35) & (L > 25) & (L < 200)], 6),
                 violet=km(im[(im[:, 2] > im[:, 1] * 1.4) & (im[:, 0] > im[:, 1] * 1.1) & (L > 30)], 3), dark=km(im[(L > 8) & (L < 35)], 4))
+
+
+def _ashfall_rgb(nt, color, gain):
+    # Export 7 uses unity factors on textured materials. Put the tint in linear light once.
+    from paint3 import node
+    mul = node(nt, 'ShaderNodeVectorMath', operation='MULTIPLY')
+    nt.links.new(color, mul.inputs[0])
+    mul.inputs[1].default_value = gain
+    return mul.outputs[0]
+
+
+def _ashfall_glow(nt, *args):
+    return _ashfall_rgb(nt, engine_glow_nodes(nt, *args), (.76, .72, .67))
+
+
+def _ashfall_layers(profile, c, zone, tiles):
+    """Receiver space drives heat and wear. The normal is a real cut, never a softened slab."""
+    import paint_stack as ps
+    from paint3 import math_, mixc, mulc, node, ramp
+    nt = c.nt
+    L, z = profile.LAYERS, profile.ZONES[zone]
+
+    def op(kind, a, b):
+        return math_(nt, kind, a, b)
+
+    def add(a, b):
+        return op('ADD', a, b)
+
+    def mul(a, b):
+        return op('MULTIPLY', a, b)
+
+    def blend(a, b, w):
+        return add(a, mul(w, op('SUBTRACT', b, a)))
+
+    # Ctx is created after bake_copy joins the group. Use the intact scene position
+    # so a different active part or a UV split cannot move the stern protection.
+    xyz = node(nt, 'ShaderNodeSeparateXYZ')
+    c.wpos = c.pos = c.geo.outputs['Position']
+    nt.links.new(c.wpos, xyz.inputs[0])
+    c.x, c.y, c.z = xyz.outputs
+    mask, = [n.image.name for n in nt.nodes if n.type == 'TEX_IMAGE' and n.image]
+    cell, group, tag = mask.rsplit('_', 2)
+    if tag != 'masks' or group not in ('H', 'P'):
+        raise ValueError('expected a hull or parts mask')
+    if group == 'H':
+        col = ps.module_finish(c, profile, zone, group, profile.cuts)
+    else:
+        c.shell_module = 0.
+        col = mixc(nt, z['lo'], z['hi'], c.noise(13, 2))
+        if SURFACE_DUTIES[zone] == 'machinery':
+            col = mulc(nt, col, MODULE_TONES['machinery'])
+    seam = None
+    if z.get('patchwork') and (group == 'H' or CRAFT_ACTIVE):
+        under = col
+        col, seam = panel_nodes(c, col, z['patchwork'])
+        if CRAFT_ACTIVE:  # The stock craft panel hook also draws bright rim chips.
+            col = mixc(nt, under, col, ramp(nt, c.x, -.198, -.192))
+    tone = c.noise(20, 2)
+    age = getattr(c, 'plate_rand', tone)
+    grit = c.noise(L['grain_scale'], 2, .58)
+    height = mul(grit, L['grain'])
+    bare = z.get('metal', 0) >= .70
+    rough = add(.515, add(mul(.091, age), mul(.031, tone))) if bare else (
+        add(.69, mul(.058, age)) if zone in ('lilac', 'violet') else
+        add(max(.715, z['rough']), add(mul(-.143, age), mul(.052, add(tone, -.5)))))
+    metal = add(.71, mul(.093, age)) if bare else min(.10, z['metal'])
+    if seam is not None:
+        col = mulc(nt, col, add(1., mul(-.70, seam)))
+        lip = mul(getattr(c, 'seam_normal', seam), .57)
+        lip.node.label = 'NORMAL_PATCHWORK_HEIGHT'
+        height = op('SUBTRACT', height, lip)
+        rough = add(rough, mul(.10, seam))
+    for key in z.get('trim', ()):
+        rgb, alpha = c.tile(tiles[key], L['trim_size'][key], L['trim_aspect'][key])
+        col = mixc(nt, col, rgb, mul(alpha, z.get('trim_amount', .9)))
+        height = add(height, mul(.24, alpha))
+    if z.get('rivets', L['rivets']):
+        _, alpha = c.tile(tiles['rivets'], L['rivet_pitch'])
+        rivet = mul(alpha, c.edge_band(*L['rivet_band']))
+        height = add(height, mul(.40, rivet))
+        col = mulc(nt, col, add(1., mul(-.38, rivet)))
+
+    # Oxide pools in AO, gravity draws streaks down the flank. Keep forward chips
+    # correlated with the *same* scuff and convex masks in all three maps.
+    _, scuff = c.tile(tiles['scuffs'], L['scuff_size'])
+    aft = ramp(nt, c.x, -.191, -.200)
+    streak = ramp(nt, c.noise(3, 3, .55, stretch=(30, 30, 1.6)), .51, .74)
+    root = ramp(nt, c.ao, .92, .34)
+    soot = mul(aft, add(.20, mul(.48, tone)))
+    oxide = mul(z.get('rust', .4), op('MAXIMUM', root, mul(streak, c.side)))
+    col = mixc(nt, col, RUST_DARK, oxide)
+    col = mixc(nt, col, GRIME, soot)
+    col = mulc(nt, col, mul(add(.85, mul(.30, grit)), add(1., mul(-.55, root))))
+    height = add(height, mul(-.12, add(scuff, oxide)))
+    crust = op('MAXIMUM', oxide, soot)
+    rough = add(rough, mul(.13, crust))
+    metal = blend(metal, .04, crust)
+    chip = mul(mul(ramp(nt, c.edge, .32, .74), ramp(nt, c.x, -.198, -.192)),
+               ramp(nt, add(grit, mul(scuff, .52)), .50, .76))
+    if group == 'H' and profile.marks:
+        col, height, rough = ps.decal_layer(c, col, height, rough, profile.marks,
+                                            bpy.data.images[cell + '_decals'], DECAL_CELLS, chip)
+    col = mixc(nt, col, BARE, chip)
+    metal = op('MINIMUM', blend(metal, .81, chip), add(.845, mul(-.205, aft)))
+    rough = blend(rough, L['bare_roughness'], chip)
+    # The aft veto is last, including chipped paint, trim, welds and decal ink.
+    floor = L['rough_floor'] if bare else blend(.56, L['rough_floor'], chip)
+    stern = .893 if zone == 'bell' else .791 if zone in ('iron_weld', 'iron_edge', 'steel') else .701
+    rough = op('MINIMUM', .97, op('MAXIMUM', rough, blend(floor, stern, aft)))
+    return _ashfall_rgb(nt, col, (.57, .52, .50)), height, rough, metal
+
+
+def for_ship(code):
+    """Ashfall P3 for the six named production receivers. The A16 pilot stays isolated."""
+    from functools import partial
+    from pathlib import Path
+    from types import SimpleNamespace
+    if os.environ.get('R209_LOOK_VARIANT') or os.environ.get('R209_PAINT_VARIANT'):
+        return None
+    stem = Path(os.environ.get('R209_SHIP', '')).stem
+    if (stem, code) not in (('corsair_A17', 'C15s_23'), ('corsair_A18', 'C13s_23'),
+                            ('corsair_A19', 'C14s_23'), ('corsair_A20', 'C16s_23'),
+                            ('corsair_KF1', 'corsair_KF1'), ('corsair_KB1CC', 'corsair_KB1CC')):
+        return None
+    profile = SimpleNamespace(**globals())
+    profile.BEVEL_NORMAL = False
+    profile.AO_FLOOR = .12
+    profile.AUTHORED_EXTRAS = dict(rim=.006, rim_tint=.58, ao_light=.64, coat=0.)
+    profile.engine_glow_nodes = _ashfall_glow
+    profile.surface_layers = partial(_ashfall_layers, profile)
+
+    def prepare():
+        import paint_stack as ps
+        rows = trim_sheet()  # Resets the size, palette, machinery and running lights.
+        profile.LAYERS = dict(LAYERS, rough_floor=.50, bare_roughness=.50, edge_radius=.00164,
+                              edge_gain=23., grain_scale=120., grain=.04)
+        profile.ENGINE_GLOW = dict(ENGINE_GLOW, strength=1.15)
+        # The custom surface hook takes only the tile set. Resolve the same projections
+        # here, before the shared bake adds the running lamps and joins the mesh.
+        hull, parts, _, _ = ps.split()
+        profile.marks, _ = ps.place_decals(profile, hull, parts)
+        scene = bpy.context.scene
+        cuts = scene.get('r209_t_lines', ())
+        paths = json.loads(scene.get('r209_t_paths', 'null')) or [None] * len(cuts)
+        profile.cuts = list(zip(cuts, paths))
+        return rows
+
+    profile.trim_sheet = prepare
+    return profile
