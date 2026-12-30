@@ -72,8 +72,14 @@ class RestartBattle extends QuietBattle:
 class LaterFxStub extends Node:
 	var now := 0.0
 	var queue: Array = []
+	var auto_step: bool = true
+	var booked: Array[float] = []
 	func later(at: float, fn: Callable) -> void:
-		queue.append({"at": at, "fn": fn})
+		booked.append(at); queue.append({"at": at, "fn": fn})
+	func nova(_id: String, _p: Vector3, pace: float = 1.0) -> float:
+		var impact: float = now + 0.85 * maxf(pace, 0.01)
+		if auto_step: call_deferred("advance", impact)
+		return impact
 	func advance(to_t: float) -> void:
 		now = to_t
 		var due := queue.duplicate()
@@ -97,6 +103,7 @@ class PolishBattle extends QuietBattle:
 	var floats_seen: Array = []
 	func _float(id, text: String, _col: Color, _dy := 0.0) -> void:
 		floats_seen.append([str(id), text])
+	func _overlay() -> void: pass
 
 # issue 1448: the ui cue sink (OrdersKit.sound) and a music player that records what the battle asked of it
 class UiEar extends Node:
@@ -141,6 +148,10 @@ class HudEar extends CanvasLayer:
 		pass
 	func hide_menu() -> void:
 		menu = null
+	func set_watch(_d: Dictionary) -> void: pass
+	func set_plan(_d: Dictionary) -> void: pass
+	func set_wave_marks(_d: Dictionary) -> void: pass
+	func set_chip(_s: String) -> void: pass
 
 class ResultApi extends RefCounted:
 	var outcome := "win"
@@ -798,8 +809,9 @@ func _battle_audio_polish_4281(s: Sfx) -> void:
 
 	var log_events: Array = []
 	var spy := func(n: String, o: Dictionary) -> void:
+		var c_pri: int = int((s.cues[n] as Dictionary).get("pri", 0)) if s.cues.has(n) else 0
 		log_events.append({"cue": n, "gain": float(o.get("gain", 1.0)), "rate": float(o.get("rate", 1.0)),
-			"variant": str(o.get("variant", ""))})
+			"variant": str(o.get("variant", "")), "pri": int(o.get("pri", c_pri))})
 	s.cue_started.connect(spy)
 
 	# Burning deduplicates once per ship per batch (including when status_apply fire follows).
@@ -948,6 +960,7 @@ func _battle_audio_polish_4281(s: Sfx) -> void:
 		_ok(wrecks.is_empty() and (s._pend.get("wreck", []) as Array).is_empty() and (s.by_cue.get("wreck", []) as Array).is_empty(),
 			"4281 nova schedules and plays zero wreck cue over empty space")
 
+	await _daybreak_3beat_5244(s, b, log_events)
 	s.cue_started.disconnect(spy)
 	b.free()
 
@@ -1034,6 +1047,84 @@ func _battle_audio_polish_4281(s: Sfx) -> void:
 			AudioServer.get_bus_volume_db(sfx_idx), sfx_base, AudioServer.get_bus_volume_db(ui_idx)])
 	s.stop_all()
 	heard.clear()
+
+
+func _cues_named(events: Array, cue: String) -> Array: return events.filter(func(x: Dictionary) -> bool: return str(x["cue"]) == cue)
+
+func _run_nova_5244(s: Sfx, b: PolishBattle, nfx: LaterFxStub, log_events: Array, units: Array, lock: Dictionary, evs: Array, pace: float, t0: float) -> void:
+	s.stop_all(); s.last.clear(); log_events.clear(); nfx.queue.clear(); nfx.booked.clear(); nfx.auto_step = true; nfx.now = t0; b.user_speed = pace
+	b._sync({"round": 1, "units": units, "locked_blast": lock})
+	await b._play_batch({"events": evs, "view": {"round": 1, "units": units, "locked_blast": {}}})
+
+# Issue 5244 (P1-02): Daybreak 3-beat audio (lock click, recoil crack, hit vs confirmed-empty dodge).
+func _daybreak_3beat_5244(s: Sfx, b: PolishBattle, log_events: Array) -> void:
+	var hud_ear: HudEar = HudEar.new(); root.add_child(hud_ear); b.hud = hud_ear
+	b.PACE = {"volley": 1.0, "skip": 0.25, "banner": 0.0, "aiGap": 0.0, "aiEnd": 0.0, "enemy": 0.75, "tail": 0.5, "bigMin": 0.5, "bigRef": 6.0}
+	var db_sv: ShipView = ShipView.new(); db_sv.set_process(false); db_sv.position = b.board.hex_world(2, 0); db_sv.cur_yaw = ShipView.yaw_of(0); db_sv.marker_friend = 0
+	db_sv.hull = Node3D.new(); db_sv.add_child(db_sv.hull); db_sv.ring = MeshInstance3D.new(); db_sv.add_child(db_sv.ring); b.board.add_child(db_sv); b.views["db"] = db_sv
+	for row: Array in [["p1", 0], ["p2", 1]]:
+		var sv: ShipView = b.views[str(row[0])]; sv.position = b.board.hex_world(int(row[1]), 0); sv.cur_yaw = ShipView.yaw_of(0); sv.marker_friend = 1
+	var mk_u: Callable = func(id: String, fac: String, side: String, q: int, hp: int, sh: int, shp: int) -> Dictionary:
+		return {"id": id, "fac": fac, "side": side, "name": id, "hp": hp, "maxHp": hp, "sh": [0, 0, 0, 0], "shMax": sh, "shp": shp, "shieldOff": false, "dead": false, "squadron": false, "q": q, "r": 0, "facing": 0}
+	var units: Array = [mk_u.call("p1", "chorus", "player", 0, 40, 20, 0), mk_u.call("p2", "glasswrights", "player", 1, 40, 20, 0), mk_u.call("db", "sunward", "enemy", 2, 120, 40, 40)]
+	var lock_a: Dictionary = {"shooter": "db", "center": {"q": 1, "r": 0}, "due_round": 2}; var lock_b: Dictionary = {"shooter": "db", "center": {"q": 0, "r": 0}, "due_round": 2}; var lock_c: Dictionary = {"shooter": "db", "center": {"q": 2, "r": 0}, "due_round": 3}
+	var orig_max: int = s.max_voices; var cmd_ev: Dictionary = {"t": "command_warning", "side": "enemy", "id": "barrage", "unit": "db"}
+	b._sync({"round": 1, "units": units, "locked_blast": {}})
+	# Beat 1: lock click pri 3 (< Command 4), volley/pri-4 stress, no delayed sync replay, restore/redraw/skip/cancel/re-aim.
+	s.stop_all(); s.max_voices = 4
+	for k: int in 4: s.last.clear(); s.play("gun_sq" if k < 3 else "gun_shell", {"pos": Vector3.ZERO})
+	log_events.clear()
+	await b._play_batch({"events": [cmd_ev], "view": {"round": 1, "units": units, "locked_blast": lock_a}})
+	b._sync_batch({"round": 1, "units": units, "locked_blast": lock_a})
+	var clicks: Array = _cues_named(log_events, "ui_module_install")
+	_ok(clicks.size() == 1 and int((clicks[0] as Dictionary)["pri"]) == 3 and int((s.cues["ui_module_install"] as Dictionary)["pri"]) == 1 and int((s.cues["ui_alert"] as Dictionary)["pri"]) == 4 and _cues_named(log_events, "ui_alert").size() == 1 and not (s.by_cue.get("ui_alert", []) as Array).is_empty() and _cues_named(log_events, "brace_lock").is_empty(), "5244 lock click plays once at pri 3 (< Command 4) under full volley, keeping yard pri 1 and Command intact")
+	s.stop_all(); s.max_voices = 4
+	for k: int in 4: s.last.clear(); s.play("boom_l", {"pos": Vector3.ZERO})
+	log_events.clear()
+	await b._play_batch({"events": [cmd_ev], "view": {"round": 1, "units": units, "locked_blast": lock_b}})
+	var drop_ok: bool = _cues_named(log_events, "ui_module_install").is_empty() and _cues_named(log_events, "ui_alert").size() == 1 and not (s.by_cue.get("ui_alert", []) as Array).is_empty()
+	s.stop_all(); s.max_voices = orig_max; log_events.clear(); b._sync_batch({"round": 1, "units": units, "locked_blast": lock_b})
+	_ok(drop_ok and _cues_named(log_events, "ui_module_install").is_empty(), "5244 pri 4 pool drops lock without delayed sync replay")
+	s.stop_all(); b._blast_lock_sig = ""; log_events.clear(); b._sync({"round": 1, "units": units, "locked_blast": lock_a}); b._sync_batch({"round": 1, "units": units, "locked_blast": lock_a}); b._overlay()
+	_ok(_cues_named(log_events, "ui_module_install").is_empty(), "5244 restore and redraw suppress lock replay")
+	b._retire_blast(); log_events.clear(); b.skip = true
+	await b._play_batch({"events": [], "view": {"round": 1, "units": units, "locked_blast": lock_a}})
+	b._sync_batch({"round": 1, "units": units, "locked_blast": lock_a}); b._sync_batch({"round": 1, "units": units, "locked_blast": lock_a})
+	_ok(_cues_named(log_events, "ui_module_install").is_empty(), "5244 skip suppresses lock click with no delayed sync replay")
+	log_events.clear()
+	await b._play_batch({"events": [{"t": "blast_cancel", "unit": "db", "reason": "escort"}], "view": {"round": 1, "units": units, "locked_blast": {}}})
+	b._sync_batch({"round": 1, "units": units, "locked_blast": {}}); var cancel_ok: bool = log_events.is_empty()
+	await b._play_batch({"events": [], "view": {"round": 2, "units": units, "locked_blast": lock_c}})
+	b._sync_batch({"round": 2, "units": units, "locked_blast": lock_c}); b._overlay(); b._sync_batch({"round": 2, "units": units, "locked_blast": lock_c})
+	_ok(cancel_ok and _cues_named(log_events, "ui_module_install").size() == 1 and _cues_named(log_events, "brace_lock").is_empty(), "5244 cancel is silent and re-aiming a new lock plays ui_module_install once")
+	# Beats 2 & 3: recoil crack + empty dodge vs hull, shield, multi-victim, unrelated hit, unknown, other user, pace, stale.
+	var nfx: LaterFxStub = LaterFxStub.new(); b.add_child(nfx); b.gfx = nfx
+	var nova_ev: Dictionary = {"t": "ability", "unit": "db", "ab": "nova", "hex": {"q": 1, "r": 0}}
+	await _run_nova_5244(s, b, nfx, log_events, units, lock_a, [nova_ev], 1.0, 4.0)
+	var ds: Array = _cues_named(log_events, "boom_s"); var dg: Array = _cues_named(log_events, "gun_shell"); var dv: Array = s.by_cue.get("boom_s", []); var dc: Array = s.clips.get("boom_s_sunward_waveh", [])
+	var d_stream: bool = not dv.is_empty() and ((dv[0] as Dictionary)["players"] as Array).any(func(p: Variant) -> bool: return p.stream in dc); var d_dip: float = Sfx._music_db
+	_ok(_cues_named(log_events, "charge").size() == 1 and _cues_named(log_events, "gauss_charge").is_empty() and dg.size() == 1 and str((dg[0] as Dictionary)["variant"]) == "voidsworn.hbattery" and float((dg[0] as Dictionary)["rate"]) < 1.0 and nfx.booked.size() == 1 and is_equal_approx(nfx.booked[0], 4.50) and ds.size() == 1 and str((ds[0] as Dictionary)["variant"]) == "voidsworn" and d_stream and _cues_named(log_events, "boom_l").is_empty() and _cues_named(log_events, "bass_drop").is_empty() and _cues_named(log_events, "wreck").is_empty() and d_dip < 0.0 and d_dip > -5.0, "5244 empty dodge plays one lower hbattery recoil at +0.50 and Sunward boom_s with smaller dip, no boom_l/bass_drop/wreck")
+	for spec: Array in [["hull", [nova_ev, {"t": "hit", "unit": "db", "target": "p1", "weapon": "nova", "hull": 25, "shield": 0}]], ["shield", [nova_ev, {"t": "hit", "unit": "db", "target": "p1", "weapon": "nova", "hull": 0, "shield": 24}]], ["multi", [nova_ev, {"t": "hit", "unit": "db", "target": "p1", "weapon": "nova", "hull": 20, "shield": 0}, {"t": "hit", "unit": "db", "target": "p2", "weapon": "nova", "hull": 15, "shield": 0}]]]:
+		await _run_nova_5244(s, b, nfx, log_events, units, lock_a, spec[1] as Array, 1.0, 2.0)
+		_ok(_cues_named(log_events, "charge").size() == 1 and _cues_named(log_events, "gun_shell").size() == 1 and _cues_named(log_events, "boom_l").size() == 1 and _cues_named(log_events, "bass_drop").size() == 1 and _cues_named(log_events, "boom_s").is_empty() and Sfx._music_db < d_dip, "5244 %s Nova hit keeps #4281 boom_l + bass_drop and deeper dip" % str(spec[0]))
+	await _run_nova_5244(s, b, nfx, log_events, units, lock_a, [nova_ev, {"t": "hit", "unit": "p2", "target": "p1", "weapon": "nova", "hull": 5, "shield": 0}, {"t": "hit", "unit": "db", "target": "p1", "weapon": "hbattery", "hull": 5, "shield": 0}, {"t": "move", "unit": "db", "path": []}, {"t": "hit", "unit": "db", "target": "p1", "weapon": "nova", "hull": 10, "shield": 0}], 1.0, 3.0)
+	_ok(_cues_named(log_events, "gun_shell").size() == 1 and _cues_named(log_events, "boom_s").size() == 1 and _cues_named(log_events, "boom_l").is_empty() and _cues_named(log_events, "bass_drop").is_empty(), "5244 unrelated later hits do not mask confirmed empty dodge")
+	await _run_nova_5244(s, b, nfx, log_events, units, {}, [{"t": "ability", "unit": "p1", "ab": "nova", "hex": {"q": 1, "r": 0}}], 1.0, 1.0)
+	var other_ok: bool = _cues_named(log_events, "gun_shell").is_empty() and _cues_named(log_events, "boom_s").is_empty() and _cues_named(log_events, "boom_l").size() == 1 and _cues_named(log_events, "bass_drop").size() == 1
+	s.stop_all(); s.last.clear(); log_events.clear(); nfx.queue.clear(); nfx.booked.clear(); nfx.auto_step = true; nfx.now = 1.0; b.user_speed = 1.0; b._sync({"round": 1, "units": units, "locked_blast": lock_a})
+	await b._play_event(nova_ev)
+	_ok(other_ok and _cues_named(log_events, "gun_shell").size() == 1 and _cues_named(log_events, "boom_l").size() == 1 and _cues_named(log_events, "bass_drop").size() == 1 and _cues_named(log_events, "boom_s").is_empty(), "5244 other Nova users and unknown direct _play_event results preserve #4281")
+	await _run_nova_5244(s, b, nfx, log_events, units, lock_a, [nova_ev], 0.5, 10.0)
+	var pace_ok: bool = nfx.booked.size() == 1 and is_equal_approx(nfx.booked[0], 10.25) and _cues_named(log_events, "gun_shell").size() == 1 and _cues_named(log_events, "boom_s").size() == 1
+	b.gfx = null; s.stop_all(); s.last.clear(); log_events.clear(); b.user_speed = 1.0; b._sync({"round": 1, "units": units, "locked_blast": lock_a})
+	await b._play_batch({"events": [nova_ev], "view": {"round": 1, "units": units, "locked_blast": {}}})
+	_ok(pace_ok and _cues_named(log_events, "gun_shell").size() == 1 and _cues_named(log_events, "boom_s").size() == 1 and _cues_named(log_events, "boom_l").is_empty(), "5244 pace scaling books recoil at 0.50*pace and fallback keeps recoil + dodge blast")
+	b.gfx = nfx; s.stop_all(); s.last.clear(); log_events.clear(); nfx.queue.clear(); nfx.booked.clear(); nfx.auto_step = false; nfx.now = 6.0; b.user_speed = 1.0
+	b._sync({"round": 1, "units": units, "locked_blast": lock_a}); b._play_event(nova_ev); var queued_n: int = nfx.queue.size()
+	b._audio_gen += 1; b._gen += 1; nfx.advance(8.0)
+	await process_frame
+	_ok(queued_n == 1 and _cues_named(log_events, "gun_shell").is_empty() and _cues_named(log_events, "boom_s").is_empty() and _cues_named(log_events, "boom_l").is_empty(), "5244 stale _at_fx callback is suppressed after generation advance")
+	s.stop_all(); s.max_voices = orig_max; b.gfx = null; nfx.free(); b.hud = null; hud_ear.free()
 
 
 func _audio_exits(restart: bool) -> void:

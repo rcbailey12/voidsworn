@@ -50,6 +50,7 @@ const HT := preload("res://render/hull_table.gd")
 const FLOOK := preload("res://fx/faction_look.gd")   # issue 1205: faction colours come from fx/faction_looks.json only
 const WEAPON_FX := preload("res://fx/fx_weapons.gd")
 const STATUS_FX := preload("res://fx/fx_status_tick.gd")
+const SPECIAL_FX := preload("res://fx/fx_special.gd")
 const HUD := preload("res://ui/battle/hud.gd")
 const HudModel := preload("res://ui/battle/hud_model.gd")   # issue 4093: the pure read model behind the HUD blocks
 const ThreatWatch := preload("res://ui/battle/threat_watch.gd")
@@ -147,6 +148,9 @@ var VU := {}               # id -> unit in V
 var _blast_shooter := {}   # novaDamage inputs copied while indexing this view, never a live rules reference
 var _blast_rim: MeshInstance3D
 var _rim_hexes := []
+var _blast_lock_sig := ""   # issue 5244: shooter|q,r|due_round of the Daybreak lock already seen
+var _batch_skipped := false; var _announce_sync_lock := false
+var _nova_empty := false
 var disp := {}             # id -> {hp, sh} as drawn (changes as hits land)
 var regen_unlocks := {}    # id -> number of lock expiries played, so a late hit cannot restore an expired lock
 var views := {}            # id -> ShipView
@@ -1095,6 +1099,7 @@ func _begin(a) -> void:
 	_watch_last = {}
 	_plan_last = {}
 	_watch_hold = false
+	_blast_lock_sig = ""; _batch_skipped = false; _announce_sync_lock = false; _nova_empty = false
 	fx.clear()
 	hud.hide_end()
 	sel = ""
@@ -2921,6 +2926,10 @@ func _sync(v: Dictionary) -> void:
 		_link_guard(wing, u)
 		var wing_target: Dictionary = VU.get(u.get("wing_target", ""), {})
 		wing.guard_has_target = not wing_target.is_empty() and not bool(wing_target.get("dead", false))
+	_note_blast_lock(_announce_sync_lock and not _batch_skipped); _announce_sync_lock = false; _batch_skipped = false
+
+func _sync_batch(v: Dictionary) -> void:
+	_announce_sync_lock = true; _sync(v); _announce_sync_lock = false
 
 
 # A wing still on its way (_wing_due) has no carrier to circle yet: its craft are flying to its own hex.
@@ -3033,7 +3042,7 @@ func _runner() -> void:
 		_acting = ""
 		if _clock_opening: LoadClock.mark("opening_sync")
 		var live_us := _live_cpu_start()
-		_sync(bt["view"])
+		_sync_batch(bt["view"])
 		_watch_hold = false
 		_live_cpu_end(live_us, "batch.sync")
 		live_us = _live_cpu_start()
@@ -3691,6 +3700,7 @@ func _reset_batch_callouts() -> void:
 	_batch_dead.clear()
 	_batch_status_seen.clear()
 	_batch_callout_seen.clear()
+	_nova_empty = false
 
 
 func _play_batch(bt: Dictionary) -> void:
@@ -3704,6 +3714,7 @@ func _play_batch(bt: Dictionary) -> void:
 	_fatal_hit_stamps.clear()
 	_batch_death_causes.clear()
 	_reset_batch_callouts()
+	_batch_skipped = false
 	_deaths_left = 0
 	var death_group_ends := {}
 	var last_death := -1
@@ -3838,11 +3849,13 @@ func _play_batch(bt: Dictionary) -> void:
 				if _stale(gen):
 					return
 		_mend_voiced = e["t"] == "ability" and _mend_follows(evs, i)
+		_nova_empty = e["t"] == "ability" and str(e.get("ab", "")) == "nova" and not _nova_hits_follow(evs, i)
 		if _clock_opening: LoadClock.mark("opening_event:" + str(e["t"]))
 		if e["t"] == "death" and death_group.size() > 1:
 			await _play_death_group(death_group, bt["view"])
 		else:
 			await _play_event(e, bt["view"], breaking_hit)
+		_nova_empty = false
 		if e["t"] == "death" and not _stale(gen):
 			await _hold_big_break(death_group)
 		if e["t"] == "death":
@@ -3887,6 +3900,7 @@ func _play_batch(bt: Dictionary) -> void:
 			for e2 in evs:
 				kinds_b[str(e2["t"])] = int(kinds_b.get(str(e2["t"]), 0)) + 1
 			print("[pace] round %d batch %.2f s speed %.2f events %s" % [rk, game_t - t_batch, speed, JSON.stringify(kinds_b)])
+	_batch_skipped = skip
 	skip = false   # issue 4530: a hurry ends with the batch it was given to. One given while the enemy thinks waits for its batch
 	speed = user_speed
 	_death_hits.clear()
@@ -4145,6 +4159,33 @@ func _mend_follows(evs: Array, i: int) -> bool:
 			return float(_z0(e.get("amount"))) > 0.0 and is_instance_valid(views.get(str(e.get("unit", ""))))
 	return false
 
+const NOVA_ACTION_STOPS := ["ability", "activation", "blink", "blast_cancel", "command", "command_warning", "fire", "move", "order", "ram", "round", "side"]
+
+static func _nova_hits_follow(evs: Array, i: int) -> bool:
+	var ev0: Dictionary = evs[i]; var shooter := str(ev0.get("unit", ""))
+	if shooter.is_empty(): return true
+	for k in range(i + 1, evs.size()):
+		var ev: Dictionary = evs[k]
+		var kind := str(ev.get("t", ""))
+		if kind in NOVA_ACTION_STOPS: return false
+		if kind == "hit" and str(ev.get("unit", "")) == shooter and str(ev.get("weapon", "")) == "nova": return true
+	return false
+
+func _play_daybreak_recoil(id: String) -> void:
+	if sfx == null or showcase: return
+	var fx_ship: Variant = gfx.ship(id) if gfx != null and gfx.has_method("ship") else null
+	var pos: Vector3 = fx_ship.to_world(fx_ship.hull.bow) if fx_ship != null and fx_ship.has_method("to_world") and "hull" in fx_ship and fx_ship.hull != null else _pos(id)
+	sfx.play("gun_shell", {"pos": pos, "gain": 1.0, "rate": 0.68, "variant": sfx.weapon_variant("gun_shell", "sunward", "hbattery") if sfx.has_method("weapon_variant") else FactionIds.stem("sunward") + ".hbattery", "pri": 3})
+
+func _note_blast_lock(allow_sound := true) -> void:
+	var shot := _locked_blast()
+	if shot.is_empty(): _blast_lock_sig = ""; return
+	var c: Dictionary = shot["center"]
+	var key: String = "%s|%d,%d|%d" % [str(shot["shooter"]), int(c["q"]), int(c["r"]), int(shot["due_round"])]
+	if key == _blast_lock_sig: return
+	_blast_lock_sig = key
+	if allow_sound and not skip and not showcase and sfx != null:
+		sfx.play("ui_module_install", {"pri": 3})
 
 # story hook: every rules event reaches battle voice exactly once, including a volley's fire and its grouped hits,
 # which _play_batch plays through _play_fire and never hands to _play_event (Artoo on PR 1552, issue 1551)
@@ -4542,24 +4583,39 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 					return
 				_flash(_pos(id) + Vector3(0, 2, 0), 22.0, Color("#ddc4ff"), 0.9)
 			elif ab == "nova" and e.get("hex") != null:
+				var nova_fac := str(VU.get(id, {}).get("fac", ""))
+				var marked_shot: bool = not id.is_empty() and str(_locked_blast().get("shooter", "")) == id and FactionIds.canon(nova_fac) == "sunward"
+				var empty_dodge: bool = marked_shot and _nova_empty
+				_nova_empty = false
+				var audio_gen := _audio_gen
 				if sfx != null:
 					sfx.play("charge", {"pos": _pos(id)})
 				var p: Vector3 = _nova_point(int(e["hex"]["q"]), int(e["hex"]["r"]))
 				speed = _action_speed(VU.get(id, {}), "nova", speed, skip)
 				var at: float = gfx.nova(id, p, speed) if gfx != null else -1.0
 				if at >= 0.0:
+					if marked_shot:
+						_at_fx(maxf(at - SPECIAL_FX.NOVA_FLIGHT * maxf(speed, 0.01) - float(gfx.now), 0.0), _play_daybreak_recoil.bind(id))
 					if not await _await_fx(at):
 						return
 				else:
 					_flash(_pos(id) + Vector3(0, 2, 0), 18.0, Color(1, 0.8, 0.5), 0.5)
-					await wait(850.0)
+					if marked_shot:
+						await wait(SPECIAL_FX.NOVA_CHARGE * 1000.0)
+						if _stale(gen): return
+						if audio_gen == _audio_gen: _play_daybreak_recoil(id)
+						await wait(SPECIAL_FX.NOVA_FLIGHT * 1000.0)
+					else:
+						await wait(850.0)
 					if _stale(gen):
 						return
 					_flash(p, 60.0, Color(1, 0.7, 0.4), 0.8)
-				if sfx != null:
-					var nova_fac := str(VU.get(id, {}).get("fac", ""))
-					sfx.play("boom_l", {"pos": p, "gain": 0.9, "variant": nova_fac})
-					sfx.play("bass_drop", {"pos": p, "gain": 0.75, "variant": nova_fac})
+				if sfx != null and audio_gen == _audio_gen:
+					if empty_dodge:
+						sfx.play("boom_s", {"pos": p, "gain": 0.85, "variant": nova_fac})
+					else:
+						sfx.play("boom_l", {"pos": p, "gain": 0.9, "variant": nova_fac})
+						sfx.play("bass_drop", {"pos": p, "gain": 0.75, "variant": nova_fac})
 				if V.get("locked_blast", {}).get("shooter") == id:
 					_retire_blast()
 			else:
@@ -4648,14 +4704,16 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 		"blast_cancel":
 			_retire_blast()
 		"command_warning":
-			if not batch_view.get("locked_blast", {}).is_empty():
-				V["locked_blast"] = batch_view.locked_blast
+			var warn_lock: bool = batch_view.get("locked_blast") is Dictionary and not (batch_view["locked_blast"] as Dictionary).is_empty()
+			if warn_lock:
+				V["locked_blast"] = batch_view["locked_blast"]
 				_overlay()
 			var C = _command(str(e["id"]), _event_unit(e))
 			_log("%s is preparing %s. It strikes next round." % [_name(e["unit"]), str(C.get("n", e["id"]))], "e")
 			hud.set_watch(_watch_info(true))   # issue 4799: the pill comes with the sound and stays until the Command strikes
 			hud.set_plan(_plan_info(true))
 			_event_sfx(e)
+			if warn_lock: _note_blast_lock(not skip)
 			await wait(float(PACE["banner"]) + 140.0)
 		"command":
 			var C = _command(str(e["id"]), _event_unit(e))
@@ -7808,6 +7866,7 @@ func _clear_overlay() -> void:
 # Do not read ahead to a new aim or Command while this activation still plays.
 func _retire_blast() -> void:
 	V["locked_blast"] = {}
+	_blast_lock_sig = ""
 	_blast_outline([])
 	_ghost_threat = {}; _rest_threat = {}
 	hud.set_wave_marks({})
