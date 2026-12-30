@@ -422,6 +422,7 @@ def for_ship(code):
         return SimpleNamespace(**{**globals(), 'LAYERS': layers, 'ZONES': zones, 'panel_nodes': panels,
                                   'hull_bump_distance': lambda _: .0014, 'AO_FLOOR': 71 / 255,
                                   'BEVEL_NORMAL': True, 'EMISSIVE_ATLAS': True, 'PARTS_EMISSIVE_ATLAS': True,
+                                  'BASE_COLOR_FACTOR': {'hull': (0.25, 0.25, 0.25), 'parts': (0.31, 0.31, 0.31)},
                                   'DECALS': vigil_decals() if code == 'V16_37' else DECALS})
     pilot = {}
     if code == 'V17_37' and os.environ.get('R209_STAGE1') == '1':

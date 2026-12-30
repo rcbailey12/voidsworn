@@ -901,6 +901,9 @@ bpy.ops.export_scene.gltf(filepath=os.path.join(tmp, CODE + '.gltf'), export_for
 # AUTO lets Blender gather the packed channels without JPEG compression. The
 # ship material roles below decide which of the gathered images become JPEG.
 g = json.load(open(os.path.join(tmp, CODE + '.gltf')))
+if not UNBAKED:
+    try: export_map_policy.apply_base_color_factors(g, CODE)
+    except ValueError as e: die(str(e))
 for node in g['nodes']:
     if node.get('name') in ARK_BREACH_FRAMES:
         frame = ARK_BREACH_FRAMES[node['name']]
