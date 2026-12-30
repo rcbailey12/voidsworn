@@ -587,7 +587,7 @@ func _brace_stance() -> void:
 		var sv := SV.new(); world.add_child(sv); made.append(sv); sv.set_process(false); sv.hull = Node3D.new(); sv.add_child(sv.hull)
 		var b := BoxMesh.new(); b.size = Vector3(14.0, 3.0, 5.0); var m := _mesh_of(b); sv.hull.add_child(m); sv.meshes = [m]; sv.fac = fac; sv.L = 29.0 if two else 17.3
 		sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0) if two else Vector3.ZERO; sv._ring(); sv.set_marker(true); sv.step_board_mark_alpha(0.0, 1.0); sv.set_mark_visibility(true, false); sv.position = pos; sv.rotation.y = SV.yaw_of(h)
-		fx.add_ship(id, sv, {"faction": fac, "cls": cls, "meshes": [m], "shielded": false, "squadron": sq}); ids.append(id); return sv
+		fx.add_ship(id, sv, {"faction": fac, "cls": cls, "meshes": [m], "shielded": false, "squadron": sq, "cut_on_arrival": false}); ids.append(id); return sv
 	var marks := func(sv: SV) -> int:
 		var n := sv.get_node_or_null("fx_brace_stance") as MeshInstance3D
 		if n == null or not n.visible or n.mesh == null or n.mesh.get_surface_count() < 2: return 0
@@ -600,7 +600,7 @@ func _brace_stance() -> void:
 		return out
 	var clear_px := func(sv: SV) -> float:
 		var bm := sv.get_node_or_null("fx_brace_stance") as MeshInstance3D; var fa := sv.get_node_or_null("fx_phase_fold_a") as MeshInstance3D; var fb := sv.get_node_or_null("fx_phase_fold_b") as MeshInstance3D
-		if bm == null or fa == null or fb == null: return -1.0
+		if bm == null or fa == null or fb == null or not bm.visible or not fa.visible or not fb.visible: return -1.0
 		var fsegs: Array = (pts.call(fa) as Array) + (pts.call(fb) as Array); var best := INF
 		for s1_v in pts.call(bm):
 			for s2_v in fsegs:
