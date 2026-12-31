@@ -130,6 +130,37 @@ V1BR_MACHINES = {
     'T1': ('gun', 26), 'T2': ('gun', 26),
 }
 V1BR_NON_MACHINE_KINDS = frozenset(('fitting', 'radiator'))
+# Approved H4_11 (hegemony_IM5) Wave 4B hybrid archive digest, interior counts, and machine classification.
+# Cranes stay machine=0 (part_kind='fitting'); all 18 machines match authored grp/part_kind ownership.
+H4_NPZ_SHA256 = 'd7b78bd92185e8719407630972022d59869565e173acff7885acab250cd5e920'
+H4_INTERIOR_COUNT = 34
+H4_INTERIOR_TRIS = 64492
+H4_MACHINES = {
+    'A1': ('antenna', ('IM5_A1_mount_hgrey',)),
+    'E1': ('engine', ('IM5_E1_mount_hgrey', 'IM5_E1_mount_hgunmetal', 'IM5_E1_mount_hlining', 'IM5_E1_mount_hmetal', 'IM5_E1_mount_hnozzle')),
+    'E2': ('engine', ('IM5_E2_mount_hgrey', 'IM5_E2_mount_hgunmetal', 'IM5_E2_mount_hlining', 'IM5_E2_mount_hmetal', 'IM5_E2_mount_hnozzle')),
+    'E3': ('engine', ('IM5_E3_mount_hgrey', 'IM5_E3_mount_hgunmetal', 'IM5_E3_mount_hlining', 'IM5_E3_mount_hmetal', 'IM5_E3_mount_hnozzle')),
+    'E4': ('engine', ('IM5_E4_mount_hgrey', 'IM5_E4_mount_hgunmetal', 'IM5_E4_mount_hlining', 'IM5_E4_mount_hmetal', 'IM5_E4_mount_hnozzle')),
+    'E5': ('engine', ('IM5_E5_mount_hgrey', 'IM5_E5_mount_hgunmetal', 'IM5_E5_mount_hlining', 'IM5_E5_mount_hmetal', 'IM5_E5_mount_hnozzle')),
+    'E6': ('engine', ('IM5_E6_mount_hgrey', 'IM5_E6_mount_hgunmetal', 'IM5_E6_mount_hlining', 'IM5_E6_mount_hmetal', 'IM5_E6_mount_hnozzle')),
+    'F1': ('gun', ('IM5_F1_mount_hgunmetal', 'IM5_F1_mount_hmetal', 'IM5_F1_turn_hgrey', 'IM5_F1_turn_hgrey2',
+                   'IM5_F1_turn_hgunmetal', 'IM5_F1_turn_hmetal', 'IM5_F1_turn_hpanel', 'IM5_F1_turn_htrim')),
+    'HP': ('gun', ('IM5_HP_mount_hgunmetal', 'IM5_HP_mount_hmetal', 'IM5_HP_turn_hgrey', 'IM5_HP_turn_hgrey2',
+                   'IM5_HP_turn_hgunmetal', 'IM5_HP_turn_hmetal', 'IM5_HP_turn_hpanel', 'IM5_HP_turn_htrim')),
+    'HS': ('gun', ('IM5_HS_mount_hgunmetal', 'IM5_HS_mount_hmetal', 'IM5_HS_turn_hgrey', 'IM5_HS_turn_hgrey2',
+                   'IM5_HS_turn_hgunmetal', 'IM5_HS_turn_hmetal', 'IM5_HS_turn_hpanel', 'IM5_HS_turn_htrim')),
+    'I1': ('spinal', ('IM5_I1_mount_hgrey', 'IM5_I1_mount_hgunmetal', 'IM5_I1_mount_hlens', 'IM5_I1_mount_hmetal')),
+    'Q0': ('thruster', ('IM5_Q0_mount_hbevel', 'IM5_Q0_mount_hgrey', 'IM5_Q0_mount_hgrey2', 'IM5_Q0_mount_hgunmetal', 'IM5_Q0_mount_htrim')),
+    'Q1': ('thruster', ('IM5_Q1_mount_hbevel', 'IM5_Q1_mount_hgrey', 'IM5_Q1_mount_hgrey2', 'IM5_Q1_mount_hgunmetal', 'IM5_Q1_mount_htrim')),
+    'Q2': ('thruster', ('IM5_Q2_mount_hbevel', 'IM5_Q2_mount_hgrey', 'IM5_Q2_mount_hgrey2', 'IM5_Q2_mount_hgunmetal', 'IM5_Q2_mount_htrim')),
+    'Q3': ('thruster', ('IM5_Q3_mount_hbevel', 'IM5_Q3_mount_hgrey', 'IM5_Q3_mount_hgrey2', 'IM5_Q3_mount_hgunmetal', 'IM5_Q3_mount_htrim')),
+    'Q4': ('thruster', ('IM5_Q4_mount_hbevel', 'IM5_Q4_mount_hgrey', 'IM5_Q4_mount_hgrey2', 'IM5_Q4_mount_hgunmetal', 'IM5_Q4_mount_htrim')),
+    'Q5': ('thruster', ('IM5_Q5_mount_hbevel', 'IM5_Q5_mount_hgrey', 'IM5_Q5_mount_hgrey2', 'IM5_Q5_mount_hgunmetal', 'IM5_Q5_mount_htrim')),
+    'T1': ('gun', ('IM5_T1_mount_hgunmetal', 'IM5_T1_mount_hmetal', 'IM5_T1_turn_hgrey', 'IM5_T1_turn_hgrey2',
+                   'IM5_T1_turn_hgunmetal', 'IM5_T1_turn_hmetal', 'IM5_T1_turn_hpanel', 'IM5_T1_turn_htrim')),
+}
+H4_NON_MACHINE_KINDS = frozenset(('fitting',))
+H4_THRUSTER_CANON = {'Q1p': 'Q0', 'Q2p': 'Q1', 'Q3p': 'Q2', 'Q1s': 'Q3', 'Q2s': 'Q4', 'Q3s': 'Q5'}
 
 
 def snapshot(scene):
@@ -1075,6 +1106,77 @@ def check_v1br_machines_and_sockets(root, scene):
     return {g: [k, len(names)] for g, (k, names) in got.items()}, socket_summary, has_sockets
 
 
+def _h4_socket_payload(scene):
+    """Socket, seam-station, and canonicalized machine-group payload for H4_11 base parity."""
+    machines = sorted({H4_THRUSTER_CANON.get(str(ob.get('grp') or ob.name), str(ob.get('grp') or ob.name))
+                       for ob in scene.objects if ob.type == 'MESH' and ob.get('machine')})
+    return dict(
+        r209_hp=json.loads(scene['r209_hp']),
+        r209_guns=json.loads(scene['r209_guns']),
+        r209_points=json.loads(scene['r209_points']),
+        r209_l_lines=json.loads(scene['r209_l_lines']),
+        stations=list(scene['r209_t_lines']),
+        machines=machines,
+    )
+
+
+def check_h4_interior_and_machines(root, scene, inside):
+    """Validate frozen H4_11 archive digest, interior UVs/roles, turret parenting, and machine ownership."""
+    import numpy as np
+
+    npz_path = root / 'tools/blender/build_sheets/ships/h4_hybrid/imperium.npz'
+    npz_bytes = npz_path.read_bytes()
+    assert len(npz_bytes) <= 2_000_000, f'imperium.npz exceeds 2.00 MB: {len(npz_bytes)}'
+    assert hashlib.sha256(npz_bytes).hexdigest() == H4_NPZ_SHA256, 'imperium.npz SHA-256 mismatch'
+    assert len(inside) == H4_INTERIOR_COUNT, (
+        f'hegemony_IM5 interior object count mismatch: got {len(inside)}, expected {H4_INTERIOR_COUNT}'
+    )
+    for ob in inside:
+        mesh = ob.data
+        assert mesh.uv_layers.get('UVMap') is not None and len(mesh.polygons) > 0, ob.name
+        uv = mesh.uv_layers['UVMap'].data
+        uvs = np.array([tuple(uv[i].uv) for poly in mesh.polygons for i in poly.loop_indices], dtype=np.float64)
+        assert np.isfinite(uvs).all() and (uvs.max(axis=0) - uvs.min(axis=0)).max() > 0, ob.name
+        mat = mesh.materials[0]
+        assert mat.get('interior_zone') and mat.get('interior_role'), (ob.name, mat.name)
+
+    machines = {}
+    for ob in scene.objects:
+        if ob.type != 'MESH' or ob.get('role') == 'interior':
+            continue
+        grp = str(ob.get('grp') or ob.name)
+        if grp == 'hull' or ob.get('role') == 'hull':
+            assert not ob.get('machine'), f'hegemony_IM5: hull mesh {ob.name} must not have machine=1'
+            continue
+        kind = ob.get('part_kind')
+        if ob.get('machine'):
+            assert kind in ('gun', 'spinal', 'engine', 'thruster', 'antenna'), (ob.name, kind)
+            prev = machines.setdefault(grp, [kind, []])
+            assert prev[0] == kind, (grp, prev[0], kind)
+            prev[1].append(ob.name)
+        else:
+            assert ob.get('machine') == 0 and kind in H4_NON_MACHINE_KINDS, (ob.name, ob.get('machine'), kind)
+
+    got = {g: [k, sorted(names)] for g, (k, names) in sorted(machines.items())}
+    expected = {g: [k, list(names)] for g, (k, names) in sorted(H4_MACHINES.items())}
+    assert got == expected, f'hegemony_IM5 machine groups mismatch: got {sorted(got)}, expected {sorted(expected)}'
+
+    for gid in ('F1', 'HP', 'HS', 'T1'):
+        pivot = scene.objects.get(gid + '_turret')
+        assert pivot is not None and pivot.type == 'EMPTY' and pivot.get('turret'), f'hegemony_IM5: missing {gid}_turret'
+        kids = [o for o in scene.objects if o.type == 'MESH' and o.parent is pivot]
+        assert len(kids) == 6 and all(o.get('grp') == gid and o.get('role') == 'turn' for o in kids), (
+            f'hegemony_IM5: unexpected {gid}_turret children {[o.name for o in kids]}'
+        )
+
+    socket_payload = None
+    if _scene_has(scene, 'r209_hp'):
+        t_paths = json.loads(scene['r209_t_paths'])
+        assert len(t_paths) == 4 and all(p for p in t_paths), f'hegemony_IM5: expected 4 authored t_paths, got {len(t_paths)}'
+        socket_payload = _h4_socket_payload(scene)
+    return got, socket_payload
+
+
 def check(root, scene, ship, banks=0):
     import bmesh
     import numpy as np
@@ -1158,6 +1260,12 @@ def check(root, scene, ship, banks=0):
     i16_check = check_i16_machines_and_sockets(root, scene) if ship['ship'] == 'ithar_GA1' else None
     i11_check = check_i11_machines_and_sockets(root, scene) if ship['ship'] == 'ithar_GL1' else None
     v1br_check = check_v1br_machines_and_sockets(root, scene) if ship['ship'] == 'voidsworn_S8' else None
+    h4_check = None
+    if ship['ship'] == 'hegemony_IM5':
+        assert triangles == H4_INTERIOR_TRIS, (
+            f'hegemony_IM5: expected {H4_INTERIOR_TRIS} interior tris, got {triangles}'
+        )
+        h4_check = check_h4_interior_and_machines(root, scene, inside)
     if ship['ship'] == 'deathless_E11':
         assert triangles == D22_INTERIOR_TRIS, f'deathless_E11: expected {D22_INTERIOR_TRIS} interior tris, got {triangles}'
         d22_info = check_d22_interior_and_machines(root, scene, inside, ribs)
@@ -1262,6 +1370,11 @@ def check(root, scene, ship, banks=0):
         result['i11_sockets_ok'] = i11_sockets_ok
         if i11_socket_summary is not None:
             result['i11_socket_summary'] = i11_socket_summary
+    if h4_check is not None:
+        h4_machines, h4_socket_payload = h4_check
+        result['h4_machines'] = h4_machines
+        if h4_socket_payload is not None:
+            result['h4_socket_payload'] = h4_socket_payload
     return result
 
 
@@ -1327,6 +1440,8 @@ def worker(args):
         data['d22_legacy_base'] = _d22_socket_payload(scene)
     if mode == 'base' and recipe == 'voidsworn_S8' and 'S8_nova_plates_sun_gold' not in scene.objects:
         data['v1br_legacy_base'] = _v1br_socket_summary(scene)
+    if mode == 'base' and recipe == 'hegemony_IM5' and 'IM5_hull_hull_htrim' not in scene.objects:
+        data['h4_legacy_base'] = _h4_socket_payload(scene)
     if mode != 'base':
         data.update(check(root, scene, ship, banks))
         if mode == 'save':
@@ -1442,6 +1557,25 @@ def _v1br_machines_ok(row):
                for g, (kind, count) in V1BR_MACHINES.items())
 
 
+def _h4_machines_ok(row):
+    got = row.get('h4_machines')
+    if not isinstance(got, dict) or set(got) != set(H4_MACHINES):
+        return False
+    return all(isinstance(got[g], (list, tuple)) and len(got[g]) == 2
+               and got[g][0] == kind and tuple(got[g][1]) == names
+               for g, (kind, names) in H4_MACHINES.items())
+
+
+def _h4_legacy_parity(ref_payload, row_payload):
+    if not isinstance(ref_payload, dict) or not isinstance(row_payload, dict):
+        return False
+    try:
+        _assert_contract_close(row_payload, ref_payload, 'h4_socket_payload', tol=1e-4)
+    except AssertionError:
+        return False
+    return True
+
+
 def row_ok(name, ref, row):
     if name == 'voidsworn_S10' and isinstance(ref.get('v16_legacy_base'), dict):
         # Pre-merge origin/main still builds the superseded procedural Vigil whose
@@ -1477,6 +1611,13 @@ def row_ok(name, ref, row):
     elif name == 'voidsworn_S8' and isinstance(ref.get('v1br_legacy_base'), dict):
         parity = (ref['v1br_legacy_base'] == row.get('v1br_socket_summary')
                   and bool(row.get('v1br_sockets_ok')) and _v1br_machines_ok(row))
+    elif name == 'hegemony_IM5' and isinstance(ref.get('h4_legacy_base'), dict):
+        # Pre-merge origin/main still builds the superseded procedural IM5 whose
+        # machine mesh names, boxes, and straight seam paths differ from H4_11 hybrid.
+        # Enforce exact socket/seam-station/machine-group parity against origin/main
+        # plus pinned H4_11 machine ownership on HEAD.
+        parity = (_h4_legacy_parity(ref['h4_legacy_base'], row.get('h4_socket_payload'))
+                  and _h4_machines_ok(row))
     else:
         parity = ref['hardpoints'] == row['hardpoints']
     embrasure_ok = (row.get('watch_embrasure') == V16_WATCH_EMBRASURE
@@ -1487,6 +1628,7 @@ def row_ok(name, ref, row):
                    else _i11_machines_ok(row) if name == 'ithar_GL1'
                    else _d22_machines_ok(row) if name == 'deathless_E11'
                    else _v1br_machines_ok(row) if name == 'voidsworn_S8'
+                   else _h4_machines_ok(row) if name == 'hegemony_IM5'
                    else True)
     ok = (parity and embrasure_ok and machines_ok and row['open_bays'] and row['volume'] > 0
           and not row['outside_hull'] and not row['degenerate'] and not row['missed'])

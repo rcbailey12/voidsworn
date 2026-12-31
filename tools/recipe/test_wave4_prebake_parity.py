@@ -606,5 +606,121 @@ class Wave4PrebakeParityTests(unittest.TestCase):
             self.assertEqual(prof.BASE_COLOR_FACTOR, {'hull': (0.25, 0.25, 0.25), 'parts': (0.31, 0.31, 0.31)})
             self.assertTrue(_W4_SUN(prof))
 
+    def test_h4_imperium_hybrid_build_sheet_and_finish_parity(self):
+        import hashlib, runpy
+        ships_dir = ROOT / 'tools' / 'recipe' / 'ships'
+        recipe_path = ships_dir / 'hegemony_IM5.json'
+        recipe = json.loads(recipe_path.read_text(encoding='utf-8'))
+        self.assertEqual((recipe['ship'], recipe['game_ship'], recipe['game_code'], recipe['sheet'],
+                          recipe['hull'], recipe['bake'], recipe['atlas'], recipe['cell'], recipe['destruct_v2']),
+                         ('hegemony_IM5', 'h_boss', 'H4_11', 'hegemony_IM5', 'sheet_hull', 'stack', 2, 'IM5', True))
+        # Plain-Python (numpy-free) import check and pinned archive SHA-256 verification.
+        sheet_path = ROOT / 'tools' / 'blender' / 'build_sheets' / 'ships' / 'hegemony_IM5.py'
+        with patch.dict(sys.modules, {'numpy': None}):
+            ns = runpy.run_path(str(sheet_path))
+        self.assertIsNone(ns['np'])
+        self.assertEqual((ns['CODE'], ns['LENGTH'], ns['SHELL'], ns['HYBRID_FILES']),
+                         ('hegemony_IM5', 31.0, 0.25, ('h4_hybrid/imperium.npz',)))
+        npz_path = sheet_path.parent / ns['HYBRID_FILES'][0]
+        raw = npz_path.read_bytes()
+        self.assertLessEqual(len(raw), 2_000_000)
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         'd7b78bd92185e8719407630972022d59869565e173acff7885acab250cd5e920')
+
+        # Pure-CPU mock of hegemony_IM5.build() + paint_stack.split() + destruct_v2 rooms/seams.
+        sheets_mod_dir = str(ROOT / 'tools' / 'blender' / 'build_sheets')
+        with patch.object(sys, 'path', [sheets_mod_dir, str(ROOT / 'tools' / 'recipe'), *sys.path]):
+            im5 = importlib.import_module('ships.hegemony_IM5')
+            destruct_v2 = importlib.import_module('destruct_v2')
+        class _UVData:
+            def foreach_set(self, attr, vals): self.attr, self.size = attr, len(vals)
+        class _UVLayers(dict):
+            def new(self, name='UVMap'): u = NS(name=name, data=_UVData()); self[name] = u; return u
+        class _BMat(dict):
+            def __init__(self, name):
+                super().__init__(); self.name, self.diffuse_color = name, (1, 1, 1, 1)
+                bs = {k: NS(default_value=(0, 0, 0, 1)) for k in
+                      ('Base Color', 'Metallic', 'Roughness', 'Emission Color', 'Emission Strength')}
+                self.node_tree = NS(nodes={'Principled BSDF': NS(inputs=bs)})
+        class _BMesh:
+            def __init__(self, name, v, f, m):
+                self.name, self.vertices, self.polygons = name, v, _Polys(f)
+                self.loops, self.uv_layers, self.materials = [0] * sum(len(p) for p in f), _UVLayers(), [m]
+        class _Mods(dict):
+            def new(self, name, kind): m = NS(name=name, type=kind); self[name] = m; return m
+        class _BObj(dict):
+            def __init__(self, name, data=None, otype='MESH'):
+                super().__init__(); self.name, self.data, self.type = name, data, otype
+                self.parent, self.modifiers, self.matrix_world = None, _Mods(), None
+        class _CollObjs(list):
+            def link(self, ob): self.append(ob)
+        coll, cin = NS(objects=_CollObjs()), NS(objects=_CollObjs())
+        fake_bpy = NS(
+            data=NS(objects=NS(new=lambda name, data: _BObj(name, data, 'EMPTY' if data is None else 'MESH'))),
+            context=NS(view_layer=NS(update=lambda: None)),
+        )
+        fake_kit = NS(MATS={}, HP=NS(MATS=dict.fromkeys(set(STACKS['hegemony'].ZONES) | set(STACKS['hegemony'].GLOW), 1), SUBPARTS={}))
+        mats = {}
+        K = NS(coll=coll, cin=cin, built=[], features=[], fitdata=[], points=[], inside=[], masses=[],
+               point=lambda **kw: K.points.append(kw),
+               break_line=lambda name, x, note, path=None: K.inside.append(dict(kind='break', name=name, x=x, path=path)),
+               armour=lambda *_a: None, colour=lambda *_a: None, change=lambda *_a: None,
+               mass=lambda *a: K.masses.append(a))
+        def _mk_obj(name, verts, faces, mat, inside=False, grp='hull', role='hull', **_kw):
+            m = mats.setdefault(mat, _BMat(mat))
+            ob = _BObj(name, _BMesh(name, verts, faces, m), 'MESH')
+            ob['grp'], ob['role'] = grp, role
+            (cin if inside else coll).objects.link(ob)
+            return ob
+        K._obj = _mk_obj
+        with patch.dict(sys.modules, {'bpy': fake_bpy, 'kit': fake_kit, 'mathutils': NS(Matrix=lambda m: m)}):
+            im5.build(K)
+        ext_objs = [o for o in coll.objects if o.type == 'MESH']
+        pivots = {o.name: o for o in coll.objects if o.type == 'EMPTY'}
+        in_objs = list(cin.objects)
+        self.assertTrue(K.interior_kit_off)
+        self.assertEqual((len(ext_objs), len(in_objs), sorted(pivots)),
+                         (125, 34, ['F1_turret', 'HP_turret', 'HS_turret', 'T1_turret']))
+        ext_tris = sum(len(o.data.polygons) for o in ext_objs)
+        in_tris = sum(len(o.data.polygons) * (2 if len(o.data.polygons[0]) == 4 else 1) for o in in_objs)
+        self.assertEqual((ext_tris, in_tris, ext_tris + in_tris), (378386, 64492, 442878))
+        st = STACKS['hegemony']
+        covered, micro = set(st.ZONES) | set(st.GLOW), set(st.MICRO_BY_ZONE)
+        for o in ext_objs:
+            mname = o.data.materials[0].name
+            self.assertIn(mname, covered)
+            self.assertIn(mname, micro)
+            self.assertIn('UVMap', o.data.uv_layers)
+        by_name = {o.name: o for o in ext_objs}
+        skin = by_name['hegemony_IM5_hull'].modifiers['skin']
+        self.assertEqual((skin.type, skin.thickness, skin.offset, skin.use_rim, skin.use_rim_only),
+                         ('SOLIDIFY', 0.25, -1.0, True, True))
+        self.assertEqual(len([n for n in by_name if '_bandseam_' in n]), 6)
+        self.assertEqual(len(im5.ROOMS), 39)
+        for rname, rkind, *_ in im5.ROOMS:
+            self.assertTrue(destruct_v2.room_role(rkind, rname))
+        prev_glow = set(PS.GLOW_ZONES)
+        try:
+            PS.GLOW_ZONES = set(st.GLOW)
+            H, P, G, I = PS.split(NS(objects=ext_objs + in_objs))
+        finally:
+            PS.GLOW_ZONES = prev_glow
+        glow_tris = sum(len(o.data.polygons) for o in G)
+        self.assertEqual((len(H), len(P), len(G), len(I), glow_tris), (21, 88, 16, 34, 4256))
+        # Wave 4 Meridian finish parity with H9_23 / H8_23 and anchor H10_23 isolation.
+        clean = dict(R209_LOOK_VARIANT='', R209_PAINT_VARIANT='', R209_STAGE1='')
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(ships_dir / 'hegemony_H8.json')}):
+            h8_prof = st.for_ship('H8_23')
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(recipe_path)}):
+            im5_prof = st.for_ship('H4_11')
+        self.assertIsNotNone(im5_prof)
+        self.assertEqual((im5_prof.LAYERS, im5_prof.ZONES, im5_prof.AO_FLOOR),
+                         (h8_prof.LAYERS, h8_prof.ZONES, h8_prof.AO_FLOOR))
+        for v in VARIANTS:
+            with patch.dict(os.environ, {**clean, 'R209_SHIP': str(recipe_path), **v}):
+                self.assertIsNone(st.for_ship('H4_11'))
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(ships_dir / 'hegemony_H10.json')}):
+            self.assertIsNone(st.for_ship('H10_23'))
+
 
 if __name__ == '__main__': unittest.main()

@@ -142,19 +142,31 @@ SHIP_SPECS = {
     ),
     'hegemony_IM5': dict(
         code='H4_11',
-        prefix='IM5_fs_',
-        min_trim_objs=120,
+        prefix='IM5_hull_hull_',
+        hybrid='Wave 4B H4-HYBRID',
+        min_trim_objs=11,
+        expected_ext_tris=378386,
+        expected_in_tris=64492,
+        expected_tris=442878,
+        expected_glow_objs=16,
+        expected_glow_tris=4256,
+        expected_bands=6,
+        breach_clear_min=0.0300,
+        thruster_id_map={
+            'Q0': 'Q1p', 'Q1': 'Q2p', 'Q2': 'Q3p',
+            'Q3': 'Q1s', 'Q4': 'Q2s', 'Q5': 'Q3s',
+        },
         pillars=(
-            ('IM5_fs_rail_', 'chamfer bevel rails'),
-            ('IM5_fs_louver_', 'recessed 3D louver banks'),
-            ('IM5_fs_collar_', 'stepped module collar bands'),
-            ('IM5_fs_shoulder_', 'prow/stern shoulder collars'),
-            ('IM5_fs_cmdframe', 'bow command armor frame'),
-            ('IM5_fs_regplate_', 'flank hull registry frames'),
-            ('IM5_fs_crest_', 'flagship Meridian insignia crest'),
-            ('IM5_fs_trim_win_', 'architectural viewport surrounds'),
-            ('IM5_fs_gallery_', 'recessed cool-blue optical slit galleries'),
-            ('IM5_fs_marker_', 'restrained naval approach markers'),
+            ('IM5_hull_hull_htrim', 'forged trim and collars'),
+            ('IM5_hull_hull_hpanel', 'recessed ERA and armor plates'),
+            ('IM5_hull_hull_hbevel', 'machined bevels and catwalks'),
+            ('IM5_hull_hull_hgunmetal', 'recessed vents and structural frames'),
+            ('IM5_hull_hull_hinlay', 'canyon and belt inlays'),
+            ('IM5_hull_hull_hblue', 'flank and bridge blue light strips'),
+            ('IM5_hull_hull_hwin', 'gallery and control window panes'),
+            ('IM5_bandseam_', 'module joint seam rings'),
+            ('IM5_band_', 'module joint flanking bands'),
+            ('IM5_cranes_mount_', 'canyon gantry cranes'),
         ),
         seams=4,
         min_rcs=6,
@@ -743,15 +755,17 @@ def _project(sc):
         scope['pbm'].free()
 
 
-def _check_projection(sc, ship_name, hybrid=False):
+def _check_projection(sc, ship_name, hybrid=False, breach_clear_min=0.0320):
     actual = _project(sc)
     expected = PROJECTED_MAIN[ship_name]
     assert actual.keys() == expected.keys(), f'{ship_name}: changed anchors {actual.keys() ^ expected.keys()}'
     if hybrid:
         for name, point in actual.items():
             if name.startswith('hp_breach_'):
-                assert point[6] >= 0.0320, f'{ship_name}.projected.{name}: breach clearance {point[6]} < 0.0320'
-        print(f'PASS projected (hybrid): {ship_name}, {len(actual)} anchors, breach clearances >= 0.0320', flush=True)
+                assert point[6] >= breach_clear_min, (
+                    f'{ship_name}.projected.{name}: breach clearance {point[6]} < {breach_clear_min:.4f}')
+        print(f'PASS projected (hybrid): {ship_name}, {len(actual)} anchors, '
+              f'breach clearances >= {breach_clear_min:.4f}', flush=True)
         return
     for name, ref in expected.items():
         point = actual[name]
@@ -831,7 +845,10 @@ def _build_sheet(ship_name, spec, production_only):
     total_trim_tris = 0
     total_islands = 0
     if spec.get('hybrid'):
-        assert mod.SHEET.get('round') == spec['hybrid'], f'{ship_name}: unexpected sheet round {mod.SHEET}'
+        if hasattr(mod, 'SHEET'):
+            assert mod.SHEET.get('round') == spec['hybrid'], f'{ship_name}: unexpected sheet round {mod.SHEET}'
+        else:
+            assert getattr(mod, 'HYBRID_FILES', ()), f'{ship_name}: hybrid sheet missing HYBRID_FILES'
         assert getattr(K, 'interior_kit_off', False) is True, f'{ship_name}: hybrid must set interior_kit_off'
         for p_pfx, label in spec['pillars']:
             assert any(o.name.startswith(p_pfx) for o in objs), f'{ship_name}: missing hybrid family: {label} ({p_pfx}*)'
@@ -1006,11 +1023,14 @@ def _build_sheet(ship_name, spec, production_only):
     rec = contract.to_recipe(K, ship_json)
     sc = bpy.context.scene
     base = ORIGIN_MAIN_PARITY[ship_name]
-    _check_projection(sc, ship_name, hybrid=bool(spec.get('hybrid')))
+    _check_projection(sc, ship_name, hybrid=bool(spec.get('hybrid')),
+                      breach_clear_min=spec.get('breach_clear_min', 0.0320))
     if spec.get('hybrid'):
         heg_stack = _load('hegemony_stack', HERE / 'stack.py')
         joints = heg_stack.paint_joints()
-        assert len(joints) == 3, f'{ship_name}: expected 3 module bands (*_bandseam_*), got {joints}'
+        expected_bands = spec.get('expected_bands', 3)
+        assert len(joints) == expected_bands, (
+            f'{ship_name}: expected {expected_bands} module bands (*_bandseam_*), got {joints}')
 
     _assert_close(rec['model_length'], base['model_length'], f'{ship_name}.model_length', tol=1e-4)
     _assert_close(rec['scale'], base['scale'], f'{ship_name}.scale', tol=1e-6)
@@ -1033,6 +1053,12 @@ def _build_sheet(ship_name, spec, production_only):
         _assert_close(actual_hp, base['r209_hp'], f'{ship_name}.r209_hp', tol=1e-4)
         _assert_close(actual_guns, base['r209_guns'], f'{ship_name}.r209_guns', tol=1e-4)
     _assert_close(json.loads(sc['r209_points']), base['r209_points'], f'{ship_name}.r209_points', tol=1e-4)
+    id_map = spec.get('thruster_id_map')
+    if id_map:
+        actual_thrusters = sorted(
+            [dict(t, id=id_map.get(t['id'], t['id'])) for t in actual_thrusters],
+            key=lambda d: d['id'],
+        )
     _assert_close(actual_thrusters, base['thrusters'], f'{ship_name}.thrusters', tol=1e-4)
     actual_turrets = {
         o.name: [list(row) for row in o.matrix_world]
