@@ -84,6 +84,16 @@ I16_INTERIOR_LIGHTS = {
 I16_INTERIOR_ZONES = frozenset((
     'gw_in_frame', 'gw_in_socket', 'gw_in_amber', 'gw_in_violet', 'gw_in_green', 'gw_in_light',
 ))
+# Approved I11-HYBRID canonical contract digest and authored machine classification
+# (matches tools/blender/kits/hullbreakers/parts.py MACHINES: gun, engine).
+I11_CONTRACT_CANON_SHA256 = 'fc67538f4ae2184622cf4852f0c8dd39f28ef9d90a50611692f41ca81bad5671'
+I11_MACHINES = {
+    'E1': ('engine', ('ithar_GL1_E1', 'ithar_GL1_E1_light')),
+    'S1': ('gun', ('ithar_GL1_S1', 'ithar_GL1_S1_quill0', 'ithar_GL1_S1_quill0_light',
+                   'ithar_GL1_S1_quill1', 'ithar_GL1_S1_quill1_light',
+                   'ithar_GL1_S1_quill2', 'ithar_GL1_S1_quill2_light')),
+    'T1': ('gun', ('ithar_GL1_T1', 'ithar_GL1_T1_arch', 'ithar_GL1_T1_light')),
+}
 
 
 def snapshot(scene):
@@ -809,6 +819,72 @@ def _i16_open_bays(inside):
     return open_bays
 
 
+def check_i11_machines_and_sockets(root, scene):
+    """Validate frozen I11-HYBRID authored machine ownership, bounds, and contract socket parity."""
+    import numpy as np
+    from mathutils import Vector
+
+    hybrid_dir = root / 'tools/blender/build_sheets/ships/i11_hybrid'
+    contract_path = hybrid_dir / 'i11_contract.json'
+    meta = json.loads(contract_path.read_text(encoding='utf-8'))
+    canon_sha = hashlib.sha256(json.dumps(meta, sort_keys=True).encode('utf-8')).hexdigest()
+    assert canon_sha == I11_CONTRACT_CANON_SHA256, (canon_sha, I11_CONTRACT_CANON_SHA256)
+
+    all_machine_names = {n for _, names in I11_MACHINES.values() for n in names}
+    exp_bounds = {}
+    for stem, digest in meta['packet_sha256'].items():
+        shard_path = hybrid_dir / f'{stem}.npz'
+        assert hashlib.sha256(shard_path.read_bytes()).hexdigest() == digest, shard_path.name
+        with np.load(shard_path, allow_pickle=False) as arc:
+            for idx, raw_name in enumerate(arc['names']):
+                ob_name = 'ithar_GL1_' + str(raw_name)
+                if ob_name in all_machine_names:
+                    pts = arc[f'v{idx}'].astype(np.float64)
+                    exp_bounds[ob_name] = (pts.min(axis=0), pts.max(axis=0))
+    assert set(exp_bounds) == all_machine_names, (sorted(exp_bounds), sorted(all_machine_names))
+    scale_factor = float(scene['r209_scale']) if _scene_has(scene, 'r209_scale') else 1.0
+    eye = [[1.0 if i == j else 0.0 for j in range(4)] for i in range(4)]
+
+    machines = {}
+    for ob in scene.objects:
+        if ob.type != 'MESH' or ob.get('role') == 'interior':
+            continue
+        grp = str(ob.get('grp') or ob.name)
+        if grp == 'hull' or ob.get('role') == 'hull':
+            assert not ob.get('machine'), f'ithar_GL1: hull mesh {ob.name} must not have machine=1'
+            continue
+        kind = ob.get('part_kind')
+        assert ob.get('machine') and kind in ('gun', 'engine'), (ob.name, ob.get('machine'), kind)
+        assert ob.name in exp_bounds, (ob.name, grp)
+        mw = [[float(v) for v in r] for r in ob.matrix_world]
+        assert all(abs(mw[i][j] - eye[i][j]) <= 1e-4 for i in range(4) for j in range(4)), (ob.name, mw)
+        corners = np.array([tuple(ob.matrix_world @ Vector(p)) for p in ob.bound_box], dtype=np.float64)
+        lo, hi = corners.min(axis=0), corners.max(axis=0)
+        exp_lo, exp_hi = exp_bounds[ob.name]
+        assert (np.allclose(lo, exp_lo * scale_factor, atol=1e-4)
+                and np.allclose(hi, exp_hi * scale_factor, atol=1e-4)), (
+            ob.name, lo, hi, exp_lo * scale_factor, exp_hi * scale_factor)
+        prev = machines.setdefault(grp, [kind, []])
+        assert prev[0] == kind, (grp, prev[0], kind)
+        prev[1].append(ob.name)
+
+    got = {g: [k, sorted(names)] for g, (k, names) in sorted(machines.items())}
+    expected = {g: [k, list(names)] for g, (k, names) in sorted(I11_MACHINES.items())}
+    assert got == expected, f'ithar_GL1 machine groups mismatch: got {sorted(got)}, expected {sorted(expected)}'
+
+    has_sockets = _scene_has(scene, 'r209_hp')
+    socket_summary = None
+    if has_sockets:
+        sc_meta = meta['scene']
+        for key in ('r209_hp', 'r209_guns', 'r209_points', 'r209_t_paths', 'r209_l_lines'):
+            assert _scene_has(scene, key), f'ithar_GL1: missing scene key {key}'
+            _assert_contract_close(json.loads(scene[key]), json.loads(sc_meta[key]), key, tol=1e-5)
+        assert _scene_has(scene, 'r209_t_lines'), 'ithar_GL1: missing scene key r209_t_lines'
+        _assert_contract_close(list(scene['r209_t_lines']), sc_meta['r209_t_lines'], 'r209_t_lines', tol=1e-5)
+        socket_summary = _v16_socket_summary(scene)
+    return got, socket_summary, has_sockets
+
+
 def check(root, scene, ship, banks=0):
     import bmesh
     import numpy as np
@@ -890,6 +966,7 @@ def check(root, scene, ship, banks=0):
     v16_check = check_v16_machines_and_sockets(root, scene) if ship['ship'] == 'voidsworn_S10' else None
     v18_check = check_v18_machines_and_sockets(root, scene) if ship['ship'] == 'voidsworn_V18' else None
     i16_check = check_i16_machines_and_sockets(root, scene) if ship['ship'] == 'ithar_GA1' else None
+    i11_check = check_i11_machines_and_sockets(root, scene) if ship['ship'] == 'ithar_GL1' else None
     faction = ship['faction']
     if faction in LAMPS:
         print('Recessed lenses', check_lenses(inside, faction, ship['ship']), flush=True)
@@ -971,9 +1048,16 @@ def check(root, scene, ship, banks=0):
     frame_zone = 'gw_in_frame' if ship['faction'] == 'ithar' else 'frame'
     assert np.allclose(zones[frame_zone], palette[ship['ship'].split('_')[0]], atol=0.00005), zones
     assert not split, split
-    return dict(triangles=triangles, outside_hull=outside, degenerate=degenerate, volume=volume,
-                ratio=ratio, open_bays=open_bays, missed=missed, seams=seam_count,
-                palette=zones, machines=machines, machines_split=len(split))
+    result = dict(triangles=triangles, outside_hull=outside, degenerate=degenerate, volume=volume,
+                  ratio=ratio, open_bays=open_bays, missed=missed, seams=seam_count,
+                  palette=zones, machines=machines, machines_split=len(split))
+    if i11_check is not None:
+        i11_machines, i11_socket_summary, i11_sockets_ok = i11_check
+        result['i11_machines'] = i11_machines
+        result['i11_sockets_ok'] = i11_sockets_ok
+        if i11_socket_summary is not None:
+            result['i11_socket_summary'] = i11_socket_summary
+    return result
 
 
 def worker(args):
@@ -1032,6 +1116,8 @@ def worker(args):
         data['v18_legacy_base'] = _v18_socket_summary(scene)
     if mode == 'base' and recipe == 'ithar_GA1' and 'ithar_GA1_weave' not in scene.objects:
         data['i16_legacy_base'] = _v16_socket_summary(scene)
+    if mode == 'base' and recipe == 'ithar_GL1' and 'ithar_GL1_weave_crystal' not in scene.objects:
+        data['i11_legacy_base'] = _v16_socket_summary(scene)
     if mode != 'base':
         data.update(check(root, scene, ship, banks))
         if mode == 'save':
@@ -1110,6 +1196,15 @@ def _i16_machines_ok(row):
                for g, (kind, names) in I16_MACHINES.items())
 
 
+def _i11_machines_ok(row):
+    got = row.get('i11_machines')
+    if not isinstance(got, dict) or set(got) != set(I11_MACHINES):
+        return False
+    return all(isinstance(got[g], (list, tuple)) and len(got[g]) == 2
+               and got[g][0] == kind and tuple(got[g][1]) == names
+               for g, (kind, names) in I11_MACHINES.items())
+
+
 def row_ok(name, ref, row):
     if name == 'voidsworn_S10' and isinstance(ref.get('v16_legacy_base'), dict):
         # Pre-merge origin/main still builds the superseded procedural Vigil whose
@@ -1128,13 +1223,21 @@ def row_ok(name, ref, row):
         # the pinned I16-HYBRID payload hashes, machine bounds, and sockets on HEAD.
         parity = (ref['i16_legacy_base'] == row.get('i16_socket_summary')
                   and bool(row.get('i16_sockets_ok')) and _i16_machines_ok(row))
+    elif name == 'ithar_GL1' and isinstance(ref.get('i11_legacy_base'), dict):
+        # Pre-merge origin/main still builds the superseded procedural Lancet whose
+        # machine mesh names and boxes differ from the approved frozen I11-HYBRID.
+        # Retain socket, seam, and machine-group parity against base while enforcing
+        # the pinned I11-HYBRID machine classification, bounds, and sockets on HEAD.
+        parity = (ref['i11_legacy_base'] == row.get('i11_socket_summary')
+                  and bool(row.get('i11_sockets_ok')) and _i11_machines_ok(row))
     else:
         parity = ref['hardpoints'] == row['hardpoints']
     embrasure_ok = (row.get('watch_embrasure') == V16_WATCH_EMBRASURE
                     if name == 'voidsworn_S10' else True)
     machines_ok = (_v16_machines_ok(row) if name == 'voidsworn_S10'
                    else _v18_machines_ok(row) if name == 'voidsworn_V18'
-                   else _i16_machines_ok(row) if name == 'ithar_GA1' else True)
+                   else _i16_machines_ok(row) if name == 'ithar_GA1'
+                   else _i11_machines_ok(row) if name == 'ithar_GL1' else True)
     ok = (parity and embrasure_ok and machines_ok and row['open_bays'] and row['volume'] > 0
           and not row['outside_hull'] and not row['degenerate'] and not row['missed'])
     return parity, ok

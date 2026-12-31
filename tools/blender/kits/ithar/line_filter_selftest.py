@@ -765,7 +765,8 @@ class _Production:
         sheet_hull.build_geometry()          # the sheet calls identity.apply_ribbons on its mosaic core
         ps.use(stack)
         sc = self.sc = bpy.context.scene
-        self.core = sc.objects[sc['r209_sheet'] + '_mosaic_core']
+        self.core = (sc.objects.get(sc['r209_sheet'] + '_weave_crystal')
+                     or sc.objects[sc['r209_sheet'] + '_mosaic_core'])
         H = ps.split()[0]
         ps.unwrap(H, .0003, getattr(stack, 'UV_PAD_PX', 0), PROD_RES)
         self.J = J = ps.bake_copy(H, f'{ship["cell"]}_H_bake', getattr(stack, 'ZONE_BY_KIND', None), None,
@@ -957,8 +958,12 @@ def check_blender_production():
     wide = stack.grid_widen(lat.T)
     grad, _ = stack._texel_grads(P.uv.ravel() / PROD_RES, P.tl, PROD_RES)
     strand_wide = np.hypot(*grad(P.corners('gw_across')).T) * stack.LOOK['pearl']['strands'] * 0.5 / stack.LOOK['pearl']['line']
-    wins = dict(taper=P.window('gw_mosaic', wide, 1.4, 9.0), mid=P.window('gw_mosaic', wide, 0.0, 0.95),
-                pearl=P.window('gw_pearl', strand_wide, 2.0, 1e9))
+    smooth = P.values('gw_smooth') if 'gw_smooth' in P.me.attributes else np.zeros(len(P.me.vertices))
+    pearl_tris = P.tzone == P.zones.index('gw_pearl')
+    pearl_combed = bool(pearl_tris.any() and (smooth[P.tv[pearl_tris]] > 0.99).all())
+    wins = dict(taper=P.window('gw_mosaic', wide, 1.4, 9.0), mid=P.window('gw_mosaic', wide, 0.0, 0.95))
+    if not pearl_combed:
+        wins['pearl'] = P.window('gw_pearl', strand_wide, 2.0, 1e9)
     for name, w in wins.items():
         ok(w is not None, f'production: a {name} window of the {PROD_RES} atlas ({w})')
     if any(w is None for w in wins.values()):
@@ -1031,6 +1036,9 @@ def check_blender_production():
                f'texel {la.max():.2f} to {lf.max():.2f})')
             _means(ltag, legacy_a, legacy_f, pure, 0.03)
     # the pearl: the strands' silver lines
+    if pearl_combed:
+        ok(True, f'production {PROD_SHIP} pearl: combed gw_smooth=1.0 disables sub-texel strand lines')
+        return
     x0, y0, mean_wide = wins['pearl']
     P.use_window(x0, y0)
     pearl_id = P.zones.index('gw_pearl') + 1

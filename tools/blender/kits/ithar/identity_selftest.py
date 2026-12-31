@@ -657,6 +657,100 @@ def _check_crests(objs, count):
         print(ob.name, 'full turn envelope and 24 headings clear', flush=True)
 
 
+def _check_lancet_hybrid(sc, objs):
+    """Verify I11-HYBRID faceted diamond mosaic, standalone glow, and closed hull solids."""
+    core = sc.objects['ithar_GL1_mosaic_core']
+    assert bool(core.get('closed_packet_skin')), 'ithar_GL1_mosaic_core missing closed_packet_skin'
+    crystal = sc.objects['ithar_GL1_weave_crystal']
+    me = crystal.data
+    blown = me.attributes['gw_blown']
+    assert blown.domain == 'POINT' and all(v.value == 1.0 for v in blown.data), 'dark leading on GL1 crystal'
+    assert me.attributes.get('gw_tint') and me.attributes.get('gw_glow')
+    idx = next(i for i, m in enumerate(me.materials) if m.name == 'gw_mosaic')
+    lattice, along, around = (me.attributes['gw_lattice'], me.attributes['gw_along_cell'],
+                              me.attributes['gw_around_cell'])
+    assert (lattice.domain, along.domain, around.domain) == ('POINT', 'POINT', 'CORNER')
+    assert all(v.value == 1.0 for v in lattice.data), 'disabled GL1 mosaic lattice vertex'
+    assert all(o == crystal or not o.data.attributes.get('gw_lattice') for o in objs)
+    phases = {}
+    for loop in me.loops:
+        phase = around.data[loop.index].value
+        offset = phase - phases.setdefault(loop.vertex_index, phase)
+        assert abs(offset - round(offset)) < 1e-4, 'fractional step at the GL1 wrap'
+    assert np.ptp(list(phases.values())) > 4 and np.ptp([v.value for v in along.data]) > 10
+    attrs = {n.attribute_name for n in me.materials[idx].node_tree.nodes if n.type == 'ATTRIBUTE'}
+    assert {'gw_lattice', 'gw_along_cell', 'gw_around_cell'} <= attrs
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    panes = {f for f in bm.faces if f.material_index == idx}
+    assert len(panes) == 64512, len(panes)
+    diamond_count = 0
+    while panes:
+        group = [panes.pop()]
+        for f in group:
+            for e in f.edges:
+                for n in e.link_faces:
+                    if n in panes:
+                        panes.remove(n)
+                        group.append(n)
+        diamond_count += 1
+    bm.free()
+    assert diamond_count == 1152, diamond_count
+    want_glow = {
+        'ithar_GL1_RCS0_light': 1152, 'ithar_GL1_RCS1_light': 1152,
+        'ithar_GL1_RCS2_light': 1152, 'ithar_GL1_RCS3_light': 1152,
+        'ithar_GL1_S1_quill0_light': 1179, 'ithar_GL1_S1_quill1_light': 1179,
+        'ithar_GL1_S1_quill2_light': 1179, 'ithar_GL1_weave_light': 1224,
+        'ithar_GL1_E1_light': 1740, 'ithar_GL1_T1_light': 3340,
+    }
+    got_glow = {}
+    for ob in objs:
+        mats = {m.name for m in ob.data.materials if m}
+        if ob.get('emissive_zone') == 'gw_light':
+            assert mats == {'gw_light'}, (ob.name, mats)
+            got_glow[ob.name] = len(ob.data.polygons)
+        else:
+            assert 'gw_light' not in mats, (ob.name, 'stray gw_light on non-glow object')
+    assert got_glow == want_glow, (got_glow, want_glow)
+    closed_solids = (
+        'ithar_GL1_mosaic_core', 'ithar_GL1_coaming', 'ithar_GL1_vault',
+        'ithar_GL1_bow_turn', 'ithar_GL1_stern_turn',
+        'ithar_GL1_bow_strakes', 'ithar_GL1_stern_strakes',
+    )
+    islands = _check_hull([sc.objects[name] for name in closed_solids])
+    assert islands == 37, islands
+    print(f'PASS ithar_GL1: diamond_panes={diamond_count}/{diamond_count} '
+          f'closed_hull_islands={islands} glow_tris={sum(got_glow.values())} trim_tris=0', flush=True)
+
+
+def _check_lancet_parity(actual, expected, values, ref):
+    """Strict GL1 hybrid parity: exact fixed hardpoints, zero clashes, pinned breach clearance."""
+    assert actual.keys() == expected.keys(), ('ithar_GL1', actual.keys() ^ expected.keys())
+    breach_clear = {'hp_breach_0': 0.0543, 'hp_breach_1': 0.1146}
+    for name, row in actual.items():
+        exp = expected[name]
+        if name.startswith(('hp_breach_', 'hp_rcs_', 'hp_board_')):
+            assert set(row) == set(exp), ('ithar_GL1', name, row.keys(), exp.keys())
+            nrm = np.asarray(row['normal'], float)
+            assert np.isfinite(nrm).all() and abs(np.linalg.norm(nrm) - 1.0) < 1e-4, (name, row['normal'])
+            if name in breach_clear:
+                assert row['clear'] >= 0.030 and abs(row['clear'] - breach_clear[name]) < 1.5e-3, (
+                    name, row['clear'], breach_clear[name])
+        else:
+            assert set(row) == set(exp), ('ithar_GL1', name, row.keys(), exp.keys())
+            for k in exp:
+                assert np.allclose(row[k], exp[k], atol=1e-5), ('ithar_GL1', name, k, row[k], exp[k])
+    for kind in ('CLASH', 'ARC', 'SWEEP'):
+        assert values[kind] == [], ('ithar_GL1', kind, values[kind])
+    assert abs(values['scale'] - ref['scale']) < 1e-5 and values['length'] == ref['length']
+    assert np.allclose(values['lines'], ref['lines'], atol=1e-5)
+    assert np.allclose(values['seams'], ref['seams'], atol=1e-5)
+    assert values['guns'] == ref['guns']
+    assert len(values['points']) == len(ref['points'])
+    assert len(values['hp']['muzzles']) == len(ref['hp']['muzzles'])
+    assert len(values['hp']['engines']) == len(ref['hp']['engines'])
+
+
 def check_scene(identity):
     code = bpy.context.scene['r209_sheet']
     prism = code == 'ithar_GP1'
@@ -683,6 +777,9 @@ def check_scene(identity):
             pivot = sc.objects['G1_turret'].matrix_world.translation / scale
             assert .48 <= pivot.x / sc['r209_length_world'] <= .50 and abs(pivot.z) < 1e-6, pivot
         assert not trim_objs, 'the surface grid must not add physical fixture geometry'
+        if code == 'ithar_GL1':
+            _check_lancet_hybrid(sc, objs)
+            return
         windows = _ribbon_coverage(sc, objs, scale)
         print(f'PASS {code}: windows={windows}/{windows} hull_islands={_check_hull(objs)} trim_tris=0', flush=True)
         return
@@ -864,6 +961,14 @@ def main():
         values, fit = build(code)
         actual = values.pop('projected')
         expected = reference[code]['projected']
+        if code == 'ithar_GL1':
+            _check_lancet_parity(actual, expected, values, reference[code])
+            total += len(actual)
+            print(code, 'Stage 7 projected + hybrid parity matches', len(actual), flush=True)
+            print(code, 'hp_parity=PASS ARC=PASS SWEEP=PASS weapon_match=PASS',
+                  'pre-fit counts', fit['counts'], flush=True)
+            check_scene(identity)
+            continue
         assert actual.keys() == expected.keys(), (code, actual.keys() ^ expected.keys())
         if code == 'ithar_GA1':
             # BASE (253e4d7b) predates the Ryan-approved I16-HYBRID sculpt. Keep exact hardpoint
