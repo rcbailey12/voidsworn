@@ -7,7 +7,7 @@ extends SceneTree
 #   4  one press plays one sound: none for a refused order, none for the result strip that moves on by itself
 #   5  an area blast is heard in its own faction's explosion
 #   6  a card goes when its action is done, and one nobody clicked gives way when the turn passes to another ship: after an
-#      enemy, straight from one of your ships to the next, and in Classic. Looking round the fleet leaves it up
+#      enemy and straight from one of your ships to the next. Looking round the fleet leaves it up
 #   7  a Chorus or Eclipse fleet is told about regrowth or RISES, never about a shield bar it does not have
 #   8  the first sector flagship fight says what wins it and that there is no retreat
 #   9  the retreat prompt names exactly what the Hunter clock will gain, and H, C and X say why when they refuse
@@ -804,9 +804,9 @@ func _taught_cards() -> void:
 
 # Three of your ships and no enemy left to act, on the real rules. Three cards are due: Flagship fight, Moving and facing,
 # Shields and hull. None of them is ever clicked.
-func _lesson(classic := false) -> Lesson:
+func _lesson() -> Lesson:
 	var sc: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/test/scenarios.json"))["s1"]
-	sc["alt"] = not classic
+	sc["alt"] = true
 	var b: Lesson = _bare(sc, Lesson)
 	b.live = true
 	b.tips_off = false
@@ -875,16 +875,6 @@ func _turns_with_no_enemy() -> void:
 	await _settle(b)
 	_check(int(b.V["round"]) == 2 and b.sel == ships[1] and b.tip_current == "move" and b.tip_slot == "2:player:" + ships[1],
 		"a ship picked early for the next round gets its card (round %s, %s up, %s in %s)" % [b.V["round"], b.sel, b.tip_current, b.tip_slot])
-	_done_with(b)
-	# Classic: your ships act in any order and the rules name no turns, so the turn is the ship you pick
-	b = _lesson(true)
-	_check(b._classic() and b.tip_current == "flagship", "Classic opens on the Flagship card (%s)" % b.tip_current)
-	for step: Array in [[ships[1], "select"], [ships[0], "select"], [ships[2], "move"]]:   # the first ship has had its card this round
-		b._on_action("pick", step[0])
-		_check(b.tip_current == step[1], "Classic: picking %s shows %s (%s)" % [step[0], step[1], b.tip_current])
-	b._cmd(func(): return b.api.rotate(ships[2], 1))
-	await _settle(b)
-	_check(b.tip_current == "move", "Classic: a card stays while its own ship acts (%s)" % b.tip_current)
 	_done_with(b)
 	Engine.time_scale = 1.0
 

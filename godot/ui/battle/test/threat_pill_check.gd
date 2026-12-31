@@ -216,7 +216,7 @@ func _read(id: String) -> Dictionary:
 	else:
 		_warn(K.R)
 		K.R.B["round"] = row[2]
-	return Watch.read(K.R, "", true)
+	return Watch.read(K.R, "")
 
 
 func _hover(id: String) -> String:

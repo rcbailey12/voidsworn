@@ -519,8 +519,6 @@ func _action() -> Dictionary:
 	if bool(end_b.get("on", false)):
 		return {"label": _without_key(str(end_b.get("text", "End ship"))), "act": "end", "glyph": "end",
 			"tip": _titled(str(end_b.get("text", "End ship")), KeyBindings.end_ship_keys(), str(end_b.get("tip", "")))}
-	if card.is_empty() and bool(top.get("end_on", false)) and top.get("end_text", "") == "End turn":
-		return {"label": "End turn", "act": "end", "glyph": "end", "tip": _titled("End turn", KeyBindings.end_ship_keys(), "The enemy moves.")}
 	var next_b := _button_data("next")
 	# A spent ship can fill the panel while others are ready. The range deck then leads on, as it does with no ship picked.
 	if (ship.is_empty() or range_deck) and bool(next_b.get("on", false)):

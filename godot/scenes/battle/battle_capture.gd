@@ -30,10 +30,7 @@ static func bot_step(b) -> void:
 				u_id = u["id"]
 				break
 	if u_id == "":
-		if b._classic():
-			bot_command(b, rules.end_turn)
-		else:
-			bot_command(b, rules.end_activation)
+		bot_command(b, rules.end_activation)
 		return
 	b.sel = u_id
 	# the game's own player-side AI (sim3d.js botUnit, G1 ai_activate) when the rules have it
@@ -303,10 +300,7 @@ static func move_frames(b) -> void:
 		b.move_frames = ""
 		print("[moves] %s done: %d frames, at rest on screen %s, camera target %s r %.0f" % [str(id), b.shot_n - n0, str(b.cam.unproject_position(b.views[id].position).round()), str(b.cam.t.round()), b.cam.r])
 		if b._can_act():
-			if b._classic():
-				b._cmd(func(): b.api.end_turn(); return true)
-			else:
-				b._cmd(func(): b.api.end_activation(); return true)
+			b._cmd(func(): b.api.end_activation(); return true)
 		while b.busy:
 			await b.get_tree().process_frame
 	b._quit_report()

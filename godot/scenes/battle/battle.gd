@@ -7563,9 +7563,9 @@ func select(id: String, how := "pick") -> void:
 		_end_opening()   # explicit fleet-list pick ends the opening beat and brings zoom home
 	if id != sel:
 		tip_slot = "%s:player:%s" % [str(V.get("round", 1)), id]
-		# Issue 4554: the rules send no activation when your next ship comes up (only with its first order, and none in Classic),
+		# Issue 4554: the rules send no activation when your next ship comes up (only with its first order),
 		# so the turn passes here. Looking at another ship before one acts passes nothing.
-		if how == "auto" or _classic():
+		if how == "auto":
 			_tip_turn_passed()
 	var su: Dictionary = VU.get(id, {})
 	if api != null and api.phase == "player" and _usable(su):
@@ -9737,7 +9737,7 @@ func _on_battle_action(action: StringName, turn = null) -> void:
 			elif armed >= 0 and _can_act():
 				hud.toast("No target aimed.")
 			elif _can_act():
-				hud.toast("Nothing planned. %s ends the %s." % [KeyBindings.end_ship_keys(), "turn" if _classic() else "ship"])
+				hud.toast("Nothing planned. %s ends the ship." % KeyBindings.end_ship_keys())
 		&"vs_end_ship":
 			_end_ship("space")
 		&"vs_cam_topdown":
@@ -10094,7 +10094,8 @@ func _end_ship(how: String) -> void:
 		return
 	var active := _active_id()
 	var id := sel
-	if not _classic() and active == "" and not _usable(_sel_unit()):
+	var classic: bool = api != null and api.get("_alt") == false   # Cut 1C: retain Classic turn-end fallback until scenarios.json and battle_api.gd drop Classic
+	if not classic and active == "" and not _usable(_sel_unit()):
 		# issue 3141: the card can show a ship that is done (a fleet list pick) or nothing at all. End still ends the ship
 		# that is up, and with no ship up it does nothing: it never passes with no ship ended (a free enemy step, a second turn).
 		id = _up_ship()
@@ -10110,7 +10111,7 @@ func _end_ship(how: String) -> void:
 	wing_sel = ""
 	cmd_armed_t = -9.0
 	_plan_clear()
-	if _classic():
+	if classic:
 		_cmd(func(): api.end_turn(); return true)
 	elif active == "" and id != "":
 		plog.close(how if plog.has_acted() else how + "_pass")
@@ -10166,10 +10167,6 @@ func _undo(how: String) -> void:
 		plog.act("undo", {"how": how})
 		sfx.play("ui_cancel")
 		sel = id   # the undo event has cleared the blue hexes, and the refresh inside _cmd has filled them again (issue 4530)
-
-
-func _classic() -> bool:
-	return api != null and api.get("_alt") == false
 
 
 func _ray_hex(p: Vector2, plate_hover := false) -> Vector2i:
@@ -10873,9 +10870,8 @@ func _after_batches() -> void:
 		return
 	# A Command can finish with a spent card open. Include the ready ship only if the
 	# cursor agrees. A mid-move look can leave the log on another ship after the mover dies.
-	# Classic keeps the previous turn's log open and advances past it.
 	var up := _up_ship()
-	if up != "" and not _classic() and _fleet_index(up) == up_idx:
+	if up != "" and _fleet_index(up) == up_idx:
 		up_idx = _fleet_index(up) - 1
 	_hand_over()
 
@@ -12071,7 +12067,7 @@ func pause_context() -> Dictionary:
 		"locked": {"ai": ["", "Set before a battle starts."]},
 		"note": "Enemy AI is fixed for this battle. Graphics, Cinema lighting, Battle AA and Nebula wakes change with the next one.",
 		"on_change": _pause_setting_changed,
-		"battle_keys": func() -> String: return hud.keys_text(_classic()),
+		"battle_keys": func() -> String: return hud.keys_text(),
 	}
 
 
@@ -12162,7 +12158,7 @@ func _open_controls() -> void:
 		["Key bindings", "key_bindings"],
 		["Floating battle log: %s" % ("On" if hud.log_enabled else "Off"), "log_setting"],
 		["Back", "menu"],
-	], -1, hud.keys_text(_classic()))
+	], -1, hud.keys_text())
 
 
 func _open_key_bindings() -> void:
@@ -12369,9 +12365,6 @@ func _refresh_ui() -> void:
 		_clear_fire_feedback()
 	var turn := "Your turn (%d ready)" % pend if mine else "Enemy turn"
 	var end_text := "End ship (%s)" % KeyBindings.end_ship_keys()
-	if _classic():
-		end_text = "End turn"
-		turn = "Your turn" if mine else "Enemy turn"
 	if ended or api.phase == "over":
 		turn = _turn_label if _last_beat_playing() else "Battle over"
 	_turn_label = turn
@@ -12511,7 +12504,7 @@ static func coolant_hint(ru: Dictionary, rate: float) -> String:
 
 
 func _card_info() -> Dictionary:
-	if _classic() or api == null or api.phase != "player" or ended:
+	if api == null or api.phase != "player" or ended:
 		return {}
 	var id := _active_id()
 	if id == "":
@@ -13231,7 +13224,6 @@ func _panel_sheet(u: Dictionary, ru, info: Dictionary) -> void:
 		if F is Dictionary and str(F.get("blurb", "")) != "":
 			extra.append([str(F.get("n", "")), "[color=#a7b09d]%s[/color]" % str(F["blurb"])])
 	info["extra"] = extra
-	info["classic"] = _classic()
 
 
 # ---------------------------------------------------------------- per frame: nameplates, floats, bot
@@ -14417,7 +14409,7 @@ func _plan_info(warned := false) -> Dictionary:
 
 func _watch_info(warned := false) -> Dictionary:
 	if (warned or (batches.is_empty() and not _watch_hold)) and api != null and _api_join():
-		_watch_last = ThreatWatch.read(_R(), sel, not _classic())
+		_watch_last = ThreatWatch.read(_R(), sel)
 	return _watch_last
 
 

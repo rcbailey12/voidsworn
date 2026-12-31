@@ -45,8 +45,12 @@ func _turn(api) -> Array:
 		if api.phase == "player" and not u.get("activated", false):
 			api.ai_activate(u["id"])
 			ev += api.take_events()
-	api.end_turn()
-	ev += api.take_events()
+	if api.phase == "player":
+		for u in api.R.alive("player"):
+			if not u.get("activated", false) and not u.get("isSq", false):
+				api.end_activation(u["id"])
+				ev += api.take_events()
+				break
 	var n := 0
 	while api.phase == "enemy" and n < 60:
 		ev += api.step()

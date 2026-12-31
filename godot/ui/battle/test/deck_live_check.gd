@@ -3,7 +3,6 @@ extends "res://ui/battle/test/deck_orders_check.gd"
 ##   ROUND    a whole round given by mouse on the deck: pick, turn, undo, move, aim, leave a gun out, fire and end every ship. Each
 ##            press is matched by the same order sent straight to a second battle from the same seed. The round and the count show
 ##            once at every step, and the enemy's turn moves no seat
-##   CLASSIC  the same round in Classic, with shots aimed
 ##   SEATS    1, 4 and 10 ships and 1, 3 and 6 guns in the 13 windows of the blueprint's 3.5: every hit is on the screen, no two meet
 ##            and no word is cut. The pinned card, the terrain key, a toast, the teaching card, the Log and the plan cover no group and
 ##            not each other
@@ -25,7 +24,7 @@ const PARTS := {"none": [], "key": ["key"], "toast": ["toast"], "lesson": ["less
 	"armed plan": ["plan"]}
 const KEY_ROWS := [["Nebula", "#b07cff", "Ships inside are 15 points harder to hit."], ["Debris", "#d4bf86", "Ships inside are 10 points harder to hit."],
 	["Asteroids", "#f28f3d", "Ships can cross for 1 extra movement point. Blocks line of fire."]]
-const SECTIONS := 11
+const SECTIONS := 10
 
 var enemy_frames := 0
 
@@ -34,7 +33,6 @@ func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	led.free()
 	await _round()
-	await _classic_round()
 	await _seats()
 	await _edges()
 	await _camera()
@@ -110,7 +108,7 @@ func _whole(deck: Ledger) -> void:
 			expect(not str(it.t).contains("…") and screen.encloses(r.grow(-1.0)), "'%s' is whole: %s" % [it.t, r])
 
 
-# ---------------------------------------------------------------- ROUND and CLASSIC
+# ---------------------------------------------------------------- ROUND
 
 func _click_at(at: Vector2) -> void:
 	_point(at)
@@ -132,8 +130,8 @@ func _point(at: Vector2) -> void:
 
 
 # Two battles from one seed, with the first two fleets a few hexes apart. Only the first one's HUD is on the screen.
-func _pair(alt: bool) -> Array[Bare]:
-	var pair: Array[Bare] = [await _twin(alt), await _twin(alt)]
+func _pair() -> Array[Bare]:
+	var pair: Array[Bare] = [await _twin(), await _twin()]
 	for one in pair:
 		var R = one.api.R
 		var ship: Dictionary = R.caps("player")[0]
@@ -230,7 +228,7 @@ func _end_round(pair: Array[Bare]) -> int:
 
 func _round() -> void:
 	where = "round"
-	var pair := await _pair(true)
+	var pair := await _pair()
 	var a := pair[0]
 	var ids: Array = a.api.R.caps("player").map(func(u: Dictionary) -> String: return u.id)
 	var foe: Dictionary = a.VU[a.api.R.caps("enemy")[0].id]
@@ -274,38 +272,6 @@ func _enemy_seats(b: Bare) -> void:
 	expect([deck.sheet_r, deck.rail_r, deck.turn_r.position, deck.dock_slot] == seats.slice(0, 4), "the band, the strip, the turn plate and the card's seat hold still")
 	deck = _fresh(b)
 	expect([deck.sheet_r, deck.rail_r, deck.turn_r.position, deck.dock_slot, deck.hits.size(), deck.items.size()] == seats, "your turn comes back as it was")
-
-
-# Classic keeps Fire and the turns off the deck, so the shot goes on the second click, which is how Classic fires.
-func _classic_round() -> void:
-	where = "Classic"
-	enemy_frames = 0
-	var pair := await _pair(false)
-	var a := pair[0]
-	expect(a._classic(), "fixture: a Classic battle")
-	var ids: Array = a.api.R.caps("player").map(func(u: Dictionary) -> String: return u.id)
-	var foe: Dictionary = a.VU[a.api.R.caps("enemy")[0].id]
-	await _press_both(pair, "pick", ids[1])
-	await _press_both(pair, "pick", ids[0])
-	where = "Classic: the board"
-	_hex(pair, _firing_stop(a, foe.id))
-	_hex(pair, foe)
-	expect(not a.aims.is_empty() and a.aims[0].guns.size() >= 2, "two guns are aimed: %s" % [a.aims])
-	if not a.aims.is_empty():
-		var guns: Array = a.aims[0].guns.duplicate()
-		await _press_both(pair, "toggle_weapon", guns[0])
-		await _press_both(pair, "command")
-		_fresh(a)
-		where = "Classic: fire"
-		var before := _sign(a)
-		_hex(pair, foe)
-		await _play_out(pair)
-		expect(_sign(a) != before and a.VU[ids[0]].fired and _sign(a) == _sign(pair[1]), "the second click fires what the deck left in")
-	var presses := await _end_round(pair)
-	expect(presses == 1 and enemy_frames > 0, "one press ends the turn: %d, %d frames of the enemy's turn read" % [presses, enemy_frames])
-	for one in pair:
-		_close(one)
-	_item("CLASSIC", "the same round in Classic, with shots aimed")
 
 
 # ---------------------------------------------------------------- SEATS

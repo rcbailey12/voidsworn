@@ -728,7 +728,7 @@ func _production_modes_and_overflow(b: Battle) -> void:
 	check(not prod_unplanned.is_empty() and not bool(prod_unplanned.get("planned", true))
 		and not acts(h).has("confirm") and acts(h).has("end"),
 		"production unplanned _card_info keeps End ship ready with no plan action")
-	# Blocker 2: mode-aware Space shortcut wording in Alternating vs Classic Controls and ship details.
+	# Blocker 2: Space shortcut wording in Controls and ship details.
 	b._open_controls()
 	await process_frame
 	var alt_ctrl: RichTextLabel = h.menu.find_children("*", "RichTextLabel", true, false)[0]
@@ -737,22 +737,6 @@ func _production_modes_and_overflow(b: Battle) -> void:
 		and h._detail_bb(alt_panel).contains("end ship"),
 		"Alternating Controls and ship details label Space as end ship")
 	h.hide_menu()
-	var prev_alt: bool = bool(b.api.get("_alt"))
-	b.api._alt = false
-	h.set_top(1, "Your turn", "", "End turn", true, false, false)
-	h.set_card(b._card_info())
-	h.ledger.ensure_layout()
-	check(b._card_info().is_empty() and h.ledger.marks.any(func(m): return m.k == "order" and m.shape == &"disc" and str(m.words).to_lower() == "end turn"),
-		"Classic production card routes to End turn")
-	b._open_controls()
-	await process_frame
-	var cls_ctrl: RichTextLabel = h.menu.find_children("*", "RichTextLabel", true, false)[0]
-	var cls_panel: Dictionary = b._panel_info()
-	check(cls_ctrl.get_parsed_text().contains("Space or G end turn") and not cls_ctrl.get_parsed_text().contains("end ship")
-		and h._detail_bb(cls_panel).contains("end turn"),
-		"Classic Controls and ship details label Space as end turn")
-	h.hide_menu()
-	b.api._alt = prev_alt
 	# Blocker 3: late-campaign ship with many Fleet protocols + Admiral lineage stays bounded above shelf at 720p/130%.
 	var long_panel: Dictionary = b._panel_info()
 	var proto_lines := PackedStringArray()

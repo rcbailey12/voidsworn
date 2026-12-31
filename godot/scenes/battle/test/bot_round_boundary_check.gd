@@ -55,7 +55,7 @@ func _run() -> void:
 	b.args["seed"] = 1001
 	b.start_default()
 	await _wait_idle(120000)
-	if not _idle() or not b.api.has_method("ai_activate") or b._classic():
+	if not _idle() or not b.api.has_method("ai_activate"):
 		_check(false, "the battle reached the player's turn in activation mode with the rules AI")
 		quit(1)
 		return

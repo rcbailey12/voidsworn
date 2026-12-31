@@ -37,7 +37,7 @@ func _init() -> void:
 	var err: String = K.load_rules()
 	if err != "":
 		printerr("FAIL  ", err); quit(2); return
-	var sections := [["only static functions, no state, and every word and icon it can say", c_words], ["6 bosses against 6 factions in both modes, opening to round 6", c_walks],
+	var sections := [["only static functions, no state, and every word and icon it can say", c_words], ["6 bosses against 6 factions, opening to round 6", c_walks],
 		["%d seeded battles: the pill against what then happens" % BATTLES, c_battles], ["Brace cuts the real volley by the figure on the pill", c_brace],
 		["edges: no boss, a dead boss, a wreck that rises, a save, a lost pick", c_edges], ["the plan for 6 bosses", c_bosses], ["the plan for %d seeded Hunters" % HUNTERS, c_hunters],
 		["a weakness you have not found changes nothing on the card", c_secrets], ["Sunward wrath fact follows living enemy torpedoes", c_wrath_torp]]
@@ -71,9 +71,8 @@ func state() -> String: return var_to_str([R.B, R.RUN, R.META, R.UID, R.rng.rng_
 # The one way this file asks. exact compares every byte, otherwise a hash of the same things. The long runs use the hash.
 func facts(what: String, picked := "", exact := true) -> Dictionary:
 	var before = state() if exact else hash([R.B, R.RUN, R.rng.rng_s])
-	var alt: bool = api._alt
-	var one: Dictionary = Watch.read(R, picked, alt) if what == "read" else Watch.plan(R, picked)
-	var two: Dictionary = Watch.read(R, picked, alt) if what == "read" else Watch.plan(R, picked)
+	var one: Dictionary = Watch.read(R, picked) if what == "read" else Watch.plan(R, picked)
+	var two: Dictionary = Watch.read(R, picked) if what == "read" else Watch.plan(R, picked)
 	check(one == two, "%s gives the same answer twice: %s, then %s" % [what, one, two])
 	check((state() if exact else hash([R.B, R.RUN, R.rng.rng_s])) == before, "%s leaves the battle, the run and the random stream alone" % what)
 	return one
@@ -142,7 +141,6 @@ func note(where: String, events := []) -> void:
 func loaded(where: String) -> void:
 	var boss = K.boss()
 	if boss == null or loads == 0 or int(R.B["round"]) != loads or boss["activated"] or JSON.stringify(boss.get("order")) != "null": return
-	if not api._alt and (api.phase != "enemy" or api._c_done.any(func(u): return is_same(u, boss))): return
 	if int(boss.get("abCd", 0)) == 0 or pill.get("kind") == &"cannon":
 		check(R.canAbility(boss), "%s: the pill said the cannon loads by round %d, but it is not ready" % [where, loads]); K.count("cannon loaded on time")
 
@@ -153,13 +151,11 @@ func play(where: String, rounds: int, dice: RandomNumberGenerator) -> void:   # 
 		if api.phase not in ["player", "enemy"] or int(R.B["round"]) > rounds: break
 		if api.phase == "enemy":
 			loaded(where); note(where, api.step()); continue
-		var waiting: Array = api._pendingP() if api._alt else R.caps("player")
-		for u in waiting.slice(0, 1) if api._alt else waiting:
+		var waiting: Array = api._pendingP()
+		for u in waiting.slice(0, 1):
 			if dice != null: order(u, dice, where)
-			if api._alt and api.phase == "player" and not R.jt(u.get("activated")):
+			if api.phase == "player" and not R.jt(u.get("activated")):
 				api.end_activation(u["id"]); note(where)
-		if not api._alt and api.phase == "player":
-			api.end_turn(); note(where)
 	if K.boss() != null and strike > 0 and int(R.B["round"]) > strike and not R.jt(R.B.get("over")):
 		check(fired == [strike], "%s: the Command was promised for round %d and came in %s" % [where, strike, fired])
 
@@ -239,10 +235,9 @@ func c_walks() -> void:
 	K.seen = {}
 	for foe in K.FACTIONS:
 		for mine in K.FACTIONS:
-			for alt in [true, false]:
-				deal(foe, mine, 7, {"alt": alt}); toughen(40.0); play("%s boss, %s, %s" % [foe, mine, "Alternating" if alt else "Classic"], 6, null)
-				check(fired.size() == 1, "%s boss against %s: the Command came once by round 6: %s" % [foe, mine, fired])
-	floors({"Commands": 72, "said in": 72, "said now": 72, "said ready_in": 60, "said ready": 60, "said nothing": 60, "cannon shots": 12, "cannon loaded on time": 20})
+			deal(foe, mine, 7, {"alt": true}); toughen(40.0); play("%s boss, %s" % [foe, mine], 6, null)
+			check(fired.size() == 1, "%s boss against %s: the Command came once by round 6: %s" % [foe, mine, fired])
+	floors({"Commands": 36, "said in": 36, "said now": 36, "said ready_in": 30, "said ready": 30, "said nothing": 30, "cannon shots": 6, "cannon loaded on time": 10})
 
 
 func c_battles() -> void:
@@ -250,9 +245,9 @@ func c_battles() -> void:
 	for seed_n in BATTLES:
 		var dice := RandomNumberGenerator.new(); dice.seed = seed_n
 		var foe: String = K.FACTIONS[seed_n % 6]; var mine: String = K.FACTIONS[(seed_n / 6 + seed_n) % 6]
-		deal(foe, mine, seed_n + 100, {"alt": seed_n % 4 < 2, "fleet": K.hulls(mine, 2, dice), "enemies": [boss_of(foe)] + K.hulls(foe, 1, dice)})
+		deal(foe, mine, seed_n + 100, {"alt": true, "fleet": K.hulls(mine, 2, dice), "enemies": [boss_of(foe)] + K.hulls(foe, 1, dice)})
 		toughen(1.0 if seed_n % 5 == 0 else 20.0)
-		if seed_n % 10 == 0: K.E[0]["hp"] = 30   # this boss falls early, some of them between the warning and the strike
+		if seed_n % 7 == 0: K.E[0]["hp"] = 30   # this boss falls early, some of them between the warning and the strike
 		play("seed %d" % seed_n, 4, dice)   # both are settled by then
 		if R.jt(R.B.get("over")): K.count("battles that ended")
 		if strike > 0 and fired.is_empty() and K.boss() == null: K.count("bosses that fell before the strike")
@@ -262,8 +257,8 @@ func c_battles() -> void:
 # ---------------------------------------------------------------- 4. Brace
 
 # One ship under the Meridian volley, with the enemy guns held back until the strike. brace is "", "warned" or "strike".
-func volley(admiral: String, hull: String, alt: bool, brace: String, fx := {}) -> Dictionary:
-	deal("meridian", R.ADMIRALS[admiral]["fac"], 5, {"admiral": admiral, "fleet": [hull], "enemies": ["h_boss"], "alt": alt})
+func volley(admiral: String, hull: String, brace: String, fx := {}) -> Dictionary:
+	deal("meridian", R.ADMIRALS[admiral]["fac"], 5, {"admiral": admiral, "fleet": [hull], "enemies": ["h_boss"], "alt": true})
 	var ship: Dictionary = K.P[0]; var boss: Dictionary = K.E[0]; var guns: Array = boss["weapons"]
 	bare(ship); ship["fx"].merge(fx, true); boss["weapons"] = []; boss["ab"] = null; boss["speed"] = 0; boss["turns"] = 0; boss["mp"] = 0
 	K.put(boss, 12, 8, 3); K.put(ship, 8, 8, 0); warn()
@@ -272,8 +267,7 @@ func volley(admiral: String, hull: String, alt: bool, brace: String, fx := {}) -
 	next_round(ship)
 	out["strike"] = facts("read", ship["id"])
 	if brace == "strike": out["took"] = api.order(ship["id"], "brace")
-	elif alt: api.end_activation(ship["id"])
-	if not alt: api.end_turn()
+	else: api.end_activation(ship["id"])
 	out["after"] = facts("read", ship["id"])
 	for w in guns: w["dmg"] *= 1000.0; w["acc"] = 1000
 	boss["weapons"] = guns; boss["crit"] = -1000; ship["hexMoved"] = 1   # neither still nor evading, braced or not
@@ -287,8 +281,7 @@ func volley(admiral: String, hull: String, alt: bool, brace: String, fx := {}) -
 func next_round(ship: Dictionary) -> void:
 	var at: int = R.B["round"]
 	if api.phase == "player":
-		if api._alt: api.end_activation(ship["id"])
-		else: api.end_turn()
+		api.end_activation(ship["id"])
 	for _i in 9:
 		if int(R.B["round"]) == at: api.step()
 	check(int(R.B["round"]) == at + 1 and api.phase == "player", "the next round begins")
@@ -296,16 +289,15 @@ func next_round(ship: Dictionary) -> void:
 
 func c_brace() -> void:
 	for row in [[admiral_of("sunward"), "penitent", {}, 40], ["khepra", "d_harvester", {}, 55], [admiral_of("chorus"), "b_razor", {"bracePlus": 0.25}, 65], [admiral_of("hullbreakers"), "c_marauder", {"bracePlus": 0.3, "wallPlus": 0.4}, 85]]:
-		for alt in [true, false]:
-			var who := "%s in %s" % [row[1], "Alternating" if alt else "Classic"]
-			var open := volley(row[0], row[1], alt, "", row[2]); var held := volley(row[0], row[1], alt, "strike", row[2]); var early := volley(row[0], row[1], alt, "warned", row[2])
-			check(open["hits"] > 1 and open["hits"] == held["hits"] and open["hits"] == early["hits"], "%s: the same volley lands three times: %s" % [who, [open["hits"], held["hits"], early["hits"]]])
-			check(held["took"] and held["strike"]["cut"] == row[3] and held["warned"]["cut"] == row[3], "%s: the pill says %d%%: %s" % [who, row[3], held["strike"]])
-			check(absf(100.0 * (1.0 - held["hull"] / open["hull"]) - row[3]) < 0.05, "%s: Brace in the strike round saves %.2f%%, the pill says %d%%" % [who, 100.0 * (1.0 - held["hull"] / open["hull"]), row[3]])
-			check(early["hull"] == open["hull"], "%s: Brace in the warning round saves nothing: %.0f of %.0f" % [who, early["hull"], open["hull"]])
-			check([open["warned"]["when"], open["warned"]["rounds"], open["strike"]["when"], open["strike"]["rounds"]] == [&"in", 1, &"now", 0], "%s: in 1 round, then this round" % who)
-			check(open["warned"]["when_tip"] == ("Brace the first ship you move next round. Later ships act after it fires." if alt else "Brace next round. Brace now ends when the round does."), "%s: the warning says when to Brace: %s" % [who, open["warned"]["when_tip"]])
-			check(open["strike"]["when_tip"] == "Brace this ship now." and held["after"]["when_tip"] == "", "%s: the strike says now, and nothing once it has braced" % who)
+		var who := "%s" % row[1]
+		var open := volley(row[0], row[1], "", row[2]); var held := volley(row[0], row[1], "strike", row[2]); var early := volley(row[0], row[1], "warned", row[2])
+		check(open["hits"] > 1 and open["hits"] == held["hits"] and open["hits"] == early["hits"], "%s: the same volley lands three times: %s" % [who, [open["hits"], held["hits"], early["hits"]]])
+		check(held["took"] and held["strike"]["cut"] == row[3] and held["warned"]["cut"] == row[3], "%s: the pill says %d%%: %s" % [who, row[3], held["strike"]])
+		check(absf(100.0 * (1.0 - held["hull"] / open["hull"]) - row[3]) < 0.05, "%s: Brace in the strike round saves %.2f%%, the pill says %d%%" % [who, 100.0 * (1.0 - held["hull"] / open["hull"]), row[3]])
+		check(early["hull"] == open["hull"], "%s: Brace in the warning round saves nothing: %.0f of %.0f" % [who, early["hull"], open["hull"]])
+		check([open["warned"]["when"], open["warned"]["rounds"], open["strike"]["when"], open["strike"]["rounds"]] == [&"in", 1, &"now", 0], "%s: in 1 round, then this round" % who)
+		check(open["warned"]["when_tip"] == Watch.BRACE_NEXT_ALTERNATING, "%s: the warning says when to Brace: %s" % [who, open["warned"]["when_tip"]])
+		check(open["strike"]["when_tip"] == "Brace this ship now." and held["after"]["when_tip"] == "", "%s: the strike says now, and nothing once it has braced" % who)
 	deal("meridian", "glasswrights", 5, {"fleet": ["i_song", "warden"]}); warn()
 	var glass: Dictionary = facts("read", K.P[0]["id"]); var escort: Dictionary = facts("read", K.P[1]["id"])
 	check([glass["counter"], glass["cut"], glass["when_tip"]] == ["BREAK RANGE", 0, ""] and not api.order(K.P[0]["id"], "brace"), "a Glasswright cannot Brace, so it is never told to: %s" % glass)
@@ -343,60 +335,58 @@ func check_blast(foe: Dictionary) -> void:
 
 
 func c_edges() -> void:
-	for alt in [true, false]:
-		deal("sunward", "sunward", 3, {"alt": alt})
-		var opening := facts("read")
-		check(Watch.timing(opening.get("cannon", opening)) == ["NO TARGET", "YET"], "a loaded Daybreak cannot fire an opening shell")
-		warn()
-		var foe: Dictionary = K.boss()
-		var cd1_want := ["READY IN", "1 ROUND"] if alt else ["NO TARGET", "YET"]
-		foe.abCd = 1
-		var both := facts("read")
-		check(both.rounds == 1 and both.cannon.rounds == int(alt) and Watch.timing(both.cannon) == cd1_want and facts("plan").threat == both, "only Classic ticks before the next activation")
-		foe.abCd = 0
-		var both0 := facts("read")
-		check(Watch.timing(both0) == Watch.timing(both) and both0.counter == both.counter and Watch.timing(both0.cannon) == ["NO TARGET", "YET"] and facts("plan").threat == both0, "loaded Daybreak seeks under warning")
-		foe.abCd = 1
-		for due in [3, 4]:
-			R.B.locked_blast = {"shooter": foe.id, "center": {"q": 12, "r": 8}, "due_round": due}
-			var locked := facts("read")
-			check(Watch.timing(locked) == Watch.timing(both) and locked.counter == both.counter, "the Command keeps its own clock and counter")
-			check(Watch.timing(locked.cannon) == ["BOSS'S", "NEXT TURN"] and locked.cannon.rounds == due - 3 and locked.cannon.counter == "MOVE CLEAR", "the marked shell has its own clock even before ready")
-			check(facts("plan").threat == locked, "the plan and pill agree on both threats")
-		check_blast(foe)
-		for bad_shot in ["bad", 7, {}, {"shooter": foe.id, "center": {"q": 12.5, "r": 8}, "due_round": 4}, {"shooter": foe.id, "center": {"q": 99, "r": 8}, "due_round": 4}, {"shooter": K.E[1].id, "center": {"q": 12, "r": 8}, "due_round": 4}]:
-			R.B.locked_blast = bad_shot
-			var rej := facts("read")
-			check(Watch.timing(rej) == Watch.timing(both) and rej.counter == both.counter and Watch.timing(rej.cannon) == cd1_want and rej.cannon.counter == "FLANK REAR" and facts("plan").threat == rej, "invalid lock ignored: %s" % [bad_shot])
-		R.B.locked_blast = {"shooter": foe.id, "center": {"q": 12, "r": 8}, "due_round": 4}; foe.fled = true
-		var fled_r := facts("read")
-		check(Watch.timing(fled_r.cannon) == cd1_want and fled_r.cannon.counter == "FLANK REAR", "fled Daybreak ignores lock")
-		foe.erase("fled"); R.B.erase("locked_blast")
-		foe.abCd = 0
-		R.giveOrder(foe, "brace")
-		R.B.side = "enemy"
-		check(facts("read").cannon.rounds == 1 and facts("read").when == &"in", "Brace delays only the cannon")
-		if alt:
-			foe.braced = false
-			R.B.tree = [{"k": "firstThroat", "key": "matriarch:C:0:0"}]
-			K.P[0].activated = true
-		R.aiUnit(foe)
-		R.startSideTurn("enemy")
-		check(R.canAbility(foe) and Watch.timing(facts("read").cannon) == ["NO TARGET", "YET"], "after a skip or Brace a loaded Daybreak has no announced shot")
-		foe.dead = true
-		check(facts("read").is_empty(), "death clears both clocks")
-		deal("sunward", "sunward", 3, {"alt": alt}); foe = K.boss()
-		R.B.cmdENext = null; R.B.cmdEUsed = true; R.B.round = 4; R.B.side = "player"; R.B.erase("locked_blast"); foe.erase("noNovaTarget")
-		for row in [[1, cd1_want], [0, ["NO TARGET", "YET"]]]:
-			foe.abCd = row[0]; var solo := facts("read")
-			check(solo.kind == &"cannon" and Watch.timing(solo) == row[1] and facts("plan").threat == solo, "round 4 unlocked Daybreak cd=%d" % row[0])
-		for due in [4, 5]:
-			R.B.locked_blast = {"shooter": foe.id, "center": {"q": 12, "r": 8}, "due_round": due}; var solo_lk := facts("read")
-			check(Watch.timing(solo_lk) == ["BOSS'S", "NEXT TURN"] and solo_lk.rounds == due - 4 and solo_lk.counter == "MOVE CLEAR" and facts("plan").threat == solo_lk, "round 4 valid lock due %d" % due)
+	deal("sunward", "sunward", 3, {"alt": true})
+	var opening := facts("read")
+	check(Watch.timing(opening.get("cannon", opening)) == ["NO TARGET", "YET"], "a loaded Daybreak cannot fire an opening shell")
+	warn()
+	var foe: Dictionary = K.boss()
+	var cd1_want := ["READY IN", "1 ROUND"]
+	foe.abCd = 1
+	var both := facts("read")
+	check(both.rounds == 1 and both.cannon.rounds == 1 and Watch.timing(both.cannon) == cd1_want and facts("plan").threat == both, "cooldown 1 reads ready in 1 round")
+	foe.abCd = 0
+	var both0 := facts("read")
+	check(Watch.timing(both0) == Watch.timing(both) and both0.counter == both.counter and Watch.timing(both0.cannon) == ["NO TARGET", "YET"] and facts("plan").threat == both0, "loaded Daybreak seeks under warning")
+	foe.abCd = 1
+	for due in [3, 4]:
+		R.B.locked_blast = {"shooter": foe.id, "center": {"q": 12, "r": 8}, "due_round": due}
+		var locked := facts("read")
+		check(Watch.timing(locked) == Watch.timing(both) and locked.counter == both.counter, "the Command keeps its own clock and counter")
+		check(Watch.timing(locked.cannon) == ["BOSS'S", "NEXT TURN"] and locked.cannon.rounds == due - 3 and locked.cannon.counter == "MOVE CLEAR", "the marked shell has its own clock even before ready")
+		check(facts("plan").threat == locked, "the plan and pill agree on both threats")
+	check_blast(foe)
+	for bad_shot in ["bad", 7, {}, {"shooter": foe.id, "center": {"q": 12.5, "r": 8}, "due_round": 4}, {"shooter": foe.id, "center": {"q": 99, "r": 8}, "due_round": 4}, {"shooter": K.E[1].id, "center": {"q": 12, "r": 8}, "due_round": 4}]:
+		R.B.locked_blast = bad_shot
+		var rej := facts("read")
+		check(Watch.timing(rej) == Watch.timing(both) and rej.counter == both.counter and Watch.timing(rej.cannon) == cd1_want and rej.cannon.counter == "FLANK REAR" and facts("plan").threat == rej, "invalid lock ignored: %s" % [bad_shot])
+	R.B.locked_blast = {"shooter": foe.id, "center": {"q": 12, "r": 8}, "due_round": 4}; foe.fled = true
+	var fled_r := facts("read")
+	check(Watch.timing(fled_r.cannon) == cd1_want and fled_r.cannon.counter == "FLANK REAR", "fled Daybreak ignores lock")
+	foe.erase("fled"); R.B.erase("locked_blast")
+	foe.abCd = 0
+	R.giveOrder(foe, "brace")
+	R.B.side = "enemy"
+	check(facts("read").cannon.rounds == 1 and facts("read").when == &"in", "Brace delays only the cannon")
+	foe.braced = false
+	R.B.tree = [{"k": "firstThroat", "key": "matriarch:C:0:0"}]
+	K.P[0].activated = true
+	R.aiUnit(foe)
+	R.startSideTurn("enemy")
+	check(R.canAbility(foe) and Watch.timing(facts("read").cannon) == ["NO TARGET", "YET"], "after a skip or Brace a loaded Daybreak has no announced shot")
+	foe.dead = true
+	check(facts("read").is_empty(), "death clears both clocks")
+	deal("sunward", "sunward", 3, {"alt": true}); foe = K.boss()
+	R.B.cmdENext = null; R.B.cmdEUsed = true; R.B.round = 4; R.B.side = "player"; R.B.erase("locked_blast"); foe.erase("noNovaTarget")
+	for row in [[1, cd1_want], [0, ["NO TARGET", "YET"]]]:
+		foe.abCd = row[0]; var solo := facts("read")
+		check(solo.kind == &"cannon" and Watch.timing(solo) == row[1] and facts("plan").threat == solo, "round 4 unlocked Daybreak cd=%d" % row[0])
+	for due in [4, 5]:
+		R.B.locked_blast = {"shooter": foe.id, "center": {"q": 12, "r": 8}, "due_round": due}; var solo_lk := facts("read")
+		check(Watch.timing(solo_lk) == ["BOSS'S", "NEXT TURN"] and solo_lk.rounds == due - 4 and solo_lk.counter == "MOVE CLEAR" and facts("plan").threat == solo_lk, "round 4 valid lock due %d" % due)
 	K.deal({"seed": 3, "admiral": admiral_of("sunward"), "fleet": FLEETS["sunward"], "fac": "meridian", "enemies": FLEETS["meridian"]}); uncrown()
 	check(facts("read").is_empty() and facts("plan").is_empty(), "no boss and no Hunter, no threat")
 	var held = R.B; R.B = null
-	check(Watch.read(R, "", true).is_empty() and Watch.plan(R, "").is_empty(), "no battle, no threat")
+	check(Watch.read(R, "").is_empty() and Watch.plan(R, "").is_empty(), "no battle, no threat")
 	R.B = held
 	deal("meridian", "sunward", 3); warn()
 	var boss: Dictionary = K.boss(); var first: Dictionary = facts("read", K.P[0]["id"])
@@ -420,21 +410,13 @@ func c_edges() -> void:
 	check([facts("read")["kind"], facts("read")["when"], facts("read")["rounds"]] == [&"command", &"now", 0], "a skipped strike is still due: %s" % facts("read"))
 	R.B["over"] = true
 	check(facts("read").is_empty() and facts("plan").is_empty(), "nothing after the battle")
-	# Classic: the cooldown ticks after your turn, so 1 left means the cannon can fire in this round
-	deal("meridian", "sunward", 3, {"alt": false}); R.B["cmdEUsed"] = true; boss = K.boss(); boss["abCd"] = 1
-	check(facts("read")["when"] == &"ready", "Classic, your turn, 1 left: %s" % facts("read"))
-	check(facts("plan")["threat"] == facts("read"), "Classic: the card and the pill give one threat")
-	api.end_turn()
-	check(R.canAbility(boss), "and the cannon can fire in that same round")
-	boss["abCd"] = 1
-	check([facts("read")["when"], facts("read")["rounds"]] == [&"ready_in", 1], "Classic, their turn, 1 left: %s" % facts("read"))
 	# a save from the warning round, opened by fresh rules
 	api.round_saves = true
 	deal("meridian", "eclipse", 9, {"admiral": "khepra"}); warn(); api.round_saves = true; api._round_capture()
 	var id: String = K.P[0]["id"]; var before := [facts("read", id), facts("plan", id)]; var save: Dictionary = api.take_round_snapshot()
 	var fresh = KIT.API.new(); fresh.load_rules()
 	check(not save.is_empty() and fresh.restore_round(save["bytes"], save["size"], save["fp"]) == "", "the save opens")
-	check([Watch.read(fresh.R, id, true), Watch.plan(fresh.R, id)] == before and before[0]["when"] == &"in" and before[0]["cut"] == 55, "a loaded battle says the same: %s" % before[0])
+	check([Watch.read(fresh.R, id), Watch.plan(fresh.R, id)] == before and before[0]["when"] == &"in" and before[0]["cut"] == 55, "a loaded battle says the same: %s" % before[0])
 	api.round_saves = false
 
 
@@ -637,21 +619,20 @@ func secret(where: String, spec: Dictionary) -> void:
 func c_secrets() -> void:
 	K.seen = {}
 	var hunter := {"name": "Valk", "title": "Marshal", "persona": "proud", "adapt": [], "scars": 0}
-	for alt in [true, false]:   # from the review of PR 4763. The drone is as fast as his ship, and faster than its worn engines
-		secret("the reaver swarm, " + ("Alternating" if alt else "Classic"), {"seed": 300, "alt": alt, "kind": "elite", "arch": "swarm", "fac": "hullbreakers", "admiral": "razormaw", "fleet": ["b_drone", "b_razor", "b_spitter"],
-			"lineage": {"id": "razormaw", "picks": ["A:0:0"], "capstone": null}, "hunter": hunter.merged({"fac": "hullbreakers", "traits": ["deadeye", "gunnery"], "revealed": []}), "also hidden": ["brawl"]})
+	secret("the reaver swarm", {"seed": 300, "alt": true, "kind": "elite", "arch": "swarm", "fac": "hullbreakers", "admiral": "razormaw", "fleet": ["b_drone", "b_razor", "b_spitter"],
+		"lineage": {"id": "razormaw", "picks": ["A:0:0"], "capstone": null}, "hunter": hunter.merged({"fac": "hullbreakers", "traits": ["deadeye", "gunnery"], "revealed": []}), "also hidden": ["brawl"]})
 	# The skill that reads speed, with a ship of yours at each speed from 3 to 6. No carrier: a Chorus swarm strikes before the first turn,
 	# and what that did to him is there for all to see.
 	for i in 24:
 		var fac: String = K.FACTIONS[i % 6]; var dice := RandomNumberGenerator.new(); dice.seed = 70 + i; var boss := i / 6 % 2 == 1
-		var spec := {"seed": i + 500, "alt": i % 4 < 2, "kind": "boss" if boss else "battle", "fac": fac, "enemies": [boss_of(fac)] if boss else K.hulls(fac, 2, dice), "admiral": "razormaw", "fleet": ["cathedral", "b_razor_e", "b_razor", "b_drone"],
+		var spec := {"seed": i + 500, "alt": true, "kind": "boss" if boss else "battle", "fac": fac, "enemies": [boss_of(fac)] if boss else K.hulls(fac, 2, dice), "admiral": "razormaw", "fleet": ["cathedral", "b_razor_e", "b_razor", "b_drone"],
 			"lineage": {"id": "razormaw", "picks": ["A:0:0"], "capstone": null}, "hunter": hunter.merged({"fac": fac, "traits": ["swift"] if i >= 12 else ["gunnery"], "revealed": [[], ["flank"], ["slow"]][(i + i / 6) % 3]})}
 		if i % 5 == 4: spec["larger map"] = true
 		secret("Razormaw %d against the %s of %s" % [i, "boss" if boss else "Hunter", fac], spec)
 	var n := 0
 	for id in R.ADMIRALS:   # every other skill and Command
 		var fac: String = K.FACTIONS[n % 6]; var dice := RandomNumberGenerator.new(); dice.seed = n; var traits: Array = R.TB["HUNTER_FAC"][fac]["traits"]
-		secret("%s with every skill" % id, {"seed": n + 700, "alt": n % 2 == 0, "kind": "battle", "fac": fac, "enemies": K.hulls(fac, 2, dice), "admiral": id, "fleet": FLEETS[R.ADMIRALS[id]["fac"]],
+		secret("%s with every skill" % id, {"seed": n + 700, "alt": true, "kind": "battle", "fac": fac, "enemies": K.hulls(fac, 2, dice), "admiral": id, "fleet": FLEETS[R.ADMIRALS[id]["fac"]],
 			"lineage": {"id": id, "picks": ["A:0:0", "A:0:1", "A:1:0", "A:1:1", "A:2:0", "A:2:1", "B:0:0", "B:0:1", "C:0:0", "C:0:1"], "capstone": null},
 			"hunter": hunter.merged({"fac": fac, "traits": [traits[n % traits.size()]], "revealed": [], "adapt": ["armor", "shields"] if n % 3 == 0 else [], "scars": n % 4}, true)})
 		n += 1
@@ -659,49 +640,47 @@ func c_secrets() -> void:
 
 
 # ---------------------------------------------------------------- 9. Sunward wrath torpedoes (issue 5209)
-func _wrath_eq(where: String, icon: String, fact: String, alt: bool, ctr: String = "BRACE") -> Dictionary:
+func _wrath_eq(where: String, icon: String, fact: String, ctr: String = "BRACE") -> Dictionary:
 	var before: String = state()
 	var got: Dictionary = facts("read")
 	var pl: Dictionary = facts("plan")
-	var tip: String = (Watch.BRACE_NEXT_ALTERNATING if alt else Watch.BRACE_NEXT_CLASSIC) if ctr == "BRACE" else ""
+	var tip: String = Watch.BRACE_NEXT_ALTERNATING if ctr == "BRACE" else ""
 	check(state() == before and pl.get("threat") == got and got.get("kind") == &"command" and got.get("icon") == icon and got.get("fact") == fact, "%s: wanted %s/%s, got %s" % [where, icon, fact, got])
 	check(got.get("say") == "Torpedoes reload at once and every enemy ship deals +45% damage." and got.get("when") == &"in" and int(got.get("rounds", -1)) == 1 and got.get("counter") == ctr and int(got.get("cut", -1)) == (40 if ctr == "BRACE" else 0) and got.get("counter_icon") == ("brace" if ctr == "BRACE" else "range") and got.get("when_tip") == tip, "%s: hover/timing/counter" % where)
 	return got
 
 
 func c_wrath_torp() -> void:
-	for alt: bool in [true, false]:
-		var m: String = "Alt" if alt else "Classic"
-		deal("sunward", "sunward", 26, {"alt": alt, "enemies": ["ascendant"]}); warn()
-		check((K.P[1]["weapons"] as Array).any(func(w: Dictionary) -> bool: return str(w.get("k", "")) == "torp"), m + " player Harrow")
-		var boss: Dictionary = K.boss(); boss["abCd"] = 0
-		var lone: Dictionary = _wrath_eq(m + " (a) lone", "focus", "WEAPONS +45%", alt)
-		check(Watch.timing(lone["cannon"] as Dictionary) == ["NO TARGET", "YET"], m + " seeking cannon")
-		R.B["locked_blast"] = {"shooter": boss["id"], "center": {"q": 12, "r": 8}, "due_round": 4}
-		var locked: Dictionary = _wrath_eq(m + " (a) locked", "focus", "WEAPONS +45%", alt)
-		check(Watch.timing(locked["cannon"] as Dictionary) == ["BOSS'S", "NEXT TURN"] and (locked["cannon"] as Dictionary).get("counter") == "MOVE CLEAR", m + " locked cannon")
-		R.B["cmdEUsed"] = true; var spent: Dictionary = facts("read")
-		check(spent == locked["cannon"] and spent.get("kind") == &"cannon" and facts("plan").get("threat") == spent, m + " spent leaves cannon")
-		deal("sunward", "glasswrights", 26, {"alt": alt, "enemies": ["ascendant"]}); warn()
-		_wrath_eq(m + " (a) glasswright", "focus", "WEAPONS +45%", alt, "BREAK RANGE")
-		deal("sunward", "sunward", 26, {"alt": alt, "enemies": ["ascendant", "penitent"]}); warn()
-		_wrath_eq(m + " (b) vigil", "focus", "WEAPONS +45%", alt)
-		deal("sunward", "sunward", 26, {"alt": alt, "enemies": ["ascendant", "harrow"]}); warn()
-		var torp: Dictionary = (K.E[1]["weapons"] as Array).filter(func(w: Dictionary) -> bool: return str(w.get("k", "")) == "torp")[0]
-		for st: Array in [["cdLeft", 2], ["fired", true], ["off", 999]]:
-			torp["cdLeft"] = 0; torp["fired"] = false; torp["off"] = 0; torp[st[0]] = st[1]
-			_wrath_eq("%s (c) %s" % [m, st[0]], "torpedo", "TORPEDOES RELOAD", alt)
-		K.E[1]["treeOff"] = 1; _wrath_eq(m + " (d) off-field", "focus", "WEAPONS +45%", alt)
-		K.E[1].erase("treeOff"); K.E[1]["dead"] = true; _wrath_eq(m + " (d) last dead", "focus", "WEAPONS +45%", alt)
-		deal("sunward", "sunward", 26, {"alt": alt, "enemies": ["ascendant", "harrow", "vs_harrow_t"]}); warn()
-		K.E[1]["dead"] = true; _wrath_eq(m + " (e) second torp", "torpedo", "TORPEDOES RELOAD", alt)
-		deal("sunward", "sunward", 26, {"alt": alt, "enemies": ["ascendant"]}); warn()
-		_wrath_eq(m + " (f) lone", "focus", "WEAPONS +45%", alt)
-		deal("sunward", "sunward", 26, {"alt": alt, "enemies": ["ascendant", "harrow"]}); warn()
-		_wrath_eq(m + " (f) escorted", "torpedo", "TORPEDOES RELOAD", alt)
-		check(Watch.COMMANDS["hunt"] == ["torpedo", "TORPEDOES RELOAD", "", ""], m + " COMMANDS untouched")
-		deal("meridian", "sunward", 26, {"alt": alt, "enemies": ["h_boss"]}); warn(); var bar: Dictionary = facts("read")
-		check(bar.get("icon") == "volley" and bar.get("fact") == "ALL SHIPS FIRE" and facts("plan").get("threat") == bar, m + " unrelated Command")
-		K.deal({"seed": 26, "alt": alt, "admiral": "vex", "fleet": ["penitent", "harrow"], "fac": "sunward", "enemies": ["penitent"],
-			"hunter": {"fac": "sunward", "name": "Valk", "title": "Marshal", "persona": "proud", "traits": ["gunnery"], "weak": [], "revealed": [], "adapt": [], "scars": 0}}); uncrown()
-		check(facts("read").is_empty() and (facts("plan").get("threat") as Dictionary).get("kind") == &"gun", m + " Hunter-only")
+	deal("sunward", "sunward", 26, {"alt": true, "enemies": ["ascendant"]}); warn()
+	check((K.P[1]["weapons"] as Array).any(func(w: Dictionary) -> bool: return str(w.get("k", "")) == "torp"), "player Harrow")
+	var boss: Dictionary = K.boss(); boss["abCd"] = 0
+	var lone: Dictionary = _wrath_eq("(a) lone", "focus", "WEAPONS +45%")
+	check(Watch.timing(lone["cannon"] as Dictionary) == ["NO TARGET", "YET"], "seeking cannon")
+	R.B["locked_blast"] = {"shooter": boss["id"], "center": {"q": 12, "r": 8}, "due_round": 4}
+	var locked: Dictionary = _wrath_eq("(a) locked", "focus", "WEAPONS +45%")
+	check(Watch.timing(locked["cannon"] as Dictionary) == ["BOSS'S", "NEXT TURN"] and (locked["cannon"] as Dictionary).get("counter") == "MOVE CLEAR", "locked cannon")
+	R.B["cmdEUsed"] = true; var spent: Dictionary = facts("read")
+	check(spent == locked["cannon"] and spent.get("kind") == &"cannon" and facts("plan").get("threat") == spent, "spent leaves cannon")
+	deal("sunward", "glasswrights", 26, {"alt": true, "enemies": ["ascendant"]}); warn()
+	_wrath_eq("(a) glasswright", "focus", "WEAPONS +45%", "BREAK RANGE")
+	deal("sunward", "sunward", 26, {"alt": true, "enemies": ["ascendant", "penitent"]}); warn()
+	_wrath_eq("(b) vigil", "focus", "WEAPONS +45%")
+	deal("sunward", "sunward", 26, {"alt": true, "enemies": ["ascendant", "harrow"]}); warn()
+	var torp: Dictionary = (K.E[1]["weapons"] as Array).filter(func(w: Dictionary) -> bool: return str(w.get("k", "")) == "torp")[0]
+	for st: Array in [["cdLeft", 2], ["fired", true], ["off", 999]]:
+		torp["cdLeft"] = 0; torp["fired"] = false; torp["off"] = 0; torp[st[0]] = st[1]
+		_wrath_eq("(c) %s" % st[0], "torpedo", "TORPEDOES RELOAD")
+	K.E[1]["treeOff"] = 1; _wrath_eq("(d) off-field", "focus", "WEAPONS +45%")
+	K.E[1].erase("treeOff"); K.E[1]["dead"] = true; _wrath_eq("(d) last dead", "focus", "WEAPONS +45%")
+	deal("sunward", "sunward", 26, {"alt": true, "enemies": ["ascendant", "harrow", "vs_harrow_t"]}); warn()
+	K.E[1]["dead"] = true; _wrath_eq("(e) second torp", "torpedo", "TORPEDOES RELOAD")
+	deal("sunward", "sunward", 26, {"alt": true, "enemies": ["ascendant"]}); warn()
+	_wrath_eq("(f) lone", "focus", "WEAPONS +45%")
+	deal("sunward", "sunward", 26, {"alt": true, "enemies": ["ascendant", "harrow"]}); warn()
+	_wrath_eq("(f) escorted", "torpedo", "TORPEDOES RELOAD")
+	check(Watch.COMMANDS["hunt"] == ["torpedo", "TORPEDOES RELOAD", "", ""], "COMMANDS untouched")
+	deal("meridian", "sunward", 26, {"alt": true, "enemies": ["h_boss"]}); warn(); var bar: Dictionary = facts("read")
+	check(bar.get("icon") == "volley" and bar.get("fact") == "ALL SHIPS FIRE" and facts("plan").get("threat") == bar, "unrelated Command")
+	K.deal({"seed": 26, "alt": true, "admiral": "vex", "fleet": ["penitent", "harrow"], "fac": "sunward", "enemies": ["penitent"],
+		"hunter": {"fac": "sunward", "name": "Valk", "title": "Marshal", "persona": "proud", "traits": ["gunnery"], "weak": [], "revealed": [], "adapt": [], "scars": 0}}); uncrown()
+	check(facts("read").is_empty() and (facts("plan").get("threat") as Dictionary).get("kind") == &"gun", "Hunter-only")

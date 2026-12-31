@@ -2,12 +2,11 @@ extends "res://scenes/battle/test/deck_feed_check.gd"
 ## D4 (issue 4823). The orders group and the right rail of the battle deck.
 ##   PLACES   the pure seat table: every slot of ORDER_GROUPS, in every mix a ship can have, against the locked sizes
 ##   MATRIX   every window and scale, 1, 4 and 10 ships, 1, 3 and 6 guns, every plan on five kinds of ship
-##   STATES   the words, pictures and looks of each plan, the Command, the stances, a cooldown, Classic
+##   STATES   the words, pictures and looks of each plan, the Command, the stances, a cooldown
 ##   INPUT    what each button sends, and that a grey one sends nothing
 ##   SPENT    a real battle: end the first of three ships, click its spent tile, and the disc leads on to a ready ship
 ##   WALK     real battles played by seeded clicks on the deck: exactly one ember button at every step of your turn
 ##   KEYS     two real battles from one seed, one played with clicks on the deck and one with the keys, stay the same battle
-##   CLASSIC  the real Classic feed names the disc and ends the turn
 ##   OFF      with the switch off nothing here is drawn, and switching back leaves the old deck as it was
 ##   LOG      no engine or script errors
 ## Expected sizes and words are written out here, never read from deck_orders.gd.
@@ -92,10 +91,9 @@ func _run() -> void:
 	await _spent()
 	await _walk()
 	await _keys()
-	await _classic_turn()
 	_check(sink.errors.is_empty(), "%s" % [sink.errors.slice(0, 3)])
 	_item("LOG", "no engine or script errors")
-	if sections != 10:
+	if sections != 9:
 		failures += 1
 		print("FAIL incomplete check, ran ", sections, " sections")
 	print("deck_orders_check: %s (%d checks, %d failures)" % ["PASS" if failures == 0 else "FAIL", count, failures])
@@ -492,13 +490,6 @@ func _states() -> void:
 	led.card.buttons[0].text = "Next wing (Tab)"
 	led.layout()
 	expect(_disc().words == "Next wing" and _disc().look == &"act", "the feed names the next ship too: " + _disc().words)
-	led.card = {}
-	led.top.merge({"end_text": "End turn", "turn": "Your turn"}, true)
-	led.layout()
-	expect(_disc().words == "End turn" and _disc().look == &"act" and _acts("end").size() == 1 and _hit_of(_big()).act == "", "Classic from the top bar's words")
-	led.top.end_on = false
-	led.layout()
-	expect(_disc().words == "End turn" and _disc().look == &"off" and _acts("end").is_empty() and _ember().is_empty(), "Classic while the rules are busy")
 	where = "last ship"
 	_lay("none")
 	led.rows[0].status = "Lost"
@@ -598,15 +589,10 @@ func _off() -> void:
 	_item("OFF", "the old deck is untouched")
 
 
-# ---------------------------------------------------------------- KEYS and CLASSIC, in real battles
+# ---------------------------------------------------------------- KEYS, in real battles
 
-func _twin(alt := true, fleet := ["h_interdictor", "i_song", "cathedral"], foes := ["d_harvester", "h_vanguard"]) -> Bare:
+func _twin(fleet := ["h_interdictor", "i_song", "cathedral"], foes := ["d_harvester", "h_vanguard"]) -> Bare:
 	var b := await _battle(fleet, foes)
-	if not alt:
-		b.api.new_battle_scenario({"seed": SEED, "sector": 1, "admiral": "vex", "fleet": ["h_interdictor", "i_song"], "fac": "meridian",
-			"enemies": ["d_harvester"], "obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "rounds": 12, "alt": false})
-		b.api.take_events()
-		b._sync(b.api.view())
 	b.hud.action.connect(b._on_hud_action)   # the battle's own _ready does this, and the stand-in skips it
 	b.api.R.UNDO_ON = true   # as in a run: a scenario starts without it
 	return b
@@ -699,7 +685,7 @@ func _walk() -> void:
 	for run in 6:
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 4826 + run
-		var b := await _twin(true, fleets[run % fleets.size()], ["d_harvester", "h_vanguard", "b_boss"])
+		var b := await _twin(fleets[run % fleets.size()], ["d_harvester", "h_vanguard", "b_boss"])
 		var deck: Ledger = b.hud.ledger
 		for i in 60:
 			if b.ended or b.api.phase != "player" or not b._can_act():
@@ -804,121 +790,3 @@ func _keys() -> void:
 	for one: Bare in [a, b, c]:
 		_close(one)
 	_item("KEYS", "18 clicks against 18 keys, and End Ship with a gun aimed")
-
-
-func _classic_turn() -> void:
-	where = "live Classic"
-	var b := await _twin(false)
-	expect(b._classic(), "fixture: a Classic battle")
-	_show(b, b.api.R.caps("player")[0].id)
-	b._refresh_ui()
-	var deck: Ledger = b.hud.ledger
-	deck.layout()
-	var disc: Dictionary = _disc(deck)
-	expect(disc.words == "End turn" and disc.look == &"act" and _ember(deck).size() == 1, "the disc says End turn: %s %s" % [disc.words, disc.look])
-	expect(_hit_of(_big(deck), deck).act == "" and _big(deck).look == &"off", "the big hex waits")
-	_duel(b, b.api.R.caps("player")[0], b.api.R.caps("enemy")[0], 3)
-	b.api.version += 1
-	_show(b, b.api.R.caps("player")[0].id)
-	b._fill_reach()
-	b._target(b.api.R.caps("enemy")[0].id)
-	b._refresh_ui()
-	deck.layout()
-	expect(b.target != "" and _ember(deck).size() == 1, "one ember button with a shot aimed, found %d" % _ember(deck).size())
-	b._cancel_step("key")
-	b.handed_t = -9.0
-	var before := _state(b.api)
-	expect(_click(b, "end") and _state(b.api) != before and (b.api.phase != "player" or int(b.api.view().round) > 1), "a press ends the turn")
-	await _settle(b)
-	_close(b)
-	await _classic_aimed()
-	_item("CLASSIC", "the real Classic feed, and every order with a shot aimed")
-
-
-# Classic never fills the deck's card, so the turns, Brace and Fire live on their keys there, on the old deck and on this one. The
-# deck keeps the guns, the Command and End turn. Each press is matched by the same order given straight to the battle, in a second
-# battle from the same seed.
-func _classic_aimed() -> void:
-	where = "live Classic, a shot aimed"
-	var a := await _twin(false)
-	var b := await _twin(false)
-	for one: Bare in [a, b]:
-		_aim_classic(one)
-	expect(_sign(a) == _sign(b), "fixture: two battles from one seed start the same")
-	var done := 0
-	for step: Array in [["toggle_weapon", 1], ["toggle_weapon", 1], ["toggle_weapon", 0], ["command", null], ["command", null]]:
-		where = "live Classic, aimed, %s %d" % [step[0], done]
-		var deck: Ledger = a.hud.ledger
-		for one: Bare in [a, b]:
-			one.handed_t = -9.0
-			if one.aims.is_empty():   # the Command took the aim with it
-				_aim_classic(one)
-			one._refresh_ui()
-			one.hud.ledger.layout()
-		expect(a._classic() and a.target != "" and not a.aims.is_empty(), "fixture: a shot is aimed")
-		expect(_ember(deck).size() == 1 and _disc(deck).words == "End turn" and _disc(deck).look == &"act", "End turn is the one ember button")
-		expect(_big(deck).look == &"off" and _hit_of(_big(deck), deck).act == "", "the big hex waits")
-		deck.range_deck = false
-		deck.layout()
-		var old := deck.hits.map(func(h: Dictionary) -> String: return h.act)
-		deck.range_deck = true
-		deck.layout()
-		for act: String in ["toggle_weapon", "command", "end"]:
-			expect(old.count(act) == _acts(act, null, deck).size(), "%s: as many as on the old deck" % act)
-		var before := _sign(a)
-		var got := deck.hits.filter(func(h: Dictionary) -> bool: return h.act == step[0] and (step[1] == null or h.arg == step[1]))
-		expect(got.size() == 1, "the deck offers it once, found %d" % got.size())
-		if got.size() == 1:
-			_press(got[0].r.get_center(), deck)
-		b._on_hud_action(step[0], step[1])
-		await _settle(a)
-		await _settle(b)
-		expect(_sign(a) != before, "the press did something")
-		expect(_sign(a) == _sign(b), "the click and the order do the same")
-		done += 1
-	expect(done == 5, "five orders pressed with a shot aimed, %d ran" % done)
-	# End turn never throws an aimed shot away: it says so and waits, and once the aim is taken back it ends the turn.
-	where = "live Classic, aimed, end"
-	for one: Bare in [a, b]:
-		one.handed_t = -9.0
-		if one.aims.is_empty():
-			_aim_classic(one)
-	var held := _sign(a)
-	expect(_click(a, "end"), "End turn is on the deck")
-	b._on_battle_action(&"vs_end_ship")
-	await _settle(a)
-	await _settle(b)
-	expect(_sign(a) == held and _sign(b) == held and not a.aims.is_empty() and a.hud.toast_lbl.text != "" and a.hud.toast_lbl.text == b.hud.toast_lbl.text, "the click and the key both wait and say why: '%s' and '%s'" % [a.hud.toast_lbl.text, b.hud.toast_lbl.text])
-	for one: Bare in [a, b]:
-		one._cancel_step("key")
-		one.handed_t = -9.0
-	expect(a.aims.is_empty() and _click(a, "end"), "End turn once more, with nothing aimed")
-	b._on_battle_action(&"vs_end_ship")
-	await _settle(a)
-	await _settle(b)
-	expect(_sign(a) != held and _sign(a) == _sign(b) and int(a.api.view().round) == 2, "the turn ends the same way on both")
-	# The shot itself: Enter, against the second click on the picked ship, which is how Classic fires.
-	where = "live Classic, fire"
-	var c := await _twin(false)
-	var d := await _twin(false)
-	for one: Bare in [c, d]:
-		_aim_classic(one)
-	var full := _state(c.api)
-	var foe: Dictionary = c.VU[c.target]
-	c.hover = Vector2i(int(foe.q), int(foe.r))
-	c._on_click()
-	d._on_battle_action(&"vs_confirm")
-	await _settle(c)
-	await _settle(d)
-	expect(_state(c.api) != full and _state(c.api) == _state(d.api), "the second click and Enter fire the same shot")
-	for one: Bare in [a, b, c, d]:
-		_close(one)
-
-
-func _aim_classic(one: Bare) -> void:
-	var ship: Dictionary = one.api.R.caps("player")[0]
-	_duel(one, ship, one.api.R.caps("enemy")[0], 3)
-	one.api.version += 1
-	_show(one, ship.id)
-	one._fill_reach()
-	one._target(one.api.R.caps("enemy")[0].id)
