@@ -130,6 +130,34 @@ V1BR_MACHINES = {
     'T1': ('gun', 26), 'T2': ('gun', 26),
 }
 V1BR_NON_MACHINE_KINDS = frozenset(('fitting', 'radiator'))
+# Approved H7-HYBRID (hegemony_H7) shard digests, interior counts, and machine classification
+# (matches tools/blender/kits/hegemony/parts.py MACHINES: gun, engine, thruster, antenna, spinal).
+# Boarding hatches (transferp, transfers) stay machine=0.
+H7_HYBRID_SHARDS = {
+    'armour.npz': '3ec3587f28c64d70b9f4dbbe1f9ab702056c330fe539bc23bf0710a4b3f43e61',
+    'fittings.npz': '309fb23c70f2677372a898dd4ac5644a0bf05a4f311b15eda58bfd05076693ca',
+    'hull.npz': '0a412c02db12e692e5ad403759ceacb9ab97c51004f893c7187a5155d1563135',
+    'inside.npz': 'c09cc6f7419c344d5501db20a05e93429bf1cbd6c1d2befafef39837cba8d675',
+}
+H7_INTERIOR_COUNT = 20
+H7_INTERIOR_TRIS = 42176
+H7_MACHINES = {
+    'Q1p': ('thruster', ('Q1p_body_hgrey', 'Q1p_body_hgrey2', 'Q1p_body_hgunmetal', 'Q1p_body_hlens')),
+    'Q1s': ('thruster', ('Q1s_body_hgrey', 'Q1s_body_hgrey2', 'Q1s_body_hgunmetal', 'Q1s_body_hlens')),
+    'Q2p': ('thruster', ('Q2p_body_hgrey', 'Q2p_body_hgunmetal', 'Q2p_body_hlens')),
+    'Q2s': ('thruster', ('Q2s_body_hgrey', 'Q2s_body_hgunmetal', 'Q2s_body_hlens')),
+    'Q3p': ('thruster', ('Q3p_body_hgrey', 'Q3p_body_hgunmetal', 'Q3p_body_hlens')),
+    'Q3s': ('thruster', ('Q3s_body_hgrey', 'Q3s_body_hgunmetal', 'Q3s_body_hlens')),
+    'bow': ('spinal', ('bow_body_hgrey2', 'bow_body_hgunmetal', 'bow_body_hlens', 'bow_body_hmetal')),
+    'dorsal': ('gun', ('dorsal_mount_hbevel', 'dorsal_mount_hgunmetal', 'dorsal_mount_hmetal',
+                       'dorsal_turn_hgrey2', 'dorsal_turn_hgunmetal', 'dorsal_turn_hlens')),
+    'drive0': ('engine', ('drive0_body_hgrey', 'drive0_body_hgunmetal', 'drive0_body_hlining',
+                          'drive0_body_hmetal', 'drive0_body_hnozzle', 'drive0_body_htrim')),
+    'drive1': ('engine', ('drive1_body_hgrey', 'drive1_body_hgunmetal', 'drive1_body_hlining',
+                          'drive1_body_hmetal', 'drive1_body_hnozzle', 'drive1_body_htrim')),
+    'receiver': ('antenna', ('receiver_body_hgrey2', 'receiver_body_hmetal')),
+}
+H7_NON_MACHINE_KINDS = frozenset(('hatch',))
 
 
 def snapshot(scene):
@@ -1075,6 +1103,67 @@ def check_v1br_machines_and_sockets(root, scene):
     return {g: [k, len(names)] for g, (k, names) in got.items()}, socket_summary, has_sockets
 
 
+def check_h7_machines_and_sockets(root, scene):
+    """Validate frozen H7-HYBRID shard hashes, machine ownership/bounds, turret pivot, and sockets."""
+    import numpy as np
+    from mathutils import Vector
+
+    hybrid_dir = root / 'tools/blender/build_sheets/ships/h7_hybrid'
+    for fname, want_sha in H7_HYBRID_SHARDS.items():
+        fpath = hybrid_dir / fname
+        assert hashlib.sha256(fpath.read_bytes()).hexdigest() == want_sha, fname
+
+    scale_factor = float(scene['r209_scale']) if _scene_has(scene, 'r209_scale') else 1.0
+    exp_bounds = {}
+    with np.load(hybrid_dir / 'fittings.npz', allow_pickle=False) as arc:
+        verts = arc['V']
+        rows = json.loads(arc['objects'].item())
+        v = 0
+        for name, _mat, _grp, role, kind, nv, _nt in rows:
+            if role != 'interior' and kind != 'hatch':
+                pts = verts[v:v + nv].astype(np.float64) * scale_factor
+                exp_bounds[name] = (pts.min(axis=0), pts.max(axis=0))
+            v += nv
+        assert v == len(verts), 'h7_hybrid/fittings.npz vertex count mismatch'
+
+    all_machine_names = {n for _, names in H7_MACHINES.values() for n in names}
+    assert set(exp_bounds) == all_machine_names, (sorted(exp_bounds), sorted(all_machine_names))
+    machines = {}
+    for ob in scene.objects:
+        if ob.type != 'MESH' or ob.get('role') == 'interior':
+            continue
+        grp = str(ob.get('grp') or ob.name)
+        if grp == 'hull' or ob.get('role') == 'hull':
+            assert not ob.get('machine'), f'hegemony_H7: hull mesh {ob.name} must not have machine=1'
+            continue
+        kind = ob.get('part_kind')
+        if ob.get('machine'):
+            assert kind in ('gun', 'engine', 'thruster', 'spinal', 'antenna'), (ob.name, kind)
+            assert ob.name in exp_bounds, (ob.name, grp)
+            corners = np.array([tuple(ob.matrix_world @ Vector(p)) for p in ob.bound_box], dtype=np.float64)
+            lo, hi = corners.min(axis=0), corners.max(axis=0)
+            exp_lo, exp_hi = exp_bounds[ob.name]
+            assert (np.allclose(lo, exp_lo, atol=1e-4)
+                    and np.allclose(hi, exp_hi, atol=1e-4)), (ob.name, lo, hi, exp_lo, exp_hi)
+            prev = machines.setdefault(grp, [kind, []])
+            assert prev[0] == kind, (grp, prev[0], kind)
+            prev[1].append(ob.name)
+        else:
+            assert ob.get('machine') == 0 and kind in H7_NON_MACHINE_KINDS, (ob.name, ob.get('machine'), kind)
+
+    got = {g: [k, sorted(names)] for g, (k, names) in sorted(machines.items())}
+    expected = {g: [k, list(names)] for g, (k, names) in sorted(H7_MACHINES.items())}
+    assert got == expected, f'hegemony_H7 machine groups mismatch: got {sorted(got)}, expected {sorted(expected)}'
+    pivot = scene.objects.get('dorsal_turret')
+    assert pivot is not None and pivot.type == 'EMPTY', 'hegemony_H7: missing dorsal_turret pivot'
+    dorsal_kids = sorted(o.name for o in scene.objects if o.parent is pivot)
+    assert dorsal_kids == ['dorsal_turn_hgrey2', 'dorsal_turn_hgunmetal', 'dorsal_turn_hlens'], dorsal_kids
+
+    has_sockets = _scene_has(scene, 'r209_hp')
+    socket_payload = _d22_socket_payload(scene) if has_sockets else None
+    return got, socket_payload, has_sockets
+
+
 def check(root, scene, ship, banks=0):
     import bmesh
     import numpy as np
@@ -1158,6 +1247,11 @@ def check(root, scene, ship, banks=0):
     i16_check = check_i16_machines_and_sockets(root, scene) if ship['ship'] == 'ithar_GA1' else None
     i11_check = check_i11_machines_and_sockets(root, scene) if ship['ship'] == 'ithar_GL1' else None
     v1br_check = check_v1br_machines_and_sockets(root, scene) if ship['ship'] == 'voidsworn_S8' else None
+    h7_check = check_h7_machines_and_sockets(root, scene) if ship['ship'] == 'hegemony_H7' else None
+    if ship['ship'] == 'hegemony_H7':
+        assert len(inside) == H7_INTERIOR_COUNT and triangles == H7_INTERIOR_TRIS, (
+            f'hegemony_H7: expected {H7_INTERIOR_COUNT} interior meshes / {H7_INTERIOR_TRIS} tris, '
+            f'got {len(inside)} / {triangles}')
     if ship['ship'] == 'deathless_E11':
         assert triangles == D22_INTERIOR_TRIS, f'deathless_E11: expected {D22_INTERIOR_TRIS} interior tris, got {triangles}'
         d22_info = check_d22_interior_and_machines(root, scene, inside, ribs)
@@ -1262,6 +1356,12 @@ def check(root, scene, ship, banks=0):
         result['i11_sockets_ok'] = i11_sockets_ok
         if i11_socket_summary is not None:
             result['i11_socket_summary'] = i11_socket_summary
+    if h7_check is not None:
+        h7_machines, h7_socket_payload, h7_sockets_ok = h7_check
+        result['h7_machines'] = h7_machines
+        result['h7_sockets_ok'] = h7_sockets_ok
+        if h7_socket_payload is not None:
+            result['h7_socket_payload'] = h7_socket_payload
     return result
 
 
@@ -1327,6 +1427,8 @@ def worker(args):
         data['d22_legacy_base'] = _d22_socket_payload(scene)
     if mode == 'base' and recipe == 'voidsworn_S8' and 'S8_nova_plates_sun_gold' not in scene.objects:
         data['v1br_legacy_base'] = _v1br_socket_summary(scene)
+    if mode == 'base' and recipe == 'hegemony_H7' and 'H7_shell_hgrey' not in scene.objects:
+        data['h7_legacy_base'] = _d22_socket_payload(scene)
     if mode != 'base':
         data.update(check(root, scene, ship, banks))
         if mode == 'save':
@@ -1423,6 +1525,15 @@ def _d22_machines_ok(row):
                for g, (kind, names) in D22_MACHINES.items())
 
 
+def _h7_machines_ok(row):
+    got = row.get('h7_machines')
+    if not isinstance(got, dict) or set(got) != set(H7_MACHINES):
+        return False
+    return all(isinstance(got[g], (list, tuple)) and len(got[g]) == 2
+               and got[g][0] == kind and tuple(got[g][1]) == names
+               for g, (kind, names) in H7_MACHINES.items())
+
+
 def _d22_legacy_parity(ref_payload, row_payload):
     if not isinstance(ref_payload, dict) or not isinstance(row_payload, dict):
         return False
@@ -1477,6 +1588,13 @@ def row_ok(name, ref, row):
     elif name == 'voidsworn_S8' and isinstance(ref.get('v1br_legacy_base'), dict):
         parity = (ref['v1br_legacy_base'] == row.get('v1br_socket_summary')
                   and bool(row.get('v1br_sockets_ok')) and _v1br_machines_ok(row))
+    elif name == 'hegemony_H7' and isinstance(ref.get('h7_legacy_base'), dict):
+        # Pre-merge origin/main still builds the superseded procedural Picket whose
+        # machine mesh names and boxes differ from the approved frozen H7-HYBRID.
+        # Enforce exact socket/seam/machine-group parity against origin/main plus
+        # pinned H7-HYBRID shard hashes, machine bounds, and sockets on HEAD.
+        parity = (_d22_legacy_parity(ref['h7_legacy_base'], row.get('h7_socket_payload'))
+                  and bool(row.get('h7_sockets_ok')) and _h7_machines_ok(row))
     else:
         parity = ref['hardpoints'] == row['hardpoints']
     embrasure_ok = (row.get('watch_embrasure') == V16_WATCH_EMBRASURE
@@ -1487,6 +1605,7 @@ def row_ok(name, ref, row):
                    else _i11_machines_ok(row) if name == 'ithar_GL1'
                    else _d22_machines_ok(row) if name == 'deathless_E11'
                    else _v1br_machines_ok(row) if name == 'voidsworn_S8'
+                   else _h7_machines_ok(row) if name == 'hegemony_H7'
                    else True)
     ok = (parity and embrasure_ok and machines_ok and row['open_bays'] and row['volume'] > 0
           and not row['outside_hull'] and not row['degenerate'] and not row['missed'])

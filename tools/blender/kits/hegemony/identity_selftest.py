@@ -55,7 +55,14 @@ SHIP_SPECS = {
     'hegemony_H7': dict(
         code='H7_23',
         prefix='H7_fs_',
-        min_trim_objs=80,
+        hybrid='Wave 4B Batch 5, locked 3C',
+        min_trim_objs=351,
+        expected_ext_tris=133656,
+        expected_in_tris=42176,
+        expected_tris=175832,
+        expected_glow_objs=14,
+        expected_glow_tris=6624,
+        expected_bands=2,
         pillars=(
             ('H7_fs_rail_', 'chamfer bevel rails'),
             ('H7_fs_louver_', 'recessed 3D louver banks'),
@@ -66,6 +73,8 @@ SHIP_SPECS = {
             ('H7_fs_crest_', 'foredeck Meridian insignia crest'),
             ('H7_fs_gallery_', 'recessed cool-blue optical slit galleries'),
             ('H7_fs_marker_', 'restrained naval approach markers'),
+            ('H7_bandseam_', 'module joint seam rings'),
+            ('H7_band_', 'module joint flanking bands'),
         ),
         seams=2,
         min_rcs=6,
@@ -1010,7 +1019,8 @@ def _build_sheet(ship_name, spec, production_only):
     if spec.get('hybrid'):
         heg_stack = _load('hegemony_stack', HERE / 'stack.py')
         joints = heg_stack.paint_joints()
-        assert len(joints) == 3, f'{ship_name}: expected 3 module bands (*_bandseam_*), got {joints}'
+        want_bands = spec.get('expected_bands', 3)
+        assert len(joints) == want_bands, f'{ship_name}: expected {want_bands} module bands (*_bandseam_*), got {joints}'
 
     _assert_close(rec['model_length'], base['model_length'], f'{ship_name}.model_length', tol=1e-4)
     _assert_close(rec['scale'], base['scale'], f'{ship_name}.scale', tol=1e-6)

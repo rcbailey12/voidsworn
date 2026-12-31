@@ -606,5 +606,147 @@ class Wave4PrebakeParityTests(unittest.TestCase):
             self.assertEqual(prof.BASE_COLOR_FACTOR, {'hull': (0.25, 0.25, 0.25), 'parts': (0.31, 0.31, 0.31)})
             self.assertTrue(_W4_SUN(prof))
 
+    def test_h7_hybrid_build_sheet_and_finish_parity(self):
+        import hashlib, importlib.util
+        ships_dir = ROOT / 'tools' / 'recipe' / 'ships'
+        recipe_path = ships_dir / 'hegemony_H7.json'
+        recipe = json.loads(recipe_path.read_text(encoding='utf-8'))
+        self.assertEqual((recipe['ship'], recipe['game_ship'], recipe['game_code'], recipe['sheet'],
+                          recipe['hull'], recipe['bake'], recipe['atlas'], recipe['destruct_v2'],
+                          recipe['cell'], recipe['bake_res']),
+                         ('hegemony_H7', 'h_picket', 'H7_23', 'hegemony_H7',
+                          'sheet_hull', 'stack', 2, True, 'H7', 4096))
+
+        sheet_path = ROOT / 'tools' / 'blender' / 'build_sheets' / 'ships' / 'hegemony_H7.py'
+        with patch.dict(sys.modules, {'numpy': None}):
+            sp = importlib.util.spec_from_file_location('hegemony_H7_no_np', sheet_path)
+            mod_no_np = importlib.util.module_from_spec(sp)
+            sp.loader.exec_module(mod_no_np)
+            self.assertIsNone(mod_no_np.np)
+            self.assertEqual(mod_no_np.CODE, 'hegemony_H7')
+            self.assertEqual(mod_no_np.HYBRID_TRIANGLES, 175856)
+            self.assertEqual(mod_no_np.HYBRID_FILES, {
+                'h7_hybrid/armour.npz': '3ec3587f28c64d70b9f4dbbe1f9ab702056c330fe539bc23bf0710a4b3f43e61',
+                'h7_hybrid/fittings.npz': '309fb23c70f2677372a898dd4ac5644a0bf05a4f311b15eda58bfd05076693ca',
+                'h7_hybrid/hull.npz': '0a412c02db12e692e5ad403759ceacb9ab97c51004f893c7187a5155d1563135',
+                'h7_hybrid/inside.npz': 'c09cc6f7419c344d5501db20a05e93429bf1cbd6c1d2befafef39837cba8d675',
+            })
+
+        sp = importlib.util.spec_from_file_location('hegemony_H7_ut', sheet_path)
+        mod = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(mod)
+        for rel, want_sha in mod.HYBRID_FILES.items():
+            p = sheet_path.parent / rel
+            raw = p.read_bytes()
+            self.assertLessEqual(len(raw), 2_000_000, rel)
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), want_sha, rel)
+
+        class _UVData:
+            def foreach_set(self, attr, vals): self.attr, self.size = attr, len(vals)
+        class _UVLayers(dict):
+            def new(self, name='UVMap'): u = NS(name=name, data=_UVData()); self[name] = u; return u
+        class _Mesh:
+            def __init__(self, name, verts, faces, mat):
+                self.name, self.vertices, self.polygons = name, verts, _Polys(faces)
+                self.uv_layers, self.materials = _UVLayers(), [_Mat(mat)]
+        class _Mods(dict):
+            def new(self, name, kind): m = NS(name=name, type=kind); self[name] = m; return m
+        class _BpyObj(dict):
+            def __init__(self, name, data=None, otype='MESH'):
+                super().__init__(); self.name, self.data, self.type = name, data, otype
+                self.parent, self.modifiers, self.matrix_world = None, _Mods(), None
+        class _CollObjs(list):
+            def link(self, ob): self.append(ob)
+
+        coll, cin = NS(objects=_CollObjs()), NS(objects=_CollObjs())
+        def _obj(name, verts, faces, mat, inside=False, grp='hull', role='hull', recalc_normals=False):
+            o = _BpyObj(name, _Mesh(name, verts, faces, mat), 'MESH')
+            o['grp'], o['role'] = grp, role
+            (cin if inside else coll).objects.link(o)
+            return o
+        K = NS(
+            coll=coll, cin=cin, _obj=_obj, built=[], features=[], fitdata=[], points=[], inside=[],
+            masses=[], armour_rows=[], colours=[], changes=[],
+        )
+        K.point = lambda kind, name, pos, side='', section='': K.points.append(
+            dict(kind=kind, name=name, pos=list(pos), side=side, section=section))
+        K.rcs_from_thrusters = lambda: [
+            K.points.append(dict(kind='rcs', name=f'hp_rcs_{i}', pos=list(f['pos']),
+                                 side='P' if f['id'].endswith('p') else 'S', section='',
+                                 mouths=f['mouths'], mouth_dir=f['mouth_dir'], bore_radius=f['bore_radius']))
+            for i, f in enumerate(f for f in K.features if f.get('kind') == 'thruster')
+        ]
+        K.break_line = lambda name, x, note='', path=None: K.inside.append(
+            dict(kind='break', name=name, x=x, note=note, path=path, orient='trans'))
+        K.armour = lambda *a: K.armour_rows.append(a)
+        K.colour = lambda *a: K.colours.append(a)
+        K.change = lambda *a: K.changes.append(a)
+        K.mass = lambda *a: K.masses.append(a)
+
+        fake_bpy = NS(
+            data=NS(objects=NS(new=lambda name, data: _BpyObj(name, data, 'EMPTY' if data is None else 'MESH'))),
+            context=NS(view_layer=NS(update=lambda: None)),
+        )
+        fake_kit = NS(MATS={}, HP=NS(MATS={}))
+        fake_mu = NS(Matrix=NS(Translation=lambda p: tuple(p)))
+        with patch.dict(sys.modules, {'bpy': fake_bpy, 'kit': fake_kit, 'mathutils': fake_mu}):
+            mod.build(K)
+
+        ext_objs = [o for o in coll.objects if o.type == 'MESH']
+        in_objs = [o for o in cin.objects if o.type == 'MESH']
+        self.assertTrue(K.interior_kit_off)
+        self.assertEqual((len(ext_objs), len(in_objs)), (428, 20))
+        ntris = lambda o: sum(len(f) - 2 for f in o.data.polygons)
+        ext_tris, in_tris = sum(map(ntris, ext_objs)), sum(map(ntris, in_objs))
+        self.assertEqual((ext_tris, in_tris, ext_tris + in_tris), (133656, 42176, 175832))
+        st = STACKS['hegemony']
+        covered, micro = set(st.ZONES) | set(st.GLOW), set(st.MICRO_BY_ZONE)
+        for o in ext_objs:
+            mname = o.data.materials[0].name
+            self.assertIn(mname, covered, o.name)
+            self.assertIn(mname, micro, o.name)
+            self.assertIn('UVMap', o.data.uv_layers, o.name)
+        by_name = {o.name: o for o in ext_objs}
+        skin = by_name['hegemony_H7_hull'].modifiers['skin']
+        self.assertEqual((skin.type, skin.thickness, skin.offset, skin.use_rim, skin.use_rim_only),
+                         ('SOLIDIFY', mod.SHELL, -1.0, True, True))
+        self.assertEqual(sorted(o.name for o in ext_objs if '_bandseam_' in o.name),
+                         ['H7_bandseam_J1', 'H7_bandseam_J2'])
+        pivot = next(o for o in coll.objects if o.name == 'dorsal_turret' and o.type == 'EMPTY')
+        turns = sorted(o.name for o in ext_objs if o.get('role') == 'turn')
+        self.assertEqual(turns, ['dorsal_turn_hgrey2', 'dorsal_turn_hgunmetal', 'dorsal_turn_hlens'])
+        self.assertTrue(all(by_name[n].parent is pivot and by_name[n].get('turret') == 1 for n in turns))
+        self.assertEqual(len(K.open_room_boxes), 24)
+        self.assertEqual([r['name'] for r in K.inside if r.get('kind') == 'break'], ['ring0', 'ring1'])
+        in_by_name = {o.name: o for o in in_objs}
+        lens = in_by_name['in_directorate_lens']
+        self.assertEqual((len(lens.data.vertices), len(lens.data.polygons), lens.get('dress_of')), (672, 504, 'wall_lights'))
+        self.assertEqual(sorted(o.name for o in in_objs if o.get('bay_member') == 'frame'),
+                         [f'in_portal_{i}' for i in range(6)])
+
+        prev_glow = set(PS.GLOW_ZONES)
+        try:
+            PS.GLOW_ZONES = set(st.GLOW)
+            H, P, G, I = PS.split(NS(objects=ext_objs + in_objs))
+        finally:
+            PS.GLOW_ZONES = prev_glow
+        self.assertEqual((len(G), sum(map(ntris, G)), len(I), len(H) + len(P) + len(G)),
+                         (14, 6624, 20, 428))
+
+        clean = dict(R209_LOOK_VARIANT='', R209_PAINT_VARIANT='', R209_STAGE1='')
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(ships_dir / 'hegemony_H8.json')}):
+            h8_prof = st.for_ship('H8_23')
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(recipe_path)}):
+            h7_prof = st.for_ship('H7_23')
+        self.assertIsNotNone(h7_prof)
+        self.assertEqual((h7_prof.LAYERS, h7_prof.ZONES, h7_prof.AO_FLOOR),
+                         (h8_prof.LAYERS, h8_prof.ZONES, h8_prof.AO_FLOOR))
+        self.assertEqual(h7_prof.AO_FLOOR, 107 / 255)
+        for v in VARIANTS:
+            with patch.dict(os.environ, {**clean, 'R209_SHIP': str(recipe_path), **v}):
+                self.assertIsNone(st.for_ship('H7_23'))
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(ships_dir / 'hegemony_H10.json')}):
+            self.assertIsNone(st.for_ship('H10_23'))
+
 
 if __name__ == '__main__': unittest.main()
