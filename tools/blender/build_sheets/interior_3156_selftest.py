@@ -84,6 +84,22 @@ I16_INTERIOR_LIGHTS = {
 I16_INTERIOR_ZONES = frozenset((
     'gw_in_frame', 'gw_in_socket', 'gw_in_amber', 'gw_in_violet', 'gw_in_green', 'gw_in_light',
 ))
+# Approved C13-HYBRID contract/shard digests and authored machine groups
+# (matches tools/blender/kits/hullbreakers/parts.py MACHINES) on corsair_A18.
+C13_CONTRACT_SHA256 = 'da3c449a70d52de09ec8ac7c52a0abdcaa078f59b04ca1b2227f0ae46dadd9fe'
+C13_SHARD_SHA256 = {
+    'hull.npz': '1d59dd156788733cd6cf5d566f9f02d5b7f9e5309623e82670e2c1fe1bca7bb6',
+    'fittings.npz': '2c68c11c3dadff9751255fe9925d160b041c5f64fd5f0b67e8263d08549a095c',
+    'interior.npz': '9172d08166dc06154a9bb33b91669fb55414070c005ed83267635a91966590ec',
+}
+C13_MACHINES = {
+    'AN1': ('antenna', 3), 'D1': ('dish', 5),
+    'E1': ('engine', 6), 'E2': ('engine', 6), 'E3': ('engine', 6),
+    'J1': ('claw_arm', 4), 'J2': ('claw_arm', 4),
+    'Q1': ('thruster', 4), 'Q2': ('thruster', 4), 'Q3': ('thruster', 4), 'Q4': ('thruster', 4),
+    'T1': ('gun', 7),
+}
+C13_NON_MACHINE_KINDS = frozenset(('bolt', 'gear', 'glass', 'hatch', 'intake', 'lamp', 'louvre', 'pipe', 'truss'))
 
 
 def snapshot(scene):
@@ -809,6 +825,89 @@ def _i16_open_bays(inside):
     return open_bays
 
 
+def check_c13_machines_and_sockets(root, scene):
+    """Validate frozen C13-HYBRID payload hashes, machine ownership, bounds, and socket records."""
+    import importlib.util
+    import numpy as np
+    from mathutils import Vector
+
+    hybrid_dir = root / 'tools/blender/build_sheets/ships/c13_hybrid'
+    contract_path = hybrid_dir / 'c13_contract.json'
+    contract_bytes = contract_path.read_bytes()
+    assert hashlib.sha256(contract_bytes).hexdigest() == C13_CONTRACT_SHA256, 'C13 contract hash mismatch'
+    meta = json.loads(contract_bytes)
+    for fname, want in C13_SHARD_SHA256.items():
+        got_h = hashlib.sha256((hybrid_dir / fname).read_bytes()).hexdigest()
+        assert got_h == want, f'C13 shard hash mismatch for {fname}: {got_h} != {want}'
+
+    sp = importlib.util.spec_from_file_location('c13_hybrid_install_3156', hybrid_dir / 'install.py')
+    inst = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(inst)
+    scale_factor = float(scene['r209_scale']) if _scene_has(scene, 'r209_scale') else 1.0
+    machine_kinds = frozenset(('gun', 'engine', 'thruster', 'claw_arm', 'dish', 'antenna'))
+    exp_machines = {}
+    exp_bounds = {}
+    for (group, role, kind, zone), V, _F, _N, _U in inst.streams(('hull.npz', 'fittings.npz', 'interior.npz')):
+        if role in ('interior', 'hull'):
+            continue
+        ob_name = f'A18_{group}_{role}_{kind}_{zone}'
+        if kind in machine_kinds:
+            exp_machines.setdefault(group, [kind, []])[1].append(ob_name)
+            pts = (V.astype(np.float64) * 0.5) * scale_factor
+            exp_bounds[ob_name] = (pts.min(axis=0), pts.max(axis=0))
+
+    machines = {}
+    for ob in scene.objects:
+        if ob.type != 'MESH' or ob.get('role') == 'interior':
+            continue
+        if ob.get('role') == 'hull':
+            assert not ob.get('machine'), f'corsair_A18: hull mesh {ob.name} must not have machine=1'
+            continue
+        grp = str(ob.get('grp') or ob.name)
+        kind = ob.get('part_kind')
+        if ob.get('machine'):
+            assert kind in machine_kinds, (ob.name, kind)
+            assert ob.name in exp_bounds, (ob.name, grp)
+            pts = np.array([tuple(ob.matrix_world @ v.co) for v in ob.data.vertices], dtype=np.float64)
+            lo, hi = pts.min(axis=0), pts.max(axis=0)
+            exp_lo, exp_hi = exp_bounds[ob.name]
+            assert (np.allclose(lo, exp_lo, atol=1e-4) and np.allclose(hi, exp_hi, atol=1e-4)), (
+                ob.name, lo, hi, exp_lo, exp_hi)
+            prev = machines.setdefault(grp, [kind, []])
+            assert prev[0] == kind, (grp, prev[0], kind)
+            prev[1].append(ob.name)
+        else:
+            assert ob.get('machine') == 0 and kind in C13_NON_MACHINE_KINDS, (ob.name, ob.get('machine'), kind)
+
+    got = {g: [k, sorted(names)] for g, (k, names) in sorted(machines.items())}
+    expected = {g: [k, sorted(names)] for g, (k, names) in sorted(exp_machines.items())}
+    assert got == expected, f'corsair_A18 machine groups mismatch: got {sorted(got)}, expected {sorted(expected)}'
+    assert {g: (k, len(names)) for g, (k, names) in got.items()} == C13_MACHINES, got
+
+    has_sockets = _scene_has(scene, 'r209_hp')
+    socket_summary = None
+    if has_sockets:
+        extras = meta['scene_extras']
+        for key in ('r209_hp', 'r209_guns', 'r209_t_paths', 'r209_l_lines'):
+            assert _scene_has(scene, key), f'corsair_A18: missing scene key {key}'
+            _assert_contract_close(json.loads(scene[key]), json.loads(extras[key]), key)
+        assert _scene_has(scene, 'r209_t_lines'), 'corsair_A18: missing scene key r209_t_lines'
+        _assert_contract_close(list(scene['r209_t_lines']), extras['r209_t_lines'], 'r209_t_lines')
+        assert _scene_has(scene, 'r209_points'), 'corsair_A18: missing scene key r209_points'
+        got_pts = {p['name']: p for p in json.loads(scene['r209_points'])}
+        exp_nodes = {n['name']: n for n in meta['nodes']}
+        exp_raw_pts = {p['name']: p for p in json.loads(extras['r209_points'])}
+        assert set(got_pts) == set(exp_raw_pts), (sorted(got_pts), sorted(exp_raw_pts))
+        for pname, gp in sorted(got_pts.items()):
+            exp_pos = [row[3] * 0.5 * scale_factor for row in exp_nodes[pname]['matrix'][:3]]
+            _assert_contract_close(gp['pos'], exp_pos, f'r209_points.{pname}.pos')
+            if gp['kind'] == 'rcs':
+                for rk in ('mouths', 'mouth_dirs', 'mouth_dir', 'bore_radius'):
+                    _assert_contract_close(gp[rk], exp_raw_pts[pname][rk], f'r209_points.{pname}.{rk}')
+        socket_summary = _v16_socket_summary(scene)
+    return {g: [k, len(names)] for g, (k, names) in got.items()}, socket_summary, has_sockets
+
+
 def check(root, scene, ship, banks=0):
     import bmesh
     import numpy as np
@@ -890,6 +989,7 @@ def check(root, scene, ship, banks=0):
     v16_check = check_v16_machines_and_sockets(root, scene) if ship['ship'] == 'voidsworn_S10' else None
     v18_check = check_v18_machines_and_sockets(root, scene) if ship['ship'] == 'voidsworn_V18' else None
     i16_check = check_i16_machines_and_sockets(root, scene) if ship['ship'] == 'ithar_GA1' else None
+    c13_check = check_c13_machines_and_sockets(root, scene) if ship['ship'] == 'corsair_A18' else None
     faction = ship['faction']
     if faction in LAMPS:
         print('Recessed lenses', check_lenses(inside, faction, ship['ship']), flush=True)
@@ -971,9 +1071,16 @@ def check(root, scene, ship, banks=0):
     frame_zone = 'gw_in_frame' if ship['faction'] == 'ithar' else 'frame'
     assert np.allclose(zones[frame_zone], palette[ship['ship'].split('_')[0]], atol=0.00005), zones
     assert not split, split
-    return dict(triangles=triangles, outside_hull=outside, degenerate=degenerate, volume=volume,
-                ratio=ratio, open_bays=open_bays, missed=missed, seams=seam_count,
-                palette=zones, machines=machines, machines_split=len(split))
+    result = dict(triangles=triangles, outside_hull=outside, degenerate=degenerate, volume=volume,
+                  ratio=ratio, open_bays=open_bays, missed=missed, seams=seam_count,
+                  palette=zones, machines=machines, machines_split=len(split))
+    if c13_check is not None:
+        c13_machines, c13_socket_summary, c13_sockets_ok = c13_check
+        result['c13_machines'] = c13_machines
+        result['c13_sockets_ok'] = c13_sockets_ok
+        if c13_socket_summary is not None:
+            result['c13_socket_summary'] = c13_socket_summary
+    return result
 
 
 def worker(args):
@@ -1032,6 +1139,8 @@ def worker(args):
         data['v18_legacy_base'] = _v18_socket_summary(scene)
     if mode == 'base' and recipe == 'ithar_GA1' and 'ithar_GA1_weave' not in scene.objects:
         data['i16_legacy_base'] = _v16_socket_summary(scene)
+    if mode == 'base' and recipe == 'corsair_A18' and 'A18_hull_core_hull__soot' not in scene.objects:
+        data['c13_legacy_base'] = _v16_socket_summary(scene)
     if mode != 'base':
         data.update(check(root, scene, ship, banks))
         if mode == 'save':
@@ -1110,6 +1219,15 @@ def _i16_machines_ok(row):
                for g, (kind, names) in I16_MACHINES.items())
 
 
+def _c13_machines_ok(row):
+    got = row.get('c13_machines')
+    if not isinstance(got, dict) or set(got) != set(C13_MACHINES):
+        return False
+    return all(isinstance(got[g], (list, tuple)) and len(got[g]) == 2
+               and got[g][0] == kind and got[g][1] == count
+               for g, (kind, count) in C13_MACHINES.items())
+
+
 def row_ok(name, ref, row):
     if name == 'voidsworn_S10' and isinstance(ref.get('v16_legacy_base'), dict):
         # Pre-merge origin/main still builds the superseded procedural Vigil whose
@@ -1128,13 +1246,17 @@ def row_ok(name, ref, row):
         # the pinned I16-HYBRID payload hashes, machine bounds, and sockets on HEAD.
         parity = (ref['i16_legacy_base'] == row.get('i16_socket_summary')
                   and bool(row.get('i16_sockets_ok')) and _i16_machines_ok(row))
+    elif name == 'corsair_A18' and isinstance(ref.get('c13_legacy_base'), dict):
+        parity = (ref['c13_legacy_base'] == row.get('c13_socket_summary')
+                  and bool(row.get('c13_sockets_ok')) and _c13_machines_ok(row))
     else:
         parity = ref['hardpoints'] == row['hardpoints']
     embrasure_ok = (row.get('watch_embrasure') == V16_WATCH_EMBRASURE
                     if name == 'voidsworn_S10' else True)
     machines_ok = (_v16_machines_ok(row) if name == 'voidsworn_S10'
                    else _v18_machines_ok(row) if name == 'voidsworn_V18'
-                   else _i16_machines_ok(row) if name == 'ithar_GA1' else True)
+                   else _i16_machines_ok(row) if name == 'ithar_GA1'
+                   else _c13_machines_ok(row) if name == 'corsair_A18' else True)
     ok = (parity and embrasure_ok and machines_ok and row['open_bays'] and row['volume'] > 0
           and not row['outside_hull'] and not row['degenerate'] and not row['missed'])
     return parity, ok
