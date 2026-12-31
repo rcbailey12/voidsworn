@@ -404,23 +404,70 @@ def _scene_has(scene, key):
         return False
 
 
+def _assert_contract_close(got, exp, path, tol=1e-4):
+    """Exact structural, key-set, vector-length, and float-tolerance check against a contract record."""
+    if isinstance(exp, dict):
+        assert type(got) is dict, f'{path}: expected dict, got {type(got).__name__}'
+        assert set(got) == set(exp), f'{path}: key mismatch got={sorted(got)} expected={sorted(exp)}'
+        for key in sorted(exp):
+            _assert_contract_close(got[key], exp[key], f'{path}.{key}', tol)
+        return
+    if isinstance(exp, (list, tuple)):
+        assert isinstance(got, (list, tuple)), f'{path}: expected sequence, got {type(got).__name__}'
+        assert len(got) == len(exp), f'{path}: length mismatch got={len(got)} expected={len(exp)}'
+        for idx, (a, b) in enumerate(zip(got, exp)):
+            _assert_contract_close(a, b, f'{path}[{idx}]', tol)
+        return
+    if isinstance(exp, bool):
+        assert type(got) is bool and got == exp, f'{path}: got {got!r}, expected {exp!r}'
+        return
+    if isinstance(exp, (int, float)):
+        assert isinstance(got, (int, float)) and not isinstance(got, bool), (
+            f'{path}: expected number, got {got!r}')
+        if path.endswith('.slot'):
+            assert type(got) is int and got == exp, f'{path}: got {got!r}, expected {exp!r}'
+            return
+        val = float(got)
+        assert math.isfinite(val) and abs(val - float(exp)) <= tol, (
+            f'{path}: got {got!r}, expected {exp!r} (tol={tol})')
+        return
+    assert type(got) is type(exp) and got == exp, f'{path}: got {got!r}, expected {exp!r}'
+
+
 def _v16_socket_summary(scene):
     """JSON-native summary of authored sockets, seams, and machine groups for base parity."""
     hp = json.loads(scene['r209_hp'])
     guns = json.loads(scene['r209_guns'])
     pts = json.loads(scene['r209_points'])
     counts = {}
+    rcs_shapes = []
     for p in pts:
         key = (p['kind'], p['side'])
         counts[key] = counts.get(key, 0) + 1
+        if p['kind'] == 'rcs':
+            mouths = p.get('mouths') or ()
+            mdir = p.get('mouth_dir') or ()
+            bore = p.get('bore_radius', 0.0)
+            rcs_shapes.append([
+                p['side'],
+                len(mouths),
+                all(isinstance(m, (list, tuple)) and len(m) == 3 for m in mouths),
+                len(mdir),
+                isinstance(bore, (int, float)) and not isinstance(bore, bool) and math.isfinite(bore) and bore > 0.0,
+            ])
     machines = sorted({str(ob.get('grp') or ob.name) for ob in scene.objects
                        if ob.type == 'MESH' and ob.get('machine')})
     return dict(
-        engines=sorted(e['name'] for e in hp['engines']),
-        muzzles=sorted([m['name'], m['socket'], m['slot'], m['part']] for m in hp['muzzles']),
+        engines=sorted([e['name'], [round(float(c), 3) for c in (e.get('dir') or ())]]
+                       for e in hp['engines']),
+        muzzles=sorted([m['name'], m['socket'], m['slot'], m['part'],
+                        len(m.get('tip') or ()), len(m.get('aim') or ()), len(m.get('normal') or ())]
+                       for m in hp['muzzles']),
         bays=sorted(b['name'] for b in hp.get('bays', ())),
-        guns=sorted(g[0] for g in guns),
+        guns=sorted([g[0], len(g[1]) if len(g) > 1 else -1, len(g[2]) if len(g) > 2 else -1]
+                    for g in guns),
         point_counts=sorted([k, s, c] for (k, s), c in counts.items()),
+        rcs_shapes=sorted(rcs_shapes),
         t_lines=len(list(scene['r209_t_lines'])),
         l_lines=len(json.loads(scene['r209_l_lines'])),
         machines=machines,
@@ -493,40 +540,11 @@ def check_v16_machines_and_sockets(root, scene):
     has_sockets = _scene_has(scene, 'r209_hp')
     socket_summary = None
     if has_sockets:
-        hp = json.loads(scene['r209_hp'])
-        guns = json.loads(scene['r209_guns'])
-        pts = json.loads(scene['r209_points'])
-        t_lines = list(scene['r209_t_lines'])
-        t_paths = json.loads(scene['r209_t_paths'])
-        l_lines = json.loads(scene['r209_l_lines'])
-        exp_hp = meta['r209_hp']
-        assert [e['name'] for e in hp['engines']] == [e['name'] for e in exp_hp['engines']], hp['engines']
-        for got_e, exp_e in zip(hp['engines'], exp_hp['engines']):
-            assert all(abs(a - b) <= 1e-4 for a, b in zip(got_e['pos'], exp_e['pos'])), (got_e, exp_e)
-            assert abs(got_e['radius'] - exp_e['radius']) <= 1e-4, (got_e, exp_e)
-        assert ([(m['name'], m['socket'], m['slot'], m['part']) for m in hp['muzzles']]
-                == [(m['name'], m['socket'], m['slot'], m['part']) for m in exp_hp['muzzles']]), hp['muzzles']
-        for got_m, exp_m in zip(hp['muzzles'], exp_hp['muzzles']):
-            for vec_key in ('tip', 'aim', 'normal'):
-                assert all(abs(a - b) <= 1e-4 for a, b in zip(got_m[vec_key], exp_m[vec_key])), (got_m, exp_m)
-            assert abs(got_m['radius'] - exp_m['radius']) <= 1e-4, (got_m, exp_m)
-        assert hp.get('bays', []) == exp_hp.get('bays', []), hp.get('bays')
-        assert [g[0] for g in guns] == [g[0] for g in meta['r209_guns']], guns
-        for got_g, exp_g in zip(guns, meta['r209_guns']):
-            for idx in (1, 2):
-                assert all(abs(a - b) <= 1e-4 for a, b in zip(got_g[idx], exp_g[idx])), (got_g, exp_g)
-        assert ([(p['kind'], p['name'], p['side']) for p in pts]
-                == [(p['kind'], p['name'], p['side']) for p in meta['r209_points']]), pts
-        for got_p, exp_p in zip(pts, meta['r209_points']):
-            assert all(abs(a - b) <= 1e-4 for a, b in zip(got_p['pos'], exp_p['pos'])), (got_p, exp_p)
-        assert len(t_lines) == len(meta['r209_t_lines']) and all(
-            abs(a - b) <= 1e-4 for a, b in zip(t_lines, meta['r209_t_lines'])), (t_lines, meta['r209_t_lines'])
-        assert len(t_paths) == len(meta['r209_t_paths']) and all(
-            len(pa) == len(pb) and all(abs(a - b) <= 1e-4 for qa, qb in zip(pa, pb) for a, b in zip(qa, qb))
-            for pa, pb in zip(t_paths, meta['r209_t_paths'])), (t_paths, meta['r209_t_paths'])
-        assert len(l_lines) == len(meta['r209_l_lines']) and all(
-            all(abs(a - b) <= 1e-4 for a, b in zip(ra, rb))
-            for ra, rb in zip(l_lines, meta['r209_l_lines'])), (l_lines, meta['r209_l_lines'])
+        for key in ('r209_hp', 'r209_guns', 'r209_points', 'r209_t_paths', 'r209_l_lines'):
+            assert _scene_has(scene, key), f'voidsworn_S10: missing scene key {key}'
+            _assert_contract_close(json.loads(scene[key]), meta[key], key)
+        assert _scene_has(scene, 'r209_t_lines'), 'voidsworn_S10: missing scene key r209_t_lines'
+        _assert_contract_close(list(scene['r209_t_lines']), meta['r209_t_lines'], 'r209_t_lines')
         socket_summary = _v16_socket_summary(scene)
     return got, socket_summary, has_sockets
 
