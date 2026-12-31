@@ -315,5 +315,122 @@ class Wave4PrebakeParityTests(unittest.TestCase):
             self.assertEqual(prof.BASE_COLOR_FACTOR, {'hull': (0.25, 0.25, 0.25), 'parts': (0.31, 0.31, 0.31)})
             self.assertTrue(_W4_SUN(prof))
 
+    def test_c14_hybrid_build_sheet_and_glow_parity(self):
+        import importlib.util
+        ships_dir = ROOT / 'tools' / 'recipe' / 'ships'
+        recipe = json.loads((ships_dir / 'corsair_A19.json').read_text(encoding='utf-8'))
+        self.assertEqual((recipe['ship'], recipe['game_ship'], recipe['game_code'], recipe['sheet'],
+                          recipe['hull'], recipe['bake'], recipe['atlas'], recipe['cell']),
+                         ('corsair_A19', 'c_reaver', 'C14s_23', 'corsair_A19', 'sheet_hull', 'stack', 2, 'A19'))
+        st = STACKS['hullbreakers']
+        clean = dict(R209_LOOK_VARIANT='', R209_PAINT_VARIANT='', R209_STAGE1='')
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(ships_dir / 'corsair_A19.json')}):
+            self.assertIsNotNone(st.for_ship('C14s_23'))
+
+        sheet_path = ROOT / 'tools' / 'blender' / 'build_sheets' / 'ships' / 'corsair_A19.py'
+        bpy_stubs = dict(numpy=None, bpy=MagicMock(), bmesh=MagicMock(), mathutils=MagicMock(),
+                         **{'mathutils.bvhtree': MagicMock(), 'mathutils.geometry': MagicMock()})
+        with patch.dict(sys.modules, bpy_stubs):
+            sp = importlib.util.spec_from_file_location('corsair_A19_no_np', sheet_path)
+            mod_no_np = importlib.util.module_from_spec(sp); sp.loader.exec_module(mod_no_np)
+            self.assertIsNone(mod_no_np.np)
+            self.assertEqual(len(mod_no_np.HYBRID_FILES), 5)
+            with self.assertRaises(RuntimeError):
+                mod_no_np.install_hybrid(NS(), NS())
+
+        # Pure-CPU mock of c14_hybrid/install.py + hullbreakers/stack.py + paint_stack.split()
+        class _UVData:
+            def foreach_set(self, attr, vals): self.attr, self.size = attr, len(vals)
+        class _UVLayers(dict):
+            def new(self, name='UVMap'): u = NS(name=name, data=_UVData()); self[name] = u; return u
+        class _Mesh:
+            def __init__(self, name):
+                self.name, self.users, self.vertices, self.polygons = name, 1, [], _Polys()
+                self.uv_layers, self.materials = _UVLayers(), []
+            def from_pydata(self, v, _e, f): self.vertices, self.polygons = v, _Polys(f)
+            def validate(self, verbose=False): return False
+            def update(self): pass
+            def normals_split_custom_set(self, normals): self.custom_normals = len(normals)
+        class _Mods(dict):
+            def new(self, name, kind): m = NS(name=name, type=kind); self[name] = m; return m
+        class _BpyObj(dict):
+            def __init__(self, name, data=None, otype='MESH'):
+                super().__init__(); self.name, self.data, self.type = name, data, otype
+                self.parent, self.modifiers = None, _Mods()
+                self.matrix_world = NS(inverted=lambda: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
+        class _Coll:
+            def __init__(self): self.objects = _CollObjs()
+        class _CollObjs(list):
+            def link(self, ob): self.append(ob)
+
+        meshes_reg, objs_reg = {}, {}
+        for tid in ('S4_turret', 'S5_turret'):
+            objs_reg[tid] = _BpyObj(tid, None, 'EMPTY')
+        coll, cin = _Coll(), _Coll()
+        stale = _BpyObj('hull_fs_old', _Mesh('hull_fs_old')); coll.objects.link(stale); objs_reg[stale.name] = stale
+        def _new_mesh(name): m = _Mesh(name); meshes_reg[name] = m; return m
+        def _new_obj(name, data): o = _BpyObj(name, data); objs_reg[name] = o; return o
+        def _rm_obj(ob, do_unlink=True):
+            for c in (coll.objects, cin.objects):
+                if ob in c: c.remove(ob)
+            objs_reg.pop(ob.name, None)
+            if ob.data is not None: ob.data.users = max(0, ob.data.users - 1)
+        def _rm_mesh(m): meshes_reg.pop(m.name, None)
+        fake_bpy = NS(
+            data=NS(meshes=NS(new=_new_mesh, remove=_rm_mesh), objects=type('_OM', (dict,), {'new': staticmethod(_new_obj), 'remove': staticmethod(_rm_obj)})(objs_reg)),
+            context=NS(view_layer=NS(update=lambda: None), scene=NS(objects=[])),
+        )
+        sp_inst = importlib.util.spec_from_file_location('c14_hybrid_install_ut', sheet_path.parent / 'c14_hybrid' / 'install.py')
+        inst = importlib.util.module_from_spec(sp_inst); sp_inst.loader.exec_module(inst)
+        K = NS(
+            length=9.5, coll=coll, cin=cin, xunits={stale.name: 1}, _pending=[1], _slit_cands=[1],
+            finish=lambda: (_ for _ in ()).throw(AssertionError('legacy finish must not run')),
+            features=[dict(id=fid, pos=(0, 0, 0)) for fid in inst.MOVED],
+            fitdata=[dict(id=fid, apertures=[dict(pos=(0, 0, 0), dir=(0, 0, 1))]) for fid in inst.MOVED],
+            points=[dict(name=nm, pos=(0, 0, 0)) for nm in inst.POINTS],
+            masses=[],
+        )
+        K.mass = lambda label, ob, zone, src='': K.masses.append((label, ob.name, zone, src))
+        kit = NS(mat=lambda z: _Mat(z))
+        with patch.dict(sys.modules, {'bpy': fake_bpy}):
+            inst.install(K, kit, ['hull.npz', 'fittings.npz', 'interior.npz'])
+        K.finish()  # must now be a no-op
+        ext_objs, in_objs = list(coll.objects), list(cin.objects)
+        self.assertTrue(K.interior_kit_off)
+        self.assertEqual((len(ext_objs), len(in_objs)), (127, 21))
+        self.assertFalse(any(o.name.startswith('hull_fs_') for o in ext_objs))
+        ext_tris = sum(len(o.data.polygons) for o in ext_objs)
+        int_tris = sum(len(o.data.polygons) for o in in_objs)
+        self.assertEqual((ext_tris, int_tris, ext_tris + int_tris), (137412, 61428, 198840))
+        covered, micro = set(st.ZONES) | set(st.GLOW), set(st.MICRO_BY_ZONE)
+        for o in ext_objs:
+            mname = o.data.materials[0].name
+            self.assertIn(mname, covered)
+            self.assertIn(mname, micro)
+            self.assertIn('UVMap', o.data.uv_layers)
+        by_name = {o.name: o for o in ext_objs}
+        skin = by_name['A19_hull_hull_core_soot'].modifiers['skin']
+        self.assertEqual((skin.type, skin.thickness, skin.offset, skin.use_rim, skin.use_rim_only),
+                         ('SOLIDIFY', inst.WALL, -1.0, True, True))
+        self.assertEqual(len(K.masses), len(inst.MASSES))
+        for tid in ('S4', 'S5'):
+            turns = [o for o in ext_objs if o.get('grp') == tid and o.get('role') == 'turn']
+            self.assertTrue(turns and all(o.parent is objs_reg[tid + '_turret'] and o.get('turret') == 1 for o in turns))
+        self.assertEqual({p['name']: p['pos'] for p in K.points}, inst.POINTS)
+        prev_glow = set(PS.GLOW_ZONES)
+        try:
+            PS.GLOW_ZONES = set(st.GLOW)
+            H, P, G, I = PS.split(NS(objects=ext_objs + in_objs))
+        finally:
+            PS.GLOW_ZONES = prev_glow
+        glow_tris = sum(len(o.data.polygons) for o in G)
+        expected_glow_names = {
+            *(f'A19_E{i}_throat_{z}_{z}' for i in (1, 2, 3) for z in ('glow', 'ember')),
+            *(f'A19_L{i}_lens_light' for i in range(7)),
+        }
+        self.assertEqual({o.name for o in G}, expected_glow_names)
+        self.assertEqual((len(G), glow_tris, len(I), len(H) + len(P) + len(G)), (13, 2596, 21, 127))
+        self.assertTrue(all(len(o.data.polygons) > 0 for o in G))
+
 
 if __name__ == '__main__': unittest.main()

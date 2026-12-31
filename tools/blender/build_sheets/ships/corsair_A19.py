@@ -31,6 +31,20 @@ SHEET = dict(version=1, round='first sheet (issue 633)', date='2026-11-12', blen
 
 import math, random
 import os, importlib.util
+try:
+    import numpy as np          # Blender always has it; the plain-Python readers of this sheet (weapon_match_selftest.py) may not
+except ImportError:
+    np = None
+
+# C14-HYBRID (Wave 4B, Ryan's pick): the approved solids, split so every file stays small. stale_bakes.py reads these literal names,
+# so a changed packet marks the C14s_23 bake as old.
+HYBRID_FILES = (
+    'c14_hybrid/hull.npz',
+    'c14_hybrid/fittings.npz',
+    'c14_hybrid/interior.npz',
+    'c14_hybrid/install.py',
+    'c14_hybrid/surface.py',
+)
 
 _ps = importlib.util.spec_from_file_location('hullbreaker_plating',
     os.path.join(os.path.dirname(__file__), '..', '..', 'kits', 'hullbreakers', 'plating.py'))
@@ -312,6 +326,16 @@ def fs_plan(_k):
     )
 
 
+def install_hybrid(K, kit):
+    """the last step of build(K): the kit's records stay, the construction meshes make way for the approved solids"""
+    if np is None:
+        raise RuntimeError('corsair_A19 needs numpy to build the C14 hybrid')
+    here = os.path.dirname(os.path.abspath(__file__))
+    spec = importlib.util.spec_from_file_location('c14_hybrid_install', os.path.join(here, 'c14_hybrid', 'install.py'))
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    module.install(K, kit, [f for f in HYBRID_FILES if f.endswith('.npz')])
+
+
 def build(K):
     import kit as _k
     _plating.install(K, _k.HP)
@@ -383,8 +407,8 @@ def build(K):
         K.keepouts.append((Vector((x, 1.42 if -2.55 < x < 0.6 else sy(x, side), z)), 0.13))
     for (x0, x1, top) in BRICKS:
         K.keepouts.append((Vector(((x0 + x1) / 2, -abs(sy((x0 + x1) / 2, -1)) - 0.1, -0.2)), 0.13))
-    K.keepouts.append((Vector((3.0, 0.55, 0.43)), 0.22))           # the dishes' bases
-    K.keepouts.append((Vector((-3.45, -0.55, SB_TOP)), 0.2))
+    K.keepouts.append((Vector((3.085, 0.61, 0.47)), 0.22))           # the dishes' bases
+    K.keepouts.append((Vector((-3.39, -0.385, SB_TOP)), 0.2))
     for x, z in ((1.12, 0.58), (-1.85, 0.6)):
         K.keepouts.append((Vector((x, -0.05, z)), 0.48))
     K.finish()
@@ -407,8 +431,8 @@ def build(K):
                    note='%s forefoot grabber: the second bite, under the body' % s_)
     K.pipe('PH1', [(3.1, 0.0, -0.52), (2.3, 0.0, -0.58), (1.55, 0.0, -0.6)], r=0.035, inv='belly_pipes', note='hydraulic feed between the two grabber pairs')
     # ---------------- the dishes: large on the port bow shoulder, small on the starboard side of the stern block ----------------
-    K.dish('D1', (3.0, 0.55, 0.427), 0.28, yaw=30, pitch=22, post=1.3, inv='dishes', note='the larger listening dish on the foredeck plate to port')
-    K.dish('D2', (-3.45, -0.3, SB_TOP), 0.22, yaw=-55, pitch=18, post=1.25, inv='dishes', note='the small dish on the stern block, starboard')
+    K.dish('D1', (3.085, 0.61, 0.47), 0.235, yaw=40, pitch=58, post=0.787, inv='dishes', note='the larger listening dish on the foredeck plate to port')
+    K.dish('D2', (-3.39, -0.385, SB_TOP), 0.155, yaw=-50, pitch=68, post=0.53, inv='dishes', note='the small dish on the stern block, starboard')
     # ---------------- the scatter battery: all-round spine turrets (scatter T) ----------------
     # R241 (issue 676): the scatter T slot shows its two matched spine turrets only; the three flank casemates S1 to S3
     # are cut (mixed barrels and sizes and fixed beside turning turrets)
@@ -502,3 +526,9 @@ def build(K):
     K.change('Issue 2916 R2 v3: Ashfall Hullbreakers cohesive zero-clash 3D structural trim pass plus unobstructed recessed side running lights (replaces parts.py:763 misplaced front bar on L0 to L6 with bolted recessed protective bezel collars and top brow visors, paired with shaped chine and gunwale angle-iron framing rails, flanged bay ribs, recessed armored bulkhead hatches, flush forged D-ring tow shackles, and unobstructed recessed slit_b work-lamp hoods)',
              'Ryan requested bringing Ashfall trim up to Sunward #2910 cohesive hard-surface framing quality with zero geometric clashes against #1684 patchwork plates or fixtures, zero bars covering any side running light or brow lamp, and 100 percent gritty industrial salvage character')
     K.open_item('Belly detail between the grabber pairs and the stern block is designed here; the picture shows little of the underside')
+
+    # ---------- the approved hybrid (Wave 4B, C14-HYBRID) ----------
+    K.change('Hybrid hull: the riveted salvage body, open lattice keel and grabbers of C14-OPUS under one angular shovel ram from C14-ASTRA, fused into the prow and its cheek slabs',
+             'Ryan picked the hybrid from the Wave 4B Batch 2 clay sheets. Every plate is flat, chamfered and bolted, with no rounded pods. The guns, drives, jets, seams, rooms and hard points stay where the game has them.')
+    K.change('D1 and D2 are smaller and lie low, D2 in a square coaming', 'R240: at their old height both dishes stood in the shot lines of S4 and S5')
+    install_hybrid(K, _k)

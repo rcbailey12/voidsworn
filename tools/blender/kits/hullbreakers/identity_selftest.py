@@ -141,6 +141,8 @@ def _snapshot(number, K, rec, fit):
                                            'antenna', 'hatch', 'vent')],
                 exported=[json.loads(sc[key]) for key in ('r209_hp', 'r209_guns', 'r209_points')],
                 clearance={key: fit['counts'][key] for key in ('ARC', 'SWEEP', 'SENSOR')})
+    if number == 19 and getattr(K, 'interior_kit_off', False):
+        data['sheet_variant'] = 'c14_hybrid'
     snapshot = json.loads(json.dumps(data, default=list, allow_nan=False))
     snapshot['projected'] = _export_frames(number)
     return snapshot
@@ -354,6 +356,8 @@ def _check_ship(number, baseline):
     assert slit_b_bright <= stack.SLITS['cap'], f'slit_b brightness {slit_b_bright:.3f} exceeds cap {stack.SLITS["cap"]}'
 
     ship, K, ship_json = _build(number)
+    if number == 19 and getattr(ship, 'HYBRID_FILES', None):
+        return _check_c14_hybrid(ship, K, ship_json, stack, baseline)
     print('[SELFTEST]', code, ship.CODE, flush=True)
     rep = getattr(K, 'fs_report', {})
     summary = {k: v for k, v in rep.items() if k != 'lamp_lenses'}
@@ -529,13 +533,198 @@ def _check_ship(number, baseline):
     return len(current['projected']), n_rays_tested
 
 
+# Frozen landmark coordinates of the approved Wave 4B C14-HYBRID baseline, kept
+# independent of candidate c14_hybrid/install.py so candidate drift can never
+# flip the baseline classifier out of exact parity mode.
+_C14_HYBRID_FROZEN_POINTS = {
+    'hp_breach_0': (2.062207, 1.137227, 0.046653),
+    'hp_breach_1': (-0.061, -1.1732, -0.25),
+    'hp_breach_2': (-1.15, 1.4833, -0.12),
+    'hp_breach_3': (-3.0823, -1.2241, -0.0933),
+    'hp_board_0': (0.0, 1.4936, -0.3),
+    'hp_board_1': (-1.75, -1.1637, -0.36),
+    'hp_core': (-0.6, 0.1, -0.36),
+}
+
+
+def _is_c14_hybrid_baseline(expected):
+    """Inspect expected (archived origin/main snapshot) alone, never candidate geometry."""
+    if expected.get('sheet_variant') == 'c14_hybrid':
+        return True
+    if expected.get('sheet_variant') is not None:
+        return False
+    pts = {p['name']: tuple(p['pos']) for p in expected.get('points', ())}
+    return set(_C14_HYBRID_FROZEN_POINTS) <= set(pts) and all(
+        all(abs(a - b) < 1e-6 for a, b in zip(pts[name], want))
+        for name, want in _C14_HYBRID_FROZEN_POINTS.items()
+    )
+
+
+def _check_c14_hybrid(ship, K, ship_json, stack, baseline):
+    """Validate frozen Wave 4B C14-HYBRID corsair_A19 (C14s_23) without expecting deleted hull_fs_* meshes."""
+    import contract
+    import paint_stack as PS
+    import plumbing as PB
+    import weapon_match
+
+    code, lamp_count = FLEET[19]
+    c14_install = _load('c14_hybrid_install_test', SHEETS / 'ships' / 'c14_hybrid' / 'install.py')
+    assert len(ship.HYBRID_FILES) == 5, f'{code}: unexpected HYBRID_FILES {ship.HYBRID_FILES}'
+    assert getattr(K, 'interior_kit_off', False) is True, f'{code}: interior_kit_off must be True'
+
+    ext_objs = sorted([o for o in K.coll.objects if o.type == 'MESH'], key=lambda o: o.name)
+    in_objs = sorted([o for o in K.cin.objects if o.type == 'MESH'], key=lambda o: o.name)
+    by_name = {o.name: o for o in ext_objs}
+    assert not any(o.name.startswith('hull_fs_') for o in ext_objs), f'{code}: legacy hull_fs_* mesh returned'
+
+    covered = set(stack.ZONES) | set(stack.GLOW)
+    micro_keys = set(stack.MICRO_BY_ZONE)
+    ext_tris = 0
+    int_tris = 0
+    total_islands = 0
+    for o in ext_objs:
+        assert o.data.materials and o.data.materials[0] is not None, f'{o.name}: missing material'
+        mname = o.data.materials[0].name
+        assert mname in covered, f'{o.name}: material {mname!r} not covered by hullbreakers/stack.py'
+        assert mname in micro_keys, f'{o.name}: material {mname!r} missing from MICRO_BY_ZONE'
+        assert 'UVMap' in o.data.uv_layers, f'{o.name}: missing UVMap'
+        n_faces, nm, zf, finite, n_isl, neg_v = _check_manifold_faces_and_volume(o)
+        assert n_faces > 0 and finite and nm == 0 and zf == 0 and neg_v == 0, (
+            f'{o.name}: bad mesh faces={n_faces} finite={finite} nm={nm} zf={zf} neg_v={neg_v}'
+        )
+        o.data.calc_loop_triangles()
+        ext_tris += len(o.data.loop_triangles)
+        total_islands += n_isl
+    for o in in_objs:
+        o.data.calc_loop_triangles()
+        int_tris += len(o.data.loop_triangles)
+    assert (ext_tris, int_tris) == (137412, 61428), f'{code}: expected (137412, 61428) tris, got {(ext_tris, int_tris)}'
+
+    hull_core = by_name.get('A19_hull_hull_core_soot')
+    assert hull_core is not None, f'{code}: missing A19_hull_hull_core_soot'
+    skin = hull_core.modifiers.get('skin')
+    assert skin is not None and skin.type == 'SOLIDIFY', f'{code}: missing SOLIDIFY skin on hull_core'
+    assert abs(skin.thickness - c14_install.WALL) < 1e-6 and skin.offset == -1.0 and skin.use_rim and skin.use_rim_only, (
+        f'{code}: hull_core skin must be rim-only SOLIDIFY with WALL={c14_install.WALL}'
+    )
+    assert len(K.masses) == len(c14_install.MASSES), f'{code}: expected {len(c14_install.MASSES)} masses, got {len(K.masses)}'
+
+    for tid in ('S4', 'S5'):
+        pivot = bpy.data.objects.get(tid + '_turret')
+        assert pivot is not None, f'{code}: missing turret pivot {tid}_turret'
+        turns = [o for o in ext_objs if o.get('grp') == tid and o.get('role') == 'turn']
+        assert turns and all(o.parent == pivot and o.get('turret') == 1 for o in turns), f'{code}: bad turret children for {tid}'
+
+    prev_glow = set(PS.GLOW_ZONES)
+    try:
+        PS.GLOW_ZONES = set(stack.GLOW)
+        _, _, glow_objs, split_in = PS.split(bpy.context.scene)
+    finally:
+        PS.GLOW_ZONES = prev_glow
+    glow_tris = sum(len(o.data.loop_triangles) for o in glow_objs)
+    expected_glow_names = {
+        *(f'A19_E{i}_throat_{z}_{z}' for i in (1, 2, 3) for z in ('glow', 'ember')),
+        *(f'A19_L{i}_lens_light' for i in range(lamp_count)),
+    }
+    assert {o.name for o in glow_objs} == expected_glow_names, (
+        f'{code}: glow object names drifted: {sorted(o.name for o in glow_objs)}'
+    )
+    assert len(glow_objs) == 13 and glow_tris == 2596, f'{code}: expected 13 glow objs / 2596 tris, got {len(glow_objs)} / {glow_tris}'
+    assert all(len(o.data.loop_triangles) > 0 for o in glow_objs), f'{code}: dropped empty glow object'
+    assert len(split_in) == len(in_objs), f'{code}: interior split mismatch'
+
+    lamps = {fd['id'] for fd in K.fitdata if fd['kind'] == 'lamp' and fd.get('apertures')}
+    assert len(lamps) == lamp_count, (code, lamps)
+    blocker_bvhs = [(o.name, _bvh_for([o])) for o in ext_objs]
+    n_rays = 0
+    blocked = []
+    for fid in sorted(lamps):
+        lens = by_name.get(f'A19_{fid}_lens_light')
+        hood = by_name.get(f'A19_{fid}_lamp_steel')
+        assert lens is not None and hood is not None, f'{code}: missing C14 lamp meshes for {fid}'
+        assert lens.get('grp') == fid and lens.get('part_kind') == 'lamp', f'{code}: bad metadata on {lens.name}'
+        out_dir = Vector(c14_install.MOVED[fid][1]).normalized()
+        mw = lens.matrix_world
+        nmw = mw.to_3x3().inverted_safe().transposed()
+        front = [p for p in lens.data.polygons if (nmw @ p.normal).normalized().dot(out_dir) > 0.9]
+        assert len(front) == 2, f'{code}: expected 2 front lens triangles on {lens.name}, got {len(front)}'
+        for poly in front:
+            c = mw @ poly.center
+            pts = [c] + [c.lerp(mw @ lens.data.vertices[vi].co, 0.72) for vi in poly.vertices]
+            for pt in pts:
+                n_rays += 1
+                for bname, bvh in blocker_bvhs:
+                    hit, _, _, dist = bvh.ray_cast(pt + out_dir * 0.002, out_dir, 0.60)
+                    if hit is not None:
+                        blocked.append((lens.name, poly.index, bname, round(dist, 4)))
+                        break
+    assert n_rays == 56 and not blocked, f'{code}: C14 lamp ray check failed (rays={n_rays}, blocked={blocked[:6]})'
+
+    pts_by_name = {p['name']: tuple(p['pos']) for p in K.points}
+    for pname, want in c14_install.POINTS.items():
+        got = pts_by_name.get(pname)
+        assert got is not None and all(abs(a - b) < 1e-6 for a, b in zip(got, want)), f'{code}: point {pname} drift: {got} != {want}'
+    l1_bvh = _bvh_for([o for o in ext_objs if o.get('grp') == 'L1'])
+    span_x = max(v.co.x for o in ext_objs for v in o.data.vertices) - min(v.co.x for o in ext_objs for v in o.data.vertices)
+    l1_clear = l1_bvh.find_nearest(Vector(c14_install.POINTS['hp_breach_0']))[3] / span_x
+    assert l1_clear >= 0.035, f'{code}: hp_breach_0 to L1 clearance {l1_clear:.6f} G < 0.035'
+
+    # Run full clash.py check (CLASH, MOUNT, STRUT, DRESS, CROSS, ARC, SWEEP, EXHAUST, EXIT, LANE)
+    fit = _fit(K, ship)
+    counts = fit['counts']
+    print('[SELFTEST] clash counts:', json.dumps(counts), flush=True)
+    for chk in ('CLASH', 'MOUNT', 'STRUT', 'DRESS', 'CROSS', 'ARC', 'SWEEP', 'EXHAUST', 'EXIT', 'LANE'):
+        if counts.get(chk, 0) != 0:
+            bad = [c for c in fit['clashes'] if c['check'] == chk][:6]
+            raise AssertionError(f'{chk} failed ({counts[chk]}): {bad}')
+
+    wm, probs = weapon_match.run(K, K.game_ship)
+    assert wm['result'] == 'PASS' and not probs, f'{code}: weapon_match failed: {wm} {probs}'
+
+    rec = contract.to_recipe(K, ship_json)
+    sc = bpy.context.scene
+    objs = [o for o in sc.objects if o.type == 'MESH']
+    hull = [o for o in objs if o.get('role') == 'hull']
+    parts = [o for o in objs if o.get('role') not in ('hull', 'glow', 'interior')]
+    guns = [(g[0], Vector(g[1]), Vector(g[2])) for g in json.loads(sc['r209_guns'])]
+    t_paths = json.loads(sc.get('r209_t_paths', 'null')) or None
+    l_lines = [tuple(v) for v in json.loads(sc.get('r209_l_lines', '[]'))]
+    l_line = tuple(sc.get('r209_l_line', ()))
+    au = PB.audit(hull, parts, guns, t_lines=tuple(sc['r209_t_lines']), l_line=l_line, t_paths=t_paths, l_lines=l_lines)
+    assert not au['problems'] and not au['crossing_break_lines'], f'{code}: stage 4 audit failed: {au}'
+
+    expected = baseline[ship.CODE]
+    current = _snapshot(19, K, rec, fit)
+    assert current['slots'] == expected['slots'], f'{code}: slots drift vs origin/main: {current["slots"]} != {expected["slots"]}'
+    assert len(sc['r209_t_lines']) == 2, f'{code}: expected 2 transverse break lines'
+    assert current['projected'].keys() == expected['projected'].keys(), f'{code}: exported hardpoint set changed'
+    hybrid_base = _is_c14_hybrid_baseline(expected)
+    if hybrid_base:
+        for name, frame in current['projected'].items():
+            original = expected['projected'][name]
+            assert frame == original, f'{code}: {name} drift vs origin/main: {frame} != {original}'
+        for key, value in current.items():
+            if key == 'projected':
+                continue
+            assert value == expected[key], f'{code}: {key} drift vs origin/main: {value} != {expected[key]}'
+    parity_tag = 'EXACT' if hybrid_base else 'KEYS_PRE_HYBRID_BASE'
+    seam_hash = hashlib.sha256(json.dumps(current['seams']).encode()).hexdigest()
+    print(f'PASS {code} {ship.CODE} (C14-HYBRID): tris={ext_tris + int_tris} ({ext_tris}/{int_tris}) '
+          f'glow_objs={len(glow_objs)} glow_tris={glow_tris} positive_islands={total_islands} '
+          f'lamps={lamp_count} light_rays_clear={n_rays}/{n_rays} clash=0 ARC=0 SWEEP=0 weapon_match=PASS '
+          f'projected_hardpoints={len(current["projected"])} hardpoint_parity={parity_tag} '
+          f'seam_sha256={seam_hash} contract=PASS audit=PASS', flush=True)
+    return len(current['projected']), n_rays
+
+
 def main():
     import sheet_fixture_hash
     _test_stacked_lenses()
     baseline = _main_baseline()
     totals = [_check_ship(number, baseline) for number in FLEET]
     frames, rays = map(sum, zip(*totals))
-    assert rays == 2550, f'fleet lamp ray coverage changed: {rays}'
+    # 2130 rays from untouched A16/A17/A18/A20 + 56 front-face lamp rays from C14-HYBRID A19
+    assert rays == 2186, f'fleet lamp ray coverage changed: {rays}'
     sheet_fixture_hash.check()
     print(f'PASS identity_selftest V3: all five Ashfall Hullbreakers, projected={frames} drift=0 '
           f'light_rays_clear={rays}/{rays}', flush=True)
