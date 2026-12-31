@@ -5182,5 +5182,25 @@
    "chorus":{"replace":true,"layers":[{"s":"weapon_body_organic_waveh","g":1,"r":1,"d":0,"pj":0}]},
    "deathless":{"replace":true,"duration":0.35,"layers":[{"s":"weapon_body_obsidian_waveh","g":1.12,"r":1,"d":0,"pj":0}]}
   }
+ },
+ "pd_spark_release": {
+  "bus": "weapons",
+  "g": 0.23,
+  "max": 2,
+  "gap": 0.045,
+  "defer": 0,
+  "pri": 0,
+  "spj": 0.05,
+  "salvo": null,
+  "duck": 0,
+  "layers": [
+   {
+    "s": "wep_sunward_pd",
+    "g": 1,
+    "r": 1,
+    "d": 0,
+    "pj": null
+   }
+  ]
  }
 }

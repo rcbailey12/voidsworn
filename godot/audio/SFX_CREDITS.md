@@ -149,3 +149,10 @@ like steel for their whole length, so those lines are notched out as well.
 Glasswright lance charge (issue 4399): `lance_charge_glasswright_waveh_t2` to `t4` join t1. They come from the same Wave H
 batch (ElevenLabs, same terms). Ryan picked t1 on Dec 1 2026 and noted "agree with rest usable too". They are folded to
 mono, high-passed at 40 Hz, faded at both ends and levelled to t1 over the 0.32 s the game plays.
+
+Sunward passive escort point-defense (issue 5329, P5-03, Dec 31 2026): `wep_sunward_pd` (`wep_sunward_pd_0.ogg` to
+`wep_sunward_pd_3.ogg`, rotating 4-take pool for `pd_spark_release`) was generated with ElevenLabs
+(`eleven_text_to_sound_v3`, paid-account commercial SFX terms, no attribution required), batch `sun_pd_r2_t1` to
+`sun_pd_r2_t4` (28 credits charged), approved by Ryan (`P503-1A-AND-ELEVENLABS-SFX-ALL-IN-2C-LOCKED`). The 4 takes are
+mastered to 44.1 kHz mono Ogg Vorbis (`<= -1.0 dBTP`). `evt_torp_intercept_f2_0.ogg` and `wep_flak_airburst` remain
+untouched.

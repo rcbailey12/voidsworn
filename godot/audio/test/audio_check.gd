@@ -37,7 +37,7 @@ const CUE_FAMILIES := {
 	"stings": ["sting_win", "sting_loss", "evt_boss_arrival"],
 	"fleet": ["arrive_jump", "ui_map_fleet_jump", "ui_map_fleet_arrive"],
 	"terrain": ["ambient_bed", "evt_gravity_well", "evt_nebula_bed", "evt_asteroid_scrape"],
-	"collision": ["evt_ram_impact", "evt_torp_intercept"],
+	"collision": ["evt_ram_impact", "evt_torp_intercept", "pd_spark_release"],
 	"death": ["death_powerdown", "death_vent", "death_crack", "death_run", "chunk_cool", "hulk_vent", "bass_drop", "wreck", "death_bed", "death_tail", "death_magazine"],
 	"damage": ["dmg_breach_vent", "dmg_breach_shear", "dmg_turret_knockout", "dmg_engine_fail", "dmg_shield_burnout"],
 	"orders": ["brace_lock", "adapt_shift"],
@@ -621,6 +621,49 @@ func _p5_01a_shield_break_timing_check(s: Sfx) -> void:
 		var imp11: Array = h11["imp"]; var surf11: Array = h11["surf"]; step_to.call(float(h11["t0"]) + float(imp11[0]))
 		_ok(is_equal_approx(float(surf11[0]), float(imp11[0])) and cn.call("shield").is_empty() and cn.call("shield_break").is_empty() and cn.call(str(spec11[1])).size() == 1, "5263 bare-hull %s" % str(spec11[0]))
 	b._gen += 1; effects._later.clear(); await process_frame; s.cue_started.disconnect(watch); s.battle_accent.disconnect(on_accent); s.stop_all(); heard.clear(); b.free()
+
+
+func _p5_03_pd_spark_release_check(s: Sfx) -> void:
+	_ok(s.cues.has("pd_spark_release"), "5329 pd_spark_release cue exists")
+	if not s.cues.has("pd_spark_release"):
+		return
+	var cue: Dictionary = s.cues["pd_spark_release"]
+	var layers: Array = cue.get("layers", [])
+	_ok(str(cue.get("bus", "")) == "weapons" and int(cue.get("pri", -1)) == 0 and int(cue.get("max", -1)) == 2
+		and is_equal_approx(float(cue.get("gap", -1.0)), 0.045) and is_equal_approx(float(cue.get("defer", -1.0)), 0.0)
+		and is_equal_approx(float(cue.get("duck", -1.0)), 0.0) and cue.get("salvo") == null
+		and not cue.has("tail") and not cue.has("pj") and not cue.has("synth")
+		and layers.size() == 1 and str((layers[0] as Dictionary).get("s", "")) == "wep_sunward_pd",
+		"5329 pd_spark_release matches schema (bus=weapons, pri=0, max=2, gap=0.045, defer=0, single layer wep_sunward_pd)")
+	var takes: Array = s.clips.get("wep_sunward_pd", [])
+	_ok(takes.size() == 4, "5329 wep_sunward_pd loads all 4 takes (%d)" % takes.size())
+	var mono_ok := true
+	for i in 4:
+		var path := "res://audio/clips/wep_sunward_pd_%d.ogg" % i
+		var raw := FileAccess.get_file_as_bytes(path)
+		var hdr_off := 27 + int(raw[26]) if raw.size() >= 28 else -1
+		var is_mono := hdr_off >= 28 and raw.size() >= hdr_off + 30 and int(raw[hdr_off + 11]) == 1
+		var st := Sfx._load(path)
+		if not is_mono or st == null or st.get_length() <= 0.0:
+			mono_ok = false
+	_ok(mono_ok, "5329 all 4 wep_sunward_pd clips are valid mono Ogg Vorbis streams")
+	_ok((s.clips.get("evt_torp_intercept_f2", []) as Array).size() == 1
+		and str((s.cues["evt_torp_intercept"]["layers"][0] as Dictionary).get("s", "")) == "evt_torp_intercept_f2"
+		and str((s.cues["gun_flak"]["variants"]["voidsworn.flak"]["layers"][0] as Dictionary).get("s", "")) == "wep_flak_airburst",
+		"5329 evt_torp_intercept and active gun_flak stay untouched")
+	s.stop_all()
+	heard.clear()
+	s.play("pd_spark_release", {"pos": Vector3.ZERO, "gap_key": "esc1"})
+	s.play("pd_spark_release", {"pos": Vector3.ZERO, "gap_key": "esc1"})
+	_ok(heard == ["pd_spark_release"] and (s._pend.get("pd_spark_release|esc1", []) as Array).is_empty(),
+		"5329 same-defender congestion drops cleanly under defer=0 (%s)" % str(heard))
+	s.play("pd_spark_release", {"pos": Vector3(10.0, 0.0, 0.0), "gap_key": "esc2"})
+	_ok(heard.size() == 2 and (s.by_cue.get("pd_spark_release", []) as Array).size() == 2,
+		"5329 second distinct defender plays concurrently via its own gap_key (%d)" % heard.size())
+	s.play("pd_spark_release", {"pos": Vector3(20.0, 0.0, 0.0), "gap_key": "esc3"})
+	_ok((s.by_cue.get("pd_spark_release", []) as Array).size() <= 2, "5329 pd_spark_release respects max=2 voice cap")
+	s.stop_all()
+	heard.clear()
 
 
 func _move_audio_2465(s: Sfx, api: API) -> void:
@@ -1554,6 +1597,7 @@ func _run() -> void:
 	await _acid_thorns(s)
 	await _p5_01a_shield_break_timing_check(s)
 	_hull_mend_5293(s)
+	_p5_03_pd_spark_release_check(s)
 
 	# Exercise the real observer with controlled FX results, including a late split.
 	var fx := FakeFX.new()
