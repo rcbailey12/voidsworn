@@ -432,5 +432,65 @@ class Wave4PrebakeParityTests(unittest.TestCase):
         self.assertEqual((len(G), glow_tris, len(I), len(H) + len(P) + len(G)), (13, 2596, 21, 127))
         self.assertTrue(all(len(o.data.polygons) > 0 for o in G))
 
+    def test_i16_hybrid_build_sheet_and_finish_parity(self):
+        import hashlib
+        ships_dir = ROOT / 'tools' / 'recipe' / 'ships'
+        recipe_path = ships_dir / 'ithar_GA1.json'
+        recipe = json.loads(recipe_path.read_text(encoding='utf-8'))
+        self.assertEqual((recipe['ship'], recipe['game_ship'], recipe['game_code'], recipe['sheet'],
+                          recipe['cell'], recipe['atlas'], recipe['diet'], recipe['bake']),
+                         ('ithar_GA1', 'i_carrier', 'I16_11', 'ithar_GA1', 'GA1', 2, 0, 'stack'))
+        # Plain-Python (numpy-free) import check and pinned payload SHA-256 verification.
+        sheet_dir = str(ROOT / 'tools' / 'blender' / 'build_sheets' / 'ships')
+        sys.modules.pop('ithar_GA1', None)
+        with patch.dict(sys.modules, {'numpy': None}), patch.object(sys, 'path', [sheet_dir, *sys.path]):
+            ga1 = importlib.import_module('ithar_GA1')
+            self.assertIsNone(ga1.np)
+            self.assertEqual(ga1.HYBRID_FILES, (
+                'i16_hybrid/hull.npz', 'i16_hybrid/fittings.npz',
+                'i16_hybrid/rooms.npz', 'i16_hybrid/machines.npz',
+            ))
+        sys.modules.pop('ithar_GA1', None)
+        expected_sha = {
+            'i16_hybrid/hull.npz': '06ea29a754668023132ebcaabb851ac04038371b289c11e73a63126994645a64',
+            'i16_hybrid/fittings.npz': '72e36b2d778777f14f123d4d391b363098e0c25d912f45c97cb694e3cd2a5bcd',
+            'i16_hybrid/rooms.npz': 'fd9c5782727770da1b4188cb576ba915b244b3b4309f38bcc2481c51d85262f9',
+            'i16_hybrid/machines.npz': '544cd9660391b91f3488818ffe6bdeee3b34a1429f73209a40a7800ccb0b4548',
+        }
+        light_zone, light_tris, light_objs = 3, 0, []
+        for rel, want_sha in expected_sha.items():
+            p = ROOT / 'tools' / 'blender' / 'build_sheets' / 'ships' / rel
+            raw = p.read_bytes()
+            self.assertLessEqual(len(raw), 2_000_000)
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), want_sha)
+            with np.load(p, allow_pickle=False) as d:
+                for i, name in enumerate(d['names']):
+                    z = d[f'z{i}']
+                    if str(name).endswith('_light'):
+                        self.assertTrue(np.all(z == light_zone), name)
+                        light_tris += len(z)
+                        light_objs.append(str(name))
+                    else:
+                        self.assertFalse(np.any(z == light_zone), name)
+        self.assertEqual(len(light_objs), 8)
+        self.assertEqual(light_tris, 3220)
+        # Wave 4 Glasswrights finish parity with GP1 (I15_11) and anchor CD5 (I8_37) isolation.
+        st = STACKS['ithar']
+        clean = dict(R209_LOOK_VARIANT='', R209_PAINT_VARIANT='', R209_STAGE1='')
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(ships_dir / 'ithar_GP1.json')}):
+            gp1_prof = st.for_ship('I15_11')
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(recipe_path)}):
+            ga1_prof = st.for_ship('I16_11')
+        self.assertIsNotNone(ga1_prof)
+        self.assertEqual((ga1_prof.PEARL_METAL, ga1_prof.EMISSIVE_STRENGTH, ga1_prof.PARTS_EMISSIVE_ATLAS,
+                          ga1_prof.AO_FLOOR, ga1_prof.AUTHORED_EXTRAS),
+                         (gp1_prof.PEARL_METAL, gp1_prof.EMISSIVE_STRENGTH, gp1_prof.PARTS_EMISSIVE_ATLAS,
+                          gp1_prof.AO_FLOOR, gp1_prof.AUTHORED_EXTRAS))
+        for v in VARIANTS:
+            with patch.dict(os.environ, {**clean, 'R209_SHIP': str(recipe_path), **v}):
+                self.assertIsNone(st.for_ship('I16_11'))
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(ships_dir / 'ithar_CD5.json')}):
+            self.assertIsNone(st.for_ship('I8_37'))
+
 
 if __name__ == '__main__': unittest.main()

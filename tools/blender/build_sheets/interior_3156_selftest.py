@@ -65,6 +65,25 @@ V18_MACHINES = {
 }
 V18_NON_MACHINE_KINDS = frozenset(('fitting', 'hatch', 'pipe', 'radiator', 'vent'))
 V18_LAMPS = ('in_v2_central_tram_vigil_lamp', 'in_v2_drive_reactor_vigil_lamp', 'in_v2_flight_control_vigil_lamp')
+I16_HYBRID_UNITS = 16.953449249267578
+I16_HYBRID_SHARDS = {
+    'hull.npz': '06ea29a754668023132ebcaabb851ac04038371b289c11e73a63126994645a64',
+    'fittings.npz': '72e36b2d778777f14f123d4d391b363098e0c25d912f45c97cb694e3cd2a5bcd',
+    'rooms.npz': 'fd9c5782727770da1b4188cb576ba915b244b3b4309f38bcc2481c51d85262f9',
+    'machines.npz': '544cd9660391b91f3488818ffe6bdeee3b34a1429f73209a40a7800ccb0b4548',
+}
+I16_MACHINES = {
+    'E1': ('engine', ('ithar_GA1_stern', 'ithar_GA1_stern_light')),
+    'L1': ('gun', ('L1_iris_blades', 'ithar_GA1_needle', 'ithar_GA1_needle_light')),
+    'O1': ('gun', ('ithar_GA1_turret_o1', 'ithar_GA1_turret_o1_light')),
+}
+I16_INTERIOR_LIGHTS = {
+    'in_machines': 352,
+    'in_optics': 2216,
+}
+I16_INTERIOR_ZONES = frozenset((
+    'gw_in_frame', 'gw_in_socket', 'gw_in_amber', 'gw_in_violet', 'gw_in_green', 'gw_in_light',
+))
 
 
 def snapshot(scene):
@@ -379,6 +398,38 @@ def check_lenses(inside, faction, ship_name=''):
             count += max(1, len(mesh.vertices) // 8)
         assert count, faction
         return count
+    if ship_name == 'ithar_GA1':
+        # Authored I16-HYBRID interior objects carry pre-triangulated box UVs and multi-material
+        # slots (gw_in_light inside in_machines and in_optics) enclosed by in_liner.
+        liner = next((o for o in inside if o.name == 'in_liner'), None)
+        assert liner is not None, 'ithar_GA1: missing in_liner'
+        l_pts = np.array([v.co[:] for v in liner.data.vertices], dtype=np.float64)
+        l_lo, l_hi = l_pts.min(axis=0), l_pts.max(axis=0)
+        by_name = {o.name: o for o in inside}
+        for ob_name, want_faces in I16_INTERIOR_LIGHTS.items():
+            assert ob_name in by_name, f'ithar_GA1: missing {ob_name}'
+            ob = by_name[ob_name]
+            mesh = ob.data
+            assert mesh.uv_layers.get('UVMap') is not None and len(mesh.polygons) > 0, ob.name
+            mats = list(mesh.materials)
+            light_idx = next((i for i, m in enumerate(mats) if m.name == lamp), -1)
+            assert light_idx >= 0, (ob.name, [m.name for m in mats])
+            shader = mats[light_idx].node_tree.nodes['Principled BSDF'].inputs
+            assert shader['Metallic'].default_value == 0.0, ob.name
+            assert shader['Emission Strength'].default_value > 0.0, ob.name
+            uv = mesh.uv_layers['UVMap'].data
+            lit_polys = [p for p in mesh.polygons if p.material_index == light_idx]
+            assert len(lit_polys) == want_faces, (ob.name, len(lit_polys), want_faces)
+            assert all(len(p.loop_indices) == 3 for p in lit_polys), ob.name
+            uvs = np.array([tuple(uv[i].uv) for p in lit_polys for i in p.loop_indices], dtype=np.float64)
+            assert np.isfinite(uvs).all() and (uvs.max(axis=0) - uvs.min(axis=0)).max() > 0, ob.name
+            v_idxs = sorted({vi for p in lit_polys for vi in p.vertices})
+            v_pts = np.array([mesh.vertices[vi].co[:] for vi in v_idxs], dtype=np.float64)
+            v_lo, v_hi = v_pts.min(axis=0), v_pts.max(axis=0)
+            assert np.maximum(0.0, np.maximum(l_lo - v_lo, v_hi - l_hi)).max() <= 1e-4, ob.name
+            count += len(lit_polys)
+        assert count == sum(I16_INTERIOR_LIGHTS.values()), (ship_name, count)
+        return count
     for ob in lenses:
         mesh = ob.data
         uv = mesh.uv_layers['UVMap'].data
@@ -645,6 +696,119 @@ def check_v18_machines_and_sockets(root, scene):
     return {g: [k, len(names)] for g, (k, names) in got.items()}, socket_summary, has_sockets
 
 
+def check_i16_machines_and_sockets(root, scene):
+    """Validate I16-HYBRID payload hashes, machine ownership/bounds, and contract socket parity."""
+    import numpy as np
+    from mathutils import Vector
+
+    hybrid_dir = root / 'tools/blender/build_sheets/ships/i16_hybrid'
+    for fname, want_sha in I16_HYBRID_SHARDS.items():
+        fpath = hybrid_dir / fname
+        assert hashlib.sha256(fpath.read_bytes()).hexdigest() == want_sha, fname
+
+    scale_factor = float(scene['r209_scale']) if _scene_has(scene, 'r209_scale') else 1.0
+    if _scene_has(scene, 'r209_scale'):
+        assert abs(scale_factor * I16_HYBRID_UNITS - 1.0) < 1e-6, scale_factor
+    exp_bounds = {}
+    with np.load(hybrid_dir / 'fittings.npz', allow_pickle=False) as arc:
+        for i, raw_name in enumerate(arc['names']):
+            key = str(raw_name)
+            ob_name = 'L1_iris_blades' if key == 'iris_L1' else f'ithar_GA1_{key}'
+            pts = arc[f'v{i}'].astype(np.float64) * scale_factor
+            exp_bounds[ob_name] = (pts.min(axis=0), pts.max(axis=0))
+
+    all_machine_names = {n for _, names in I16_MACHINES.values() for n in names}
+    assert all_machine_names <= set(exp_bounds), (sorted(all_machine_names - set(exp_bounds)))
+    machines = {}
+    for ob in scene.objects:
+        if ob.type != 'MESH' or ob.get('role') == 'interior':
+            continue
+        grp = str(ob.get('grp') or ob.name)
+        if grp == 'hull' or ob.get('role') == 'hull':
+            assert not ob.get('machine'), f'ithar_GA1: hull mesh {ob.name} must not have machine=1'
+            continue
+        if ob.get('machine'):
+            kind = ob.get('part_kind')
+            assert kind in ('gun', 'engine'), (ob.name, kind)
+            assert ob.name in all_machine_names, (ob.name, grp)
+            corners = np.array([tuple(ob.matrix_world @ Vector(p)) for p in ob.bound_box], dtype=np.float64)
+            lo, hi = corners.min(axis=0), corners.max(axis=0)
+            exp_lo, exp_hi = exp_bounds[ob.name]
+            assert (np.allclose(lo, exp_lo, atol=1e-4)
+                    and np.allclose(hi, exp_hi, atol=1e-4)), (ob.name, lo, hi, exp_lo, exp_hi)
+            prev = machines.setdefault(grp, [kind, []])
+            assert prev[0] == kind, (grp, prev[0], kind)
+            prev[1].append(ob.name)
+        else:
+            assert ob.name not in all_machine_names, f'ithar_GA1: machine {ob.name} missing machine=1'
+
+    got = {g: [k, sorted(names)] for g, (k, names) in sorted(machines.items())}
+    expected = {g: [k, list(names)] for g, (k, names) in sorted(I16_MACHINES.items())}
+    assert got == expected, f'ithar_GA1 machine groups mismatch: got {got}, expected {expected}'
+    pivot = scene.objects.get('O1_turret')
+    assert pivot is not None and pivot.type == 'EMPTY', 'ithar_GA1: missing O1_turret pivot'
+    o1_kids = sorted(o.name for o in scene.objects if o.parent is pivot)
+    assert o1_kids == ['ithar_GA1_turret_o1', 'ithar_GA1_turret_o1_light'], o1_kids
+
+    has_sockets = _scene_has(scene, 'r209_hp')
+    socket_summary = None
+    if has_sockets:
+        for key in ('r209_hp', 'r209_guns', 'r209_points', 'r209_t_paths', 'r209_l_lines', 'r209_t_lines'):
+            assert _scene_has(scene, key), f'ithar_GA1: missing scene key {key}'
+        hp = json.loads(scene['r209_hp'])
+        guns = json.loads(scene['r209_guns'])
+        pts = json.loads(scene['r209_points'])
+        assert len(hp['engines']) == 1 and hp['engines'][0]['name'] == 'E1', hp['engines']
+        assert sorted((m['name'], m['socket'], m['slot']) for m in hp['muzzles']) == [
+            ('L1_0', 'L1', 0), ('O1_0', 'O1', 1),
+        ], hp['muzzles']
+        assert sorted(b['name'] for b in hp['bays']) == ['hp_bay_0', 'hp_bay_1'], hp['bays']
+        assert sorted(g[0] for g in guns) == ['L1', 'O1'], guns
+        assert len(pts) == 12 and len(list(scene['r209_t_lines'])) == 3 and not json.loads(scene['r209_l_lines'])
+        socket_summary = _v16_socket_summary(scene)
+    return got, socket_summary, has_sockets
+
+
+def _i16_open_bays(inside):
+    """Count connected 4-quadrant structural arch bays in I16-HYBRID's authored in_frames mesh."""
+    import numpy as np
+
+    frames = next((o for o in inside if o.name == 'in_frames'), None)
+    assert frames is not None, 'ithar_GA1: missing in_frames'
+    me = frames.data
+    n = len(me.vertices)
+    par = list(range(n))
+
+    def find(a):
+        while par[a] != a:
+            par[a] = par[par[a]]
+            a = par[a]
+        return a
+
+    for p in me.polygons:
+        r0 = find(p.vertices[0])
+        for v in p.vertices[1:]:
+            rv = find(v)
+            if rv != r0:
+                par[rv] = r0
+    islands = {}
+    for p in me.polygons:
+        islands.setdefault(find(p.vertices[0]), set()).update(p.vertices)
+    coords = np.array([tuple(frames.matrix_world @ v.co) for v in me.vertices], dtype=np.float64)
+    open_bays = 0
+    for v_idxs in islands.values():
+        pts = coords[sorted(v_idxs)]
+        size = np.ptp(pts, axis=0)
+        if min(size) <= 0:
+            continue
+        mid = (pts.max(0) + pts.min(0)) / 2
+        yz = (pts[:, 1:] - mid[1:]) / size[1:]
+        if all(np.any(np.all(yz * (y, z) > 0.20, axis=1)) for y in (-1, 1) for z in (-1, 1)):
+            open_bays += 1
+    assert open_bays >= 80, f'ithar_GA1: expected >= 80 structural frame bays, got {open_bays}'
+    return open_bays
+
+
 def check(root, scene, ship, banks=0):
     import bmesh
     import numpy as np
@@ -725,6 +889,7 @@ def check(root, scene, ship, banks=0):
             f'got {embrasure_counts}, expected {watch_embrasure}')
     v16_check = check_v16_machines_and_sockets(root, scene) if ship['ship'] == 'voidsworn_S10' else None
     v18_check = check_v18_machines_and_sockets(root, scene) if ship['ship'] == 'voidsworn_V18' else None
+    i16_check = check_i16_machines_and_sockets(root, scene) if ship['ship'] == 'ithar_GA1' else None
     faction = ship['faction']
     if faction in LAMPS:
         print('Recessed lenses', check_lenses(inside, faction, ship['ship']), flush=True)
@@ -759,6 +924,22 @@ def check(root, scene, ship, banks=0):
             result['v18_sockets_ok'] = v18_sockets_ok
             if v18_socket_summary is not None:
                 result['v18_socket_summary'] = v18_socket_summary
+        return result
+    if ship['ship'] == 'ithar_GA1':
+        assert ribs, 'ithar_GA1: missing structural gw_in_frame ribs'
+        open_bays = _i16_open_bays(inside)
+        seam_count, missed, machines, split = check_seams(scene, ribs)
+        assert I16_INTERIOR_ZONES <= set(zones), zones
+        assert np.allclose(zones['gw_in_frame'], (0.16, 0.24, 0.28), atol=0.00005), zones
+        assert not split, split
+        result = dict(triangles=triangles, outside_hull=outside, degenerate=degenerate, volume=volume,
+                      ratio=ratio, open_bays=open_bays, missed=missed, seams=seam_count,
+                      palette=zones, machines=machines, machines_split=len(split))
+        i16_machines, i16_socket_summary, i16_sockets_ok = i16_check
+        result['i16_machines'] = i16_machines
+        result['i16_sockets_ok'] = i16_sockets_ok
+        if i16_socket_summary is not None:
+            result['i16_socket_summary'] = i16_socket_summary
         return result
     assert bays and ribs
     # A frame has to occupy both sides of the opening and leave a clear
@@ -849,6 +1030,8 @@ def worker(args):
         data['v16_legacy_base'] = _v16_socket_summary(scene)
     if mode == 'base' and recipe == 'voidsworn_V18' and 'half_sun' not in scene.objects:
         data['v18_legacy_base'] = _v18_socket_summary(scene)
+    if mode == 'base' and recipe == 'ithar_GA1' and 'ithar_GA1_weave' not in scene.objects:
+        data['i16_legacy_base'] = _v16_socket_summary(scene)
     if mode != 'base':
         data.update(check(root, scene, ship, banks))
         if mode == 'save':
@@ -918,6 +1101,15 @@ def _v18_machines_ok(row):
                for g, (kind, count) in V18_MACHINES.items())
 
 
+def _i16_machines_ok(row):
+    got = row.get('i16_machines')
+    if not isinstance(got, dict) or set(got) != set(I16_MACHINES):
+        return False
+    return all(isinstance(got[g], (list, tuple)) and len(got[g]) == 2
+               and got[g][0] == kind and tuple(got[g][1]) == names
+               for g, (kind, names) in I16_MACHINES.items())
+
+
 def row_ok(name, ref, row):
     if name == 'voidsworn_S10' and isinstance(ref.get('v16_legacy_base'), dict):
         # Pre-merge origin/main still builds the superseded procedural Vigil whose
@@ -929,12 +1121,20 @@ def row_ok(name, ref, row):
     elif name == 'voidsworn_V18' and isinstance(ref.get('v18_legacy_base'), dict):
         parity = (ref['v18_legacy_base'] == row.get('v18_socket_summary')
                   and bool(row.get('v18_sockets_ok')) and _v18_machines_ok(row))
+    elif name == 'ithar_GA1' and isinstance(ref.get('i16_legacy_base'), dict):
+        # Pre-merge origin/main still builds the superseded procedural Aperture whose
+        # machine mesh names and boxes differ from the approved I16-HYBRID sculpt.
+        # Retain socket, seam, and machine-group parity against base while enforcing
+        # the pinned I16-HYBRID payload hashes, machine bounds, and sockets on HEAD.
+        parity = (ref['i16_legacy_base'] == row.get('i16_socket_summary')
+                  and bool(row.get('i16_sockets_ok')) and _i16_machines_ok(row))
     else:
         parity = ref['hardpoints'] == row['hardpoints']
     embrasure_ok = (row.get('watch_embrasure') == V16_WATCH_EMBRASURE
                     if name == 'voidsworn_S10' else True)
     machines_ok = (_v16_machines_ok(row) if name == 'voidsworn_S10'
-                   else _v18_machines_ok(row) if name == 'voidsworn_V18' else True)
+                   else _v18_machines_ok(row) if name == 'voidsworn_V18'
+                   else _i16_machines_ok(row) if name == 'ithar_GA1' else True)
     ok = (parity and embrasure_ok and machines_ok and row['open_bays'] and row['volume'] > 0
           and not row['outside_hull'] and not row['degenerate'] and not row['missed'])
     return parity, ok

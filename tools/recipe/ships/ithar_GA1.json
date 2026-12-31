@@ -11,11 +11,12 @@
  "tune": "",
  "bake": "stack",
  "atlas": 2,
+ "diet": 0,
  "cell": "GA1",
  "outline_gate": 0.9,
  "outline_third_slack": 5,
  "lights": {},
  "light_min_px": 2,
- "notes": "Issue 1415 (R368): built from Ryan's Nov 16 pick V1 on the shared Glasswright kit (tools/blender/kits/ithar, hull.py) in the R337 finish: pearl ribbons, silver edges, glowing mosaic (the hull's emission atlas), cut glowing stones; nothing see-through; no wear. Replaces the Nov 1 hull I16_11.",
+ "notes": "Wave 4B I16-HYBRID (Ryan's pick, Dec 30 2026): one authored mesh from tools/blender/build_sheets/ships/i16_hybrid/. Opus I16_11 ribs, leaf windows and sunk O1 seat; Astra I16_11 open launch galleries and needle prow; the locked 3A almond steering jets of I8_37. Every lit face is a standalone gw_light object. No diet: the triangles are final.",
  "parts": []
 }
