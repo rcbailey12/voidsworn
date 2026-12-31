@@ -2148,15 +2148,6 @@ static func warm_silhouette_shaders() -> Array[Shader]:
 	return SILHOUETTE.warm_shaders()
 
 
-func prepare_silhouette_warm() -> MeshInstance3D:
-	var sample: Mesh = null
-	for raw in meshes:
-		if SILHOUETTE.is_exterior_mesh(raw):
-			sample = (raw as MeshInstance3D).mesh
-			break
-	return SILHOUETTE.make_warm_proxy(sample, false)
-
-
 # Build deduplicated temporary warm proxies for every distinct (vertex_format, mirrored)
 # pair on this ship's exterior hull (Pass 1 writer + Pass 2 reader) and interior writer-only
 # meshes so StageIn.warm_meshes() compiles all stencil pipelines under the load cover.
@@ -4715,11 +4706,6 @@ static func rcs_bore_origins(fac_id: String, hit: Dictionary, out_local: Vector3
 		return fallback
 	var legacy: Array[Vector3] = [base_p]
 	return legacy
-
-
-static func sunward_rcs_bore_origins(hit: Dictionary, out_local: Vector3, hull_len: float,
-		allow_legacy_fallback := true) -> Array[Vector3]:
-	return rcs_bore_origins("sunward", hit, out_local, hull_len, allow_legacy_fallback)
 
 
 # Issue 3140: paired physical RCS bore {p, d} resolver across all 6 factions. Preserves per-bore modeled splayed axes

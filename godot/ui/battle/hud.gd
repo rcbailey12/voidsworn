@@ -748,20 +748,6 @@ func _rebuild() -> void:
 	_layout()
 
 
-# true when the project has been imported (or exported) and the imported data for this file is really there; a project
-# copied without its .godot folder keeps the .import files but not the data, and load() would fail
-static func imported_ok(p: String) -> bool:
-	var ip := p + ".import"
-	if not FileAccess.file_exists(ip):
-		return false
-	for line in FileAccess.get_file_as_string(ip).split("\n"):
-		if line.begins_with("path=") or line.begins_with("path."):
-			var q := line.substr(line.find("\"") + 1)
-			q = q.substr(0, q.find("\""))
-			return q != "" and FileAccess.file_exists(q)
-	return false
-
-
 # the faces whose letter spacing follows the UI scale (Lime Tactical type, glass_shell.gd): made again on a rebuild
 func _scaled_fonts() -> void:
 	font_goth = GS.display(k)
@@ -3199,11 +3185,6 @@ func open_key_bindings(rm := false, on_changed := Callable(), on_close := Callab
 	_kb_on_close = on_close
 	key_bindings_drawer = KeyBindingsDrawer.open(root, k, rm, true, _on_kb_changed, _on_kb_closed)
 	_sync_boss_focus()
-
-
-func close_key_bindings() -> void:
-	if is_key_bindings_open():
-		key_bindings_drawer.close()
 
 
 func _on_kb_changed(overrides: Dictionary) -> void:

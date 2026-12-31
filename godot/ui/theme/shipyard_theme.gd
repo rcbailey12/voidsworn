@@ -166,12 +166,6 @@ func style_command_button(b: Button, k: float, role := "quiet", size_px := 17.0)
 	Kit.wire_sound(b, role)
 
 
-## The yard's one go action (Leave): the kit's chamfered ember go button, as LAUNCH THE CRUSADE and CONFIRM PRIORITY.
-func style_go_button(b: Button, k: float, role := "primary", size_px := 20.0) -> void:
-	T3.go(b, k, size_px)
-	Kit.wire_sound(b, role)
-
-
 ## DRY DOCK, HULL BROKER: the kit's pick (T3.wire_pick), the raised command tab with the ember rim when
 ## picked, exactly as the Admiral Desk's faction tabs and the Career tabs. A little extra side room keeps the R6 tab width.
 func style_tab_button(b: Button, k: float, active: bool) -> void:

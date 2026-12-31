@@ -283,8 +283,7 @@ static func _patch_sample(hull: HULL, patch: PackedInt32Array, hint: Vector3, sk
 	return {"p": points[best], "n": hull.sn[best]} if best >= 0 else {}
 
 
-# Comparison switches are fixed for the process, including the launch timing used by both shot and flight.
-static var _old_launch := OS.get_environment("VS_1379_LAUNCH") == "old"
+# Comparison switch is fixed for the process.
 static var _old_casing := OS.get_environment("VS_1379_OLD") == "1"
 static var _warned_looks := {}   # not GPU: weapon kinds and ids already reported
 
@@ -1563,7 +1562,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 						A.add_mark(fx, "ram_self", 2, A.hull.bow, Vector3(1, 0, 0), Vector3(-1, 0, 0))
 						A.hit_react(fx, kickback, A.hull.bow, Vector3(-1, 0, 0), "hull"))
 			else:
-				var slide_room := 0.30 if lk == "torp" and not _old_launch else 0.0   # torp: room for the 0.7 s slide after the order (the old arm keeps main's timing)
+				var slide_room := 0.30 if lk == "torp" else 0.0   # torp: room for the 0.7 s slide after the order
 				var vent = 0.45 + slide_room + beat * (0.35 if lk == "torp" else 0.12)
 				tf = T0 + vent
 				var spd = (62.0 if lk == "torp" else (85.0 if lk == "rockets" else 55.0)) * fx.unit
@@ -2900,8 +2899,7 @@ static func _launch_dir(mn: Vector3, from: Vector3, to: Vector3) -> Vector3:
 
 static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf: float, ti: float, col: Color, fac: Dictionary, k: float, i: int, intercept: bool, src = null, rhythm: RandomNumberGenerator = null, spread := 1.0, faction := "", pd_ship := "", pd_cue := false, contact := false, vsize := 1.0, target = null, aim := {}, launch_seat := Vector3.INF) -> float:
 	var eng: Color = fac["engine"]
-	var old := _old_launch   # the launch before this change, for before shots only
-	var ej: float = 0.0 if old else float(LAUNCH_EJECT.get(lk, 0.2))
+	var ej: float = float(LAUNCH_EJECT.get(lk, 0.2))
 	var tl := tf - ej   # the hatch opens (the vent delay before tf, 0.75 s for torpedoes and 0.45 s for the rest, is longer than the slide, so this stays after the order)
 	# Keep the actual seat before the muzzle flash's lift, including cached fallback seats.
 	var mouth := {}
@@ -2931,9 +2929,7 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		var p: Vector3 = mouth.get("p", from)
 		var n: Vector3 = mouth.get("n", mn)
 		var d := _launch_dir(n, p, to)
-		if old:
-			_vent(fx, p + n * 0.6 * k, n, tl, 3.2 * k, 0.35, eng, 0.8, n * 4.0 * k, 0.7, 1.0, 2, src)
-		elif LAYERS.mod("muzzle") != null:
+		if LAYERS.mod("muzzle") != null:
 			LAYERS.mod("muzzle").hatch(fx, lk, p, n, d, tl, k, faction, src)
 		else:
 			if lk != "torp" or _torp_hatch_fx(fx, p, n, d, tl, k, faction, src).a <= 0.0:
@@ -2947,7 +2943,7 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 	if contact:
 		last += float(burst.back()["phase"]) * 0.03
 	var dist := from.distance_to(to)
-	var trail_layer = LAYERS.mod("trail") if not old else null
+	var trail_layer = LAYERS.mod("trail")
 	# Issue 4197: every faction's torpedo burns the authored wpn_trail_exhaust_plume wake, tinted by its own engine colour
 	# (violet Eclipse, blue-white Directorate, bile Chorus), instead of the code-drawn trail ribbon of issue 1988. On Low,
 	# where the combat cards are not loaded, every faction alike leaves the baked cool puffs at the Low cadence, never a ribbon.
@@ -2957,7 +2953,7 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		var t0 = tf + float(shot["phase"]) * 0.07
 		var pulse := float(shot["size"])
 		var pk := k * pulse
-		var round_size := 1.0 if old else float(ROUND_SIZE.get(lk, 1.0))
+		var round_size := float(ROUND_SIZE.get(lk, 1.0))
 		var rk := pk * round_size
 		# R504: cap the drawn torpedo for the small tubes. k already carries the volley's variation size (vsize, _shot), so the
 		# cap applies to the product of both sizes, the final drawn scale (Codex sol and Artoo on PRs 2446 and 2489). Torpedoes
@@ -2966,40 +2962,34 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		# accented torpedo never trails an uncapped wake behind a capped body (Neon on PR 2489).
 		var body_scale: float = rk
 		var drawn_pulse := vsize * pulse
-		if lk == "torp" and not old:
+		if lk == "torp":
 			var vs := maxf(vsize, 0.001)
 			drawn_pulse = minf(vs * pulse, TORP_PULSE_CAP)
 			body_scale = (k / vs) * drawn_pulse * round_size
 		# rockets leave a rack: each one from its own cell, a little apart
-		var cell: Vector3 = Vector3.ZERO if old else fx.rdir() * (0.35 * k if lk == "rockets" else 0.0)   # old: no extra draw, main's seeded paths
+		var cell: Vector3 = fx.rdir() * (0.35 * k if lk == "rockets" else 0.0)
 		# Spread lies in the plane of the real opening, never on a neighbouring plate.
 		cell = cell.slide(rack_axis).limit_length(rack_radius * 0.85)
 		var l0: Vector3 = from + cell
 		var e0: Vector3 = l0 + ed * float(LAUNCH_PUSH.get(lk, 1.6)) * pk * fx.unit
 		var lead := clampf(dist * 0.32, 3.0 * k, 14.0 * k)
-		var mid: Vector3
-		if old:   # main's draws in main's order, so the before clip keeps main's seeded flight paths
-			e0 = from
-			var side_old = mn * (6.0 + fx.rng.randf() * 4.0) * k + fx.rdir() * (3.0 if lk == "rockets" else 1.0) * k * spread
-			mid = from.lerp(to, 0.45) + side_old + Vector3(0, (3.0 + fx.rng.randf() * 3.0) * k, 0)
-		else:
-			# Issue 1713 (Ryan, Nov 22: "torpedoes all seem to go up and then down ... I'd think we'd keep it flat"): the middle
-			# point sits on the straight line from ignition to the target, with sideways scatter only, so the round levels off
-			# at ignition and flies flat instead of carrying the tube's climb a third of the way and diving.
-			var side: Vector3 = fx.rdir() * (3.0 if lk == "rockets" else 1.0) * k * spread
-			side.y = 0.0
-			var reach := maxf(e0.distance_to(to), 0.001)
-			# Issue 3112: the flight leaves along the tube's own heading (level), so the round does not snap round at
-			# ignition, and bends onto the target. The control point sits at most halfway, so the drive never slows
-			# toward the end of a short shot. Its height stays on the straight slope to the target (flat, 1713).
-			var span := minf(lead, 0.5 * reach)
-			var heading := Vector3(ed.x, 0.0, ed.z)
-			if heading.length() < 1e-4:
-				heading = Vector3(to.x - e0.x, 0.0, to.z - e0.z)
-			heading = heading.normalized() if heading.length() > 1e-4 else Vector3.RIGHT
-			mid = e0 + heading * span + side
-			mid.y = lerpf(e0.y, to.y, span / reach)
-		var scatter: Vector3 = fx.rdir() * 0.6 * (k if old else rk) if lk == "rockets" else Vector3.ZERO
+		# Issue 1713 (Ryan, Nov 22: "torpedoes all seem to go up and then down ... I'd think we'd keep it flat"): the middle
+		# point sits on the straight line from ignition to the target, with sideways scatter only, so the round levels off
+		# at ignition and flies flat instead of carrying the tube's climb a third of the way and diving.
+		var side: Vector3 = fx.rdir() * (3.0 if lk == "rockets" else 1.0) * k * spread
+		side.y = 0.0
+		var reach := maxf(e0.distance_to(to), 0.001)
+		# Issue 3112: the flight leaves along the tube's own heading (level), so the round does not snap round at
+		# ignition, and bends onto the target. The control point sits at most halfway, so the drive never slows
+		# toward the end of a short shot. Its height stays on the straight slope to the target (flat, 1713).
+		var span := minf(lead, 0.5 * reach)
+		var heading := Vector3(ed.x, 0.0, ed.z)
+		if heading.length() < 1e-4:
+			heading = Vector3(to.x - e0.x, 0.0, to.z - e0.z)
+		heading = heading.normalized() if heading.length() > 1e-4 else Vector3.RIGHT
+		var mid := e0 + heading * span + side
+		mid.y = lerpf(e0.y, to.y, span / reach)
+		var scatter: Vector3 = fx.rdir() * 0.6 * rk if lk == "rockets" else Vector3.ZERO
 		var end := to if contact or bool(aim.get("burst", false)) else to + scatter
 		var stop: float = last if contact else ti + float(shot["phase"]) * 0.03
 		# Issue 1988 (R372): Eclipse torpedoes stay strictly violet with zero orange style-3 sparkle while preserving
@@ -3040,12 +3030,7 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		if contact:
 			var axis := (to - mid).normalized()
 			p["axis"] = axis if axis.length_squared() > 0.5 else (to - from).normalized()
-		if not old:
-			_ordnance_layers(node, false)
-		if old:
-			p.erase("lt")
-			if lk != "star":
-				_kit_trail_start(fx, p, fac)
+		_ordnance_layers(node, false)
 		if intercept:
 			p["dead_at"] = lerpf(t0, float(p["t1"]), 0.62)
 			_pd_fire(fx, p, fx.ship(pd_ship) if pd_ship != "" else null, pd_cue and j == 0)
@@ -3528,7 +3513,7 @@ const PROJECTILE_IDLE_CAP := 16   # per body style, enough to keep a four-by-fou
 
 static func _projectile_key(lk: String, faction: String) -> String:
 	var key := "%s|%s|%s" % [lk, faction, str(_old_casing)]
-	if lk == "star" and not _old_launch:
+	if lk == "star":
 		if LAYERS.on("body"):
 			key += "|baked_body"
 		if LAYERS.on("trail"):
@@ -3573,7 +3558,7 @@ static func _make_projectile_body(fx, lk: String, faction: String, key: String) 
 			body.mesh = _casing(fx, lk == "rockets")
 		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(body)
-	if lk == "star" and not _old_launch:
+	if lk == "star":
 		var body_layer = LAYERS.mod("body")
 		if body_layer != null: body_layer.build_star(fx, node)
 		if node.has_meta("baked_body"):
