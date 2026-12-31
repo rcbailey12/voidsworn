@@ -3894,11 +3894,12 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 		if jt(w.get("acid")):
 			t["st"]["acid"] = 2; _combat_status(t, "acid", origin)
 			_emit_status_apply(t, "acid", 2, 4.0)
-	if jt(of.get("pyre")) and not jt(t.get("isSq")) and t["hp"] < t["maxHp"] / 2.0:
-		var had_pyre := jt(t.get("pyre"))
-		t["pyre"] = true
-		if not had_pyre: _emit_status_apply(t, "pyre", 0, 1.0)
+	var was_below_half: bool = t["hp"] < t["maxHp"] / 2.0
 	var combat_hit := _take_hull(t, loss, origin, true, shield_applied)
+	if jt(of.get("pyre")) and not jt(t.get("isSq")) and (was_below_half or (t["hp"] > 0 and t["hp"] < t["maxHp"] / 2.0)):
+		var had_pyre: bool = jt(t.get("pyre"))
+		t["pyre"] = true
+		if not had_pyre and t["hp"] > 0: _emit_status_apply(t, "pyre", 0, 1.0)
 	if att != null: att["dealt"] += hull
 	var applied: float = loss.applied
 	if (hull > 0 or absorbed > 0) and att != null and att.get("side") == "player" and t["side"] == "enemy" and not jt(t.get("isSq")) and B != null:   # issue 1653 marks: any landed hit, shields or hull
@@ -7818,7 +7819,9 @@ func runCommand(side, c, tier) -> bool:
 		var mendBest = 0.0; var mendShip = null   # issue 1651 Mending rider
 		var patched = null   # the weld ship, once the Vesh rider has patched it
 		for u in caps(side):
-			if jt(u.get("burning")): logm(String(u["name"]) + " is burning and cannot repair itself.", "e"); continue
+			if jt(u.get("burning")) or jt(u.get("pyre")):
+				logm(String(u["name"]) + (" is burning and cannot repair itself." if jt(u.get("burning")) else " is marked by Pyre and cannot repair itself."), "e")
+				continue
 			var amt = rp
 			if p and tenth != null and is_same(u, chosen): amt = rp * 3.0
 			if p and ninth != null and is_same(u, chosen): amt += rp   # issue 4567: the archived ship gains a second repair and no other ship pays for it
@@ -8399,10 +8402,10 @@ func canAbility(u) -> bool:
 		for w in u["weapons"]:
 			if w["k"] == "torp" and not jt(w.get("off")) and gt(w.get("cdLeft"), 0): return true
 		return false
-	if ab == "regrow": return not jt(u.get("burning")) and u["hp"] < u["maxHp"]
+	if ab == "regrow": return not jt(u.get("burning")) and not jt(u.get("pyre")) and u["hp"] < u["maxHp"]
 	if ab == "reclaim":
 		for x in alive(u["side"]):
-			if not jt(x.get("isSq")) and not jt(x.get("burning")) and hdist(x, u) <= 3 and x["hp"] < x["maxHp"]: return true
+			if not jt(x.get("isSq")) and not jt(x.get("burning")) and not jt(x.get("pyre")) and hdist(x, u) <= 3 and x["hp"] < x["maxHp"]: return true
 		return false
 	if ab == "blink": return blinkHexes(u).size() > 0
 	if ab == "ionpulse":
@@ -8558,7 +8561,7 @@ func _useAbility_raw(u, arg = null) -> bool:
 	if a == "reclaim":
 		var ts = []
 		for x in alive(u["side"]):
-			if not jt(x.get("isSq")) and not jt(x.get("burning")) and hdist(x, u) <= 3 and x["hp"] < x["maxHp"]: ts.append(x)
+			if not jt(x.get("isSq")) and not jt(x.get("burning")) and not jt(x.get("pyre")) and hdist(x, u) <= 3 and x["hp"] < x["maxHp"]: ts.append(x)
 		JSM.ssort(ts, func(p, q): return float(p["hp"]) / p["maxHp"] - float(q["hp"]) / q["maxHp"])
 		var links := 2 if _hullCp(u) >= 6 else 1
 		for t in ts.slice(0, links):
@@ -9696,7 +9699,7 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 	if (pre or (aim and z0(u.get("hexMoved")) > 0)) and u.get("ab") == "reclaim" and abilityUseful(u):
 		var any = false
 		for x in alive("enemy"):
-			if aim and jt(x.get("burning")): continue
+			if (aim and jt(x.get("burning"))) or jt(x.get("pyre")): continue
 			if not jt(x.get("isSq")) and hdist(x, u) <= 3 and x["hp"] < x["maxHp"] * 0.6: any = true; break
 		if any: useAbility(u)
 	# Issue 1447: judge the real R246 pools (shp), not the four per-side catches (about 2.35 x the pool), and also check from the

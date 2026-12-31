@@ -1426,6 +1426,8 @@ func _boon_has_room(derived: Dictionary, fx: Dictionary) -> bool:
 	for key in fx:
 		if with_boon[key] <= z0(current.get(key)): continue
 		if key == "bastion" and derived["shMax"] <= 0: continue
+		if key == "armor" and float(derived["armor"]) >= 0.6 - 1e-6: continue
+		if key == "ev" and float(derived["ev"]) >= 45.0 - 1e-6: continue
 		# Hot Tubes can hit the weapon's reload floor before the stacked bonus cap.
 		if key == "torpCd" and not derived["weapons"].any(func(w): return w["k"] == "torp" and w["cd"] > 1): continue
 		return true
@@ -1831,9 +1833,16 @@ func _refit_adds(sh: Dictionary, m: String) -> bool:
 	if m == "impact_bracing" and _ram_recoil_immune(sh): return false   # issue 4212: no recoil left to cut
 	var mfx = MODULES[m].get("fx")
 	if not (mfx is Dictionary) or mfx.is_empty(): return true
-	var cur: Dictionary = derive(sh)["fx"] if _is_full_ship(sh) else sumFx(sh["mods"].map(func(x): return MODULES.get(x, {}).get("fx")))
+	var full: bool = _is_full_ship(sh)
+	var derived: Dictionary = derive(sh) if full else {}
+	var cur: Dictionary = derived["fx"] if full else sumFx(sh["mods"].map(func(x): return MODULES.get(x, {}).get("fx")))
 	var nxt := sumFx([cur, mfx])
-	return mfx.keys().any(func(k): return float(z0(nxt.get(k))) > float(z0(cur.get(k))) + 1e-9)
+	for k in mfx.keys():
+		if float(z0(nxt.get(k))) <= float(z0(cur.get(k))) + 1e-9: continue
+		if full and k == "armor" and float(derived["armor"]) >= 0.6 - 1e-6: continue
+		if full and k == "ev" and float(derived["ev"]) >= 45.0 - 1e-6: continue
+		return true
+	return false
 # derive() reads these. A yard probe or a catalog card may hold only a hull and its refits.
 func _is_full_ship(sh: Dictionary) -> bool:
 	return sh.has("uid") and HULLS.has(sh.get("tpl")) and sh.get("cap") is Dictionary and sh["cap"].has("perks")
