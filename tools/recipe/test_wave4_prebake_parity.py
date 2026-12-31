@@ -545,5 +545,66 @@ class Wave4PrebakeParityTests(unittest.TestCase):
         with patch.dict(os.environ, {**clean, 'R209_SHIP': str(ROOT / 'tools' / 'recipe' / 'ships' / 'ithar_CD5.json')}):
             self.assertIsNone(st.for_ship('I8_37'))
 
+    def test_v1br_hybrid_payload_and_finish_parity(self):
+        import importlib.util
+        sheet_path = ROOT / 'tools' / 'blender' / 'build_sheets' / 'ships' / 'voidsworn_S8.py'
+        with patch.dict(sys.modules, {'numpy': None}):
+            sp = importlib.util.spec_from_file_location('voidsworn_S8_no_np', sheet_path)
+            mod_no_np = importlib.util.module_from_spec(sp); sp.loader.exec_module(mod_no_np)
+            self.assertIsNone(mod_no_np.np)
+            self.assertEqual(len(mod_no_np.HYBRID_FILES), 8)
+            with self.assertRaises(ModuleNotFoundError):
+                mod_no_np.payload()
+
+        sheets_dir = str(ROOT / 'tools' / 'blender' / 'build_sheets')
+        with patch.object(sys, 'path', [sheets_dir, *sys.path]):
+            s8 = importlib.import_module('ships.voidsworn_S8')
+        for rel in s8.HYBRID_FILES:
+            shard = ROOT / 'tools' / 'blender' / 'build_sheets' / 'ships' / rel
+            self.assertTrue(shard.is_file(), rel)
+            self.assertLessEqual(shard.stat().st_size, 2 * 1024 * 1024, rel)
+        rows = s8.payload()
+        ext = [r for r in rows if r['role'] != 'interior']
+        ins = [r for r in rows if r['role'] == 'interior']
+        ntris = lambda r: len(r['F']) + int((r['F'][:, 3] >= 0).sum())
+        ext_tris, in_tris = sum(map(ntris, ext)), sum(map(ntris, ins))
+        self.assertEqual((len(ext), len(ins), ext_tris, in_tris, ext_tris + in_tris), (437, 57, 416086, 40856, 456942))
+        self.assertEqual(s8.TRIANGLES, 456942)
+        st = STACKS['voidsworn']
+        covered = set(st.ZONES) | set(st.GLOW)
+        self.assertEqual({r['zone'] for r in ext} - covered, set())
+        glow_rows = [r for r in ext if r['zone'] in st.GLOW]
+        self.assertEqual((len(glow_rows), sum(map(ntris, glow_rows))), (30, 6392))
+        by_zone = {}
+        for r in glow_rows:
+            by_zone[r['zone']] = by_zone.get(r['zone'], 0) + 1
+        self.assertEqual(by_zone, {'ember': 12, 'glow': 7, 'sun_tip': 7, 'sun_window': 4})
+
+        # Verify paint_stack.split isolates all 30 standalone glow objects without dropping any glow faces.
+        mock_objs = [_Obj(r['name'].replace('_bezel_', '_recess_frame_'), r['role'], r['zone'], part_kind=r['kind'])
+                     for r in rows]
+        for o, r in zip(mock_objs, rows):
+            o.data.polygons = _Polys(range(ntris(r)))
+        prev_glow = set(PS.GLOW_ZONES)
+        try:
+            PS.GLOW_ZONES = set(st.GLOW)
+            H, P, G, I = PS.split(NS(objects=mock_objs))
+        finally:
+            PS.GLOW_ZONES = prev_glow
+        self.assertEqual((len(H) + len(P) + len(G), len(G), len(I), sum(len(o.data.polygons) for o in G)),
+                         (437, 30, 57, 6392))
+
+        clean = dict(R209_LOOK_VARIANT='', R209_PAINT_VARIANT='', R209_STAGE1='')
+        recipe_path = ROOT / 'tools' / 'recipe' / 'ships' / 'voidsworn_S8.json'
+        recipe = json.loads(recipe_path.read_text(encoding='utf-8'))
+        self.assertEqual((recipe['ship'], recipe['game_ship'], recipe['game_code'], recipe['sheet'],
+                          recipe['hull'], recipe['bake'], recipe['atlas'], recipe['cell']),
+                         ('voidsworn_S8', 'ascendant', 'V1b_r_23', 'voidsworn_S8', 'sheet_hull', 'stack', 2, 'S8'))
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(recipe_path)}):
+            prof = st.for_ship('V1b_r_23')
+            self.assertEqual(st.ship_code(), 'V1b')
+            self.assertEqual(prof.BASE_COLOR_FACTOR, {'hull': (0.25, 0.25, 0.25), 'parts': (0.31, 0.31, 0.31)})
+            self.assertTrue(_W4_SUN(prof))
+
 
 if __name__ == '__main__': unittest.main()

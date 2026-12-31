@@ -119,6 +119,17 @@ D22_MACHINES = {
                    'T2_turn_shade', 'T2_turn_shade2')),
 }
 D22_NON_MACHINE_KINDS = frozenset(('core', 'corewin'))
+# Approved V1b_r_23 Daybreak hybrid machine groups (matches tools/blender/kits/voidsworn/parts.py MACHINES)
+# on voidsworn_S8.
+V1BR_MACHINES = {
+    'E1': ('engine', 7), 'E2': ('engine', 7),
+    'F1': ('gun', 24), 'F2': ('gun', 24),
+    'P1': ('gun', 8), 'P2': ('gun', 8), 'P3': ('gun', 8), 'P4': ('gun', 8), 'P5': ('gun', 8),
+    'Q0': ('thruster', 8), 'Q1': ('thruster', 8), 'Q2': ('thruster', 8), 'Q3': ('thruster', 8),
+    'S1': ('gun', 8), 'S2': ('gun', 8), 'S3': ('gun', 8), 'S4': ('gun', 8), 'S5': ('gun', 8),
+    'T1': ('gun', 26), 'T2': ('gun', 26),
+}
+V1BR_NON_MACHINE_KINDS = frozenset(('fitting', 'radiator'))
 
 
 def snapshot(scene):
@@ -998,6 +1009,72 @@ def check_d22_interior_and_machines(root, scene, inside, ribs):
     )
 
 
+def _v1br_socket_summary(scene):
+    """JSON-native summary of V1b_r_23 sockets, seams, and machine groups for pre-merge base parity."""
+    summary = _v16_socket_summary(scene)
+    # Legacy procedural Daybreak named thruster groups Q1p/Q1s/Q2p/Q2s; V1b_r_23 hybrid names them Q0..Q3.
+    summary['machines'] = sorted('Q' if m.startswith('Q') else m for m in summary['machines'])
+    return summary
+
+
+def check_v1br_machines_and_sockets(root, scene):
+    """Validate frozen V1b_r_23 payload hashes, machine ownership, bounds, and socket/seam records."""
+    import numpy as np
+    from mathutils import Vector
+
+    sheets_dir = str(root / 'tools/blender/build_sheets')
+    if sheets_dir not in sys.path:
+        sys.path.insert(0, sheets_dir)
+    from ships import voidsworn_S8
+
+    rows = voidsworn_S8.payload()
+    scale_factor = float(scene['r209_scale']) if _scene_has(scene, 'r209_scale') else 1.0
+    exp_machines = {}
+    exp_bounds = {}
+    for row in rows:
+        if row['role'] != 'interior' and row['kind'] in ('gun', 'engine', 'thruster', 'spinal'):
+            ob_name = row['name'].replace('_bezel_', '_recess_frame_')
+            exp_machines.setdefault(row['grp'], [row['kind'], []])[1].append(ob_name)
+            pts = row['V'].astype(np.float64) * scale_factor
+            exp_bounds[ob_name] = (pts.min(axis=0), pts.max(axis=0))
+
+    machines = {}
+    for ob in scene.objects:
+        if ob.type != 'MESH' or ob.get('role') == 'interior':
+            continue
+        grp = str(ob.get('grp') or ob.name)
+        if grp == 'hull' or ob.get('role') == 'hull':
+            assert not ob.get('machine'), f'voidsworn_S8: hull mesh {ob.name} must not have machine=1'
+            continue
+        kind = ob.get('part_kind')
+        if ob.get('machine'):
+            assert kind in ('gun', 'engine', 'thruster', 'spinal'), (ob.name, kind)
+            assert ob.name in exp_bounds, (ob.name, grp)
+            corners = np.array([tuple(ob.matrix_world @ Vector(p)) for p in ob.bound_box], dtype=np.float64)
+            lo, hi = corners.min(axis=0), corners.max(axis=0)
+            exp_lo, exp_hi = exp_bounds[ob.name]
+            assert (np.allclose(lo, exp_lo, atol=1e-4) and np.allclose(hi, exp_hi, atol=1e-4)), (
+                ob.name, lo, hi, exp_lo, exp_hi)
+            prev = machines.setdefault(grp, [kind, []])
+            assert prev[0] == kind, (grp, prev[0], kind)
+            prev[1].append(ob.name)
+        else:
+            assert ob.get('machine') == 0 and kind in V1BR_NON_MACHINE_KINDS, (ob.name, ob.get('machine'), kind)
+
+    got = {g: [k, sorted(names)] for g, (k, names) in sorted(machines.items())}
+    expected = {g: [k, sorted(names)] for g, (k, names) in sorted(exp_machines.items())}
+    assert got == expected, f'voidsworn_S8 machine groups mismatch: got {sorted(got)}, expected {sorted(expected)}'
+    assert {g: (k, len(names)) for g, (k, names) in got.items()} == V1BR_MACHINES, got
+
+    has_sockets = _scene_has(scene, 'r209_hp')
+    socket_summary = None
+    if has_sockets:
+        for key in ('r209_hp', 'r209_guns', 'r209_points', 'r209_t_paths', 'r209_l_lines', 'r209_t_lines'):
+            assert _scene_has(scene, key), f'voidsworn_S8: missing scene key {key}'
+        socket_summary = _v1br_socket_summary(scene)
+    return {g: [k, len(names)] for g, (k, names) in got.items()}, socket_summary, has_sockets
+
+
 def check(root, scene, ship, banks=0):
     import bmesh
     import numpy as np
@@ -1080,6 +1157,7 @@ def check(root, scene, ship, banks=0):
     v18_check = check_v18_machines_and_sockets(root, scene) if ship['ship'] == 'voidsworn_V18' else None
     i16_check = check_i16_machines_and_sockets(root, scene) if ship['ship'] == 'ithar_GA1' else None
     i11_check = check_i11_machines_and_sockets(root, scene) if ship['ship'] == 'ithar_GL1' else None
+    v1br_check = check_v1br_machines_and_sockets(root, scene) if ship['ship'] == 'voidsworn_S8' else None
     if ship['ship'] == 'deathless_E11':
         assert triangles == D22_INTERIOR_TRIS, f'deathless_E11: expected {D22_INTERIOR_TRIS} interior tris, got {triangles}'
         d22_info = check_d22_interior_and_machines(root, scene, inside, ribs)
@@ -1101,6 +1179,8 @@ def check(root, scene, ship, banks=0):
             else:
                 bays = {ob['dress_of'] for ob in inside if ob.get('bay_member') == 'portal'}
                 assert bays
+            if ship['ship'] == 'voidsworn_S8':
+                assert len(inside) == 57 and triangles == 40856, (len(inside), triangles)
             if ship['ship'] == 'voidsworn_V17':
                 assert {'in_fire_control_port', 'in_fire_control_stbd'} <= bays
                 assert 'in_deck_fire_control' not in scene.objects
@@ -1120,6 +1200,12 @@ def check(root, scene, ship, banks=0):
             result['v18_sockets_ok'] = v18_sockets_ok
             if v18_socket_summary is not None:
                 result['v18_socket_summary'] = v18_socket_summary
+        if v1br_check is not None:
+            v1br_machines, v1br_socket_summary, v1br_sockets_ok = v1br_check
+            result['v1br_machines'] = v1br_machines
+            result['v1br_sockets_ok'] = v1br_sockets_ok
+            if v1br_socket_summary is not None:
+                result['v1br_socket_summary'] = v1br_socket_summary
         return result
     if ship['ship'] == 'ithar_GA1':
         assert ribs, 'ithar_GA1: missing structural gw_in_frame ribs'
@@ -1239,6 +1325,8 @@ def worker(args):
         data['i11_legacy_base'] = _v16_socket_summary(scene)
     if mode == 'base' and recipe == 'deathless_E11' and 'E11_lid_upper_shade' not in scene.objects:
         data['d22_legacy_base'] = _d22_socket_payload(scene)
+    if mode == 'base' and recipe == 'voidsworn_S8' and 'S8_nova_plates_sun_gold' not in scene.objects:
+        data['v1br_legacy_base'] = _v1br_socket_summary(scene)
     if mode != 'base':
         data.update(check(root, scene, ship, banks))
         if mode == 'save':
@@ -1345,6 +1433,15 @@ def _d22_legacy_parity(ref_payload, row_payload):
     return True
 
 
+def _v1br_machines_ok(row):
+    got = row.get('v1br_machines')
+    if not isinstance(got, dict) or set(got) != set(V1BR_MACHINES):
+        return False
+    return all(isinstance(got[g], (list, tuple)) and len(got[g]) == 2
+               and got[g][0] == kind and got[g][1] == count
+               for g, (kind, count) in V1BR_MACHINES.items())
+
+
 def row_ok(name, ref, row):
     if name == 'voidsworn_S10' and isinstance(ref.get('v16_legacy_base'), dict):
         # Pre-merge origin/main still builds the superseded procedural Vigil whose
@@ -1377,6 +1474,9 @@ def row_ok(name, ref, row):
         # pinned D22-HYBRID machine ownership on HEAD.
         parity = (_d22_legacy_parity(ref['d22_legacy_base'], row.get('d22_socket_payload'))
                   and _d22_machines_ok(row))
+    elif name == 'voidsworn_S8' and isinstance(ref.get('v1br_legacy_base'), dict):
+        parity = (ref['v1br_legacy_base'] == row.get('v1br_socket_summary')
+                  and bool(row.get('v1br_sockets_ok')) and _v1br_machines_ok(row))
     else:
         parity = ref['hardpoints'] == row['hardpoints']
     embrasure_ok = (row.get('watch_embrasure') == V16_WATCH_EMBRASURE
@@ -1386,6 +1486,7 @@ def row_ok(name, ref, row):
                    else _i16_machines_ok(row) if name == 'ithar_GA1'
                    else _i11_machines_ok(row) if name == 'ithar_GL1'
                    else _d22_machines_ok(row) if name == 'deathless_E11'
+                   else _v1br_machines_ok(row) if name == 'voidsworn_S8'
                    else True)
     ok = (parity and embrasure_ok and machines_ok and row['open_bays'] and row['volume'] > 0
           and not row['outside_hull'] and not row['degenerate'] and not row['missed'])
