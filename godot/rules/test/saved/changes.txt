@@ -1,10 +1,70 @@
-Saved manifest before: 681fa44bc8dcf8d12178ff9c508de291b0d3cd022e3f0373ef7a033d9abdd74f
-Saved manifest after: 19e5e5b4efd7ef82fe45ddb7bc7c7c80a7e55f4aa094797a5050feae67b13373
+Saved manifest before: 19e5e5b4efd7ef82fe45ddb7bc7c7c80a7e55f4aa094797a5050feae67b13373
+Saved manifest after: b94c03c5073463fddfbbe0a2ad7cf6585b7452bb6d535e0fef6f149728beb4ea
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
+FAIL battle s7
+  turn 0, round 1, after tick player; unit x015 (enemy h_picket)
+  state.units[10].ab: <missing> -> "evasive"
+  later changed records: 403; total records: 402 -> 404
+FAIL battle s9
+  turn 0, round 1, after tick player; unit x010 (enemy d_jackal)
+  state.units[5].facing: 2 -> 1
+  later changed records: 376; total records: 354 -> 377
+FAIL battle s10
+  turn 0, round 1, after tick player; unit x010 (enemy b_spitter)
+  state.units[5].aim: 0 -> 6
+  later changed records: 260; total records: 261 -> 235
+FAIL battle s20
+  turn 0, round 1, after tick player; unit x010 (enemy h_picket)
+  state.units[6]: <missing> -> {"ab":"evasive","abCd":0,"aim":0,"armor":"d:3fb999999999999a","boss":false,"braced":false,"cls":"Frigate","cov":["d:3feb333333333333","d:3fe3333333333334","d:3fdccccccccccccd","...
+  later changed records: 107; total records: 108 -> 88
+FAIL battle s24
+  turn 0, round 1, after tick player; unit x019 (enemy h_interdictor)
+  state.units[12].aim: 0 -> 6
+  later changed records: 411; total records: 391 -> 412
+FAIL battle s25
+  turn 0, round 1, after tick player; unit x014 (enemy h_interdictor)
+  state.units[8].aim: 0 -> 6
+  later changed records: 435; total records: 436 -> 432
+FAIL battle s34
+  turn 0, round 1, after tick player; unit x014 (enemy b_spitter)
+  state.units[9].ab: "frenzy" -> "regrow"
+  later changed records: 179; total records: 180 -> 175
+FAIL battle s35
+  turn 0, round 1, after tick player; unit x017 (enemy c_raider)
+  state.units[11].aim: 8 -> 14
+  later changed records: 282; total records: 283 -> 256
+FAIL battle s36
+  turn 0, round 1, after tick player; unit x019 (player bomber)
+  state.units[10].id: "x018" -> "x019"
+  later changed records: 491; total records: 492 -> 462
+FAIL battle s37
+  turn 0, round 1, after tick player; unit x09 (enemy warden)
+  state.units[4].aim: 0 -> 6
+  later changed records: 303; total records: 257 -> 304
+FAIL battle s38
+  turn 0, round 1, after tick player; unit x014 (enemy h_interdictor)
+  state.units[8].aim: 6 -> 12
+  later changed records: 163; total records: 164 -> 102
+FAIL battle s39
+  turn 0, round 1, after tick player; unit x020 (enemy d_scythe)
+  state.units[13].ab: <missing> -> "phase"
+  later changed records: 408; total records: 409 -> 366
+FAIL battle s40
+  turn 0, round 1, after tick player; unit x011 (enemy b_spitter)
+  state.units[6].facing: 1 -> 0
+  later changed records: 288; total records: 289 -> 260
+FAIL battle s41
+  turn 0, round 1, after tick player; unit x010 (enemy h_interdictor)
+  state.units[5].aim: 0 -> 6
+  later changed records: 250; total records: 250 -> 251
+FAIL battle s47
+  turn 0, round 1, after tick player; unit x08 (enemy h_picket)
+  state.units[5]: <missing> -> {"ab":"evasive","abCd":0,"aim":0,"armor":"d:3fb999999999999a","boss":false,"braced":false,"cls":"Frigate","cov":["d:3feb333333333333","d:3fe3333333333334","d:3fdccccccccccccd","...
+  later changed records: 106; total records: 107 -> 102
 FAIL battle s1480
-  turn 0, round 1, after tick player; unit x011 (enemy h_boss)
-  state.units[5].armor: 0.4 [d:3fd999999999999a] -> 0.3 [d:3fd3333333333333]
-  later changed records: 279; total records: 280 -> 207
-FAIL: saved Godot results; 380 battles checked, 1 changed, 0 other files changed, 1 failures; 79.777 s
+  turn 0, round 1, after tick player; unit x014 (enemy h_vanguard)
+  state.units[8].aim: 0 -> 6
+  later changed records: 206; total records: 207 -> 207
+FAIL: saved Godot results; 380 battles checked, 16 changed, 0 other files changed, 16 failures; 25.189 s

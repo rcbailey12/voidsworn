@@ -7,7 +7,7 @@ extends SceneTree
 #      SHADOW_CASTING_SETTING_ON on all large blockers, scorched rocks, and >= 2.0m rocks.
 #   4. Major gameplay shadow invariant: ship hull/body/turret meshes (ShipView, excluding UI drop/ring/marker
 #      helpers), board hulks, and world blocker asteroids retain SHADOW_CASTING_SETTING_ON.
-#   5. main.gd time-sliced 6-ship title backdrop staging across frames, load_rules() error teardown,
+#   5. main.gd time-sliced 7-ship title backdrop staging across frames, load_rules() error teardown,
 #      early-cancel safety, and independent threaded-load drain for cancelled prefetches and planet warmup.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -21,7 +21,7 @@ const WING := preload("res://render/squadron_wing.gd")
 const SHIP_VIEW := preload("res://render/ship_view.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
-# The pinned title backdrop: this enemy at this battle seed brings three ships against your three.
+# The pinned title backdrop: this enemy at this battle seed brings four ships against your three.
 const SHOWCASE_FAC := "hullbreakers"
 const SHOWCASE_SEED := 4311
 
@@ -424,13 +424,13 @@ func _test_title_backdrop_time_slicing_and_ship_shadows() -> void:
 	main.allow_showcase = true
 	main.settings["quality"] = "high"
 
-	# 1. Complete staged build of the 6-ship title backdrop across multiple frames.
+	# 1. Complete staged build of the 7-ship title backdrop across multiple frames.
 	await main._start_showcase()
 	var sc = main.showcase
 	_check(main.showcase_stage_slices >= 4,
-		"title 6-ship backdrop stages across multiple frame slices (slices=%d)" % main.showcase_stage_slices)
+		"title 7-ship backdrop stages across multiple frame slices (slices=%d)" % main.showcase_stage_slices)
 	var fleet: int = sc.api.view()["units"].size() if is_instance_valid(sc) and sc.api != null else 0
-	_check(fleet == 6 and str(sc.args["fac"]) == SHOWCASE_FAC, "the pinned title battle has six ships (%d)" % fleet)
+	_check(fleet == 7 and str(sc.args["fac"]) == SHOWCASE_FAC, "the pinned title battle has seven ships (%d)" % fleet)
 	_check(sc != null and is_instance_valid(sc) and sc.showcase_ready and sc.views.size() == fleet,
 		"title backdrop finishes ready with full fleet (views=%d of %d)" % [sc.views.size() if is_instance_valid(sc) else 0, fleet])
 
@@ -458,7 +458,7 @@ func _test_title_backdrop_time_slicing_and_ship_shadows() -> void:
 				ship_meshes += 1
 				if m.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
 					ship_shadows_on += 1
-	# Two of the six showcase units can be squadrons.
+	# Two of the seven showcase units can be squadrons.
 	_check(ship_meshes >= 4 and ship_shadows_on == ship_meshes,
 		"all ship hull/body/turret meshes keep SHADOW_CASTING_SETTING_ON (%d/%d; UI helpers skipped=%d)" % [ship_shadows_on, ship_meshes, ui_helpers_seen])
 
