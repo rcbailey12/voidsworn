@@ -2058,7 +2058,7 @@ func nodeFaction(n) -> String:
 
 # ---------------- battle.js helpers the campaign uses ----------------
 func rollBattleEvent(cfg, force) -> Variant:
-	if cfg == null or (cfg.get("teachingGate") == true and cfg.get("teachingBattle") == 1) or cfg.get("kind") == "boss": return null
+	if cfg == null or (cfg.get("teachingGate") == true and cfg.get("teachingBattle") == 1) or (cfg is Dictionary and BattleAPI.RulesScript.is_boss_battle(cfg)): return null
 	if cfg.get("teachingGate") == true and cfg.get("teachingBattle") == 2: force = "reinf_enemy"
 	if not jt(force) and rnd() > 0.45: return null
 	var k = force if (jt(force) and BEVENTS.has(force)) else pick(BEVENTS.keys())
@@ -6638,7 +6638,7 @@ func battleScreen(cfg: Dictionary) -> void:
 		if _hunter_reinforce(c):   # R42: a Hegemony Hunter always brings reinforcements in round 3
 			B["event"] = rollBattleEvent(c, "reinf_enemy"); _pin_hunter_reinforcements()
 		else:
-			if sc != null and jt(sc.get("war")) and c["kind"] != "boss": force = "reinf_enemy" if rnd() < 0.6 else "reinf_ally"
+			if sc != null and jt(sc.get("war")) and not BattleAPI.RulesScript.is_boss_battle(c): force = "reinf_enemy" if rnd() < 0.6 else "reinf_ally"
 			B["event"] = rollBattleEvent(c, force)
 	tel("battle_start", {"seed": B.get("seed"), "obj": c["obj"], "kind": c["kind"], "fac": c["fac"]})
 	var acts = []
@@ -6673,7 +6673,7 @@ func start_battle(c: Dictionary) -> void:
 		var c2 = c.duplicate(); c2["campaign"] = true   # the rules roll the mid-battle event right after setup, as campaign3d.js does
 		var sc = sectorCond()
 		if _hunter_reinforce(c): c2["event_force"] = "reinf_enemy"   # his own come instead of the war's draw, as in the stand-in fight
-		elif sc != null and jt(sc.get("war")) and c["kind"] != "boss": c2["event_war"] = true   # sectors at war force reinforcements (G1: draw it after setup)
+		elif sc != null and jt(sc.get("war")) and not BattleAPI.RulesScript.is_boss_battle(c): c2["event_war"] = true   # sectors at war force reinforcements (G1: draw it after setup)
 		if c2.get("seed") == null: c2["seed"] = int(floor(rnd() * 4294967296.0))
 		B = battle_setup.call(RUN, c2)
 		_pin_hunter_reinforcements()

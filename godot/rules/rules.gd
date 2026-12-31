@@ -850,8 +850,11 @@ func _sorted_keys(d: Dictionary) -> Array:
 	keys.sort()
 	return keys
 
+static func is_boss_battle(cfg: Dictionary) -> bool:
+	return cfg.get("kind") == "boss" or str(cfg.get("fightGrade", "")) == "boss"
+
 func rollBattleEvent(cfg, force = null): # campaign3d.js rolls this after startBattle (campaign battles only)
-	if cfg == null or (cfg.get("teachingGate") == true and cfg.get("teachingBattle") == 1) or cfg.get("kind") == "boss": return null
+	if cfg == null or (cfg.get("teachingGate") == true and cfg.get("teachingBattle") == 1) or (cfg is Dictionary and is_boss_battle(cfg)): return null
 	if cfg.get("teachingGate") == true and cfg.get("teachingBattle") == 2: force = "reinf_enemy"
 	if not jt(force) and rnd() > 0.45: return null
 	return {"k": force if (jt(force) and BEVENTS.has(force)) else pick(_sorted_keys(BEVENTS)), "warnR": 2, "r": ri(3, 4)}
@@ -942,7 +945,7 @@ func aiWellScore(u, v) -> float:
 	var d = hdist(v, W)
 	return -45.0 if d <= WELL_RIM else (-6.0 if d <= WELL_PULL else 0.0)
 func B0small(cfg) -> bool:
-	if cfg.get("kind") == "boss" or RUN == null or RUN.get("fleet") == null: return false
+	if (cfg is Dictionary and is_boss_battle(cfg)) or RUN == null or RUN.get("fleet") == null: return false
 	var n = 0
 	for x in RUN["fleet"]:
 		if x["hp"] > 0: n += 1
@@ -1080,7 +1083,7 @@ func _start_on_layout(cfg: Dictionary, pick_skills: bool, seed: int, attempt: in
 		if ship["hp"] <= 0: continue
 		B["units"].append(makeUnit("player", ship["tpl"], {"ship": ship}))
 	var blocked := {"cp": 0.0}
-	var boss_grade: bool = cfg.get("kind") == "boss" or str(cfg.get("fightGrade", "")) == "boss"
+	var boss_grade: bool = is_boss_battle(cfg)
 	var eList = cfg["enemies"] if jt(cfg.get("enemies")) else genEnemyFleet(cfg["fac"], s, cfg["col"], cfg.get("kind"), cfg.get("arch"), cfg.get("mod"), is_teaching_encounter(cfg.get("teachingBattle")), blocked, float(cfg.get("budgetMult", 1.0)), boss_grade)
 	# Issue 4397: the fleet can change the objective, so settle it before anyone is placed. A new map draws only from its own
 	# stream (MapGen.prepare hands the combat dice back), so the fight's rolls stay put.
@@ -1222,7 +1225,7 @@ func _finishBattleSetup(enemy_count: int) -> void:
 	var F = FACTIONS[cfg["fac"]]
 	logm("Contact: " + String(F["n"]) + ". " + ns(enemy_count) + " ship" + ("s" if enemy_count > 1 else "") + " on the scanners.", "s")
 	if jt(B.get("well")): log_well("The ", " warps this field. Ships that start a turn near it get +1 movement from the slingshot, but it drags close ships inward and tears at any hull on its rim.", "ember")
-	var boss_grade: bool = cfg.get("kind") == "boss" or str(cfg.get("fightGrade", "")) == "boss"
+	var boss_grade: bool = is_boss_battle(cfg)
 	if cfg.get("kind") == "elite" and not boss_grade: logm("Elite captains command this fleet.", "e")
 	if boss_grade: logm(String(HULLS[F["boss"]]["n"]) + " is here. Everything else is escort.", "e")
 	_pkg3aOpening(boss_grade)
@@ -1417,7 +1420,7 @@ func genEnemyFleet(fac, s, col, kind, arch, mod, teaching: bool = false, blocked
 	return list
 
 func escortsBreak() -> void:
-	if not jt(B.get("cfg")) or B["cfg"].get("kind") != "boss" or jt(B.get("escortsFled")): return
+	if not (B.get("cfg") is Dictionary) or not is_boss_battle(B["cfg"]) or jt(B.get("escortsFled")): return
 	var boss: Variant = null
 	for u in B["units"]:
 		if jt(u.get("boss")) and u["side"] == "enemy" and not jt(u.get("dead")): boss = u; break
@@ -5242,7 +5245,7 @@ func setupObjective(type) -> void:
 # ---------------- issue 4049 Package 3A: objectives and boss openings ----------------
 func _pkg3aGuardFlagship() -> void:
 	var o = B.get("obj"); var cfg: Dictionary = B["cfg"]
-	if o == null or not (o.type == "hunt" or o.type == "flagship") or cfg.get("kind") == "boss" or str(cfg.get("fightGrade", "")) == "boss": return
+	if o == null or not (o.type == "hunt" or o.type == "flagship") or is_boss_battle(cfg): return
 	var quarry = null
 	for u in caps("enemy"):
 		if jt(u.get("transport")): continue
@@ -5571,7 +5574,7 @@ func _set_battle_end(outcome: String, cause: String) -> void:
 func checkEndRules() -> void:
 	if jt(B.get("over")): return
 	# Issue 1885: the boss must die, even when its escorts put the fleet below the rout line by fleeing.
-	var bossBattle: bool = jt(B.get("cfg")) and B["cfg"].get("kind") == "boss"
+	var bossBattle: bool = B.get("cfg") is Dictionary and is_boss_battle(B["cfg"])
 	var bossDown := false
 	if bossBattle:
 		for u in B["units"]:
@@ -9627,7 +9630,7 @@ func _ai_nova_hex(u) -> Variant:
 func daybreakBoss(u, cfg = null) -> bool:
 	if str(u.get("tpl")) != "ascendant" or u.side != "enemy" or str(u.get("fac")) != "sunward" or not jt(u.get("boss")): return false
 	if cfg == null: cfg = B.get("cfg", {})
-	return str(cfg.get("kind")) == "boss" or str(cfg.get("fightGrade", "")) == "boss"
+	return cfg is Dictionary and is_boss_battle(cfg)
 
 func _ally_blast(u, st) -> bool:
 	return B.has("locked_blast") and u.side == "enemy" and hdist(posView(u, st.q, st.r, st.get("f")), B.locked_blast.center) <= 1

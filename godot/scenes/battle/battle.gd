@@ -284,7 +284,7 @@ var round_on_disk := 0                     # the newest confirmed write (0: only
 var title_backdrop := false
 var showcase := false     # the title screen's decorative battle (campaign3d.js setupShowcase): no HUD, no turns, no input, slow orbit
 var music_hits := 0        # issue 1448: hits landed this round by either side, fed to the music as `shots`
-var boss_fight := false    # a sector flagship fight or the finale (battle kind "boss"): boss music and the champion fanfare
+var boss_fight := false    # a sector flagship fight, finale, or boss-grade vault fight: boss music and the champion fanfare
 var finale_fight := false  # R78 Q18: the run's final battle lights the new sun over the board, sector by sector
 var external := false      # run by godot/main (campaign or quick battle): no own restart, the end card says Continue
 var last_progress := 0.0   # real time of the last event batch or intentional wait for player input
@@ -1065,7 +1065,7 @@ func _begin(a) -> void:
 	if ai_level != "":
 		_api_set_ai(ai_level)
 	PACE = TBL.get("PACE", {})
-	boss_fight = _api_battle_kind() == "boss"
+	boss_fight = _api_is_boss_battle()
 	finale_fight = _api_battle_finale()
 	ended = false
 	if replacing:
@@ -3217,6 +3217,15 @@ func _api_battle_kind() -> String:
 	if B is Dictionary and B.get("cfg") is Dictionary:
 		return str(B["cfg"].get("kind", ""))
 	return ""
+
+
+func _api_is_boss_battle() -> bool:
+	if api != null and api.has_method("is_boss_battle"):
+		return bool(api.is_boss_battle())
+	var B = _R().B
+	if B is Dictionary and B.get("cfg") is Dictionary:
+		return API.RulesScript.is_boss_battle(B["cfg"])
+	return false
 
 
 # R78 Q18: the campaign marks its fifth run in scene args, without adding a rule or save field. Only that run's
@@ -12782,7 +12791,7 @@ func _objective() -> String:
 
 func _objective_rule() -> String:
 	if boss_fight:
-		return "Win: destroy the enemy command ship. You cannot retreat."
+		return "Win: destroy the enemy command ship." if can_retreat else "Win: destroy the enemy command ship. You cannot retreat."
 	var o = V.get("obj")
 	var otype := str(o.get("type")) if o is Dictionary else "rout"
 	var rout_rule := "cut enemy fleet strength to 35% CP or less"
