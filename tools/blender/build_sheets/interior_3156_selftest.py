@@ -65,6 +65,23 @@ V18_MACHINES = {
 }
 V18_NON_MACHINE_KINDS = frozenset(('fitting', 'hatch', 'pipe', 'radiator', 'vent'))
 V18_LAMPS = ('in_v2_central_tram_vigil_lamp', 'in_v2_drive_reactor_vigil_lamp', 'in_v2_flight_control_vigil_lamp')
+# Approved D20-HYBRID 5C (deathless_E14 / deathless_E14_guard) contract digests, interior counts,
+# and machine classification (matches tools/blender/kits/eclipse/parts.py MACHINES).
+D20_CONTRACT_CANON_SHA256 = {
+    'deathless_E14': '5d7a7c0f68dc7e4b2bcc79bcdc06fa3487e2c6cac3f0d34ae278028f77c956f3',
+    'deathless_E14_guard': '6daeb1c1977fd46cfa00540907f3a33f4e564032125a37cac83365dcfd4d9124',
+}
+D20_INTERIOR_COUNT = 45
+D20_INTERIOR_TRIS = 55424
+D20_MACHINES_BASE = {
+    'E1': ('engine', 10), 'L1': ('spinal', 13), 'TP1': ('bow_launcher', 3),
+    'Q1p': ('thruster', 5), 'Q1s': ('thruster', 5), 'Q2p': ('thruster', 5), 'Q2s': ('thruster', 5),
+}
+D20_MACHINES = {
+    'deathless_E14': D20_MACHINES_BASE,
+    'deathless_E14_guard': {**D20_MACHINES_BASE, 'G1': ('gun', 28)},
+}
+D20_NON_MACHINE_KINDS = frozenset(('core',))
 
 
 def snapshot(scene):
@@ -645,6 +662,50 @@ def check_v18_machines_and_sockets(root, scene):
     return {g: [k, len(names)] for g, (k, names) in got.items()}, socket_summary, has_sockets
 
 
+def check_d20_machines_and_sockets(root, scene, ship_name):
+    """Validate frozen D20-HYBRID 5C contract digest, machine ownership, and socket summary."""
+    code = 'd_jackal_h' if ship_name == 'deathless_E14_guard' else 'D20_23'
+    c_path = root / 'tools/blender/build_sheets/ships/d20_hybrid' / f'{code}_contract.json'
+    meta = json.loads(c_path.read_text(encoding='utf-8'))
+    canon_sha = hashlib.sha256(json.dumps(meta, sort_keys=True).encode('utf-8')).hexdigest()
+    assert canon_sha == D20_CONTRACT_CANON_SHA256[ship_name], (ship_name, canon_sha)
+
+    machines = {}
+    for ob in scene.objects:
+        if ob.type != 'MESH' or ob.get('role') == 'interior':
+            continue
+        grp = str(ob.get('grp') or ob.name)
+        if grp == 'hull' or ob.get('role') == 'hull':
+            assert not ob.get('machine'), f'{ship_name}: hull mesh {ob.name} must not have machine=1'
+            continue
+        kind = ob.get('part_kind')
+        if ob.get('machine'):
+            assert kind in ('gun', 'engine', 'thruster', 'spinal', 'bow_launcher'), (ob.name, kind)
+            prev = machines.setdefault(grp, [kind, 0])
+            assert prev[0] == kind, (grp, prev[0], kind)
+            prev[1] += 1
+        else:
+            assert ob.get('machine') == 0 and kind in D20_NON_MACHINE_KINDS, (ob.name, ob.get('machine'), kind)
+
+    got = {g: [k, n] for g, (k, n) in sorted(machines.items())}
+    expected = {g: [k, n] for g, (k, n) in sorted(D20_MACHINES[ship_name].items())}
+    assert got == expected, f'{ship_name} machine groups mismatch: got {got}, expected {expected}'
+
+    has_sockets = _scene_has(scene, 'r209_hp')
+    socket_summary = None
+    if has_sockets:
+        for key in ('r209_hp', 'r209_guns', 'r209_points', 'r209_t_paths', 'r209_l_lines', 'r209_t_lines'):
+            assert _scene_has(scene, key), f'{ship_name}: missing scene key {key}'
+        pts_by_name = {p['name']: p for p in json.loads(scene['r209_points'])}
+        work_len = float(meta['work_units_per_ship_length'])
+        for node in meta['nodes']:
+            if node['extras'].get('kind') in ('board', 'breach', 'core', 'rcs'):
+                want_pos = [float(node['matrix'][r][3]) / work_len for r in range(3)]
+                _assert_contract_close(pts_by_name[node['name']]['pos'], want_pos, f'{ship_name}.{node["name"]}', tol=1e-5)
+        socket_summary = _v16_socket_summary(scene)
+    return got, socket_summary, has_sockets
+
+
 def check(root, scene, ship, banks=0):
     import bmesh
     import numpy as np
@@ -725,6 +786,11 @@ def check(root, scene, ship, banks=0):
             f'got {embrasure_counts}, expected {watch_embrasure}')
     v16_check = check_v16_machines_and_sockets(root, scene) if ship['ship'] == 'voidsworn_S10' else None
     v18_check = check_v18_machines_and_sockets(root, scene) if ship['ship'] == 'voidsworn_V18' else None
+    d20_check = (check_d20_machines_and_sockets(root, scene, ship['ship'])
+                 if ship['ship'] in D20_MACHINES else None)
+    if d20_check is not None:
+        assert len(inside) == D20_INTERIOR_COUNT and triangles == D20_INTERIOR_TRIS, (
+            ship['ship'], len(inside), triangles)
     faction = ship['faction']
     if faction in LAMPS:
         print('Recessed lenses', check_lenses(inside, faction, ship['ship']), flush=True)
@@ -790,9 +856,16 @@ def check(root, scene, ship, banks=0):
     frame_zone = 'gw_in_frame' if ship['faction'] == 'ithar' else 'frame'
     assert np.allclose(zones[frame_zone], palette[ship['ship'].split('_')[0]], atol=0.00005), zones
     assert not split, split
-    return dict(triangles=triangles, outside_hull=outside, degenerate=degenerate, volume=volume,
-                ratio=ratio, open_bays=open_bays, missed=missed, seams=seam_count,
-                palette=zones, machines=machines, machines_split=len(split))
+    result = dict(triangles=triangles, outside_hull=outside, degenerate=degenerate, volume=volume,
+                  ratio=ratio, open_bays=open_bays, missed=missed, seams=seam_count,
+                  palette=zones, machines=machines, machines_split=len(split))
+    if d20_check is not None:
+        d20_machines, d20_socket_summary, d20_sockets_ok = d20_check
+        result['d20_machines'] = d20_machines
+        result['d20_sockets_ok'] = d20_sockets_ok
+        if d20_socket_summary is not None:
+            result['d20_socket_summary'] = d20_socket_summary
+    return result
 
 
 def worker(args):
@@ -849,6 +922,8 @@ def worker(args):
         data['v16_legacy_base'] = _v16_socket_summary(scene)
     if mode == 'base' and recipe == 'voidsworn_V18' and 'half_sun' not in scene.objects:
         data['v18_legacy_base'] = _v18_socket_summary(scene)
+    if mode == 'base' and recipe in D20_MACHINES and 'E14_spar_lower_shade' not in scene.objects:
+        data['d20_legacy_base'] = _v16_socket_summary(scene)
     if mode != 'base':
         data.update(check(root, scene, ship, banks))
         if mode == 'save':
@@ -918,6 +993,16 @@ def _v18_machines_ok(row):
                for g, (kind, count) in V18_MACHINES.items())
 
 
+def _d20_machines_ok(name, row):
+    want = D20_MACHINES[name]
+    got = row.get('d20_machines')
+    if not isinstance(got, dict) or set(got) != set(want):
+        return False
+    return all(isinstance(got[g], (list, tuple)) and len(got[g]) == 2
+               and got[g][0] == kind and got[g][1] == count
+               for g, (kind, count) in want.items())
+
+
 def row_ok(name, ref, row):
     if name == 'voidsworn_S10' and isinstance(ref.get('v16_legacy_base'), dict):
         # Pre-merge origin/main still builds the superseded procedural Vigil whose
@@ -929,12 +1014,16 @@ def row_ok(name, ref, row):
     elif name == 'voidsworn_V18' and isinstance(ref.get('v18_legacy_base'), dict):
         parity = (ref['v18_legacy_base'] == row.get('v18_socket_summary')
                   and bool(row.get('v18_sockets_ok')) and _v18_machines_ok(row))
+    elif name in D20_MACHINES and isinstance(ref.get('d20_legacy_base'), dict):
+        parity = (ref['d20_legacy_base'] == row.get('d20_socket_summary')
+                  and bool(row.get('d20_sockets_ok')) and _d20_machines_ok(name, row))
     else:
         parity = ref['hardpoints'] == row['hardpoints']
     embrasure_ok = (row.get('watch_embrasure') == V16_WATCH_EMBRASURE
                     if name == 'voidsworn_S10' else True)
     machines_ok = (_v16_machines_ok(row) if name == 'voidsworn_S10'
-                   else _v18_machines_ok(row) if name == 'voidsworn_V18' else True)
+                   else _v18_machines_ok(row) if name == 'voidsworn_V18'
+                   else _d20_machines_ok(name, row) if name in D20_MACHINES else True)
     ok = (parity and embrasure_ok and machines_ok and row['open_bays'] and row['volume'] > 0
           and not row['outside_hull'] and not row['degenerate'] and not row['missed'])
     return parity, ok

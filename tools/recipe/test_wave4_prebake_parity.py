@@ -432,5 +432,221 @@ class Wave4PrebakeParityTests(unittest.TestCase):
         self.assertEqual((len(G), glow_tris, len(I), len(H) + len(P) + len(G)), (13, 2596, 21, 127))
         self.assertTrue(all(len(o.data.polygons) > 0 for o in G))
 
+    def test_d20_hybrid_build_sheet_and_glow_parity(self):
+        import importlib.util
+        ships_dir = ROOT / 'tools' / 'recipe' / 'ships'
+        st = STACKS['eclipse']
+        clean = dict(R209_LOOK_VARIANT='', R209_PAINT_VARIANT='', R209_STAGE1='')
+        for stem, game, code, cell in (('deathless_E14', 'd_jackal', 'D20_23', 'E14'),
+                                       ('deathless_E14_guard', 'd_jackal_h', 'd_jackal_h', 'E14_guard')):
+            rec = json.loads((ships_dir / f'{stem}.json').read_text(encoding='utf-8'))
+            self.assertEqual((rec['ship'], rec['game_ship'], rec['game_code'], rec['sheet'],
+                              rec['hull'], rec['bake'], rec['atlas'], rec['cell']),
+                             (stem, game, code, 'deathless_E14', 'sheet_hull', 'stack', 2, cell))
+            with patch.dict(os.environ, {**clean, 'R209_SHIP': str(ships_dir / f'{stem}.json')}):
+                self.assertIsNotNone(st.for_ship(code))
+
+        sheet_path = ROOT / 'tools' / 'blender' / 'build_sheets' / 'ships' / 'deathless_E14.py'
+        with patch.dict(sys.modules, {'numpy': None}):
+            sp = importlib.util.spec_from_file_location('deathless_E14_no_np', sheet_path)
+            mod_no_np = importlib.util.module_from_spec(sp); sp.loader.exec_module(mod_no_np)
+            self.assertEqual((mod_no_np.CODE, mod_no_np.SHEET['round'], len(mod_no_np.HYBRID_FILES)),
+                             ('deathless_E14', 'D20-HYBRID 5C', 18))
+            for rel in mod_no_np.HYBRID_FILES:
+                f = sheet_path.parent / rel
+                self.assertTrue(f.is_file(), rel)
+                self.assertLessEqual(f.stat().st_size, 2 * 1024 * 1024, rel)
+
+        class _Vec:
+            def __init__(self, v):
+                a = np.asarray(v if isinstance(v, (np.ndarray, list, tuple)) else list(v), dtype=float).ravel()
+                self._a = a
+                self.x, self.y, self.z = float(a[0]), float(a[1]), float(a[2])
+            def __iter__(self): return iter((self.x, self.y, self.z))
+            def __getitem__(self, i): return (self.x, self.y, self.z)[i]
+            def __len__(self): return 3
+            def __sub__(self, o): return _Vec(self._a - _Vec(o)._a)
+            def __mul__(self, s): return _Vec(self._a * float(s))
+            @property
+            def length(self): return float(np.linalg.norm(self._a))
+            def normalized(self):
+                n = self.length
+                return _Vec(self._a / n) if n > 0 else _Vec((0, 0, 0))
+        class _Matrix(list):
+            def __init__(self, rows): super().__init__([list(map(float, r)) for r in rows])
+            @classmethod
+            def Identity(cls, n): return cls(np.eye(n).tolist())
+            @classmethod
+            def Scale(cls, s, n):
+                m = np.eye(n); m[:3, :3] *= float(s); return cls(m.tolist())
+            @property
+            def translation(self): return _Vec((self[0][3], self[1][3], self[2][3]))
+            @translation.setter
+            def translation(self, v):
+                tv = _Vec(v)
+                self[0][3], self[1][3], self[2][3] = tv.x, tv.y, tv.z
+            def copy(self): return _Matrix(self)
+            def inverted(self): return _Matrix(np.linalg.inv(np.array(self, dtype=float)).tolist())
+            def __matmul__(self, o):
+                m = np.array(self, dtype=float)
+                if isinstance(o, _Matrix): return _Matrix((m @ np.array(o, dtype=float)).tolist())
+                v = np.append(_Vec(o)._a, 1.0)
+                return _Vec((m @ v)[:3])
+        class _BVH:
+            def __init__(self, pts): self._pts = np.asarray([list(p) for p in pts], dtype=float)
+            @classmethod
+            def FromPolygons(cls, V, F): return cls(V)
+            def find_nearest(self, p):
+                d = np.linalg.norm(self._pts - _Vec(p)._a, axis=1)
+                i = int(np.argmin(d)); return (_Vec(self._pts[i]), _Vec((0, 0, 1)), i, float(d[i]))
+        class _Vert:
+            def __init__(self, co): self.co = _Vec(co)
+        class _Poly:
+            def __init__(self, verts): self.vertices = tuple(verts)
+            def __len__(self): return len(self.vertices)
+        class _UVData:
+            def foreach_set(self, attr, vals): self.attr, self.size = attr, len(vals)
+        class _UVLayers(dict):
+            def new(self, name='UVMap'): u = NS(name=name, data=_UVData()); self[name] = u; return u
+        class _Edges(list):
+            def foreach_get(self, attr, arr): arr[:] = np.asarray(self, dtype='i').ravel()
+            def foreach_set(self, attr, vals): self.sharp = sum(bool(v) for v in vals)
+        class _Mesh:
+            def __init__(self, name):
+                self.name, self.vertices, self.polygons = name, [], _Polys()
+                self.edges, self.uv_layers, self.materials = _Edges(), _UVLayers(), []
+            def from_pydata(self, v, _e, f):
+                self.vertices = [_Vert(c) for c in v]
+                self.polygons = _Polys(_Poly(r) for r in f)
+                es = set()
+                for r in f:
+                    n = len(r)
+                    for i in range(n):
+                        a, b = r[i], r[(i + 1) % n]
+                        es.add((a, b) if a < b else (b, a))
+                self.edges[:] = sorted(es)
+            def transform(self, M):
+                m = np.array(M, dtype=float)
+                pts = np.array([[v.co.x, v.co.y, v.co.z] for v in self.vertices], dtype=float)
+                pts = pts @ m[:3, :3].T + m[:3, 3]
+                for v, c in zip(self.vertices, pts): v.co = _Vec(c)
+            def validate(self, verbose=False): return False
+            def update(self): pass
+            def normals_split_custom_set(self, normals): self.custom_normals = len(normals)
+        class _Mods(dict):
+            def __iter__(self): return iter(self.values())
+            def new(self, name, kind): m = NS(name=name, type=kind); self[name] = m; return m
+        class _MatNode(dict):
+            def __init__(self, name):
+                super().__init__(); self.name, self.use_nodes = name, True
+                inputs = {k: NS(default_value=None) for k in ('Base Color', 'Metallic', 'Roughness', 'Emission Color', 'Emission Strength')}
+                self.node_tree = NS(nodes={'Principled BSDF': NS(inputs=inputs)})
+        class _BpyObj(dict):
+            def __init__(self, name, data=None, otype='MESH'):
+                super().__init__(); self.name, self.data, self.type = name, data, otype
+                self._parent, self.children_recursive, self.modifiers = None, [], _Mods()
+                self._mw = _Matrix.Identity(4)
+                self.matrix_basis = _Matrix.Identity(4)
+                self.hide_render = False
+            @property
+            def matrix_world(self):
+                return (self._parent.matrix_world @ self.matrix_basis) if self._parent is not None else self._mw
+            @matrix_world.setter
+            def matrix_world(self, v): self._mw = v
+            @property
+            def parent(self): return self._parent
+            @parent.setter
+            def parent(self, p):
+                self._parent = p
+                if p is not None and self not in p.children_recursive: p.children_recursive.append(self)
+            @property
+            def bound_box(self):
+                pts = np.array([[v.co.x, v.co.y, v.co.z] for v in self.data.vertices], dtype=float)
+                lo, hi = pts.min(0), pts.max(0)
+                return [(x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
+            def evaluated_get(self, _dg): return self
+            def to_mesh(self): return self.data
+            def to_mesh_clear(self): pass
+            def hide_set(self, _v): pass
+        class _CollObjs(list):
+            def link(self, ob): self.append(ob)
+        class _Coll:
+            def __init__(self): self.objects = _CollObjs()
+        class _Scene(dict):
+            def __init__(self): super().__init__(); self.objects = []
+        class _ObjMgr(dict):
+            def __init__(self, sc): super().__init__(); self._sc = sc
+            def new(self, name, data):
+                o = _BpyObj(name, data, 'EMPTY' if data is None else 'MESH')
+                self[name] = o; self._sc.objects.append(o); return o
+
+        sp_e14 = importlib.util.spec_from_file_location('deathless_E14_ut', sheet_path)
+        e14 = importlib.util.module_from_spec(sp_e14); sp_e14.loader.exec_module(e14)
+        covered = set(st.ZONES) | set(st.GLOW)
+        cases = (
+            (False, 'deathless_E14', 'd_jackal', 291, 45, 217962, 55424, 23, 11116, 2, 3),
+            (True, 'deathless_E14_guard', 'd_jackal_h', 317, 45, 229662, 55424, 26, 11488, 3, 5),
+        )
+        for is_var, stem, game_ship, n_ext, n_in, ext_t, in_t, n_glow, glow_t, n_guns, n_mz in cases:
+            coll, cin, sc = _Coll(), _Coll(), _Scene()
+            mats = {}
+            fake_bpy = NS(
+                data=NS(meshes=NS(new=_Mesh), objects=_ObjMgr(sc)),
+                context=NS(scene=sc, view_layer=NS(update=lambda: None), evaluated_depsgraph_get=lambda: None),
+            )
+            fake_kit = NS(MATS={}, HP=NS(MACHINES={'gun', 'engine', 'thruster', 'spinal', 'bow_launcher'}),
+                          mat=lambda z: mats.setdefault(z, _MatNode(z)))
+            fake_id = NS(ensure_materials=lambda: None, TRIM_SPECS={'etrim': {'rgb': (.5, .4, .7)}})
+            fake_eclipse = NS(identity=fake_id)
+            K = NS(code=e14.CODE, variant=is_var, game_ship=game_ship, length=e14.LENGTH, coll=coll, cin=cin,
+                   inside=[], fitdata=[], features=[], built=[], points=[], masses=[], _pending=[],
+                   armour=lambda *_a, **_k: None, change=lambda *_a, **_k: None, colour=lambda *_a, **_k: None)
+            K.mass = lambda label, ob, zone, src='': K.masses.append((label, ob.name, zone, src))
+            K.point = lambda kind, name, pos, **kw: K.points.append(dict(kind=kind, name=name, pos=pos, **kw))
+            K.break_line = lambda name, x, note='', path=None: K.inside.append(dict(kind='break', name=name, x=x, path=path))
+            stubs = {'bpy': fake_bpy, 'kit': fake_kit, 'eclipse': fake_eclipse, 'eclipse.identity': fake_id,
+                     'mathutils': NS(Matrix=_Matrix, Vector=_Vec), 'mathutils.bvhtree': NS(BVHTree=_BVH)}
+            paths = [str(KITS / 'shared'), str(ROOT / 'tools' / 'blender' / 'build_sheets'), str(ROOT / 'tools' / 'recipe'), *sys.path]
+            ship_json = json.loads((ships_dir / f'{stem}.json').read_text(encoding='utf-8'))
+            with patch.dict(sys.modules, stubs), patch.object(sys, 'path', paths):
+                e14.build(K)
+                if is_var:
+                    e14.build_guard(K)
+                K.finish()
+                for name in ('contract', 'weapon_match'):
+                    sys.modules.pop(name, None)
+                contract_mod = importlib.import_module('contract')
+                rec = contract_mod.to_recipe(K, ship_json)
+            self.assertEqual((rec['guns'], rec['engines'], rec['muzzles'], rec['interior_objects'], len(rec['t_lines'])),
+                             (n_guns, 1, n_mz, n_in, 2))
+            self.assertAlmostEqual(rec['model_length'], 9.53618, places=4)
+            ext_objs = [o for o in coll.objects if o.type == 'MESH']
+            in_objs = [o for o in cin.objects if o.type == 'MESH']
+            ntris = lambda o: sum(2 if len(p) == 4 else 1 for p in o.data.polygons)
+            self.assertEqual((len(ext_objs), len(in_objs), sum(map(ntris, ext_objs)), sum(map(ntris, in_objs))),
+                             (n_ext, n_in, ext_t, in_t))
+            by_name = {o.name: o for o in ext_objs}
+            skin = by_name['deathless_E14_hull'].modifiers['skin']
+            self.assertEqual((skin.type, skin.offset, skin.use_rim, skin.use_rim_only),
+                             ('SOLIDIFY', -1.0, True, True))
+            self.assertAlmostEqual(skin.thickness, e14.SHELL * rec['scale'], places=6)
+            if is_var:
+                self.assertEqual(by_name['E14_G1_pulse_corona'].parent.name, 'G1_turret')
+                self.assertNotIn('E14_blank_shade2', by_name)
+            else:
+                self.assertIn('E14_blank_shade2', by_name)
+                self.assertFalse(any(n.startswith('E14_G1_') for n in by_name))
+            for o in ext_objs:
+                self.assertIn(o.data.materials[0].name, covered)
+                self.assertIn('UVMap', o.data.uv_layers)
+            prev_glow = set(PS.GLOW_ZONES)
+            try:
+                PS.GLOW_ZONES = set(st.GLOW)
+                H, P, G, I = PS.split(NS(objects=ext_objs + in_objs))
+            finally:
+                PS.GLOW_ZONES = prev_glow
+            self.assertEqual((len(G), sum(map(ntris, G)), len(I), len(H) + len(P) + len(G)),
+                             (n_glow, glow_t, n_in, n_ext))
+
 
 if __name__ == '__main__': unittest.main()
