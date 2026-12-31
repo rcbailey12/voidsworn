@@ -9,7 +9,7 @@ const script = file => read(file).replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const entries = Object.entries;
 const own = Object.hasOwn;
-const BASELINE = { short: 42, synth: 263, pj: 101, idleTail: 92, unknown: 0 };
+const BASELINE = { short: 41, synth: 263, pj: 101, idleTail: 92, unknown: 0 };
 const LIT_2D = /^\s*&?(["'])(?:ui|ambient)\1\s*$/, END_STMT = /^[ \t]*(?:#[^\r\n]*)?(?:[;\r\n]|$)/;
 // 13 shipped 2D UI/ambient stereo clip sets (15 files). Combat usage overrides this allowlist.
 const STEREO_2D = new Set([

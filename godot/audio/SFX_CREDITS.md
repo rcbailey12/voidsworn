@@ -177,3 +177,13 @@ existing takes in `godot/audio/clips/index.json`. In the same slice, all 22 lega
 clips (`*_more_*.ogg`, formerly pinned in `tools/ci/audio_lint.js`) were converted to true 1-channel mono via
 equal-amplitude `0.5*(L+R)` downmix (`<= -1.20 dBTP`, within `0.37 dB` of original loudness), clearing combat stereo
 debt to zero.
+
+Stage 2C Slice 2 Pack A identity and gap SFX roles (issue 5333; Ryan decision
+`ELEVENLABS-85-ROLES-1A-APPROVED-AND-LYRIA4-SHORT-PROMPTS`): 40 new mastered ElevenLabs takes (`*_2c_t*.ogg`) across
+11 approved Pack A roles (`hull_mend_chorus_2c`, `hull_mend_eclipse_2c`, `dmg_fire_tick_2c`, `nova_release_sunward_2c`,
+`boss_lock_sunward_2c`, `ui_refuse_2c`, `lance_charge_sunward_2c`, `wep_directorate_torp_2c`, `wep_eclipse_torp_2c`,
+`wep_chorus_torp_sac_2c`, `wep_hullbreaker_htorp_2c`) were generated on the owner's paid account with
+`eleven_text_to_sound_v3` under the same commercial SFX terms (no attribution required) and mastered to 44.1 kHz mono
+Ogg Vorbis (`<= -1.59 dBTP`, `<= 1.95 ms` onset). The replaced legacy `torpSac` Rubberduck CC0 takes (`torpSac_0.ogg`
+to `torpSac_3.ogg`) were retired from `godot/audio/clips/index.json` and `godot/audio/clips/` to keep unused sets and
+unindexed clip counts at zero.

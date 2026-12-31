@@ -114,12 +114,6 @@
 "torpLaunch_0.ogg",
 "torpLaunch_1.ogg"
 ],
-"torpSac": [
-"torpSac_0.ogg",
-"torpSac_1.ogg",
-"torpSac_2.ogg",
-"torpSac_3.ogg"
-],
 "wep_sunward_autocannon": [
 "wep_sunward_autocannon_0.ogg",
 "wep_sunward_autocannon_more_f2_0.ogg",
@@ -1005,5 +999,67 @@
 "ecl_pd_2c_t1.ogg",
 "ecl_pd_2c_t2.ogg",
 "ecl_pd_2c_t3.ogg"
+],
+"hull_mend_chorus_2c": [
+"cho_mend_2c_t1.ogg",
+"cho_mend_2c_t2.ogg",
+"cho_mend_2c_t3.ogg",
+"cho_mend_2c_t4.ogg"
+],
+"hull_mend_eclipse_2c": [
+"ecl_mend_2c_t1.ogg",
+"ecl_mend_2c_t2.ogg",
+"ecl_mend_2c_t3.ogg",
+"ecl_mend_2c_t4.ogg"
+],
+"dmg_fire_tick_2c": [
+"dmg_fire_tick_2c_t1.ogg",
+"dmg_fire_tick_2c_t2.ogg",
+"dmg_fire_tick_2c_t3.ogg",
+"dmg_fire_tick_2c_t4.ogg"
+],
+"nova_release_sunward_2c": [
+"sun_nova_2c_t1.ogg",
+"sun_nova_2c_t2.ogg",
+"sun_nova_2c_t3.ogg",
+"sun_nova_2c_t4.ogg"
+],
+"boss_lock_sunward_2c": [
+"boss_lock_daybreak_2c_t1.ogg",
+"boss_lock_daybreak_2c_t2.ogg",
+"boss_lock_daybreak_2c_t3.ogg"
+],
+"ui_refuse_2c": [
+"ui_refuse_2c_t1.ogg",
+"ui_refuse_2c_t2.ogg",
+"ui_refuse_2c_t3.ogg",
+"ui_refuse_2c_t4.ogg"
+],
+"lance_charge_sunward_2c": [
+"sun_lance_arm_2c_t1.ogg",
+"sun_lance_arm_2c_t2.ogg",
+"sun_lance_arm_2c_t3.ogg",
+"sun_lance_arm_2c_t4.ogg"
+],
+"wep_directorate_torp_2c": [
+"mer_torp_2c_t1.ogg",
+"mer_torp_2c_t2.ogg",
+"mer_torp_2c_t3.ogg"
+],
+"wep_eclipse_torp_2c": [
+"ecl_torp_2c_t1.ogg",
+"ecl_torp_2c_t2.ogg",
+"ecl_torp_2c_t3.ogg"
+],
+"wep_chorus_torp_sac_2c": [
+"cho_torp_2c_t1.ogg",
+"cho_torp_2c_t2.ogg",
+"cho_torp_2c_t3.ogg",
+"cho_torp_2c_t4.ogg"
+],
+"wep_hullbreaker_htorp_2c": [
+"ash_heavy_2c_t1.ogg",
+"ash_heavy_2c_t2.ogg",
+"ash_heavy_2c_t3.ogg"
 ]
 }

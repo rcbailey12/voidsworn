@@ -920,7 +920,7 @@
     "synth": [],
     "duration": 0.32
    },
-   "voidsworn.lance": { "replace": true, "layers": [{ "s": "ionCharge", "g": 0.816, "r": 1.4, "d": 0, "pj": null }, { "s": "arc", "g": 0.204, "r": 1.2, "d": 0.06, "pj": null }], "synth": [], "duration": 0.32 }
+   "voidsworn.lance": { "replace": true, "layers": [{ "s": "lance_charge_sunward_2c", "g": 0.73, "r": 1, "d": 0, "pj": null }], "synth": [], "duration": 0.32 }
   }
  },
  "lance_ion": {
@@ -1140,8 +1140,8 @@
   ],
   "synth": [],
   "variants": {
-   "hegemony.torp": { "replace": true, "layers": [{ "s": "wep_sunward_torp_launch", "g": 0.55, "r": 1.14, "d": 0, "pj": null }, { "s": "lance_charge_directorate_waveh", "g": 0.3, "r": 1, "d": 0, "pj": null }], "synth": [] },
-   "deathless.torp": { "replace": true, "layers": [{ "s": "wep_eclipse_nlance", "g": 0.6, "r": 0.72, "d": 0, "pj": null }, { "s": "torpLaunch", "g": 0.35, "r": 0.8, "d": 0, "pj": null }], "synth": [] }
+   "hegemony.torp": { "replace": true, "layers": [{ "s": "wep_directorate_torp_2c", "g": 0.65, "r": 1, "d": 0, "pj": null }], "synth": [] },
+   "deathless.torp": { "replace": true, "layers": [{ "s": "wep_eclipse_torp_2c", "g": 0.65, "r": 1, "d": 0, "pj": null }], "synth": [] }
   },
   "take_gain_db": {
    "": {
@@ -1149,10 +1149,10 @@
     "5": { "boom_small_metal": [10.18, 11.59, 10.6, 11.43], "weapon_body_organic_waveh": [12.03, 11.87, 11.68, 11.77], "weapon_body_crystal_waveh": [11.27, 11.31, 12.28, 11.12], "weapon_body_obsidian_waveh": [12.23, 10.25, 11.27, 10.55] }
    },
    "hegemony.torp": {
-    "5": { "boom_small_metal": [10.96, 10.7, 10.79, 10.65] }
+    "5": { "boom_small_metal": [9, 9.07, 7.68, 9.43] }
    },
    "deathless.torp": {
-    "5": { "weapon_body_obsidian_waveh": [11.43, 9.44, 10.84, 10.7] }
+    "5": { "weapon_body_obsidian_waveh": [14.23, 11.69, 14.14, 12.68] }
    }
   }
  },
@@ -1196,7 +1196,7 @@
     "replace": true,
     "layers": [
      {
-      "s": "wep_hullbreaker_rockets_b",
+      "s": "wep_hullbreaker_htorp_2c",
       "g": 0.915,
       "r": 1,
       "d": 0,
@@ -1215,7 +1215,7 @@
     "5": { "boom_small_metal": [11.09, 12.19, 11.01, 12.21] }
    },
    "corsair.htorp": {
-    "4": { "boom_small_metal": [8.05, 8.81, 7.97, 8.83] }
+    "4": { "boom_small_metal": [7.58, 7.76, 7.88, 8.21] }
    }
   }
  },
@@ -1233,8 +1233,8 @@
   "duck": 0,
   "layers": [
    {
-    "s": "torpSac",
-    "g": 0.36,
+    "s": "wep_chorus_torp_sac_2c",
+    "g": 0.65,
     "r": 1,
     "d": 0,
     "pj": null
@@ -1243,8 +1243,8 @@
   "synth": [],
   "take_gain_db": {
    "": {
-    "4": { "weapon_body_organic_waveh": [15.35, 16.31, 17.99, 13.79] },
-    "5": { "weapon_body_organic_waveh": [17.57, 17.96, 18.94, 16.73] }
+    "4": { "weapon_body_organic_waveh": [10.03, 10.5, 11.33, 10.73] },
+    "5": { "weapon_body_organic_waveh": [12.34, 12.5, 13.01, 12.64] }
    }
   }
  },
@@ -5166,21 +5166,58 @@
   "duck": 0,
   "layers": [
    {
-    "s": "dmg_breach_vent",
-    "g": 0.927,
-    "r": 0.85,
+    "s": "dmg_fire_tick_2c",
+    "g": 0.62,
+    "r": 1,
     "d": 0,
     "pj": null
    }
   ]
  },
  "hull_mend": {
-  "bus":"impacts", "g":0.24, "max":4, "gap":0.06, "defer":0, "pri":0, "spj":0,
-  "salvo":null, "duck":0, "duration":0.37,
-  "layers":[{"s":"weapon_body_organic_waveh","g":1,"r":1,"d":0,"pj":0}],
-  "variants":{
-   "chorus":{"replace":true,"layers":[{"s":"weapon_body_organic_waveh","g":1,"r":1,"d":0,"pj":0}]},
-   "deathless":{"replace":true,"duration":0.35,"layers":[{"s":"weapon_body_obsidian_waveh","g":1.12,"r":1,"d":0,"pj":0}]}
+  "bus": "impacts",
+  "g": 0.24,
+  "max": 4,
+  "gap": 0.06,
+  "defer": 0,
+  "pri": 0,
+  "spj": 0,
+  "salvo": null,
+  "duck": 0,
+  "layers": [
+   {
+    "s": "hull_mend_chorus_2c",
+    "g": 1,
+    "r": 1,
+    "d": 0,
+    "pj": 0
+   }
+  ],
+  "variants": {
+   "chorus": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "hull_mend_chorus_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": 0
+     }
+    ]
+   },
+   "deathless": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "hull_mend_eclipse_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": 0
+     }
+    ]
+   }
   }
  },
  "pd_spark_release": {
@@ -5264,5 +5301,93 @@
     ]
    }
   }
+ },
+ "nova_release": {
+  "bus": "weapons",
+  "g": 0.48,
+  "max": 2,
+  "gap": 0.08,
+  "defer": 0.15,
+  "pri": 3,
+  "spj": 0.03,
+  "salvo": null,
+  "duck": 0,
+  "layers": [
+   {
+    "s": "nova_release_sunward_2c",
+    "g": 1,
+    "r": 1,
+    "d": 0,
+    "pj": null
+   }
+  ],
+  "variants": {
+   "voidsworn": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "nova_release_sunward_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   }
+  }
+ },
+ "boss_lock": {
+  "bus": "impacts",
+  "g": 0.44,
+  "max": 2,
+  "gap": 0.12,
+  "defer": 0.2,
+  "pri": 3,
+  "spj": 0.02,
+  "salvo": null,
+  "duck": 0,
+  "layers": [
+   {
+    "s": "boss_lock_sunward_2c",
+    "g": 1,
+    "r": 1,
+    "d": 0,
+    "pj": null
+   }
+  ],
+  "variants": {
+   "voidsworn": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "boss_lock_sunward_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   }
+  }
+ },
+ "ui_refuse": {
+  "bus": "ui",
+  "g": 0.44,
+  "max": 2,
+  "gap": 0.08,
+  "defer": 0,
+  "pri": 1,
+  "spj": 0.02,
+  "salvo": null,
+  "duck": 0,
+  "layers": [
+   {
+    "s": "ui_refuse_2c",
+    "g": 1,
+    "r": 1,
+    "d": 0,
+    "pj": null
+   }
+  ]
  }
 }
