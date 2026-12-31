@@ -492,5 +492,58 @@ class Wave4PrebakeParityTests(unittest.TestCase):
         with patch.dict(os.environ, {**clean, 'R209_SHIP': str(ships_dir / 'ithar_CD5.json')}):
             self.assertIsNone(st.for_ship('I8_37'))
 
+    def test_i11_lancet_hybrid_contract_and_finish_parity(self):
+        import hashlib, runpy
+        sheet_path = ROOT / 'tools' / 'blender' / 'build_sheets' / 'ships' / 'ithar_GL1.py'
+        with patch.dict(sys.modules, {'numpy': None}):
+            ns = runpy.run_path(str(sheet_path))
+        self.assertIsNone(ns['np'])
+        self.assertEqual(ns['HYBRID_CONTRACT'], 'i11_hybrid/i11_contract.json')
+        self.assertEqual(len(ns['HYBRID_FILES']), 7)
+        self.assertEqual(len(ns['skin'](0.4, 0.3)), 3)
+        ships_dir = sheet_path.parent
+        contract = json.loads((ships_dir / ns['HYBRID_CONTRACT']).read_text(encoding='utf-8'))
+        recipe_path = ROOT / 'tools' / 'recipe' / 'ships' / 'ithar_GL1.json'
+        recipe = json.loads(recipe_path.read_text(encoding='utf-8'))
+        self.assertEqual((recipe['ship'], recipe['sheet'], recipe['game_ship'], recipe['game_code'],
+                          recipe['atlas'], recipe['cell']),
+                         ('ithar_GL1', 'ithar_GL1', 'i_blade', 'I11_37', 2, 'GL1'))
+        self.assertEqual((contract['code'], contract['sheet'], contract['game_ship'],
+                          contract['scene']['r209_length_world']),
+                         ('I11_37', 'ithar_GL1', 'i_blade', 9.5))
+        light_idx = ns['ZONES'].index('gw_light')
+        mosaic_idx = ns['ZONES'].index('gw_mosaic')
+        glow_objs, mosaic_tris, stray_glow = {}, 0, []
+        for rel in ns['HYBRID_FILES']:
+            p = ships_dir / rel
+            raw = p.read_bytes()
+            self.assertLessEqual(len(raw), 2_000_000)
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), contract['packet_sha256'][p.stem])
+            with np.load(p, allow_pickle=False) as d:
+                for i, raw_name in enumerate(d['names']):
+                    name, z = str(raw_name), d[f'z{i}']
+                    n_light = int((z == light_idx).sum())
+                    if name.endswith('_light'):
+                        self.assertEqual(n_light, len(z), name)
+                        glow_objs[name] = n_light
+                    elif n_light:
+                        stray_glow.append((name, n_light))
+                    if name == 'weave_crystal':
+                        mosaic_tris += int((z == mosaic_idx).sum())
+        self.assertEqual(stray_glow, [])
+        self.assertEqual((len(glow_objs), sum(glow_objs.values()), mosaic_tris), (10, 14449, 64512))
+        st = STACKS['ithar']
+        clean = dict(R209_LOOK_VARIANT='', R209_PAINT_VARIANT='', R209_STAGE1='')
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(recipe_path)}):
+            prof = st.for_ship('I11_37')
+        self.assertIsNotNone(prof)
+        self.assertEqual((prof.PEARL_METAL, prof.EMISSIVE_STRENGTH, prof.PARTS_EMISSIVE_ATLAS, prof.AO_FLOOR),
+                         (0.0, 0.85, True, 0.28))
+        for v in VARIANTS:
+            with patch.dict(os.environ, {**clean, 'R209_SHIP': str(recipe_path), **v}):
+                self.assertIsNone(st.for_ship('I11_37'))
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(ROOT / 'tools' / 'recipe' / 'ships' / 'ithar_CD5.json')}):
+            self.assertIsNone(st.for_ship('I8_37'))
+
 
 if __name__ == '__main__': unittest.main()
