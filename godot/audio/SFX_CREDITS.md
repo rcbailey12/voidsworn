@@ -166,3 +166,14 @@ clip sets wired as `replace: true` variants on `pd_spark_release` (`pd_release_d
 required) and approved by Ryan (`RYAN_DECISION: ELEVENLABS-85-ROLES-1A-APPROVED-AND-LYRIA4-SHORT-PROMPTS`). All 19 takes
 are mastered to 44.1 kHz mono Ogg Vorbis (`<= -1.0 dBTP`, onset `<= 0.07 ms`). Base `wep_sunward_pd_0.ogg` to
 `wep_sunward_pd_3.ogg`, `evt_torp_intercept_f2_0.ogg`, and `wep_flak_airburst` remain untouched.
+
+Stage 2C Slice 1 additive SFX variety and combat mono fixes (issue 5331; Ryan decision
+`ELEVENLABS-85-ROLES-1A-APPROVED-AND-LYRIA4-SHORT-PROMPTS`): 104 new mastered ElevenLabs takes (`*_2c_t*.ogg`) across
+45 approved additive roles (Pack B 24 roles and Pack C 21 additive roles, including the `#3125` Sunward and Meridian
+shield-break siblings `shield_break_sunward` and `shield_break_meridian`) were generated on the owner's paid account
+with `eleven_text_to_sound_v3` under the same commercial SFX terms (no attribution required), mastered to 44.1 kHz
+mono Ogg Vorbis (`<= -1.45 dBTP`, `<= 2.00 ms` onset, level-matched to locked Take-0 keepers), and appended after all
+existing takes in `godot/audio/clips/index.json`. In the same slice, all 22 legacy Gate-3 dual-mono stereo combat
+clips (`*_more_*.ogg`, formerly pinned in `tools/ci/audio_lint.js`) were converted to true 1-channel mono via
+equal-amplitude `0.5*(L+R)` downmix (`<= -1.20 dBTP`, within `0.37 dB` of original loudness), clearing combat stereo
+debt to zero.

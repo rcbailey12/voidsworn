@@ -95,13 +95,13 @@ const report = audit(live, { ...limits, short: limits.short + 1, synth: limits.s
 assert.match(report, /<4 takes.*drift -1/);
 assert.match(report, /synth.*drift -1/);
 
-// Stereo leak lint guard (Issue #5168): explicit allowlist, exact 22 legacy pins, Ogg/Vorbis ID checks.
+// Stereo leak lint guard (Issue #5168, cleared in Issue #5331): explicit 2D allowlist, 0 combat stereo pins, Ogg/Vorbis ID checks.
 assert.equal(STEREO_2D.size, 13);
-assert.equal(STEREO_PINS.size, 22);
-const pins = [...STEREO_PINS].map(s => { const [k, idx, file] = s.split('\0'); return [k, Number(idx), file]; });
+assert.equal(STEREO_PINS.size, 0);
 const setCh = ch => (b, p) => { b[p + 11] = ch; };
 
-// 1. New stereo combat takes rejected (both with _more_ and without _more_), plus unallowlisted 2D set.
+// 1. Stereo combat takes rejected (former pinned _more_, waveh _more_, and non-_more_), plus unallowlisted 2D set.
+plant((c, i, a) => mutateHeaders(a, { 'wep_sunward_hbattery_more_0.ogg': setCh(2) }), /wep_sunward_hbattery\[1\].*stereo clip not allowed/);
 plant((c, i, a) => mutateHeaders(a, { 'wep_sunward_battery_waveh_more_t1.ogg': setCh(2) }), /stereo clip not allowed/);
 plant((c, i, a) => mutateHeaders(a, { 'boomLow_0.ogg': setCh(2) }), /stereo clip not allowed/);
 plant((c, i, a) => mutateHeaders(a, { [i[c.ui_hover.layers[0].s][0]]: setCh(2) }), /stereo clip not allowed/);
@@ -278,13 +278,13 @@ for (const builtIn of ['evt_pass_by_slug', 'acid_sizzle_j1', 'shield_sputter_j1'
   plant((c, i, a) => mutateHeaders(a, { [i[builtIn][0]]: setCh(2) }), /stereo clip not allowed/);
 }
 
-// 7. Positive controls: mono conversion of all 22 pins, 48 kHz mono vent, stereo 2D UI, built-in 2D UI cue,
+// 7. Positive controls: 48 kHz mono combat clip, stereo 2D UI, built-in 2D UI cue,
 // and missing-file ordering (missing clip fails before any header read).
 assert.doesNotThrow(() => audit(cloneInput((c, i, a) => {
-  const edits = Object.fromEntries(pins.map(([, , file]) => [file, setCh(1)]));
-  edits['boomLow_0.ogg'] = (b, p) => { b[p + 11] = 1; b.writeUInt32LE(48000, p + 12); };
-  edits['ui_click_switch_0.ogg'] = setCh(2);
-  mutateHeaders(a, edits);
+  mutateHeaders(a, {
+    'boomLow_0.ogg': (b, p) => { b[p + 11] = 1; b.writeUInt32LE(48000, p + 12); },
+    'ui_click_switch_0.ogg': setCh(2),
+  });
 }), limits));
 assert.doesNotThrow(() => audit(cloneInput((c, i, a) => {
   a.sfx += '\nconst UI_PROBE := {\n\t"layers": [{"s": "ui_click_switch", "d": 0.0, "g": 1.0, "r": 1.0, "pj": null}],\n\t"bus": "ui"\n}\n' +
@@ -298,10 +298,23 @@ plant((c, i, a) => {
 }, /missing clip file/);
 assert.equal(headerRead, false, 'missing clip file must fail before reading headers');
 
-// 8. Deterministic seeded LCG sweep across all 22 pins and all 13 stereo 2D allowlist keys.
+// 8. Deterministic seeded LCG sweep across all 22 formerly-pinned mono-fixed clips, combat clips, and all 13 stereo 2D allowlist keys.
+const FORMER_PINS = [
+  ['wep_sunward_hbattery', 1, 'wep_sunward_hbattery_more_0.ogg'], ['wep_directorate_laser', 1, 'wep_directorate_laser_b_more_0.ogg'],
+  ['wep_directorate_turbo', 2, 'wep_directorate_turbo_more_0.ogg'], ['wep_directorate_hturbo', 1, 'wep_directorate_hturbo_more_0.ogg'],
+  ['wep_flak_airburst', 1, 'wep_flak_airburst_more_0.ogg'], ['wep_directorate_picket', 1, 'wep_directorate_picket_more_0.ogg'],
+  ['wep_chorus_spore_cloud', 1, 'wep_chorus_spore_cloud_more_0.ogg'], ['wep_hullbreaker_scatter', 1, 'wep_hullbreaker_scatter_more_0.ogg'],
+  ['wep_chorus_spines', 1, 'wep_chorus_spines_more_0.ogg'], ['wep_ithar_shard', 1, 'wep_ithar_shard_more_0.ogg'],
+  ['wep_ithar_needle', 1, 'wep_ithar_needle_more_0.ogg'], ['wep_ithar_needle', 2, 'wep_ithar_needle_more_1.ogg'],
+  ['wep_eclipse_gauss_fire', 1, 'wep_eclipse_gauss_fire_ctl_more_0.ogg'], ['wep_chorus_sporeb', 1, 'wep_chorus_sporeb_more_0.ogg'],
+  ['imp_metal_light', 1, 'imp_metal_light_more_0.ogg'], ['imp_metal_heavy', 2, 'imp_metal_heavy_more_0.ogg'],
+  ['imp_las', 1, 'imp_las_more_0.ogg'], ['imp_bio_flesh', 2, 'imp_bio_flesh_more_0.ogg'],
+  ['imp_bio_flesh', 3, 'imp_bio_flesh_more_1.ogg'], ['imp_glass_armor', 1, 'imp_glass_armor_more_0.ogg'],
+  ['imp_glass_armor', 2, 'imp_glass_armor_more_1.ogg'], ['shd_hit_absorb', 1, 'shd_hit_absorb_more_0.ogg'],
+];
 let seed = 0x5168c0de;
 const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
-const order = [...pins];
+const order = [...FORMER_PINS];
 for (let i = order.length - 1; i > 0; i--) {
   const j = next() % (i + 1);
   [order[i], order[j]] = [order[j], order[i]];
@@ -314,26 +327,21 @@ for (const cue of Object.values(liveCues)) {
   for (const row of [cue, ...Object.values(cue.variants || {})])
     for (const l of row.layers || []) if (l.s) combatKeys.add(l.s);
 }
-const pinnedFiles = new Set(pins.map(p => p[2]));
-const monoCombatFiles = [...combatKeys].flatMap(k => liveIndex[k])
-  .filter(f => !pinnedFiles.has(f) && rawHeaders.get(f)[27 + rawHeaders.get(f)[26] + 11] === 1);
-assert.ok(monoCombatFiles.length > 200);
+const combatFiles = [...new Set([...combatKeys].flatMap(k => liveIndex[k]))];
+assert.ok(combatFiles.length > 300);
+for (const f of combatFiles) {
+  const hdr = rawHeaders.get(f);
+  assert.equal(hdr[27 + hdr[26] + 11], 1, 'all combat clips must be mono on disk: ' + f);
+}
 for (const [key, idx, file] of order) {
-  assert.ok(idx > 0 && liveIndex[key][idx] === file, `pin mismatch for ${key}[${idx}]`);
-  // Moved-index failure (inject stereo so each pin stays independent of disk mono conversion).
-  plant((c, i, a) => {
-    const takes = i[key];
-    [takes[0], takes[idx]] = [takes[idx], takes[0]];
-    mutateHeaders(a, { [file]: setCh(2) });
-  }, /stereo clip not allowed/);
-  // Mono-conversion pass.
-  assert.doesNotThrow(() => audit(cloneInput((c, i, a) => mutateHeaders(a, { [file]: setCh(1) })), limits));
-  // Same-count swap failure against a seeded unpinned mono file.
-  const swapTarget = monoCombatFiles[next() % monoCombatFiles.length];
-  plant((c, i, a) => mutateHeaders(a, { [file]: setCh(1), [swapTarget]: setCh(2) }), /stereo clip not allowed/);
+  assert.ok(idx > 0 && liveIndex[key][idx] === file, `former pin slot mismatch for ${key}[${idx}]`);
+  // Any regression back to stereo (in place or on another combat clip) must fail.
+  plant((c, i, a) => mutateHeaders(a, { [file]: setCh(2) }), /stereo clip not allowed/);
+  const sampleTarget = combatFiles[next() % combatFiles.length];
+  plant((c, i, a) => mutateHeaders(a, { [sampleTarget]: setCh(2) }), /stereo clip not allowed/);
 }
 for (const key of STEREO_2D) {
   plant(c => { c.gun_shell.layers.push({ ...c.gun_shell.layers[0], s: key }); }, /stereo clip not allowed in combat/);
 }
 
-console.log('PASS audio_lint_tests: live CLI, ' + faults + ' planted faults, 22-pin LCG sweep and both downward ratchets');
+console.log('PASS audio_lint_tests: live CLI, ' + faults + ' planted faults, 0-pin combat mono sweep and both downward ratchets');

@@ -365,7 +365,7 @@ func _check_disk_staged_coverage(s: Sfx, index: Dictionary) -> void:
 		if not fname.ends_with(".ogg"):
 			continue
 		var low := fname.to_lower()
-		if not (low.contains("waveh") or low.contains("wavei") or low.contains("_j1") or low.contains("3125") or low.contains("_w4b")):
+		if not (low.contains("waveh") or low.contains("wavei") or low.contains("_j1") or low.contains("3125") or low.contains("_w4b") or low.contains("_2c_")):
 			continue
 		var sets: Array = file_to_sets.get(fname, [])
 		if sets.any(func(k): return wired_sets.has(k)):
@@ -373,7 +373,7 @@ func _check_disk_staged_coverage(s: Sfx, index: Dictionary) -> void:
 		else:
 			staged_unwired.append(fname)
 	_check(staged_live >= 153 and staged_unwired.is_empty(),
-		"all %d Wave H/I/J1/3125/4B clips on disk are indexed and wired live (unwired: %s)" % [staged_live, str(staged_unwired)])
+		"all %d Wave H/I/J1/3125/4B/2C clips on disk are indexed and wired live (unwired: %s)" % [staged_live, str(staged_unwired)])
 	var raw_cues := FileAccess.get_file_as_string("res://audio/cues.json")
 	var raw_index := FileAccess.get_file_as_string("res://audio/clips/index.json")
 	_check(not raw_cues.contains("ambient_bed.ogg") and not raw_index.contains("ambient_bed.ogg"),
@@ -414,8 +414,8 @@ func _check_wave_i_and_3125(s: Sfx, index: Dictionary) -> void:
 		var expected: Array = approved.get(set_key, [])
 		var extras := files.filter(func(f): return not (f in expected))
 		_check(files.size() >= expected.size() and expected.all(func(f): return files.count(f) == 1)
-			and extras.all(func(f): return str(f).contains("_w4b_")),
-			set_key + " keeps all approved J1 files " + str(expected) + " plus any Wave 4B top-ups")
+			and extras.all(func(f): return str(f).contains("_w4b_") or str(f).contains("_2c_")),
+			set_key + " keeps all approved J1 files " + str(expected) + " plus any Wave 4B / 2C top-ups")
 		approved.erase(set_key)
 		var loaded: Array = s.clips.get(set_key, [])
 		_check(loaded.size() == files.size(), set_key + " loads every indexed file")
@@ -951,7 +951,10 @@ func _check_wave4b_picks(s: Sfx, index: Dictionary) -> void:
 		if not branch.get("layers", []).is_empty():
 			_check(is_equal_approx(float(branch["layers"][0].get("r", 0.0)), want_rate),
 				"Wave 4B %s:%s plays at native rate %.2f" % [cname, vname, want_rate])
-		_check(index.get(skey, []) == want_files, "Wave 4B set %s indexes exact approved takes" % skey)
+		var files: Array = index.get(skey, [])
+		var extras := files.slice(want_files.size())
+		_check(files.slice(0, want_files.size()) == want_files and extras.all(func(f): return str(f).contains("_2c_")),
+			"Wave 4B set %s keeps approved keeper prefix plus any 2C takes" % skey)
 	_check(_has_layer(s.cues["gun_tracer"]["variants"]["corsair.autocannon"], "wep_hullbreaker_junk_gun"),
 		"Wave 4B keeps corsair.autocannon on wep_hullbreaker_junk_gun while corsair.turret uses its own set")
 
@@ -959,10 +962,13 @@ func _check_wave4b_picks(s: Sfx, index: Dictionary) -> void:
 	for old_file in ["shield_hit_chorus_waveh_t1.ogg", "shield_hit_chorus_waveh_t4.ogg"]:
 		_check(not FileAccess.file_exists("res://audio/clips/" + old_file),
 			"Wave 4B removed misplaced shield file " + old_file)
-	_check(index.get("shield_hit_sunward_waveh", []) == ["shield_hit_sunward_w4b_t3.ogg"],
-		"Wave 4B shield_hit_sunward_waveh uses shield_hit_sunward_w4b_t3.ogg")
-	_check(index.get("shield_hit_glasswright_waveh", []) == ["shield_hit_glasswright_w4b_t4.ogg"],
-		"Wave 4B shield_hit_glasswright_waveh uses shield_hit_glasswright_w4b_t4.ogg")
+	for sh_spec in [["shield_hit_sunward_waveh", "shield_hit_sunward_w4b_t3.ogg"],
+			["shield_hit_glasswright_waveh", "shield_hit_glasswright_w4b_t4.ogg"]]:
+		var sh_files: Array = index.get(sh_spec[0], [])
+		var sh_extras := sh_files.slice(1)
+		_check(not sh_files.is_empty() and str(sh_files[0]) == str(sh_spec[1])
+			and sh_extras.all(func(f): return str(f).contains("_2c_")),
+			"Wave 4B %s keeps %s at index 0 plus any 2C takes" % [sh_spec[0], sh_spec[1]])
 
 	# All 29 multi-take top-up rows append approved Wave 4B take(s) alongside existing live keeper(s).
 	var topups := {
