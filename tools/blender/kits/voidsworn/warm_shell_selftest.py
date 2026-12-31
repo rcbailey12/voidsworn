@@ -548,6 +548,61 @@ def _check_frozen_hearth(kit):
     return 0, 0, 0, 0, 0
 
 
+def _check_frozen_warden(kit):
+    """Verify frozen V14-HYBRID Warden invariants on top of the full warm_shell crest/viewport checks."""
+    objs = kit.coll.objects
+    ext_meshes = [o for o in objs if o.type == 'MESH']
+    in_meshes = [o for o in kit.cin.objects if o.type == 'MESH']
+    assert len(ext_meshes) == 469, f'{kit.code}: expected 469 exterior meshes, got {len(ext_meshes)}'
+    assert len(in_meshes) == 74, f'{kit.code}: expected 74 interior meshes, got {len(in_meshes)}'
+    want_ratio = voidsworn_S9O.SHELL / voidsworn_S9O.LENGTH
+    assert all(o.get('interior_kit') == 3 and abs(o.get('wreck_skin_ratio', 0.0) - want_ratio) < 1e-6 for o in in_meshes), (
+        f'{kit.code}: interior_kit or wreck_skin_ratio mismatch')
+
+    assert 'voidsworn_S9O_hull' in objs, f'{kit.code}: missing voidsworn_S9O_hull'
+    hull_ob = objs['voidsworn_S9O_hull']
+    assert hull_ob.get('role') == 'hull' and len(hull_ob.data.polygons) == 756, (
+        f'{kit.code}: voidsworn_S9O_hull expected 756 hull tris, got {len(hull_ob.data.polygons)}')
+    solidify_mods = [(o.name, m) for o in ext_meshes + in_meshes for m in o.modifiers if m.type == 'SOLIDIFY']
+    assert len(solidify_mods) == 1 and solidify_mods[0][0] == 'voidsworn_S9O_hull', (
+        f'{kit.code}: unexpected SOLIDIFY modifiers: {[n for n, _ in solidify_mods]}')
+    skin = solidify_mods[0][1]
+    assert skin.name == 'skin' and abs(skin.thickness - voidsworn_S9O.SHELL) < 1e-6, (
+        f'{kit.code}: skin modifier mismatch ({skin.name}, {skin.thickness})')
+    assert skin.offset == -1.0 and skin.use_rim and skin.use_rim_only, f'{kit.code}: skin modifier offset/rim mismatch'
+
+    glow_objs = []
+    for o in ext_meshes:
+        mats = [m for m in o.data.materials if m is not None]
+        assert len(mats) == 1, f'{kit.code}: {o.name} must be single-material, got {[m.name for m in mats]}'
+        if mats[0].name in stack.GLOW:
+            glow_objs.append(o)
+    glow_tris = sum(len(o.data.polygons) for o in glow_objs)
+    assert len(glow_objs) == 18 and glow_tris == 4068, (
+        f'{kit.code}: expected 18 standalone glow objects / 4068 tris, got {len(glow_objs)} / {glow_tris}')
+    glow_by_zone = {}
+    for o in glow_objs:
+        z = _mat_name(o)
+        glow_by_zone[z] = glow_by_zone.get(z, 0) + 1
+    assert glow_by_zone == {'sun_window': 8, 'embar': 3, 'sun_tip': 3, 'frost': 2, 'glow': 2}, (
+        f'{kit.code}: unexpected glow zone breakdown: {glow_by_zone}')
+    assert {o.get('grp') for o in glow_objs if _mat_name(o) == 'sun_tip'} == {'RAD1', 'RAD2', 'RAD3'}
+
+    for fid in ('F1', 'F2'):
+        pv = objs.get(fid + '_turret')
+        assert pv is not None and pv.type == 'EMPTY' and pv.get('turret') == 1, f'{kit.code}: missing pivot {fid}_turret'
+    turning = [o for o in ext_meshes if o.get('role') == 'turn']
+    assert len(turning) == 56 and all(o.parent is objs[o.get('grp') + '_turret'] and o.get('turret') == 1 for o in turning), (
+        f'{kit.code}: turret turning parent mismatch ({len(turning)})')
+
+    ext_tris = sum(len(o.data.polygons) for o in ext_meshes)
+    in_tris = sum(len(o.data.polygons) for o in in_meshes)
+    # Interior vigil_lamp meshes keep 6 quads each before triangulation (156 quads -> 312 tris).
+    in_lamp_quads = sum(sum(1 for p in o.data.polygons if len(p.vertices) == 4) for o in in_meshes)
+    assert ext_tris == 596874 and in_tris + in_lamp_quads == 98608 and ext_tris + in_tris + in_lamp_quads == 695482, (
+        f'{kit.code}: triangle count mismatch ({ext_tris} ext, {in_tris} int polys + {in_lamp_quads} lamp quads)')
+
+
 def check(design):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     kit = variants.build(design)
@@ -606,6 +661,8 @@ def check(design):
     if design is not voidsworn_SB4:
         assert len(fin_lights) > 0 and len(fin_lights) == len(tips), (
             f'{kit.code}: sun_tip fin lights checked ({len(fin_lights)}) != lit caps ({len(tips)})')
+    if design is voidsworn_S9O:
+        _check_frozen_warden(kit)
     print(f'PASS {kit.code}: forged crest (10 parts, centred at x {crest_x:.2f}, radius {crest_r:.3f}), {len(rows["P"])} window pairs, '
           f'{n_recessed} recessed armored viewports/lamps, {n_sock_isl} flush strake sockets ({n_sock_vp} vps), '
           f'0 strake/detail overlaps ({n_strakes} strakes x {n_details} details; '
@@ -629,7 +686,7 @@ assert audit_flat['pass'], f'stack.emissive_audit failed on flat lights: {audit_
 for zone in ('sun_window', 'sun_tip'):
     col = stack.GLOW_FLAT[zone][1]()
     assert stack.THRESHOLD > col[0] > col[1] > col[2]
-for code in ('V16_37', 'vs_penitent_g', 'vs_penitent_l', 'V17_37', 'V18_51'):
+for code in ('V14_23', 'V16_37', 'vs_penitent_g', 'vs_penitent_l', 'V17_37', 'V18_51'):
     ship_stack = stack.for_ship(code)
     assert ship_stack is not None
     assert 'sun_bronze' in ship_stack.ZONES and 'sun_gold' in ship_stack.ZONES

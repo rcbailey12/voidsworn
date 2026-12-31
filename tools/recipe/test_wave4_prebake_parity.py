@@ -545,5 +545,79 @@ class Wave4PrebakeParityTests(unittest.TestCase):
         with patch.dict(os.environ, {**clean, 'R209_SHIP': str(ROOT / 'tools' / 'recipe' / 'ships' / 'ithar_CD5.json')}):
             self.assertIsNone(st.for_ship('I8_37'))
 
+    def test_v14_hybrid_payload_and_finish_parity(self):
+        import hashlib, runpy
+        sheet_path = ROOT / 'tools' / 'blender' / 'build_sheets' / 'ships' / 'voidsworn_S9O.py'
+        with patch.dict(sys.modules, {'numpy': None}):
+            ns = runpy.run_path(str(sheet_path))
+            self.assertIsNone(ns['np'])
+            self.assertEqual(ns['HYBRID_FILES'], (
+                'v14_hybrid/V14_23_contract.json',
+                'v14_hybrid/hull.npz',
+                'v14_hybrid/armor.npz',
+                'v14_hybrid/mounts.npz',
+                'v14_hybrid/weapons.npz',
+                'v14_hybrid/interior.npz',
+            ))
+            rec_no_np = ns['records']()
+            self.assertEqual(rec_no_np['code'], 'V14_23')
+            with self.assertRaises(ModuleNotFoundError):
+                ns['payload']()
+
+        expected_sha = {
+            'v14_hybrid/V14_23_contract.json': '359e06c58e9b505da01ec886c8dfd2f485ef5926b2b32e9ec91168f0d2b57fb7',
+            'v14_hybrid/hull.npz': 'e67c60c18900887d6f3e3ef7f4360e506c53f1126bc2aa0e52a6275b40e97959',
+            'v14_hybrid/armor.npz': '9da133937451d2d5d61ca3f4ac4de4e6b7e66bb9167560322110f5c1146ea979',
+            'v14_hybrid/mounts.npz': '9319b7b255e1012fb91e702b7c03656f3b1d1d2fe16f98201a9b4df665c51c72',
+            'v14_hybrid/weapons.npz': '94f9b9dcef60615e019273e6489a9f34c88bcf68af6ddddf236e10296507e6df',
+            'v14_hybrid/interior.npz': '01cdb82656b209a55b0e8405dc225f06f31df24f1dc359c0129016dddfd8ebb6',
+        }
+        ships_dir = sheet_path.parent
+        for rel, want_sha in expected_sha.items():
+            shard = ships_dir / rel
+            self.assertTrue(shard.is_file(), rel)
+            raw = shard.read_bytes()
+            self.assertLessEqual(len(raw), 2 * 1024 * 1024, rel)
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), want_sha, rel)
+
+        recipe_path = ROOT / 'tools' / 'recipe' / 'ships' / 'voidsworn_S9O.json'
+        recipe = json.loads(recipe_path.read_text(encoding='utf-8'))
+        self.assertEqual((recipe['ship'], recipe['game_ship'], recipe['game_code'], recipe['sheet'],
+                          recipe['hull'], recipe['bake'], recipe['atlas'], recipe['cell']),
+                         ('voidsworn_S9O', 'warden', 'V14_23', 'voidsworn_S9O', 'sheet_hull', 'stack', 2, 'S9O'))
+
+        sheets_dir = str(ROOT / 'tools' / 'blender' / 'build_sheets')
+        with patch.object(sys, 'path', [sheets_dir, *sys.path]):
+            v14 = importlib.import_module('ships.voidsworn_S9O')
+        rows = v14.payload()
+        ext = [r for r in rows if r['role'] != 'interior']
+        ins = [r for r in rows if r['role'] == 'interior']
+        ntris = lambda r: len(r['F']) + int((r['F'][:, 3] >= 0).sum())
+        ext_tris, in_tris = sum(map(ntris, ext)), sum(map(ntris, ins))
+        self.assertEqual((len(ext), len(ins), ext_tris, in_tris, ext_tris + in_tris),
+                         (469, 74, 596874, 98608, 695482))
+        st = STACKS['voidsworn']
+        covered = set(st.ZONES) | set(st.GLOW)
+        self.assertTrue({r['zone'] for r in ext} <= covered)
+        self.assertTrue({r['zone'] for r in ext} <= set(st.MICRO_BY_ZONE))
+        glow_rows = [r for r in ext if r['zone'] in st.GLOW]
+        self.assertEqual((len(glow_rows), sum(map(ntris, glow_rows))), (18, 4068))
+        by_zone = {}
+        for r in glow_rows:
+            by_zone[r['zone']] = by_zone.get(r['zone'], 0) + 1
+        self.assertEqual(by_zone, {'sun_window': 8, 'embar': 3, 'sun_tip': 3, 'frost': 2, 'glow': 2})
+        lamps = [r for r in ins if r['zone'] == 'vigil_lamp']
+        self.assertEqual(len(lamps), len(v14.ROOMS))
+        self.assertTrue(all((r['F'][:, 3] >= 0).all() for r in lamps))
+        clean = dict(R209_LOOK_VARIANT='', R209_PAINT_VARIANT='', R209_STAGE1='')
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(recipe_path)}):
+            prof = st.for_ship('V14_23')
+            self.assertEqual(st.ship_code(), 'V14')
+            self.assertEqual(prof.BASE_COLOR_FACTOR, {'hull': (0.25, 0.25, 0.25), 'parts': (0.31, 0.31, 0.31)})
+            self.assertTrue(_W4_SUN(prof))
+        for v in VARIANTS:
+            with patch.dict(os.environ, {**clean, 'R209_SHIP': str(recipe_path), **v}):
+                self.assertFalse(_W4_SUN(st.for_ship('V14_23')))
+
 
 if __name__ == '__main__': unittest.main()
