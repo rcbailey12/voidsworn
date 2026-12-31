@@ -347,7 +347,7 @@ static func derive(
 		"armor": min(0.6, float(t["ar"]) + float(z0(fx.get("armor")))),
 		"speed": float(t["sp"]) + float(z0(fx.get("speed"))),
 		"turns": float(t["tn"]) + float(z0(fx.get("turns"))),
-		"ev": float(t["ev"]) + float(z0(fx.get("ev"))),
+		"ev": minf(45.0, float(t["ev"]) + float(z0(fx.get("ev")))),
 		"aim": z0(fx.get("aim")),
 		"crit": z0(fx.get("crit")),
 		"dmg": 1.0 + MK_STEP * (mk_val - 1.0) + float(z0(fx.get("dmgPct"))),
