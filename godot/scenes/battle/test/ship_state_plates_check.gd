@@ -366,7 +366,7 @@ func _check_critical_hull_split(b, vs: Vector2) -> void:
 	# Real _sync bumps _disp_gen and replaces disp[id]; cached BoardMark rows must rebind without manual bumps.
 	var old_disp: Dictionary = b.disp[pid]
 	var gen_before: int = b._disp_gen
-	var kept_marks := b._mark_inputs.duplicate()
+	var kept_marks = b._mark_inputs.duplicate()
 	var pid_mark = null
 	for m in kept_marks:
 		if m.id == pid:
@@ -526,13 +526,14 @@ func _check_critical_hull_split(b, vs: Vector2) -> void:
 			var cells := probe.mark_cells()
 			# Verify levelness at default camera and zero hull occlusion for every bar corner.
 			geom_ok = geom_ok and absf(angle_difference(probe.critical_mark.global_rotation.y, 0.0)) < 0.001
+			var cam_pos: Vector3 = b.cam.global_position
 			for c in ShipView._CRIT_CORNERS:
 				var wp := mxf * Vector3(c.x, 0.0, c.y)
-				if ShipView._ray_hits_box(b.cam.global_position, wp, box_center, box_basis, probe.flight_half):
+				if ShipView._ray_hits_box(cam_pos, wp, box_center, box_basis, probe.flight_half):
 					geom_ok = false
 				# Project corner along camera ray onto board plane y = hull_lift - 0.25 and verify strict capsule containment (r <= 6.95).
-				var dir := wp - b.cam.global_position
-				var pt := b.cam.global_position + dir * (((probe.hull_lift - 0.25) - b.cam.global_position.y) / dir.y)
+				var dir: Vector3 = wp - cam_pos
+				var pt: Vector3 = cam_pos + dir * (((probe.hull_lift - 0.25) - cam_pos.y) / dir.y)
 				var p2 := Vector2(pt.x, pt.z)
 				var spine_d := p2.distance_to(cells[0])
 				if cells.size() > 1:
