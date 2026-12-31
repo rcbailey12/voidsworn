@@ -85,7 +85,7 @@ def _solids(game):
 def _route(name, zone, group, inside):
     """One material per object. Keep the engine halos separate from hull corona."""
     if inside:
-        return 'hull', 'interior', '', {'etrim': 'frame', 'violet_bus': 'machinery'}.get(zone, zone)
+        return 'hull', 'interior', '', {'etrim': 'machinery', 'violet_bus': 'machinery'}.get(zone, zone)
     zone = {'glass': 'sglass', 'drive': 'corona'}.get(zone, zone)
     if name == 'A1_lens':
         zone = 'lens'
@@ -97,6 +97,8 @@ def _route(name, zone, group, inside):
     if tag in ('E1', 'E2', 'E3'):
         return tag, 'body', 'engine', zone
     if tag in ('Q1p', 'Q1s', 'Q2p', 'Q2s'):
+        if name == tag and zone == 'shade2':
+            return 'hull', 'hull', '', zone
         return tag, 'body', 'thruster', zone
     if tag == 'C1':
         return tag, 'reactor' if zone == 'ecore' else 'body', 'core', zone
@@ -129,10 +131,109 @@ def _surface(mesh, v, f, uv, sharp):
     edges = np.empty(len(mesh.edges) * 2, np.int32)
     mesh.edges.foreach_get('vertices', edges)
     a, b = np.sort(edges.reshape(-1, 2).astype(np.int64), axis=1).T
-    hard = np.isin(a * len(v) + b, sharp[:, 0] * len(v) + sharp[:, 1])
+    sharp_sorted = np.sort(sharp, axis=1)
+    hard = np.isin(a * len(v) + b, sharp_sorted[:, 0] * len(v) + sharp_sorted[:, 1])
     if hard.sum() != len(sharp):
         raise ValueError('D21 lost a crease: ' + mesh.name)
     mesh.edges.foreach_set('use_edge_sharp', hard.tolist())
+
+
+def _fixture_pair(centre, length_axis, facing, hx, hy, depth):
+    """One recessed Kit 3 bezel housing and its 8-vertex, 6-quad service lens."""
+    c = np.asarray(centre, float)
+    u = np.asarray(length_axis, float)
+    n = np.asarray(facing, float)
+    u = u / np.linalg.norm(u)
+    n = n / np.linalg.norm(n)
+    v = np.cross(n, u)
+    corners = ((-1, -1), (1, -1), (1, 1), (-1, 1))
+
+    def loop(x, y, z):
+        return [tuple((c + u * (a * x) + v * (b * y) + n * z).tolist()) for a, b in corners]
+
+    hv = (loop(hx, hy, 0.0) + loop(hx * 0.91, hy * 0.9, depth) +
+          loop(hx * 0.76, hy * 0.62, depth) + loop(hx * 0.73, hy * 0.56, depth * 0.47))
+    hf = [(3, 2, 1, 0)]
+    for k in (0, 4, 8):
+        for i in range(4):
+            j = (i + 1) % 4
+            hf.append((k + i, k + j, k + 4 + j, k + 4 + i))
+    hf.append((12, 13, 14, 15))
+    lv = loop(hx * 0.71, hy * 0.53, depth * 0.49) + loop(hx * 0.71, hy * 0.53, depth * 0.84)
+    lf = [(i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i) for i in range(4)] + [(3, 2, 1, 0), (4, 5, 6, 7)]
+    return (hv, hf), (lv, lf)
+
+
+def _add_interior_mesh(K, label, verts, faces, zone, *, lens_uv=False, dress_of=None, bay_member=None):
+    import bpy
+    import kit
+    from interior_trim import role_of
+
+    mesh = bpy.data.meshes.new(label)
+    mesh.from_pydata(verts, [], faces)
+    if mesh.validate(verbose=False):
+        raise ValueError('D21 interior mesh needed repair: ' + label)
+    mesh.update()
+    mesh.polygons.foreach_set('use_smooth', [False] * len(faces))
+    uv = mesh.uv_layers.new(name='UVMap').data
+    quad_uv = ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0))
+    for poly in mesh.polygons:
+        for i, li in enumerate(poly.loop_indices):
+            uv[li].uv = quad_uv[i] if lens_uv else quad_uv[i % 4]
+    mat = kit.mat(zone)
+    mat['interior_zone'], mat['interior_role'] = zone, role_of(zone)
+    mesh.materials.append(mat)
+    obj = bpy.data.objects.new(label, mesh)
+    K.cin.objects.link(obj)
+    obj['grp'], obj['role'], obj['inside'], obj['zone'] = 'hull', 'interior', True, zone
+    obj['part_kind'], obj['machine'] = '', 0
+    obj['interior_kit'], obj['wreck_skin_ratio'] = 3, .15 / K.length
+    if dress_of:
+        obj['dress_of'] = dress_of
+    if bay_member:
+        obj['bay_member'] = bay_member
+    return obj
+
+
+def _install_kit3_bays(K, by_name):
+    import interior_kit
+    import kit
+
+    kit.MATS.setdefault('violet_bus', ((0.05, 0.044, 0.035), 0))
+    rooms = ('in_engine_room', 'in_archive_vault', 'in_dark_decks', 'in_sentry_magazine', 'in_battery_feeds')
+    for ob in K.cin.objects:
+        if ob.type != 'MESH':
+            continue
+        for room in rooms:
+            if ob.name.startswith('E12_' + room + '_'):
+                ob['dress_of'] = room
+                break
+    by_name['E12_in_engine_room_frame']['bay_member'] = 'frame'
+    by_name['E12_in_engine_room_machinery']['bay_member'] = 'hardware'
+
+    bv, bf, lv, lf = [], [], [], []
+    for sy in (-1, 1):
+        for sz in (-1, 1):
+            (hv, hf), (gv, gf) = _fixture_pair(
+                (-5.19, sy * 0.36, -0.08 + sz * 0.14), (1.0, 0.0, 0.0), (0.0, -sy, 0.0),
+                0.08, 0.024, 0.020,
+            )
+            bo, lo = len(bv), len(lv)
+            bv.extend(hv)
+            bf.extend(tuple(i + bo for i in face) for face in hf)
+            lv.extend(gv)
+            lf.extend(tuple(i + lo for i in face) for face in gf)
+    _add_interior_mesh(K, 'E12_in_engine_room_bezels_frame', bv, bf, 'frame', dress_of='in_engine_room')
+    _add_interior_mesh(K, 'E12_in_engine_room_violet_bus', lv, lf, 'violet_bus',
+                       lens_uv=True, dress_of='in_engine_room', bay_member='lamp')
+
+    # Structural rib crossing break line B-1 inside the closed core cage.
+    x0, x1, y0, y1, z0, z1 = 0.85, 1.42, -0.04, 0.04, 0.11, 0.19
+    tv = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0),
+          (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]
+    tf = [(i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i) for i in range(4)] + [(3, 2, 1, 0), (4, 5, 6, 7)]
+    _add_interior_mesh(K, 'E12_in_seam_B1_frame', tv, tf, 'frame', bay_member='truss')
+    interior_kit.bay_finish(K, 'eclipse', interior_kit.BAY_PROFILES['eclipse'])
 
 
 def _install(K):
@@ -153,6 +254,7 @@ def _install(K):
     bpy.context.view_layer.update()
     game = K.game_ship or 'd_harvester'
     total = 0
+    by_name = {}
     for (name, group, role, kind, zone), v, f, uv, sharp in _streams(game):
         inside = role == 'interior'
         pivot = bpy.data.objects[group + '_turret'] if role == 'turn' else None
@@ -166,6 +268,7 @@ def _install(K):
         mesh.materials.append(mat)
         obj = bpy.data.objects.new(label, mesh)
         (K.cin if inside else K.coll).objects.link(obj)
+        by_name[label] = obj
         obj['grp'], obj['role'], obj['inside'], obj['zone'] = group, role, inside, zone
         obj['part_kind'], obj['machine'] = kind, int(kind in kit.HP.MACHINES)
         if inside:
@@ -194,6 +297,7 @@ def _install(K):
         total += len(f) + int((f[:, 3] >= 0).sum())
     if total != {'d_harvester': 198208, 'd_harvester_t': 189788}[game]:
         raise ValueError('D21 triangle count changed')
+    _install_kit3_bays(K, by_name)
     bpy.context.view_layer.update()
 
 

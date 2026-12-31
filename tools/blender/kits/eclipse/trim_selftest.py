@@ -114,9 +114,9 @@ FLEET_SPECS = [
         scale_parity_mode='world_scaled_bow_cap',
         builds=[
             dict(game=None, recipe='deathless_E12.json', guns=4, engines=3, muzzles=7,
-                 expected_tris=198208, expected_glow_objs=35, expected_glow_tris=11192),
+                 expected_ext_tris=179764, expected_tris=198380, expected_glow_objs=35, expected_glow_tris=11192),
             dict(game='d_harvester_t', recipe='deathless_E12_turreted.json', guns=3, engines=3, muzzles=5,
-                 expected_tris=189788, expected_glow_objs=34, expected_glow_tris=10880),
+                 expected_ext_tris=171344, expected_tris=189960, expected_glow_objs=34, expected_glow_tris=10880),
         ],
         required=(
             'deathless_E12_hull', 'E12_arc_fore_p_', 'E12_arc_centre_p_', 'E12_arc_aft_p_', 'E12_arc_stern_p_',
@@ -888,7 +888,17 @@ def check_d21_hybrid_ship(spec, build_cfg, main_baseline):
         assert len(mats) == 1 and mats[0] in covered, f'{label}: {ob.name} uncovered materials {mats}'
         assert 'UVMap' in ob.data.uv_layers, f'{label}: {ob.name} missing UVMap'
 
-    total_tris = sum(_mesh_tris(o.data) for o in (*ext_objs, *in_objs))
+    for tag in ('Q1p', 'Q1s', 'Q2p', 'Q2s'):
+        fairing = by_name[f'E12_{tag}_shade2']
+        assert fairing.get('role') == 'hull' and fairing.get('machine') == 0, f'{label}: {fairing.name} must be hull'
+        port = by_name[f'E12_{tag}_port_gunv']
+        assert port.get('part_kind') == 'thruster' and port.get('machine') == 1, f'{label}: {port.name} must be thruster'
+
+    ext_tris = sum(_mesh_tris(o.data) for o in ext_objs)
+    assert ext_tris == build_cfg['expected_ext_tris'], (
+        f'{label}: expected {build_cfg["expected_ext_tris"]} ext tris, got {ext_tris}'
+    )
+    total_tris = ext_tris + sum(_mesh_tris(o.data) for o in in_objs)
     assert total_tris == build_cfg['expected_tris'], (
         f'{label}: expected {build_cfg["expected_tris"]} tris, got {total_tris}'
     )
@@ -901,7 +911,12 @@ def check_d21_hybrid_ship(spec, build_cfg, main_baseline):
         f'{label}: expected {build_cfg["expected_glow_tris"]} glow tris, got {glow_tris}'
     )
     assert all(_mesh_tris(o.data) > 0 for o in glow_objs), f'{label}: dropped empty glow object'
-    assert len(in_objs) == 21, f'{label}: expected 21 interior meshes, got {len(in_objs)}'
+    assert len(in_objs) == 24, f'{label}: expected 24 interior meshes, got {len(in_objs)}'
+    in_by_name = {o.name: o for o in in_objs}
+    assert in_by_name['E12_in_engine_room_violet_bus'].get('bay_member') == 'lamp'
+    assert in_by_name['E12_in_engine_room_frame'].get('bay_member') == 'frame'
+    assert in_by_name['E12_in_engine_room_machinery'].get('bay_member') == 'hardware'
+    assert in_by_name['E12_in_seam_B1_frame'].get('bay_member') == 'truss'
 
     breach_pts = [p for p in ship.points if p.get('kind') == 'breach']
     assert len(breach_pts) == spec['breach_count'], f'{label}: expected {spec["breach_count"]} breach anchors'

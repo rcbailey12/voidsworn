@@ -195,10 +195,10 @@ def _mesh_tris(mesh):
 def check_d21_hybrid(ship, game):
     """Validate the approved frozen D21-HYBRID build sheet for D21_23 and d_harvester_t."""
     expected = {
-        'd_harvester': (198208, 35, 11192),
-        'd_harvester_t': (189788, 34, 10880),
+        'd_harvester': (179764, 198380, 35, 11192),
+        'd_harvester_t': (171344, 189960, 34, 10880),
     }[game]
-    expected_tris, expected_glow_objs, expected_glow_tris = expected
+    expected_ext_tris, expected_tris, expected_glow_objs, expected_glow_tris = expected
 
     assert deathless_E12.SHEET['round'] == 'D21-HYBRID', deathless_E12.SHEET
     assert 'd_harvester_t' in deathless_E12.VARIANTS, 'missing d_harvester_t variant builder'
@@ -232,15 +232,28 @@ def check_d21_hybrid(ship, game):
         assert len(mats) == 1 and mats[0] in covered, f'{game}: {ob.name} has uncovered materials {mats}'
         assert 'UVMap' in ob.data.uv_layers, f'{game}: {ob.name} missing UVMap'
 
-    assert len(in_meshes) == 21, f'{game}: expected 21 interior meshes, got {len(in_meshes)}'
+    assert len(in_meshes) == 24, f'{game}: expected 24 interior meshes, got {len(in_meshes)}'
+    in_by_name = {o.name: o for o in in_meshes}
     for ob in in_meshes:
         assert ob.get('role') == 'interior' and ob.get('inside') is True, f'{game}: bad interior role on {ob.name}'
         assert ob.get('interior_kit') == 3, f'{game}: bad interior_kit on {ob.name}'
         assert abs(float(ob.get('wreck_skin_ratio', 0.0)) - 0.15 / ship.length) < 1e-6, (
             f'{game}: bad wreck_skin_ratio on {ob.name}'
         )
+    lamp_ob = in_by_name.get('E12_in_engine_room_violet_bus')
+    assert lamp_ob is not None and lamp_ob.get('bay_member') == 'lamp' and lamp_ob.get('dress_of') == 'in_engine_room'
+    assert in_by_name['E12_in_engine_room_frame'].get('bay_member') == 'frame'
+    assert in_by_name['E12_in_engine_room_machinery'].get('bay_member') == 'hardware'
+    assert in_by_name['E12_in_seam_B1_frame'].get('bay_member') == 'truss'
+    for tag in ('Q1p', 'Q1s', 'Q2p', 'Q2s'):
+        fairing = by_name[f'E12_{tag}_shade2']
+        assert fairing.get('role') == 'hull' and fairing.get('machine') == 0, f'{game}: {fairing.name} must be hull'
+        port = by_name[f'E12_{tag}_port_gunv']
+        assert port.get('part_kind') == 'thruster' and port.get('machine') == 1, f'{game}: {port.name} must be thruster'
 
-    total_tris = sum(_mesh_tris(o.data) for o in (*ext_meshes, *in_meshes))
+    ext_tris = sum(_mesh_tris(o.data) for o in ext_meshes)
+    assert ext_tris == expected_ext_tris, f'{game}: expected {expected_ext_tris} ext tris, got {ext_tris}'
+    total_tris = ext_tris + sum(_mesh_tris(o.data) for o in in_meshes)
     assert total_tris == expected_tris, f'{game}: expected {expected_tris} tris, got {total_tris}'
 
     glow_objs = [o for o in ext_meshes if o.data.materials and o.data.materials[0].name in glow_zones]
