@@ -12,7 +12,7 @@ const Sfx := preload("res://audio/sfx.gd")
 const Weight := preload("res://fx/weapon_weight.gd")
 const Hulls := preload("res://render/hull_table.gd")
 
-const SECTIONS := ["metal", "strain", "break", "ram"]
+const SECTIONS := ["metal", "strain", "strain_hold_comparator", "break", "ram"]
 const FLEETS := {"sunward": 0.94, "hullbreakers": 0.99, "meridian": 1.06}
 const PLAIN := ["glasswrights", "eclipse", "chorus"]
 const FAMILIES := ["shell", "las", "lance", "plasma", "rail", "gauss", "ion", "torp"]
@@ -86,9 +86,10 @@ func _run() -> void:
 	s.cue_started.connect(func(cue: String, o: Dictionary) -> void: heard.append([cue, o]))
 	_metal()
 	_strain()
+	_strain_hold_comparator()
 	await _breaks()
 	await _rams()
-	_check(finished == SECTIONS, "all four parts ran to their end (%s)" % ", ".join(finished))
+	_check(finished == SECTIONS, "all %d parts ran to their end (%s)" % [SECTIONS.size(), ", ".join(finished)])
 	# let the fading voices end and the audio server release them before shutdown
 	s.stop_all()
 	await _lowest(Sfx.STEAL_FADE_S + 0.2)
@@ -201,6 +202,66 @@ func _strain() -> void:
 	s.shield(Vector3.ZERO, false, "meridian", 20.0, 1.4)
 	_check(is_equal_approx(_asked()[0][1], 0.95), "strain: an overfull pool sounds full (%s)" % str(_asked()))
 	finished.append("strain")
+
+
+func _hold_sample(fac: String, left: float, scale: float, rng_seed: int, big: bool = false, reset_rr: bool = true) -> Dictionary:
+	_fresh(); s.shield_strain_var_scale = scale
+	if reset_rr: s.rr.clear()
+	if rng_seed >= 0: seed(rng_seed)
+	s.shield(Vector3.ZERO, big, fac, 20.0, left)
+	var voices: Array = s.by_cue.get("shield_break" if big else "shield", [])
+	var v: Dictionary = voices[-1] if not voices.is_empty() else {}
+	var ps: Array = v.get("players", [])
+	return {"pitches": ps.map(func(p: Node) -> float: return float(p.get("pitch_scale"))),
+		"gains": ps.map(func(p: Node) -> float: return float(p.get("volume_db"))), "streams": ps.map(func(p: Node) -> Variant: return p.get("stream")),
+		"all_3d": not ps.is_empty() and ps.all(func(p: Node) -> bool: return p is AudioStreamPlayer3D),
+		"opts": heard[-1][1] if not heard.is_empty() else {}, "slot": int(s.rr.get("shield:mix:" + Sfx.FactionIds.stem(fac), -1)), "pri": int(v.get("pri", -99))}
+
+
+func _strain_hold_comparator() -> void:
+	_check(is_equal_approx(float(s.shield_strain_var_scale), 1.0), "comparator: stock default shield_strain_var_scale is 1.0")
+	var ok: bool = true
+	for bi: int in 4:
+		var fac: String = ["voidsworn", "ithar", "corsair", "hegemony"][bi]
+		for pi: int in 4:
+			var left: float = float([26, 20, 14, 8][pi]) / 32.0; var req: float = Sfx.strain_rate(left); var sd: int = 100 + bi * 10 + pi
+			var base: Dictionary = _hold_sample(fac, left, 1.0, sd); var off: Dictionary = _hold_sample(fac, left, 1.5, sd)
+			var body_r: float = 0.50 * req * float(Sfx.TAKE_REPRISE_RATES[maxi(0, int(base.slot)) >> 1])
+			ok = ok and bool(base.all_3d) and int(base.slot) >= 0 and (base.pitches as Array).size() == 2 and base.pitches == off.pitches and bool(base.opts.get("strain_hold", false)) and is_equal_approx(float(base.pitches[1]), body_r)
+			for k: float in [0.30, 0.25, 0.20]:
+				var tr: Dictionary = _hold_sample(fac, left, k, sd)
+				ok = ok and bool(tr.all_3d) and (tr.pitches as Array).size() == 2 and int(tr.slot) == int(base.slot) and absf(float(tr.pitches[0]) - maxf(0.25, lerpf(req, float(base.pitches[0]), k))) <= 1e-5 and float(tr.pitches[1]) == float(base.pitches[1]) and is_equal_approx(float(tr.pitches[1]), body_r) and is_equal_approx(float(tr.opts.get("rate", 0.0)), req)
+	_check(ok, "comparator: stock 1.0 and 0.30/0.25/0.20 attack-only scaling hold across all 4 named banks and pools")
+	var t3_b: Dictionary = _hold_sample("sunward", 2.0 / 3.0, 1.0, 303); var t3_c: Dictionary = _hold_sample("sunward", 2.0 / 3.0, 0.25, 303)
+	_check((t3_c.pitches as Array).size() == 2 and bool(t3_c.opts.get("strain_hold", false)) and is_equal_approx(float(t3_c.opts.get("rate", 0.0)), 1.0) and absf(float(t3_c.pitches[0]) - lerpf(1.0, float(t3_b.pitches[0]), 0.25)) <= 1e-5, "comparator: left == 2/3 sets strain_hold at rate 1.0")
+	var excl_ok: bool = true
+	for row: Array in [["meridian", -1.0, false], ["meridian", 0.0, false], ["meridian", 0.0, true], ["chorus", 20.0 / 32.0, false], ["eclipse", 20.0 / 32.0, false], ["", 20.0 / 32.0, false]]:
+		var b: Dictionary = _hold_sample(str(row[0]), float(row[1]), 1.0, 404, bool(row[2])); var c: Dictionary = _hold_sample(str(row[0]), float(row[1]), 0.25, 404, bool(row[2]))
+		excl_ok = excl_ok and not (c.pitches as Array).is_empty() and not (c.opts as Dictionary).has("strain_hold") and c.pitches == b.pitches
+	_check(excl_ok, "comparator: unknown, zero, break, bare fleets and generic bank exclude strain_hold")
+	var saved_body: Array = Sfx._clip_index.get("boom_small_metal", []); Sfx._clip_index.erase("boom_small_metal")
+	var mb: Dictionary = _hold_sample("sunward", 20.0 / 32.0, 1.0, 606); var mc: Dictionary = _hold_sample("sunward", 20.0 / 32.0, 0.25, 606); Sfx._clip_index["boom_small_metal"] = saved_body
+	_check((mb.pitches as Array).size() == 1 and (mc.pitches as Array).size() == 1 and bool(mc.opts.get("strain_hold", false)) and mc.pitches == mb.pitches, "comparator: missing body layer falls back to 1-layer stock")
+	var seqs: Array = []; var no_rep: bool = true
+	for scale: float in [1.0, 0.25]:
+		s.rr.clear(); seed(707); var seq: Array = []; var prev_slot: int = -1
+		for _i: int in 32:
+			var r: Dictionary = _hold_sample("voidsworn", 20.0 / 32.0, scale, -1, false, false)
+			var slot: int = int(r.slot)
+			no_rep = no_rep and slot >= 0 and slot != prev_slot; prev_slot = slot
+			seq.append([slot, r.streams, r.gains, r.pri, float((r.opts as Dictionary).get("delay", 0.0))])
+		seqs.append(seq)
+	_check(no_rep and seqs[0] == seqs[1], "comparator: 32 calls keep rr sequence, no adjacent repeats, stream, gain, delay and pri")
+	var routes: Array = [func() -> void: s.impact("shell", "sunward", Vector3.ZERO, Weight.Severity.SOLID, _at_once, "meridian", "battery"), func() -> void: s.impact("glob", "sunward", Vector3.ZERO, Weight.Severity.SOLID, _at_once, "chorus", "bioplasma"), func() -> void: s.armor_glance("shell", "sunward", Vector3.ZERO, _at_once, "meridian", "battery"), func() -> void: s.shield(Vector3.ZERO, true, "sunward", 20.0, 0.0, "cruiser"), func() -> void: s.play("shield_sputter", {"pos": Vector3.ZERO}), func() -> void: s.impact("shell", "sunward", Vector3.ZERO, Weight.Severity.KILL, _at_once, "meridian", "battery")]
+	var routes_ok: bool = true
+	for ri: int in routes.size():
+		var pair: Array = []
+		for scale: float in [1.0, 0.25]:
+			_fresh(); s.rr.clear(); s.shield_strain_var_scale = scale; seed(800 + ri); (routes[ri] as Callable).call()
+			pair.append((s.active as Array).map(func(v: Dictionary) -> Array: return [v.name, (v.players as Array).map(func(p: Node) -> float: return float(p.get("pitch_scale")))]))
+		routes_ok = routes_ok and not (pair[0] as Array).is_empty() and pair[0] == pair[1]
+	_check(routes_ok, "comparator: hit, hit_acid, hit_glance, shield_break, shield_sputter and KILL stay untouched")
+	s.shield_strain_var_scale = 1.0; finished.append("strain_hold_comparator")
 
 
 # Plays one sound on a quiet mix: how far the score and the guns moved, the dips it left on the score as [dB, end, bus], and the
