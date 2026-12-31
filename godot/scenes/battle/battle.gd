@@ -14053,8 +14053,8 @@ func _board_marks(show_up: bool) -> void:
 			mark.footprint = footprint
 			mark.cells = cells
 			if fresh:
-				var u: Dictionary = VU.get(sid, {})
-				var d_var: Variant = disp.get(sid)
+				var u: Dictionary = VU[sid] if VU.has(sid) else _EMPTY_PLATE_DICT
+				var d_var: Variant = disp[sid] if disp.has(sid) else null
 				var eligible := not u.is_empty() and str(u.get("side", "")) == "player" \
 					and not bool(u.get("squadron", false)) and str(u.get("cls", "")) != "Squadron" \
 					and d_var is Dictionary and (d_var as Dictionary).has("hp")
