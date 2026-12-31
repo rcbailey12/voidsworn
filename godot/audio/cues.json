@@ -5201,6 +5201,68 @@
     "d": 0,
     "pj": null
    }
-  ]
+  ],
+  "variants": {
+   "hegemony": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "pd_release_directorate_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   },
+   "corsair": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "pd_release_hullbreaker_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   },
+   "chorus": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "pd_release_chorus_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   },
+   "ithar": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "pd_release_glasswright_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   },
+   "deathless": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "pd_release_eclipse_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   }
+  }
  }
 }

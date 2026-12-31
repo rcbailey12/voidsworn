@@ -669,12 +669,13 @@ func _on_pd_intercept_fired(defender_id: String, muzzle: Vector3, release_at: fl
 	var u: Dictionary = VU.get(defender_id, {})
 	if u.is_empty() or bool(u.get("dead", false)) or bool(u.get("fled", false)) or float(u.get("hp", 0.0)) <= 0.0:
 		return
-	if FactionIds.canon(u.get("fac", "")) != "sunward":
+	var variant := FactionIds.stem(u.get("fac", ""))
+	if variant.is_empty():
 		return
 	var delay := maxf(0.0, release_at - float(gfx.now))
 	_at_fx(delay, func() -> void:
 		if sfx != null:
-			sfx.play("pd_spark_release", {"pos": muzzle, "gap_key": defender_id}))
+			sfx.play("pd_spark_release", {"pos": muzzle, "gap_key": defender_id, "variant": variant}))
 
 
 # the Graphics setting: max (everything but SSIL since issue 1262), high (no SSIL, smaller shadows), low (no MSAA, SSAO or volumetric haze)

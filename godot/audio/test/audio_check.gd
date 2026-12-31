@@ -635,32 +635,84 @@ func _p5_03_pd_spark_release_check(s: Sfx) -> void:
 		and not cue.has("tail") and not cue.has("pj") and not cue.has("synth")
 		and layers.size() == 1 and str((layers[0] as Dictionary).get("s", "")) == "wep_sunward_pd",
 		"5329 pd_spark_release matches schema (bus=weapons, pri=0, max=2, gap=0.045, defer=0, single layer wep_sunward_pd)")
-	var takes: Array = s.clips.get("wep_sunward_pd", [])
-	_ok(takes.size() == 4, "5329 wep_sunward_pd loads all 4 takes (%d)" % takes.size())
-	var mono_ok := true
-	for i in 4:
-		var path := "res://audio/clips/wep_sunward_pd_%d.ogg" % i
-		var raw := FileAccess.get_file_as_bytes(path)
-		var hdr_off := 27 + int(raw[26]) if raw.size() >= 28 else -1
-		var is_mono := hdr_off >= 28 and raw.size() >= hdr_off + 30 and int(raw[hdr_off + 11]) == 1
-		var st := Sfx._load(path)
-		if not is_mono or st == null or st.get_length() <= 0.0:
-			mono_ok = false
-	_ok(mono_ok, "5329 all 4 wep_sunward_pd clips are valid mono Ogg Vorbis streams")
+	var pd_variants: Dictionary = cue.get("variants", {})
+	_ok(pd_variants.size() == 5 and not pd_variants.has("voidsworn"),
+		"5336 pd_spark_release defines the 5 non-Sunward faction variants while base owns Sunward (%d)" % pd_variants.size())
+	var faction_specs: Array = [
+		["sunward", "", "wep_sunward_pd", ["wep_sunward_pd_0.ogg", "wep_sunward_pd_1.ogg", "wep_sunward_pd_2.ogg", "wep_sunward_pd_3.ogg"]],
+		["meridian", "hegemony", "pd_release_directorate_2c", ["mer_pd_2c_t1.ogg", "mer_pd_2c_t2.ogg", "mer_pd_2c_t3.ogg", "mer_pd_2c_t4.ogg"]],
+		["hullbreakers", "corsair", "pd_release_hullbreaker_2c", ["ash_pd_2c_t1.ogg", "ash_pd_2c_t2.ogg", "ash_pd_2c_t3.ogg", "ash_pd_2c_t4.ogg"]],
+		["chorus", "chorus", "pd_release_chorus_2c", ["cho_pd_2c_t1.ogg", "cho_pd_2c_t2.ogg", "cho_pd_2c_t3.ogg", "cho_pd_2c_t4.ogg"]],
+		["glasswrights", "ithar", "pd_release_glasswright_2c", ["gla_pd_2c_t1.ogg", "gla_pd_2c_t2.ogg", "gla_pd_2c_t3.ogg", "gla_pd_2c_t4.ogg"]],
+		["eclipse", "deathless", "pd_release_eclipse_2c", ["ecl_pd_2c_t1.ogg", "ecl_pd_2c_t2.ogg", "ecl_pd_2c_t3.ogg"]],
+	]
+	for spec_v in faction_specs:
+		var spec: Array = spec_v
+		var fac: String = str(spec[0])
+		var vkey: String = str(spec[1])
+		var clip_set: String = str(spec[2])
+		var files: Array = spec[3]
+		var stem: String = FactionIds.stem(fac)
+		if not vkey.is_empty():
+			var vd: Dictionary = pd_variants.get(vkey, {})
+			var vlayers: Array = vd.get("layers", [])
+			var vl: Dictionary = vlayers[0] if vlayers.size() == 1 and vlayers[0] is Dictionary else {}
+			_ok(pd_variants.has(vkey) and bool(vd.get("replace", false)) and not vd.has("synth")
+				and vlayers.size() == 1 and str(vl.get("s", "")) == clip_set
+				and is_equal_approx(float(vl.get("g", -1.0)), 1.0) and is_equal_approx(float(vl.get("r", -1.0)), 1.0)
+				and is_equal_approx(float(vl.get("d", -1.0)), 0.0) and vl.has("pj") and vl.get("pj") == null,
+				"5336 pd_spark_release:%s replaces base cleanly with %s" % [vkey, clip_set])
+		var takes: Array = s.clips.get(clip_set, [])
+		_ok(takes.size() == files.size(), "5336 %s loads all %d takes (%d)" % [clip_set, files.size(), takes.size()])
+		var mono_ok := true
+		var layers_ok := true
+		for i in files.size():
+			var path := "res://audio/clips/" + str(files[i])
+			var raw := FileAccess.get_file_as_bytes(path)
+			var hdr_off := 27 + int(raw[26]) if raw.size() >= 28 else -1
+			var is_mono := hdr_off >= 28 and raw.size() >= hdr_off + 30 and int(raw[hdr_off + 11]) == 1
+			var st := Sfx._load(path)
+			if not is_mono or st == null or st.get_length() <= 0.0:
+				mono_ok = false
+			var resolved: Array = s._layers("pd_spark_release", cue, stem, i)
+			if resolved.size() != 1 or (resolved[0] as Dictionary).get("st") != st \
+					or not is_equal_approx(float((resolved[0] as Dictionary).get("pj", -1.0)), 0.05):
+				layers_ok = false
+		_ok(mono_ok, "5336 all %d %s clips are valid mono Ogg Vorbis streams" % [files.size(), clip_set])
+		_ok(layers_ok, "5336 pd_spark_release:%s resolves each take exclusively from %s with spj=0.05" % [stem, clip_set])
+		s.stop_all()
+		heard.clear()
+		s.play("pd_spark_release", {"pos": Vector3.ZERO, "gap_key": "pd_" + fac, "variant": fac})
+		var voices: Array = s.by_cue.get("pd_spark_release", [])
+		var v_players: Array = (voices[0] as Dictionary).get("players", []) if voices.size() == 1 else []
+		_ok(heard == ["pd_spark_release"] and v_players.size() == 1 and takes.has(v_players[0].stream),
+			"5336 live play pd_spark_release for %s starts 1 voice from %s" % [fac, clip_set])
+		s.stop_all()
+		heard.clear()
+	var sun_takes: Array = s.clips.get("wep_sunward_pd", [])
+	for sun_opts_v in [{"pos": Vector3.ZERO, "gap_key": "sun_base"}, {"pos": Vector3.ZERO, "gap_key": "sun_stem", "variant": "voidsworn"}]:
+		var sun_opts: Dictionary = sun_opts_v
+		s.stop_all()
+		heard.clear()
+		s.play("pd_spark_release", sun_opts)
+		var sun_voices: Array = s.by_cue.get("pd_spark_release", [])
+		var sun_players: Array = (sun_voices[0] as Dictionary).get("players", []) if sun_voices.size() == 1 else []
+		_ok(heard == ["pd_spark_release"] and sun_players.size() == 1 and sun_takes.has(sun_players[0].stream),
+			"5336 Sunward pd_spark_release fallback plays wep_sunward_pd (%s)" % str(sun_opts.get("variant", "<base>")))
 	_ok((s.clips.get("evt_torp_intercept_f2", []) as Array).size() == 1
 		and str((s.cues["evt_torp_intercept"]["layers"][0] as Dictionary).get("s", "")) == "evt_torp_intercept_f2"
 		and str((s.cues["gun_flak"]["variants"]["voidsworn.flak"]["layers"][0] as Dictionary).get("s", "")) == "wep_flak_airburst",
 		"5329 evt_torp_intercept and active gun_flak stay untouched")
 	s.stop_all()
 	heard.clear()
-	s.play("pd_spark_release", {"pos": Vector3.ZERO, "gap_key": "esc1"})
-	s.play("pd_spark_release", {"pos": Vector3.ZERO, "gap_key": "esc1"})
+	s.play("pd_spark_release", {"pos": Vector3.ZERO, "gap_key": "esc1", "variant": "meridian"})
+	s.play("pd_spark_release", {"pos": Vector3.ZERO, "gap_key": "esc1", "variant": "meridian"})
 	_ok(heard == ["pd_spark_release"] and (s._pend.get("pd_spark_release|esc1", []) as Array).is_empty(),
 		"5329 same-defender congestion drops cleanly under defer=0 (%s)" % str(heard))
-	s.play("pd_spark_release", {"pos": Vector3(10.0, 0.0, 0.0), "gap_key": "esc2"})
+	s.play("pd_spark_release", {"pos": Vector3(10.0, 0.0, 0.0), "gap_key": "esc2", "variant": "eclipse"})
 	_ok(heard.size() == 2 and (s.by_cue.get("pd_spark_release", []) as Array).size() == 2,
 		"5329 second distinct defender plays concurrently via its own gap_key (%d)" % heard.size())
-	s.play("pd_spark_release", {"pos": Vector3(20.0, 0.0, 0.0), "gap_key": "esc3"})
+	s.play("pd_spark_release", {"pos": Vector3(20.0, 0.0, 0.0), "gap_key": "esc3", "variant": "chorus"})
 	_ok((s.by_cue.get("pd_spark_release", []) as Array).size() <= 2, "5329 pd_spark_release respects max=2 voice cap")
 	s.stop_all()
 	heard.clear()
