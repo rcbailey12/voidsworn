@@ -361,7 +361,34 @@ func _check_critical_hull_split(b, vs: Vector2) -> void:
 	b._board_marks(true)
 	_check(b._mark_layouts == layouts_before and not _critical_mark_shown(sv),
 		"cached board mark layout reapplies displayed HP clear to 26 without rebuilding layout")
-	b.disp[pid]["hp"] = 24.0
+	# Replacing disp[id] via _sync or _disp_gen rebinds BoardMark to the live dict and maxHp on cached layouts.
+	var old_disp: Dictionary = b.disp[pid]
+	unit["maxHp"] = 135.0
+	unit["hp"] = 35.0
+	b._sync(b.api.view())
+	_check(not is_same(b.disp[pid], old_disp), "_sync replaces disp[id] with a fresh dictionary")
+	b._board_marks(true)
+	b._board_marks(true)
+	var sync_layouts: int = b._mark_layouts
+	var pid_mark = null
+	for m in b._mark_inputs:
+		if m.id == pid:
+			pid_mark = m
+			break
+	var fresh_disp: Dictionary = b._display_snapshot(b.VU[pid])
+	b.disp[pid] = fresh_disp
+	b._disp_gen += 1
+	b.disp[pid]["hp"] = 33.0
+	b._board_marks(true)
+	_check(b._mark_layouts == sync_layouts and pid_mark != null and is_same(pid_mark.crit_disp, fresh_disp) and _critical_mark_shown(sv),
+		"cached BoardMark rebinds after disp replacement and shows ivory split at 33/135")
+	b.disp[pid]["hp"] = 34.0
+	b._board_marks(true)
+	_check(b._mark_layouts == sync_layouts and not _critical_mark_shown(sv),
+		"cached BoardMark clears ivory split at 34/135 on the rebound disp dictionary")
+	unit["maxHp"] = 100.0
+	unit["hp"] = 24.0
+	b._sync(b.api.view())
 	b._board_marks(true)
 
 	# Selected vs unselected persistence + ember ring breathing independence + all 6 factions including Chorus.

@@ -1094,6 +1094,7 @@ func _begin(a) -> void:
 	wrecked.clear()
 	wreck_bows.clear()
 	disp.clear()
+	_disp_gen += 1
 	regen_unlocks.clear()
 	batches.clear()
 	_watch_last = {}
@@ -1941,6 +1942,7 @@ func _make_view_node(u: Dictionary) -> ShipView:
 	views[u["id"]] = sv
 	sv.calm = reduce_motion   # issue 1581: Reduce motion per view (no drift, bob or nod; half the ignition beat)
 	disp[u["id"]] = _display_snapshot(u)
+	_disp_gen += 1
 	_sync_critical_hull(u["id"], u)
 	return sv
 
@@ -2721,6 +2723,7 @@ func _make_views_sliced(gen: int) -> bool:
 					return false
 		views[u["id"]] = sv
 		disp[u["id"]] = _display_snapshot(u)
+		_disp_gen += 1
 		_sync_critical_hull(u["id"], u)
 		_ls["setup"] += used
 		if used > _ls["worst_setup"]:
@@ -2945,6 +2948,7 @@ func _sync(v: Dictionary) -> void:
 			if Vector2(sv.position.x - want.x, sv.position.z - want.z).length() > 0.5 or absf(angle_difference(sv.cur_yaw, ShipView.yaw_of(u["facing"]))) > 0.05:
 				sv.snap_to(want, ShipView.yaw_of(u["facing"]))
 				_set_rest_band(u, sv)
+	_disp_gen += 1
 	# Link after all views exist, including wings restored from a round snapshot.
 	for u in V["units"]:
 		if not bool(u["squadron"]):
@@ -4922,6 +4926,7 @@ func _reassemble(e: Dictionary, batch_view: Dictionary) -> void:
 		var d: Dictionary = disp.get(id, _display_snapshot(prior if not prior.is_empty() else ru)).duplicate()
 		d["hp"] = hp
 		disp[id] = d
+		_disp_gen += 1
 		_sync_critical_hull(id, ru)
 		var sec := {}
 		if ru.get("sec") is Dictionary:
@@ -13442,10 +13447,12 @@ class BoardMark:
 	var picked: bool
 	var crit_disp: Dictionary
 	var crit_max: float
-	var crit_hp := -1.0
+	var crit_hp := -INF
+	var crit_disp_gen := -1
 
 
 var _mark_inputs: Array[BoardMark] = []
+var _disp_gen := 0
 var _marks_sort_cb := Callable(self, "_sort_board_marks")
 var _marks_had_death := false
 var _mark_death_excl: Array[BoardMark] = []
@@ -13951,6 +13958,20 @@ func _sort_board_marks(a: BoardMark, b: BoardMark) -> bool:
 	return a.rank > b.rank if a.rank != b.rank else a.id < b.id
 
 
+func _bind_mark_critical(mark: BoardMark, sid: String) -> void:
+	mark.crit_disp_gen = _disp_gen
+	mark.crit_hp = -INF
+	var u: Dictionary = VU[sid] if VU.has(sid) else _EMPTY_PLATE_DICT
+	var d_var: Variant = disp[sid] if disp.has(sid) else null
+	var eligible := not u.is_empty() and str(u.get("side", "")) == "player" \
+		and not bool(u.get("squadron", false)) and str(u.get("cls", "")) != "Squadron" \
+		and d_var is Dictionary and (d_var as Dictionary).has("hp")
+	mark.crit_max = float(u.get("maxHp", 0.0)) if eligible else 0.0
+	mark.crit_disp = d_var as Dictionary if eligible else _EMPTY_PLATE_DICT
+	if not eligible and mark.view != null:
+		mark.view.set_critical_hull(false)
+
+
 func _board_marks(show_up: bool) -> void:
 	var shown: Array[BoardMark] = []
 	var dirty := false
@@ -14053,14 +14074,7 @@ func _board_marks(show_up: bool) -> void:
 			mark.footprint = footprint
 			mark.cells = cells
 			if fresh:
-				var u: Dictionary = VU[sid] if VU.has(sid) else _EMPTY_PLATE_DICT
-				var d_var: Variant = disp[sid] if disp.has(sid) else null
-				var eligible := not u.is_empty() and str(u.get("side", "")) == "player" \
-					and not bool(u.get("squadron", false)) and str(u.get("cls", "")) != "Squadron" \
-					and d_var is Dictionary and (d_var as Dictionary).has("hp")
-				mark.crit_max = float(u.get("maxHp", 0.0)) if eligible else 0.0
-				mark.crit_disp = d_var as Dictionary if eligible else _EMPTY_PLATE_DICT
-				mark.crit_hp = -1.0
+				mark.crit_disp_gen = -1
 		if mark.radius != radius:
 			if pulse != null:
 				dirty = true
@@ -14096,7 +14110,10 @@ func _board_marks(show_up: bool) -> void:
 				shown.append(mark)
 	# Reapply even on a cache hit: zero alpha hides both meshes, and selection can reset the ring.
 	var rings_on: bool = _ov.ov_ship_rings and not _cinematic_mode   # issue 4407
+	var disp_gen := _disp_gen
 	for mark in _mark_inputs:
+		if mark.crit_disp_gen != disp_gen:
+			_bind_mark_critical(mark, mark.id)
 		if mark.crit_max > 0.0:
 			var hp := float(mark.crit_disp["hp"])
 			if hp != mark.crit_hp:
