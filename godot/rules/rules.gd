@@ -3894,11 +3894,12 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 		if jt(w.get("acid")):
 			t["st"]["acid"] = 2; _combat_status(t, "acid", origin)
 			_emit_status_apply(t, "acid", 2, 4.0)
+	var was_below_half: bool = t["hp"] < t["maxHp"] / 2.0
 	var combat_hit := _take_hull(t, loss, origin, true, shield_applied)
-	if jt(of.get("pyre")) and not jt(t.get("isSq")) and t["hp"] > 0 and t["hp"] < t["maxHp"] / 2.0:
+	if jt(of.get("pyre")) and not jt(t.get("isSq")) and (was_below_half or (t["hp"] > 0 and t["hp"] < t["maxHp"] / 2.0)):
 		var had_pyre: bool = jt(t.get("pyre"))
 		t["pyre"] = true
-		if not had_pyre: _emit_status_apply(t, "pyre", 0, 1.0)
+		if not had_pyre and t["hp"] > 0: _emit_status_apply(t, "pyre", 0, 1.0)
 	if att != null: att["dealt"] += hull
 	var applied: float = loss.applied
 	if (hull > 0 or absorbed > 0) and att != null and att.get("side") == "player" and t["side"] == "enemy" and not jt(t.get("isSq")) and B != null:   # issue 1653 marks: any landed hit, shields or hull

@@ -182,7 +182,7 @@ func _test_bug02_ehunt_threshold_hit() -> void:
 	R.applyHit(att, w, foe, 10.0, 0)
 	_want(is_equal_approx(float(foe["hp"]), 60.0) and not bool(R.jt(foe.get("pyre"))), "BUG-02 non-crossing hit (70 -> 60/76) does not set pyre")
 
-	# Lethal hit does not spuriously mark a destroyed ship with pyre.
+	# Lethal hit on an above-half target does not spuriously mark a destroyed ship with pyre.
 	_fresh("vex", ["penitent"], ["b_spitter"], "chorus", {"boons": [{"id": "e_hunt", "r": 0}]})
 	att = P[0]
 	foe = E[0]
@@ -195,7 +195,28 @@ func _test_bug02_ehunt_threshold_hit() -> void:
 		var evd: Dictionary = ev
 		if str(evd.get("t", "")) == "status_apply" and str(evd.get("kind", "")) == "pyre":
 			lethal_pyre_ev += 1
-	_want(float(foe["hp"]) <= 0.0 and not bool(R.jt(foe.get("pyre"))) and lethal_pyre_ev == 0, "BUG-02 lethal hit does not emit pyre on dead ship")
+	_want(float(foe["hp"]) <= 0.0 and not bool(R.jt(foe.get("pyre"))) and lethal_pyre_ev == 0, "BUG-02 above-half lethal hit does not emit pyre on dead ship")
+
+	# Lethal hit on an unmarked below-half Eclipse enemy still sets pyre to veto legion rise and reassembly.
+	_fresh("vex", ["penitent"], ["d_totality", "d_scythe"], "eclipse", {"boons": [{"id": "e_hunt", "r": 0}]})
+	att = P[0]
+	var riser: Dictionary = E[1]
+	_put(att, 8, 8, 0)
+	_put(E[0], 16, 8, 3)
+	_put(riser, 11, 8, 3, {"maxHp": 76.0, "hp": 30.0, "shMax": 0.0, "shp": 0.0, "sh": [0.0, 0.0, 0.0, 0.0], "armor": 0.0, "pyre": false, "flagship": false, "reanimated": false})
+	B["legion"]["enemy"] = {"max": 1, "used": 0}
+	_want(bool(R.legionCan(riser)), "BUG-02 below-half unmarked Eclipse enemy qualifies for legion rise before lethal e_hunt hit")
+	R.events.clear()
+	R.applyHit(att, w, riser, 100.0, 0)
+	var below_lethal_pyre_ev: int = 0
+	for ev: Variant in R.events:
+		var evd: Dictionary = ev
+		if str(evd.get("t", "")) == "status_apply" and str(evd.get("kind", "")) == "pyre":
+			below_lethal_pyre_ev += 1
+	_want(float(riser["hp"]) <= 0.0 and bool(R.jt(riser.get("pyre"))) and not bool(R.legionCan(riser)) and below_lethal_pyre_ev == 0, "BUG-02 below-half lethal e_hunt hit sets pyre without dead-hull status_apply")
+	R.killUnit(riser, att)
+	var enemy_legion: Dictionary = B["legion"]["enemy"]
+	_want(bool(R.jt(riser.get("dead"))) and riser.get("riseAt") == null and int(enemy_legion["used"]) == 0 and not bool(R.jt(riser.get("reanimated"))), "BUG-02 killUnit respects pyre veto and prevents Eclipse legion rise or reanimation")
 
 
 func _test_bug03_derive_ev_clamp() -> void:
