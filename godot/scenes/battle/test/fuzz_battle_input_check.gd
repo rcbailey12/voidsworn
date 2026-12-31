@@ -14,7 +14,7 @@ const BUTTONS := ["end", "next", "confirm", "cancel", "undo", "pick", "ram", "ab
 const LET_GO := ["esc", "right", "cancel", "close"]
 const END := ["space", "g", "end"]
 const FLOORS := {"instant": 40, "doubleButton": 15, "doubleKey": 15, "playbackPick": 30, "aims": 40,
-	"disarmed": 20, "held": 60, "classic": 10, "menuLines": 15, "pairs": 13, "auto": 1, "answers": 1,
+	"disarmed": 20, "held": 60, "menuLines": 15, "pairs": 13, "auto": 1, "answers": 1,
 	"guardButton": 1, "guardKey": 1, "queuedCommands": 1, "moveRests": 5, "aimRests": 5, "recoil": 1}
 
 var kit := KIT.new("fuzz_battle_input", SCRIPT)
@@ -49,7 +49,7 @@ func _run() -> void:
 	var seeds: int = 240 if wide else 40
 	for n in range(1, seeds + 1):
 		var eff: int = n + off
-		# Spread the paired lines over all three starting hulls and both turn modes.
+		# Spread the paired lines over all three starting hulls.
 		var paired: bool = eff % 9 in [1, 5, 6]
 		if kit.hunt("paired" if paired else "single", eff, _generate(eff), _line.bind(eff, paired)):
 			# Count each seed once, never its comparison run or the shrinker's probes.
@@ -64,8 +64,6 @@ func _run() -> void:
 	for suffix in ["", "_command.0.0_command.0.0"]:
 		var line := KIT.unpack("late.0.0_end.0.0_pick.0.0_brace.0.0" + suffix)
 		kit.hunt("single", 15, line, _line.bind(15, false))
-	# Classic advances beyond the previous ship even if Command is pressed during playback.
-	kit.hunt("single", 24, KIT.unpack("space.0.0_command.0.0_command.0.0"), _line.bind(24, false))
 	# Move one hex, look two ships ahead during the glide, then lose the mover to ram recoil.
 	var recoil := KIT.unpack("blue.0.0_enter.0.0_pick.1.0_settle.0.0_ram.0.0_ram.0.0")
 	if kit.hunt("recoil", 3, recoil, _line.bind(3, false, true)):
@@ -200,7 +198,6 @@ class Bare extends Battle:
 	func _sync(view: Dictionary) -> void:
 		V = view
 		_index_view()
-		check_classic()
 
 	func _play_batch(batch: Dictionary) -> void:
 		if not batch.events.is_empty():
@@ -306,10 +303,6 @@ class Bare extends Battle:
 				ids.append(ship.id)
 		return ids
 
-	func check_classic() -> void:
-		if _classic() and (api.R.B.get("activeUnit") != null or _active_id() != ""):
-			fail("P8: a ship is acting in Classic")
-
 	func _cmd(f: Callable) -> bool:
 		var auto := end_kind == "nothing_left"
 		var key := "auto" if auto else str(cause.get("key", "no press"))
@@ -340,23 +333,16 @@ class Bare extends Battle:
 			actor_round = round_n
 		last_pick = ""
 		var ok := super._cmd(f)
-		check_classic()
-		if _classic():
-			if (player_turn and api.phase == "enemy") or int(api.R.B.round) != round_n:
-				count("classic")
-				if key not in END or cause.get("open", true):
-					fail("P8: %s ended a Classic turn" % key)
-		else:
-			var left := unspent()
-			var spent := before.size() if int(api.R.B.round) != round_n else before.filter(func(id): return not id in left).size()
-			if not auto:
-				cause.spent = int(cause.get("spent", 0)) + spent
-				if cause.spent > 1:
-					fail("P1: %s ended %d ships" % [key, cause.spent])
-			if last_pick != "":
-				count("instant")
-				if sel != last_pick:
-					fail("P9: %s lost the hand-over to %s" % [key, last_pick])
+		var left := unspent()
+		var spent := before.size() if int(api.R.B.round) != round_n else before.filter(func(id): return not id in left).size()
+		if not auto:
+			cause.spent = int(cause.get("spent", 0)) + spent
+			if cause.spent > 1:
+				fail("P1: %s ended %d ships" % [key, cause.spent])
+		if last_pick != "":
+			count("instant")
+			if sel != last_pick:
+				fail("P9: %s lost the hand-over to %s" % [key, last_pick])
 		return ok
 
 	func _hand_over() -> void:
@@ -546,7 +532,6 @@ class Bare extends Battle:
 			menu_seen = true
 			count("menuLines")
 		cause = {}
-		check_classic()
 
 	func play(ops: Array, held: bool) -> void:
 		var previous := ""
@@ -583,7 +568,7 @@ func _deal(n: int, recoil := false) -> Bare:
 	for i in 3 + (n + (n >> 2)) % 3:
 		fleet.append(["warden", "penitent", "i_blade"][(i + n) % 3])
 	kit.deal({"seed": 469400 + n, "admiral": "vex", "fleet": fleet, "fac": "meridian", "enemies": foes,
-		"alt": n % 4 != 0, "lineage": {"id": "vex", "picks": ["vex:A:2:1"], "capstone": null}})
+		"alt": true, "lineage": {"id": "vex", "picks": ["vex:A:2:1"], "capstone": null}})
 	# Short burns keep the real reach and firing previews cheap even for a fast hull.
 	for ship in kit.P:
 		ship.speed = 3

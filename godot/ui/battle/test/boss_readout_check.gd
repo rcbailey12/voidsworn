@@ -35,25 +35,22 @@ func _fire_gains() -> Dictionary:
 		var d := float(u_v["hp"]) - float(before[str(u_v["id"])]); if d > 0.0: gains[str(u_v["id"])] = int(Card.BossReadout.JSM.jsround(d))
 	R.B = live; R.events.clear(); R.structured_events_q.clear(); return gains
 func _maw_parity() -> void:
-	var kits: Array = []
-	for alt: bool in [true, false]:
-		R.UID = 1; _deal(5183, "chorus", ["b_boss", "b_razor", "b_spitter", "b_drone", "b_drone", "b_drone", "b_drone"], {"alt": alt})
-		var boss: Dictionary = K.boss(); var pid := str(K.P[0]["id"]); var wings := K.wings(); check(wings.size() >= 1 and str(wings[0]["tpl"]) == "spore", "spore wing present")
-		for w_v: Variant in wings: w_v["hp"] = 10.0
-		boss["hp"] = float(boss["maxHp"]) - 40.0; boss["st"]["fire"] = 2; K.E[1]["hp"] = 10.0; K.E[2]["hp"] = 20.0; K.E[2]["st"]["fire"] = 3
-		K.E[3]["hp"] = 10.0; K.E[3]["burning"] = true; K.E[3]["st"]["fire"] = 0; K.E[4]["sec"]["prow"]["hp"] = 1.0
-		K.E[5]["hp"] = 10.0; K.E[5]["dead"] = true; K.E[5]["riseAt"] = 4; K.E[6]["hp"] = 10.0; K.E[6]["treeOff"] = 1; K.P[0]["hp"] = 10.0; K.P[1]["hp"] = 10.0
-		R.B["cmdENext"] = null; R.B["cmdEUsed"] = false; R.B["round"] = 3; check(not Card.spec_for(R, pid).has("kit"), "unwarned emits no kit")
-		R.bossCmdTick(); var before := _state(); var spec := Card.spec_for(R, pid)
-		check(_state() == before and spec.get("threat") == Card.ThreatWatch.read(R, pid, alt) and spec.has("kit"), "pure read and untouched threat")
-		var kit: Dictionary = spec.get("kit", {}); var got := {}; var ids: Array = []; check(_plain(kit) and str(kit.get("unit", "")) == str(boss["id"]) and kit.get("order") == &"restore", "immutable kit")
-		for item: Dictionary in kit.get("recipients", []):
-			var uid := str(item["id"]); var is_b := uid == str(boss["id"]); ids.append(uid); got[uid] = int(item["heal"])
-			check(item["kind"] == (&"boss" if is_b else &"capital") and (item["foot"] as Array).size() == (2 if is_b else 1), "kind/foot")
-		check(ids == [str(boss["id"]), str(K.E[1]["id"]), str(K.E[2]["id"])] and got == _fire_gains(), "membership and heal parity: %s" % [got])
-		R.B["round"] = int(R.B["cmdENext"]) + 1; check(Card.spec_for(R, pid).get("kit") == kit, "skipped activation keeps kit")
-		kits.append(kit); R.bossCmdFire(); check(not Card.spec_for(R, pid).has("kit"), "spent order clears kit")
-	check(kits.size() == 2 and kits[0] == kits[1], "Classic and Alternating parity")
+	R.UID = 1; _deal(5183, "chorus", ["b_boss", "b_razor", "b_spitter", "b_drone", "b_drone", "b_drone", "b_drone"], {"alt": true})
+	var boss: Dictionary = K.boss(); var pid := str(K.P[0]["id"]); var wings := K.wings(); check(wings.size() >= 1 and str(wings[0]["tpl"]) == "spore", "spore wing present")
+	for w_v: Variant in wings: w_v["hp"] = 10.0
+	boss["hp"] = float(boss["maxHp"]) - 40.0; boss["st"]["fire"] = 2; K.E[1]["hp"] = 10.0; K.E[2]["hp"] = 20.0; K.E[2]["st"]["fire"] = 3
+	K.E[3]["hp"] = 10.0; K.E[3]["burning"] = true; K.E[3]["st"]["fire"] = 0; K.E[4]["sec"]["prow"]["hp"] = 1.0
+	K.E[5]["hp"] = 10.0; K.E[5]["dead"] = true; K.E[5]["riseAt"] = 4; K.E[6]["hp"] = 10.0; K.E[6]["treeOff"] = 1; K.P[0]["hp"] = 10.0; K.P[1]["hp"] = 10.0
+	R.B["cmdENext"] = null; R.B["cmdEUsed"] = false; R.B["round"] = 3; check(not Card.spec_for(R, pid).has("kit"), "unwarned emits no kit")
+	R.bossCmdTick(); var before := _state(); var spec := Card.spec_for(R, pid)
+	check(_state() == before and spec.get("threat") == Card.ThreatWatch.read(R, pid) and spec.has("kit"), "pure read and untouched threat")
+	var kit: Dictionary = spec.get("kit", {}); var got := {}; var ids: Array = []; check(_plain(kit) and str(kit.get("unit", "")) == str(boss["id"]) and kit.get("order") == &"restore", "immutable kit")
+	for item: Dictionary in kit.get("recipients", []):
+		var uid := str(item["id"]); var is_b := uid == str(boss["id"]); ids.append(uid); got[uid] = int(item["heal"])
+		check(item["kind"] == (&"boss" if is_b else &"capital") and (item["foot"] as Array).size() == (2 if is_b else 1), "kind/foot")
+	check(ids == [str(boss["id"]), str(K.E[1]["id"]), str(K.E[2]["id"])] and got == _fire_gains(), "membership and heal parity: %s" % [got])
+	R.B["round"] = int(R.B["cmdENext"]) + 1; check(Card.spec_for(R, pid).get("kit") == kit, "skipped activation keeps kit")
+	R.bossCmdFire(); check(not Card.spec_for(R, pid).has("kit"), "spent order clears kit")
 func _guards() -> void:
 	_deal(5184, "chorus", ["b_boss", "b_razor"], {"hunter": HUNTER.duplicate(true)})
 	var jb: Dictionary = K.boss(); var hs := K.E.filter(func(u): return R.jt(u.get("hunterFlag"))); var jpid := str(K.P[0]["id"])

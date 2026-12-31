@@ -202,7 +202,7 @@ func _figures(foe: Dictionary, ship: Dictionary, hunter: bool) -> void:
 	check(s.tips.gain == turrets, "turrets on hover")
 	var t: Dictionary = card.spec.threat
 	if not hunter:
-		check(t == Watch.read(R, ship.id, R.B.alt != false), "same warning as the pill")
+		check(t == Watch.read(R, ship.id), "same warning as the pill")
 		check((w.rear == "SAFE FLANK") == (foe.fac == "hullbreakers"), "only the Battle-barge is safe")
 	else:
 		var strength: String = R.hunter_entry(R.TB.HUNTER_TRAITS, R.B.hunter.traits[0], foe.fac).n

@@ -1007,8 +1007,7 @@ func _detail_bb(info: Dictionary) -> String:
 		bb += "\n[b]%s[/b]\n%s" % [str(ex[0]), str(ex[1])]
 	if info.get("side", "") == "player":
 		# On hover the section headings separate the groups without blank lines.
-		var classic_flag: Variant = info.get("classic") if info.has("classic") else null
-		bb += "\n[font_size=%d]%s[/font_size]" % [s(17), keys_text(classic_flag).replace("\n\n", "\n")]
+		bb += "\n[font_size=%d]%s[/font_size]" % [s(17), keys_text().replace("\n\n", "\n")]
 	return bb
 
 
@@ -1020,14 +1019,8 @@ func _show_dtip() -> void:
 	_ledger_tip(recol(_detail_bb(_panel_info)), ledger.sheet_r.position + Vector2(s(Ledger.MARGIN), s(28)))
 
 
-func _is_classic() -> bool:
-	return str(ledger.top.get("end_text", "")) == "End turn"
-
-
-func keys_text(classic_mode: Variant = null) -> String:
+func keys_text(_unused: Variant = null) -> String:
 	# Inherit the current font size so a Controls page restored after resize scales with the menu.
-	var is_classic: bool = bool(classic_mode) if classic_mode != null else _is_classic()
-	var end_action: String = "end turn" if is_classic else "end ship"
 	var k_confirm := KeyBindings.confirm_keys()
 	var k_end := KeyBindings.end_ship_keys()
 	var k_next := KeyBindings.key_label(&"vs_next_ship")
@@ -1055,7 +1048,7 @@ func keys_text(classic_mode: Variant = null) -> String:
 		"[b]%s[/b] / [b]%s[/b] turn    %s pick a weapon    [b]%s[/b] Command" % [k_tl, k_tr, KeyBindings.weapon_keys_bbcode(), k_cmd],
 		"[b]%s[/b] brace    [b]%s[/b] ship ability    [b]%s[/b] ram" % [k_brace, k_ab, k_ram],
 		"[b]%s[/b] undo a step or the last move or turn before firing." % k_undo,
-		"[b]Esc[/b] or quick right-click clear plan    [b]%s[/b] %s when nothing is planned    [b]%s[/b] next ship" % [k_end, end_action, k_next],
+		"[b]Esc[/b] or quick right-click clear plan    [b]%s[/b] end ship when nothing is planned    [b]%s[/b] next ship" % [k_end, k_next],
 		"",
 		"[b][color=#ff8a3a]Camera[/color][/b]",
 		"[b]%s[/b] or left-drag pan    Right-drag orbit    Wheel zoom" % KeyBindings.pan_keys_summary(),

@@ -2900,7 +2900,7 @@ const HELP := [
 	["Between battles", "Hull damage persists between fights. Visit shipyards to repair, buy hulls, fit refits, or upgrade Marks."],
 	["", "Captains earn XP and pick perks on promotion. Salvage grants fleet-wide bonuses for the rest of the run."],
 	["Keys", "Click a blue hex to plan a move, {turn_left}/{turn_right} to turn, or an enemy to aim, then click again to commit. Esc cancels the plan and closes the card, empty space hides the card while keeping aim, clicking the aimed enemy will reopen its card, and {confirm} plays the whole plan even with the card closed."],
-	["", "With nothing planned, {end_ship} ends the ship (the turn in Classic), {next_ship} picks the next ship, and {weapons} arm 1 gun. {brace} braces, {firing_arcs} shows arcs, {command} opens Command, {ability} uses an ability, {ram} arms a ram, and {undo} undoes the last step or unspent move."],
+	["", "With nothing planned, {end_ship} ends the ship, {next_ship} picks the next ship, and {weapons} arm 1 gun. {brace} braces, {firing_arcs} shows arcs, {command} opens Command, {ability} uses an ability, {ram} arms a ram, and {undo} undoes the last step or unspent move."],
 	["", "On campaign screens, Tab and arrow keys move focus, Enter or Space confirms, Esc closes dialogs, and 1 to 9 pick choices."]]
 const HELP_MANUAL_FALLBACK := {7: [false, "Flank weapons deal 10% more damage after moving 2+ hexes (45% for Sunward Crusade)."],
 	8: [true, "Fore guns cover a 120 degree front cone, flank mounts cover 120 degrees to each side, and turrets track 360 degrees."],
@@ -3022,7 +3022,7 @@ func _select_help(topic: String) -> void:
 
 func _help_keys(v: VBoxContainer, keys: Dictionary, details: Array) -> void:
 	for group in [
-		["Battle", [["Turn the ghost", "{turn_left} / {turn_right}"], ["Play the plan", "{confirm}"], ["Cancel plan and close card", "Esc"], ["End the ship (Classic: end the turn)", "{end_ship}"], ["Take back the last step", "{undo}"]]],
+		["Battle", [["Turn the ghost", "{turn_left} / {turn_right}"], ["Play the plan", "{confirm}"], ["Cancel plan and close card", "Esc"], ["End the ship", "{end_ship}"], ["Take back the last step", "{undo}"]]],
 		["Campaign", [["Move focus", "Tab / arrows"], ["Confirm", "Enter / Space"], ["Close a dialog", "Esc"], ["Pick a dialog choice", "1 to 9"]]],
 		["Map", [["Pick a route", "1 to 9 / click"], ["Jump", "Enter / Space / double-click"], ["Skip flight", "Space / click"], ["Zoom", "Scroll"], ["Pan", "{pan} / right drag"], ["Reset view", "Home"]]],
 		["Fleet", [["Faction action", "C"], ["Refit hold", "H"], ["Done", "Enter / Space"], ["Back", "Esc"]]],

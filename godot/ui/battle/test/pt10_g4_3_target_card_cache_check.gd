@@ -189,7 +189,7 @@ func _make_threat_specs() -> Dictionary:
 	R.bossCmdTick()
 	var sel_id := str(R.caps("player")[0]["id"])
 	return {
-		"watch": ThreatWatch.read(R, sel_id, true),
+		"watch": ThreatWatch.read(R, sel_id),
 		"plan": BattlePlanCard.spec_for(R, sel_id),
 	}
 

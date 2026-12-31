@@ -35,16 +35,15 @@ const SAY_TRIMS := [[" right now", ""], [" for the rest of this round", ""], [" 
 const CANNON_SAY := "Before shields and armor. Ships next to the target take half."
 const LANE := "3-9 HEXES FORWARD"
 const BRACE_NEXT_ALTERNATING := "Brace the first ship you move next round. Later ships act after it fires."
-const BRACE_NEXT_CLASSIC := "Brace next round. Brace now ends when the round does."
 const BRACE_NOW := "Brace this ship now."
 
 
-static func read(R, picked_id: String, alternating: bool) -> Dictionary:
+static func read(R, picked_id: String, _legacy_alt: bool = true) -> Dictionary:
 	var foe = _foe(R)
 	if foe == null: return {}
 	var ship = _ship(R, picked_id)
-	var command := _command(R, foe, ship, alternating)
-	var cannon := _cannon(R, foe, ship, alternating)
+	var command := _command(R, foe, ship)
+	var cannon := _cannon(R, foe, ship)
 	if command.is_empty(): return cannon
 	if not cannon.is_empty(): command["cannon"] = cannon
 	return command
@@ -111,7 +110,7 @@ static func plan(R, picked_id: String) -> Dictionary:
 	if cannon and not broadside:
 		zone = {"name": str(R.ABILITIES["nova"]["n"]), "icon": "nova", "fig": str(roundi(shell)), "arc": "F", "raw": roundi(shell)}
 	var rear_line := "NO CANNON FIRE" if cannon else ("NO GUNS" if stern.is_empty() else "TURRETS ONLY")
-	var threat := read(R, picked_id, R.B.get("alt") != false)
+	var threat := read(R, picked_id)
 	if not boss:
 		if threat.is_empty(): threat = _best_gun_threat(foe, zone)
 		threat.merge(_trait(R), threat["kind"] == &"gun")   # a cannon keeps its own sentence, the same as on the pill
@@ -158,7 +157,7 @@ static func _ship(R, picked_id: String) -> Variant:
 
 # ---------------- the two threats ----------------
 
-static func _command(R, foe: Dictionary, ship, alternating: bool) -> Dictionary:
+static func _command(R, foe: Dictionary, ship) -> Dictionary:
 	var order = R.BOSS_CMD.get(foe["fac"])
 	if R.B.get("cmdENext") == null or R.jt(R.B.get("cmdEUsed")) or order == null or not _is_boss(R, foe): return {}
 	var look: Array = COMMANDS[str(order["id"])]
@@ -172,7 +171,7 @@ static func _command(R, foe: Dictionary, ship, alternating: bool) -> Dictionary:
 	if str(order["id"]) == "hunt" and not _enemy_has_torp(R):
 		out["icon"] = "focus"
 		out["fact"] = "WEAPONS +%d%%" % _percent(float(R.cmdPow("hunt", 1)))
-	if look[2] == "": out.merge(_brace(R, ship, rounds, alternating), true)
+	if look[2] == "": out.merge(_brace(R, ship, rounds), true)
 	return out
 
 
@@ -185,23 +184,21 @@ static func _enemy_has_torp(R) -> bool:
 	return false
 
 
-static func _brace(R, ship, rounds: int, alternating: bool) -> Dictionary:
+static func _brace(R, ship, rounds: int) -> Dictionary:
 	if ship != null and R.jt(R.g(R.TB.FAC_GATES.get(ship["fac"]), "noBrace")):
 		return {"counter": "BREAK RANGE", "counter_icon": "range"}
 	var stops: float = 1.0 - R._braceMul0({"braced": true, "fx": ship.get("fx") if ship != null else {}})
 	var tip := ""
-	if rounds > 0: tip = BRACE_NEXT_ALTERNATING if alternating else BRACE_NEXT_CLASSIC
+	if rounds > 0: tip = BRACE_NEXT_ALTERNATING
 	elif ship != null and R.canOrder(ship, "brace"): tip = BRACE_NOW
 	return {"counter": "BRACE", "counter_icon": "brace", "cut": _percent(stops), "when_tip": tip}
 
 
-static func _cannon(R, foe: Dictionary, ship, alternating: bool) -> Dictionary:
+static func _cannon(R, foe: Dictionary, ship) -> Dictionary:
 	if foe.get("ab") != "nova": return {}
-	# The cooldown ticks when the enemy's turn starts. In Alternating that is the start of the round. In Classic it comes after your
-	# turn, so while you are moving, one more tick is still to come before the enemy fires in this same round.
-	var ticks_first: bool = not alternating and R.B.get("side") == "player"
-	var rounds := maxi(0, ceili(float(foe["abCd"])) - (1 if ticks_first else 0))
-	if rounds == 0 and not ticks_first and not R.canAbility(foe): rounds = 1   # it braced, or it rose this round
+	# The cooldown ticks at the start of the round.
+	var rounds := maxi(0, ceili(float(foe["abCd"])))
+	if rounds == 0 and not R.canAbility(foe): rounds = 1   # it braced, or it rose this round
 	var raw := roundi(_shell(R, foe, ship))
 	var out := {"kind": &"cannon", "unit": str(foe["id"]), "name": str(R.ABILITIES["nova"]["n"]), "icon": "nova", "fact": "%d DMG" % raw, "raw": raw,
 		"when": &"ready_in" if rounds > 0 else &"ready", "rounds": rounds, "counter": "FLANK REAR", "cut": 0, "counter_icon": "rear",

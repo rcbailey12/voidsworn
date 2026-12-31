@@ -1431,11 +1431,10 @@ func _check_at_rest_exposure(b, sid: String, foe_id: String, pick: String, vs: V
 	click_at.call(ind_foe); b._clear_board_hover(); r4 = r4 and b.plan != null and b._aimed(foe_id) and b._pinned_uid == ind_id and b.inspect == ind_id; b._on_key(KEY_BACKSPACE); r4 = r4 and b.plan == null and b._aimed(foe_id) and b._pinned_uid == burn_id and b.inspect == burn_id
 	b._on_key(KEY_BACKSPACE); b._wave_marks(vs); r4 = r4 and b.plan == null and b.aims.is_empty() and b._pinned_uid == ind_id and b.inspect == ind_id and b._rest_threat.is_empty() and not b.hud.wave_marks().has("exp") and b.hud._visible_exp == ""; b._on_action("close_target", ind_id); aim_ok = aim_ok and r4 and rest_pub.call()
 	burn_foe["q"] = b_pos[0]; burn_foe["r"] = b_pos[1]; ind_foe["q"] = c_pos[0]; ind_foe["r"] = c_pos[1]; b.V = b.api.view(); b._index_view(); b._update_reach(); b._overlay()
-	check(aim_ok, "rest: real click, pin-only Reopen, Burn-replace retarget, and multi-inspect undo/close keep pinned inspect synced"); var modes_ok := true
-	for alt_mode: bool in [false, true]:
-		rules.B["alt"] = alt_mode; wm = sync_rest.call(); modes_ok = modes_ok and not b._rest_threat.is_empty() and int(wm.get("exp", {}).get("now", -1)) == 1; b.VU[sid]["activated"] = true; b._overlay(); modes_ok = modes_ok and b._rest_threat.is_empty()
-	check(modes_ok, "rest: works in Classic and Alternating modes and yields when spent")
-	rules.B["alt"] = saved[0]; sh["hp"] = saved[1]; b._danger_attackers = saved[5]; b._threat_cache = saved[6]; b._threat_version = saved[7]
+	check(aim_ok, "rest: real click, pin-only Reopen, Burn-replace retarget, and multi-inspect undo/close keep pinned inspect synced")
+	wm = sync_rest.call(); var spent_ok: bool = not b._rest_threat.is_empty() and int(wm.get("exp", {}).get("now", -1)) == 1; b.VU[sid]["activated"] = true; b._overlay(); spent_ok = spent_ok and b._rest_threat.is_empty()
+	check(spent_ok, "rest: works in Alternating mode and yields when spent")
+	sh["hp"] = saved[1]; b._danger_attackers = saved[5]; b._threat_cache = saved[6]; b._threat_version = saved[7]
 	b.V = b.api.view(); b._index_view(); b._update_reach(); b._overlay(); await _wait_threat(b, 30000)
 
 
