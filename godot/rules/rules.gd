@@ -1178,6 +1178,9 @@ func _start_on_layout(cfg: Dictionary, pick_skills: bool, seed: int, attempt: in
 		if not MapGen.finish(self):
 			not_ported = "No valid deployment map for seed %d" % seed
 			B = null
+		elif not _has_live_skill_target():
+			B.erase("skillTarget")
+			_finishBattleSetup(eList.size())
 	else:
 		_finishBattleSetup(eList.size())
 
@@ -2427,8 +2430,10 @@ func applyHunter(N) -> void: # battle.js applyHunter (R42 and R49: traits, facti
 	var srt = es.duplicate(); JSM.ssort(srt, func(a, b): return _byCpHp(a, b)); var fl = srt[0]
 	for u in es:   # issue 1480: in a boss fight he flies the flagship he came in on
 		if jt(u.get("hunterJoin")): fl = u; break
+	var boss_join: bool = B.get("cfg", {}).get("kind") == "boss" and jt(fl.get("hunterJoin"))
+	var scope: Array = [fl] if boss_join else es
 	fl["hunterFlag"] = true; fl["elite"] = true; fl["name"] = String(N["title"]) + " " + String(N["name"]); fl["dmg"] = fl["dmg"] * (1.0 + 0.1 * z0(N.get("scars")))
-	if beh.get("strike") == "duel" and es.size() > 4: # R42 duelist (Ithar): at most four hulls
+	if not boss_join and beh.get("strike") == "duel" and es.size() > 4: # R42 duelist (Ithar): at most four hulls
 		var rest = []
 		for u in es:
 			if not is_same(u, fl): rest.append(u)
@@ -2446,32 +2451,34 @@ func applyHunter(N) -> void: # battle.js applyHunter (R42 and R49: traits, facti
 		for u in es:
 			if JSM.has_same(keep, u): es2.append(u)
 		es = es2
-	if beh.get("strike") == "duel":
+		scope = es
+	if not boss_join and beh.get("strike") == "duel":
 		for u in es:
 			if not jt(u.get("elite")):
 				u["elite"] = true; u["aim"] = u["aim"] + 6; u["crit"] = u["crit"] + 5
-	if beh.get("strike") == "duel" and jt(N.get("honed")): # R49: an Ithar who fled comes back honed
+	if not boss_join and beh.get("strike") == "duel" and jt(N.get("honed")): # R49: an Ithar who fled comes back honed
 		var h = min(3, N["honed"])
 		for u in es:
 			u["aim"] = u["aim"] + 3 * h
 			if u["shMax"] > 0:
 				u["shMax"] = JSM.jsround(u["shMax"] * (1.0 + 0.1 * h)); u["shp"] = u["shMax"]; syncShields(u)
-	for _i in hunterRaiders(N):
-		var hx = edgeHex("enemy")
-		if hx == null: break
-		var sct = B["sector"] if jt(B.get("sector")) else 1
-		var x = makeUnit("enemy", cheapHull(fl["fac"]), {"scale": 1.0 + 0.12 * (sct - 1), "dmg": 1.0 + 0.08 * (sct - 1), "fac": fl["fac"]})
-		x["q"] = hx.q; x["r"] = hx.r; x["facing"] = 3; B["units"].append(x); es.append(x)
-	if fl["fac"] == "meridian":
-		for u in es: u["anchor"] = false
-		fl["anchor"] = true
-	if jt(beh.get("line")): # R42 Hegemony artillery line
-		for u in es:
-			if is_same(u, fl): continue
-			for w in u["weapons"]:
-				if w["k"] != "flak" and w["k"] != "sq": w["opt"] = w["opt"] + 1
+	if not boss_join:
+		for _i in hunterRaiders(N):
+			var hx = edgeHex("enemy")
+			if hx == null: break
+			var sct = B["sector"] if jt(B.get("sector")) else 1
+			var x = makeUnit("enemy", cheapHull(fl["fac"]), {"scale": 1.0 + 0.12 * (sct - 1), "dmg": 1.0 + 0.08 * (sct - 1), "fac": fl["fac"]})
+			x["q"] = hx.q; x["r"] = hx.r; x["facing"] = 3; B["units"].append(x); es.append(x)
+		if fl["fac"] == "meridian":
+			for u in es: u["anchor"] = false
+			fl["anchor"] = true
+		if jt(beh.get("line")): # R42 Hegemony artillery line
+			for u in es:
+				if is_same(u, fl): continue
+				for w in u["weapons"]:
+					if w["k"] != "flak" and w["k"] != "sq": w["opt"] = w["opt"] + 1
 	var fed: float = min(0.32, 0.04 * z0(N.get("fed")))
-	for u in es:
+	for u in scope:
 		u["hunter"] = true
 		if hunterWeak("slow"): u["speed"] = max(1, u["speed"] - 1)
 		for a in ad:
@@ -2506,26 +2513,28 @@ func applyHunter(N) -> void: # battle.js applyHunter (R42 and R49: traits, facti
 				if w["k"] == "torp": w["cd"] = max(1, (w["cd"] if jt(w.get("cd")) else 2) - 1)
 		if tr.has("brood") and u.get("ab") == "launch":
 			u["hangar"] = z0(u.get("hangar")) + 1; u["spare"] = z0(u.get("spare")) + 1
-	if tr.has("undying") and jt(B.get("legion")): B["legion"]["enemy"]["max"] = B["legion"]["enemy"]["max"] + 1
-	if ad.has("legion") and jt(B.get("legion")): B["legion"]["enemy"]["max"] = B["legion"]["enemy"]["max"] + 1
-	if ad.has("formation"):
+	if not boss_join and tr.has("undying") and jt(B.get("legion")): B["legion"]["enemy"]["max"] = B["legion"]["enemy"]["max"] + 1
+	if not boss_join and ad.has("legion") and jt(B.get("legion")): B["legion"]["enemy"]["max"] = B["legion"]["enemy"]["max"] + 1
+	if not boss_join and ad.has("formation"):
 		var sr = B["syncR"].duplicate() if B.get("syncR") is Dictionary else {}
 		sr["enemy"] = TB.SYNC_R + 1; B["syncR"] = sr
 	if ad.has("pd"):
 		var pd = "spores" if fl["fac"] == "chorus" else "flak"; var nf = []
-		for u in es:
+		for u in scope:
 			if not _has_flak(u): nf.append(u)
 		for u in nf.slice(0, 2):
 			var w = nameWeapons(u["fac"], [mkWeapon(pd, "T", u["fx"] if jt(u.get("fx")) else {})])[0]; w["fired"] = false; w["cdLeft"] = 0; w["off"] = 0; u["weapons"].append(w)
-	B["hunterFlee"] = beh["flee"] if jt(beh.get("flee")) else null; B["hunterAi"] = beh["ai"] if jt(beh.get("ai")) else null; B["hunterLine"] = jt(beh.get("line"))
-	B["hunterNoRout"] = jt(beh.get("noFlee")) or jt(beh.get("revive")); B["hunterChallenge"] = beh.get("strike") == "challenge"
-	B["hunterPersona"] = TB.HUNTER_PERSONA.get(N.get("persona")) if N.get("persona") != null else null
+	if not boss_join:
+		B["hunterFlee"] = beh["flee"] if jt(beh.get("flee")) else null; B["hunterAi"] = beh["ai"] if jt(beh.get("ai")) else null; B["hunterLine"] = jt(beh.get("line"))
+		B["hunterNoRout"] = jt(beh.get("noFlee")) or jt(beh.get("revive")); B["hunterChallenge"] = beh.get("strike") == "challenge"
+		B["hunterPersona"] = TB.HUNTER_PERSONA.get(N.get("persona")) if N.get("persona") != null else null
 	if B.get("cp0") != null: B["cp0"]["enemy"] = sideCP("enemy")
 	var an = []
 	for a in ad: an.append(hunterAdaptName(a, N.get("fac")).to_lower())
 	if ad.size() > 0: emit({"t": "adaptation", "source": "hunter"})
 	var pron = "It" if N.get("g") == "n" else ("She" if N.get("g") == "f" else "He")
-	logm(String(fl["name"]) + " commands this fleet: your Hunter." + ((" " + pron + " has adapted: " + ", ".join(an) + ".") if ad.size() > 0 else ""), "e", "intro")
+	var join_line: String = " joins the flagship line: your Hunter." if boss_join else " commands this fleet: your Hunter."
+	logm(String(fl["name"]) + join_line + ((" " + pron + " has adapted: " + ", ".join(an) + ".") if ad.size() > 0 else ""), "e", "intro")
 	var L = TB.HUNTER_LINES
 	var bw = null
 	if jt(N.get("last_beat")): bw = TB.HUNTER_BEAT_WORD.get(N["last_beat"]) if jt(TB.HUNTER_BEAT_WORD.get(N["last_beat"])) else N["last_beat"]
@@ -2539,12 +2548,13 @@ func applyHunter(N) -> void: # battle.js applyHunter (R42 and R49: traits, facti
 		line = (ts.substr(0, bi) + String(bw) + ts.substr(bi + 6)) if bi >= 0 else ts
 	else: line = L["meet"].get(N.get("persona")) if (N.get("persona") != null and jt(L["meet"].get(N["persona"]))) else ""
 	if jt(line): logm(String(fl["name"]) + ": \"" + String(line) + "\"", "e", "hail")
-	if jt(B.get("hunterChallenge")): hunterSig("challenge")
-	if beh.get("strike") == "duel": hunterSig("duel")
-	if jt(beh.get("line")): hunterSig("line")
-	if jt(B.get("hunterChallenge")):
-		var d = hunterDuelTarget()
-		if d != null: logm(String(fl["name"]) + " challenges " + ("your flagship" if jt(d.get("pflag")) else String(d["name"])) + " to single combat and comes for it: the two ships deal 20% more damage to each other.", "e")
+	if not boss_join:
+		if jt(B.get("hunterChallenge")): hunterSig("challenge")
+		if beh.get("strike") == "duel": hunterSig("duel")
+		if jt(beh.get("line")): hunterSig("line")
+		if jt(B.get("hunterChallenge")):
+			var d = hunterDuelTarget()
+			if d != null: logm(String(fl["name"]) + " challenges " + ("your flagship" if jt(d.get("pflag")) else String(d["name"])) + " to single combat and comes for it: the two ships deal 20% more damage to each other.", "e")
 # campaign_run.js hunterAdaptName: the counter's name in the Hunter's own faction words (the browser loads it beside battle.js)
 func hunterAdaptName(a, fac) -> String:
 	var T = TB.HUNTER_ADAPT_FAC.get(fac) if (fac != null and TB.HUNTER_ADAPT_FAC.get(fac) != null) else {}
@@ -6618,8 +6628,7 @@ func _deploy_move_skill() -> String:
 	return ""
 
 func _deploy_well() -> Variant:
-	var cfg: Variant = B.get("cfg") if B is Dictionary else null
-	if not (cfg is Dictionary and jt((cfg as Dictionary).get("finaleWell"))): return null
+	if not (B is Dictionary): return null
 	var W: Variant = B.get("well")
 	if W is Dictionary and W.has("q") and W.has("r"): return W
 	var m: Variant = B.get("map")
@@ -6683,6 +6692,27 @@ func _deploy_swap_safe(first: Dictionary, second: Dictionary) -> bool:
 		occ[hkey(h["q"], h["r"])] = first
 	return _deploy_foot_ok(second, q1, r1, f2, occ) and _deploy_caps_ok([[first, q2, r2], [second, q1, r1]])
 
+func _has_safe_swap_partner(ship: Dictionary, ships: Array) -> bool:
+	for other_val: Variant in ships:
+		var other: Dictionary = other_val
+		if other["id"] != ship["id"] and _deploy_swap_safe(ship, other): return true
+	return false
+
+func _has_live_skill_target() -> bool:
+	var pending_val: Variant = B.get("skillTarget") if B is Dictionary else null
+	if not (pending_val is Dictionary): return false
+	var pending: Dictionary = pending_val
+	var ships: Array = caps("player")
+	if bool(pending.get("move", false)):
+		for ship_val: Variant in ships:
+			var ship: Dictionary = ship_val
+			for h_val: Variant in _deploy_choices(ship):
+				if bool((h_val as Dictionary).get("open", false)): return true
+		return false
+	if ships.size() < 2: return false
+	if not jt(_deploy_well()): return true
+	return not _auto_deploy_swap_pair(ships).is_empty()
+
 func _auto_deploy_swap_pair(ships: Array) -> Array:
 	if not jt(_deploy_well()): return [ships[0], ships[1]]
 	for i: int in range(ships.size()):
@@ -6729,9 +6759,9 @@ func treeBattleStart(pick_skills := false) -> void:
 	if B == null or B.get("tree") == null or B["tree"].size() == 0: return
 	var move_kind := _deploy_move_skill()
 	if move_kind != "":
-		var choices := _deploy_choices()
-		if pick_skills and not caps("player").is_empty() and choices.any(func(h): return h.open):
-			B["skillTarget"] = {"first": "", "move": true, "kind": move_kind}
+		if pick_skills:
+			if not caps("player").is_empty() and _deploy_choices().any(func(h): return h.open):
+				B["skillTarget"] = {"first": "", "move": true, "kind": move_kind}
 		else:
 			_auto_deploy_move(move_kind)
 	var swap_kind := "castCorrected" if treeSkill("castCorrected") != null else "iterationSwap"
@@ -6739,7 +6769,8 @@ func treeBattleStart(pick_skills := false) -> void:
 		var ships := caps("player")
 		if ships.size() >= 2:
 			if pick_skills:
-				B["skillTarget"] = {"first": "", "kind": swap_kind}
+				if not jt(_deploy_well()) or not _auto_deploy_swap_pair(ships).is_empty():
+					B["skillTarget"] = {"first": "", "kind": swap_kind}
 			else:
 				var pair: Array = _auto_deploy_swap_pair(ships)
 				if not pair.is_empty(): _deploy_swap(pair[0], pair[1], swap_kind)
@@ -6796,10 +6827,14 @@ func skillTargetView() -> Dictionary:
 			picked = {"id": ship["id"], "q": ship["q"], "r": ship["r"], "name": ship["name"]}
 			who = ship
 			break
-	var well_swap: bool = not pending.get("move", false) and not who.is_empty() and jt(_deploy_well())
+	var has_well: bool = jt(_deploy_well())
+	var is_swap: bool = not bool(pending.get("move", false))
 	for ship in player_ships:
 		if ship["id"] == first: continue
-		if well_swap and not _deploy_swap_safe(who, ship): continue
+		if is_swap and has_well:
+			if who.is_empty():
+				if not _has_safe_swap_partner(ship, player_ships): continue
+			elif not _deploy_swap_safe(who, ship): continue
 		targets.append({"id": ship["id"], "q": ship["q"], "r": ship["r"], "name": ship["name"]})
 	var key: String = treeSkill(pending["kind"])["key"]
 	if pending.get("move", false):
@@ -6809,16 +6844,26 @@ func skillTargetView() -> Dictionary:
 	return {"key": key, "n": treeName(key), "q": prompt, "targets": targets, "picked": picked}
 
 func pickSkillTarget(id: String) -> bool:
-	var pending = B.get("skillTarget")
-	if pending == null: return false
+	var pending_val: Variant = B.get("skillTarget")
+	if not (pending_val is Dictionary): return false
+	var pending: Dictionary = pending_val
 	if id != "":
+		var is_move: bool = bool(pending.get("move", false))
+		var player_ships: Array = caps("player")
 		var first: Dictionary = {}
 		var second: Dictionary = {}
-		for ship in caps("player"):
+		for ship_val: Variant in player_ships:
+			var ship: Dictionary = ship_val
 			if ship["id"] == pending["first"]: first = ship
 			if ship["id"] == id: second = ship
-		if second.is_empty() or id == pending["first"]: return false
-		if pending["first"] == "" or pending.get("move", false):
+		if second.is_empty(): return false
+		if id == pending["first"]:
+			if is_move: return false
+			pending["first"] = ""
+			return true
+		if pending["first"] == "" or is_move:
+			if not is_move and jt(_deploy_well()) and not _has_safe_swap_partner(second, player_ships):
+				return false
 			pending["first"] = id
 			return true
 		if first.is_empty(): return false

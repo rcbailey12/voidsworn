@@ -1280,7 +1280,7 @@ func _fleet_strip(r: Rect2) -> Rect2:
 
 
 func _pickable(row: Dictionary) -> bool:
-	return row.get("status") != "Lost" and not enemy_turn() and (ask.get("kind") != "skill_target" or not row.get("sel", false))
+	return row.get("status") != "Lost" and not enemy_turn()
 
 
 func _fleet_tip(row: Dictionary) -> String:

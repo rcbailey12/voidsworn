@@ -60,7 +60,7 @@ func _guards() -> void:
 	if check(hs.size() == 1, "joined Hunter present"):
 		var hu: Dictionary = hs[0]; jb["hp"] = float(jb["maxHp"]) - 30.0; hu["hp"] = 10.0; _warn()
 		var jk: Dictionary = Card.spec_for(R, jpid).get("kit", {})
-		check(R.jt(jb.get("hunter")) and (jk.get("recipients", []) as Array).map(func(x): return str(x["id"])) == [str(jb["id"]), str(hu["id"])], "joined Hunter included")
+		check(not R.jt(jb.get("hunter")) and R.jt(hu.get("hunter")) and (jk.get("recipients", []) as Array).map(func(x): return str(x["id"])) == [str(jb["id"]), str(hu["id"])], "joined Hunter included")
 		R.B["hunter"]["weak"] = R.TB["HUNTER_WEAK"].keys(); check(Card.spec_for(R, jpid).get("kit", {}) == jk, "no hidden Hunter leak")
 	for fac: String in ["sunward", "hullbreakers", "glasswrights", "eclipse", "meridian"]:
 		_deal(5185, fac, [str(R.HULLS.keys().filter(func(id): return R.HULLS[id].get("fac") == fac and R.jt(R.HULLS[id].get("boss")))[0])])

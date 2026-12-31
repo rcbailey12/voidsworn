@@ -435,7 +435,12 @@ func exercise_finale_well(api) -> void:
 		r.B["map"]["deadstar"] = saved_ds
 		r.B["well"] = saved_w
 		r.B["cfg"]["finaleWell"] = false
-		check(r._deploy_well() == null, "_deploy_well returns null without finaleWell")
+		check(r._deploy_well() == saved_w, "_deploy_well protects Dead Star even without finaleWell")
+		r.B["well"] = null
+		r.B["map"].erase("deadstar")
+		check(r._deploy_well() == null, "_deploy_well returns null without well or deadstar")
+		r.B["map"]["deadstar"] = saved_ds
+		r.B["well"] = saved_w
 		r.B["cfg"]["finaleWell"] = true
 	# 5. Seed-6 2-hex deployment-in-pull guard (flagged finaleWell vs unflagged non-finale control, move, skip, and 2-hex swap).
 	var vex_lin: Dictionary = {"id": "vex", "picks": ["vex:B:0:0"], "capstone": null}
@@ -461,18 +466,21 @@ func exercise_finale_well(api) -> void:
 	check(not api.pick_skill_hex(5, 8) and api.phase == "deployment" and r6.B["well"] == {"q": 9.0, "r": 10.0} and int(asc["q"]) == 3 and int(asc["r"]) == 11 and int(asc["facing"]) == 1, "seed6 finale bad hex rejected without moving well or rotating")
 	check(api.pick_skill_hex(int(safe_hex["q"]), int(safe_hex["r"])) and api.phase == "player", "seed6 finale safe hex committed")
 	check(r6.B["well"] == {"q": 9.0, "r": 10.0} and int(asc["facing"]) == 1 and r6.hdist(asc, r6.B["well"]) > r6.WELL_PULL and MapGen.validate(r6), "seed6 finale post-pick validated outside pull")
-	# Unflagged control on Seed 6: non-finale well preserves main's legal move to (5, 8).
+	# Non-finale control on Seed 6: Dead Star well still blocks pull-hazard move to (5, 8).
 	_start_well_deploy(api, "vex", "sunward", ["ascendant"], vex_lin, false)
 	var r6u: Rules = api.R
 	var ascu: Dictionary = r6u.caps("player")[0]
-	check(api.phase == "deployment" and r6u._deploy_well() == null and r6u.B["well"] == {"q": 9.0, "r": 10.0}, "seed6 unflagged control disables deploy well guard")
-	check(api.pick_skill_target(str(ascu["id"])), "seed6 unflagged pick ascendant")
+	check(api.phase == "deployment" and r6u._deploy_well() == {"q": 9.0, "r": 10.0} and r6u.B["well"] == {"q": 9.0, "r": 10.0}, "seed6 non-finale Dead Star enables deploy well guard")
+	check(api.pick_skill_target(str(ascu["id"])), "seed6 non-finale pick ascendant")
 	var v6u: Dictionary = api.view()["skill_target"]
 	var ctrl_open: bool = false
+	var safe_u: Dictionary = {}
 	for hu_val: Variant in (v6u["hexes"] as Array):
 		var hu: Dictionary = hu_val
 		if int(hu["q"]) == 5 and int(hu["r"]) == 8: ctrl_open = bool(hu["open"])
-	check(ctrl_open and api.pick_skill_hex(5, 8) and api.phase == "player" and int(ascu["q"]) == 6 and int(ascu["r"]) == 8 and int(ascu["facing"]) == 1 and r6u.hdist(ascu, r6u.B["well"]) <= r6u.WELL_PULL, "seed6 unflagged control preserves legal move to (5,8)")
+		elif bool(hu["open"]) and safe_u.is_empty(): safe_u = hu
+	check(not ctrl_open and not api.pick_skill_hex(5, 8) and api.phase == "deployment" and not safe_u.is_empty(), "seed6 non-finale Dead Star blocks move to (5,8)")
+	check(api.pick_skill_hex(int(safe_u["q"]), int(safe_u["r"])) and api.phase == "player" and r6u.hdist(ascu, r6u.B["well"]) > r6u.WELL_PULL and MapGen.validate(r6u), "seed6 non-finale Dead Star commits safe hex outside pull")
 	# Skip path on Seed 6 finale
 	_start_well_deploy(api, "vex", "sunward", ["ascendant"], vex_lin, true)
 	check(api.phase == "deployment" and api.pick_skill_target("") and api.phase == "player" and MapGen.validate(api.R), "seed6 finale skip validated")
@@ -500,10 +508,11 @@ func exercise_finale_well(api) -> void:
 	bigu["q"] = 3.0; bigu["r"] = 11.0; bigu["facing"] = 0
 	w1u["q"] = float(w_cellu.x - 6); w1u["r"] = float(w_cellu.y)
 	w2u["q"] = 1.0; w2u["r"] = 11.0
-	check(rsu._deploy_well() == null and api.pick_skill_target(str(bigu["id"])), "unflagged well swap pick 2-hex first")
+	check(rsu._deploy_well() == w0u and api.pick_skill_target(str(bigu["id"])), "non-finale well swap pick 2-hex first")
 	var sw_targetsu: Array = api.view()["skill_target"]["targets"]
-	check(sw_targetsu.any(func(t: Dictionary) -> bool: return str(t["id"]) == str(w1u["id"])), "unflagged well swap keeps non-finale target visible")
-	check(api.pick_skill_target(str(w1u["id"])) and api.phase == "player" and int(w1u["q"]) == 3 and int(w1u["r"]) == 11 and int(bigu["q"]) == w_cellu.x - 5 and int(bigu["r"]) == w_cellu.y and rsu.hdist(bigu, w0u) <= rsu.WELL_PULL, "unflagged well swap preserves non-finale parity")
+	check(not sw_targetsu.any(func(t: Dictionary) -> bool: return str(t["id"]) == str(w1u["id"])), "non-finale well swap hides pull-hazard target")
+	check(not api.pick_skill_target(str(w1u["id"])) and api.phase == "deployment" and rsu.B["well"] == w0u, "non-finale well swap rejects pull-hazard target")
+	check(api.pick_skill_target(str(w2u["id"])) and api.phase == "player" and rsu.B["well"] == w0u and int(bigu["facing"]) == 0 and MapGen.validate(rsu), "non-finale well swap commits safe target")
 	# 6. Seed-10 crowded carrier finale (wings exempt from well core): Skip + every offered swap succeed with B intact.
 	var aelith_lin: Dictionary = {"id": "aelith", "picks": ["aelith:B:0:1"], "capstone": null}
 	var c10_fleet: Array = ["i_carrier", "i_carrier", "i_carrier", "i_wisp"]

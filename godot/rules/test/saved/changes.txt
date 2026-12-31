@@ -1,14 +1,10 @@
-Saved manifest before: 8ad946ed35f9d1365af35d925c5c0171a1bacfc64fc51f5936f077d81fd67c69
-Saved manifest after: 681fa44bc8dcf8d12178ff9c508de291b0d3cd022e3f0373ef7a033d9abdd74f
+Saved manifest before: 681fa44bc8dcf8d12178ff9c508de291b0d3cd022e3f0373ef7a033d9abdd74f
+Saved manifest after: 19e5e5b4efd7ef82fe45ddb7bc7c7c80a7e55f4aa094797a5050feae67b13373
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
-FAIL battle s15
-  turn 31, round 1, after ability x09; unit x09 (enemy d_harvester)
-  state.units[4].abCd: 0 -> 3
-  later changed records: 117; total records: 148 -> 149
-FAIL battle s28
-  turn 38, round 1, after ability x013; unit x08 (player d_jackal)
-  state.units[1].fold: false -> true
-  later changed records: 141; total records: 180 -> 180
-FAIL: saved Godot results; 380 battles checked, 2 changed, 0 other files changed, 2 failures; 13.878 s
+FAIL battle s1480
+  turn 0, round 1, after tick player; unit x011 (enemy h_boss)
+  state.units[5].armor: 0.4 [d:3fd999999999999a] -> 0.3 [d:3fd3333333333333]
+  later changed records: 279; total records: 280 -> 207
+FAIL: saved Godot results; 380 battles checked, 1 changed, 0 other files changed, 1 failures; 79.777 s

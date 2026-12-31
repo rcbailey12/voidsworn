@@ -2026,10 +2026,10 @@
       "scenario_sha256": "9c5d2b54ad27cda889530cb51632f2718e7195b94432570b3705fe38e7426382"
     },
     "s1480": {
-      "sha256": "a6de77148892448ca6425aa8b671c9d94929bbf9b27ad299f239fac7210e27d4",
-      "bytes": 23700909,
+      "sha256": "5ba7f52ca429376e3e5d4395263bdc968663c9fcca6fb534289a03c49344fb50",
+      "bytes": 15821386,
       "archive": "s1480.jsonl.br",
-      "records": 280,
+      "records": 207,
       "scenario_sha256": "37cdbc0ab39c12703e8a7ed113fade9967243011c11948723f0e80dd740011dd"
     },
     "r1653_gunnery": {
