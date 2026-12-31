@@ -317,71 +317,114 @@ def check_ring():
     report_floor_density('E15 r20 guard hoop', [reference.coll.objects['Guard hoop']])
 
 
+def check_d9_hybrid(ship, game):
+    """Validate the approved frozen D9-HYBRID 5C build sheet for D9_23 and d_scythe_s."""
+    expected = {
+        'd_scythe': (187540, 237918, 26, 11052),
+        'd_scythe_s': (200652, 251030, 28, 11364),
+    }[game]
+    expected_ext_tris, expected_tris, expected_glow_objs, expected_glow_tris = expected
+
+    assert deathless_E13.SHEET['round'] == 'D9-HYBRID 5C', deathless_E13.SHEET
+    assert 'd_scythe_s' in deathless_E13.VARIANTS, 'missing d_scythe_s variant builder'
+    assert ship.own_surface_finish is True and ship.interior_kit_off is True
+
+    ext_meshes = [o for o in ship.coll.objects if o.type == 'MESH']
+    in_meshes = [o for o in ship.cin.objects if o.type == 'MESH']
+    by_name = {o.name: o for o in ext_meshes}
+
+    hull = by_name.get('deathless_E13_hull')
+    assert hull is not None, f'{game}: missing closed dart shell deathless_E13_hull'
+    assert [m.name for m in hull.data.materials] == ['shade'], f'{game}: unexpected hull materials'
+    skin = hull.modifiers.get('skin')
+    assert skin is not None and skin.type == 'SOLIDIFY', f'{game}: missing SOLIDIFY skin modifier on hull'
+    assert abs(skin.thickness - deathless_E13.SHELL) < 1e-6 and skin.offset == -1.0, f'{game}: unexpected skin thickness/offset'
+    assert skin.use_rim is True and skin.use_rim_only is True, f'{game}: hull skin must be rim-only'
+
+    for legacy in ('E13_blade_crest', 'E13_blade_inner_p', 'E13_layer_crest', 'C1_reactor_ecore'):
+        assert legacy not in by_name, f'{game}: deleted pre-hybrid procedural mesh returned: {legacy}'
+    assert not any('dart_upper' in o.name for o in in_meshes), f'{game}: doubled interior liner for dart_upper'
+
+    glow_zones = set(stack.GLOW)
+    covered = set(stack.ZONES) | glow_zones
+    for ob in ext_meshes:
+        mats = [m.name for m in ob.data.materials if m]
+        assert len(mats) == 1 and mats[0] in covered, f'{game}: {ob.name} has uncovered materials {mats}'
+        assert 'UVMap' in ob.data.uv_layers, f'{game}: {ob.name} missing UVMap'
+
+    assert len(in_meshes) == 40, f'{game}: expected 40 interior meshes, got {len(in_meshes)}'
+    in_by_name = {o.name: o for o in in_meshes}
+    for ob in in_meshes:
+        assert ob.get('role') == 'interior' and ob.get('inside') is True, f'{game}: bad interior role on {ob.name}'
+        assert ob.get('interior_kit') == 3, f'{game}: bad interior_kit on {ob.name}'
+        assert abs(float(ob.get('wreck_skin_ratio', 0.0)) - deathless_E13.SHELL / ship.length) < 1e-6, (
+            f'{game}: bad wreck_skin_ratio on {ob.name}'
+        )
+    for key, member in (
+        ('E13_in_switch_frame_frame', 'frame'),
+        ('E13_in_switch_hardware_machinery', 'hardware'),
+        ('E13_in_switch_lamp_violet_bus', 'lamp'),
+    ):
+        ob = in_by_name.get(key)
+        assert ob is not None and ob.get('bay_member') == member and ob.get('dress_of') == 'in_capacitors', (
+            f'{game}: bad Kit 3 switch metadata on {key}'
+        )
+
+    ext_tris = sum(_mesh_tris(o.data) for o in ext_meshes)
+    assert ext_tris == expected_ext_tris, f'{game}: expected {expected_ext_tris} ext tris, got {ext_tris}'
+    total_tris = ext_tris + sum(_mesh_tris(o.data) for o in in_meshes)
+    assert total_tris == expected_tris, f'{game}: expected {expected_tris} tris, got {total_tris}'
+
+    glow_objs = [o for o in ext_meshes if o.data.materials and o.data.materials[0].name in glow_zones]
+    assert len(glow_objs) == expected_glow_objs, (
+        f'{game}: expected {expected_glow_objs} standalone glow objects, got {len(glow_objs)}'
+    )
+    glow_tris = sum(_mesh_tris(o.data) for o in glow_objs)
+    assert glow_tris == expected_glow_tris, f'{game}: expected {expected_glow_tris} glow tris, got {glow_tris}'
+    assert all(_mesh_tris(o.data) > 0 for o in glow_objs), f'{game}: dropped empty glow object'
+
+    blades = []
+    for tag in ('ip', 'is', 'op', 'os'):
+        body = by_name.get(f'E13_blade_{tag}_body_shade')
+        line = by_name.get(f'E13_blade_{tag}_line_corona')
+        assert body is not None and line is not None, f'{game}: missing scythe blade {tag} body or corona'
+        assert 0.5 <= float(line.get('corona_gain', 1.0)) <= 0.7, f'{game}: bad corona_gain on {line.name}'
+        blades.append(body)
+
+    core = by_name.get('E13_C1_reactor_ecore')
+    assert core is not None and core.get('role') == 'reactor', f'{game}: missing E13_C1_reactor_ecore'
+    assert 0.5 <= float(core.get('core_gain', 1.0)) <= 0.7, f'{game}: bad core_gain on {core.name}'
+    assert by_name['E13_C1_stay_gunv'].get('machine') == 0, f'{game}: C1 stay must be non-machine structure'
+    drive = by_name.get('E13_E1_ring_drive')
+    assert drive is not None and drive.get('part_kind') == 'engine' and drive.get('machine') == 1
+    t1_pulse = by_name.get('E13_T1_pulse_corona')
+    assert t1_pulse is not None and t1_pulse.get('role') == 'turn' and t1_pulse.get('turret') == 1
+    assert t1_pulse.parent is not None and t1_pulse.parent.name == 'T1_turret'
+
+    if game == 'd_scythe':
+        assert not any('E13_G1_' in n or 'E13_seat_G1_' in n for n in by_name), f'{game}: unexpected G1 mesh on base D9_23'
+    else:
+        for nm in ('E13_G1_pulse_corona', 'E13_G1_sight_glass_glass'):
+            ob = by_name.get(nm)
+            assert ob is not None and ob.get('role') == 'turn' and ob.get('part_kind') == 'gun' and ob.get('turret') == 1
+            assert ob.parent is not None and ob.parent.name == 'G1_turret', f'{game}: {nm} missing G1_turret parent'
+        seat_g1 = by_name.get('E13_seat_G1_shade')
+        assert seat_g1 is not None and seat_g1.get('role') == 'mount' and seat_g1.get('machine') == 1
+
+    print(
+        f'PASS Eclipse: D9-HYBRID 5C ({game}) verified '
+        f'(tris={total_tris}, glow_objs={len(glow_objs)}, glow_tris={glow_tris}, rim_only_skin=SOLIDIFY)'
+    )
+    return blades
+
+
 def check_mote():
     ship = variants.build(deathless_E13)
-    objs = ship.coll.objects
-    blades = [objs['E13_blade_crest']] + [objs[f'E13_blade_{nm}_{s}'] for nm in ('inner', 'outer') for s in ('p', 's')]
-    centres = []
-    for blade in blades:
-        mesh = blade.data
-        bm = bmesh.new()
-        try:
-            bm.from_mesh(mesh)
-            assert all(e.is_manifold for e in bm.edges), f'{blade.name}: cuts opened the skin'
-        finally:
-            bm.free()
-        assert all(b.corners for b in ship._eclipse_bands[blade.name].values()), f'{blade.name}: fell back to dotted zipper cuts'
-        mats = {m.name for m in mesh.materials}
-        assert 'shade2' in mats and 'dark' in mats, f'{blade.name}: unexpected coats {mats}'
-        if blade.name != 'E13_blade_crest':
-            glass = [f for f in mesh.polygons if mesh.materials[f.material_index].name == 'sglass']
-            assert glass, f'{blade.name}: missing recessed smoked bezel'
-            centres.append(sum((f.center * f.area for f in glass), glass[0].center * 0) / sum(f.area for f in glass))
-            # Prove the two outer courses and centre etch sweep continuously across all N_BLADE loft rings (zero bridges).
-            bm = bmesh.new()
-            try:
-                bm.from_mesh(mesh)
-                dark_idx = mesh.materials.find('dark')
-                top_dark = {f for f in bm.faces if f.material_index == dark_idx and f.normal.z > .3}
-                comps, seen = [], set()
-                for f in top_dark:
-                    if f in seen:
-                        continue
-                    todo, comp = [f], []
-                    while todo:
-                        cur = todo.pop()
-                        if cur in seen:
-                            continue
-                        seen.add(cur)
-                        comp.append(cur)
-                        for e in cur.edges:
-                            for lf in e.link_faces:
-                                if lf in top_dark and lf not in seen:
-                                    todo.append(lf)
-                    comps.append(len(comp))
-                assert sorted(comps) == [deathless_E13.N_BLADE] * 3, (
-                    f'{blade.name}: expected 3 continuous {deathless_E13.N_BLADE}-ring top grooves, got {sorted(comps)}')
-            finally:
-                bm.free()
-    for port, starboard in zip(centres[::2], centres[1::2]):
-        starboard.y *= -1
-        assert (port - starboard).length < .001, 'D9_23 port and starboard blade bezels disagree'
-    for nm in ('crest', 'inner_p', 'inner_s', 'outer_p', 'outer_s'):
-        layer = objs[f'E13_layer_{nm}']
-        assert all(b.corners for b in ship._eclipse_bands[layer.name].values()), f'{layer.name}: missing Gatehouse band cuts'
-        # Verify the feather layer tapers toward its forward tip (Rule B/C: no blunt square cliff).
-        xs = [v.co.x for v in layer.data.vertices]
-        x_lo, x_hi = min(xs), max(xs)
-        root_zs = [v.co.z for v in layer.data.vertices if v.co.x < x_lo + (x_hi - x_lo) * .25]
-        tip_zs = [v.co.z for v in layer.data.vertices if v.co.x > x_hi - (x_hi - x_lo) * .10]
-        assert (max(tip_zs) - min(tip_zs)) < (max(root_zs) - min(root_zs)) * .75, f'{layer.name}: tip did not taper flush'
-    for ob in objs:
-        if ob.name.startswith('E13_corona_'):
-            assert 0.45 <= float(ob.get('corona_gain', 1.0)) <= 0.70, f'{ob.name}: un-dimmed corona rim'
-    assert 'C1_reactor_ecore' in objs and 'C1_body_ecore' not in objs, 'D9_23 core must use armoured reactor_core'
-    assert 0.45 <= float(objs['C1_reactor_ecore'].get('core_gain', 1.0)) <= 0.70
-    print('PASS Eclipse: D9_23 blades, tapered feather layers, dimmed rims, and armoured reactor core verified')
-    report_floor_density('D9_23 fan blades', blades)
+    blades = check_d9_hybrid(ship, 'd_scythe')
+    report_floor_density('D9_23 scythe blades', blades)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    ship_s = variants.build(deathless_E13, game='d_scythe_s')
+    check_d9_hybrid(ship_s, 'd_scythe_s')
 
 
 def report_floor_density(label, objects):
