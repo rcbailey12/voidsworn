@@ -108,22 +108,21 @@ FLEET_SPECS = [
     ),
     dict(
         mod=deathless_E12, prefix='E12',
-        min_objs=100, expected_lens_ports=39, breach_count=4,
+        hybrid='D21-HYBRID',
+        breach_count=4,
         model_length=14.54814, scale=0.06873732,
         scale_parity_mode='world_scaled_bow_cap',
-        # A1_mount_mauve is A1's buried breech foot seated inside E12_collar0, which E12_trim_spcollar_0 wraps.
-        allowed_mount_pairs={('E12_trim_spcollar_0', 'A1_mount_mauve')},
         builds=[
-            dict(game=None, recipe='deathless_E12.json', guns=4, engines=3, muzzles=7),
-            dict(game='d_harvester_t', recipe='deathless_E12_turreted.json', guns=3, engines=3, muzzles=5),
+            dict(game=None, recipe='deathless_E12.json', guns=4, engines=3, muzzles=7,
+                 expected_ext_tris=179764, expected_tris=198380, expected_glow_objs=35, expected_glow_tris=11192),
+            dict(game='d_harvester_t', recipe='deathless_E12_turreted.json', guns=3, engines=3, muzzles=5,
+                 expected_ext_tris=171344, expected_tris=189960, expected_glow_objs=34, expected_glow_tris=10880),
         ],
         required=(
-            'E12_trim_crown_fore_p_', 'E12_trim_rim_fore_p_', 'E12_trim_cap_bow_p_', 'E12_trim_cap_stern_p_',
-            'E12_trim_collar_neck_', 'E12_trim_collar_waist_', 'E12_trim_collar_aft_',
-            'E12_trim_spcollar_0', 'E12_trim_bevel_roof_p', 'E12_trim_bevel_upper_p',
-            'E12_trim_crest_stern_obsidian', 'E12_trim_crest_stern_trim', 'E12_trim_crest_stern_corona',
-            'E12_trim_crest_neck_obsidian', 'E12_fs_fore_p_hoods', 'E12_fs_fore_p_lips',
-            'E12_fs_fore_p_glass', 'E12_fs_fore_p_port_0',
+            'deathless_E12_hull', 'E12_arc_fore_p_', 'E12_arc_centre_p_', 'E12_arc_aft_p_', 'E12_arc_stern_p_',
+            'E12_coupler_S1p_', 'E12_coupler_R1p_', 'E12_C1_reactor_ecore', 'E12_C1_gyro_line_corona',
+            'E12_rail_p_inlay_corona', 'E12_crest_corona', 'E12_A1_lens_lens', 'E12_A1_eye_corona_corona',
+            'E12_E1_ring_corona',
         ),
     ),
     dict(
@@ -831,7 +830,143 @@ def _verify_hardpoint_parity(label, spec, rec, k_points_head, r209_points_head, 
     raise ValueError(f'Unknown scale_parity_mode: {mode}')
 
 
+def _mesh_tris(mesh):
+    if hasattr(mesh, 'calc_loop_triangles'):
+        mesh.calc_loop_triangles()
+        return len(mesh.loop_triangles)
+    return sum(max(0, len(p.vertices) - 2) for p in mesh.polygons)
+
+
+def check_d21_hybrid_ship(spec, build_cfg, main_baseline):
+    """Validate frozen D21-HYBRID E12 (D21_23 + d_harvester_t) without expecting deleted procedural E12_trim_* meshes."""
+    mod = spec['mod']
+    prefix = spec['prefix']
+    game = build_cfg['game']
+    label = f'{prefix}:{game or "base"}'
+    main_rec = main_baseline['recipes'][label]
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    ship = variants.build(mod, game=game)
+    assert mod.SHEET['round'] == 'D21-HYBRID', f'{label}: unexpected sheet round {mod.SHEET}'
+    assert 'd_harvester_t' in mod.VARIANTS, f'{label}: missing d_harvester_t variant builder'
+    assert ship.own_surface_finish is True and ship.interior_kit_off is True
+
+    ext_objs = [o for o in ship.coll.objects if o.type == 'MESH']
+    in_objs = [o for o in ship.cin.objects if o.type == 'MESH']
+    by_name = {o.name: o for o in ext_objs}
+
+    legacy_trim = [o.name for o in ext_objs if is_trim_obj(o, prefix)]
+    assert not legacy_trim, f'{label}: deleted pre-hybrid procedural trim returned: {legacy_trim[:5]}'
+
+    for req in spec['required']:
+        assert any(n.startswith(req) for n in by_name), f'{label}: missing D21-HYBRID mesh family {req}'
+    if game == 'd_harvester_t':
+        assert 'E12_bow_blade_shade2' in by_name and 'E12_T1_pulse_corona' not in by_name
+        a1_lens = by_name['E12_A1_lens_lens']
+        assert a1_lens.get('role') == 'turn' and a1_lens.get('turret') == 1
+        assert a1_lens.parent is not None and a1_lens.parent.name == 'A1_turret'
+    else:
+        assert 'E12_T1_pulse_corona' in by_name and 'E12_bow_blade_shade2' not in by_name
+        a1_lens = by_name['E12_A1_lens_lens']
+        assert a1_lens.get('role') == 'body' and a1_lens.get('gun_fixed') == 1 and a1_lens.get('turret') == 0
+
+    hull = by_name['deathless_E12_hull']
+    skin = hull.modifiers.get('skin')
+    assert skin is not None and skin.type == 'SOLIDIFY', f'{label}: missing SOLIDIFY skin modifier on block_shell'
+    assert abs(skin.thickness - 0.15) < 1e-6 and skin.offset == -1.0 and skin.use_rim and skin.use_rim_only, (
+        f'{label}: block_shell skin modifier must be rim-only SOLIDIFY'
+    )
+    wn = hull.modifiers.get('weighted normals')
+    assert wn is not None and wn.type == 'WEIGHTED_NORMAL' and wn.keep_sharp is True
+    assert not any('block_shell' in o.name for o in in_objs), f'{label}: doubled interior liner for block_shell'
+
+    _check_preview_emitters(label, ext_objs)
+
+    covered = set(stack.ZONES) | set(stack.GLOW)
+    for ob in ext_objs:
+        mats = [m.name for m in ob.data.materials if m]
+        assert len(mats) == 1 and mats[0] in covered, f'{label}: {ob.name} uncovered materials {mats}'
+        assert 'UVMap' in ob.data.uv_layers, f'{label}: {ob.name} missing UVMap'
+
+    for tag in ('Q1p', 'Q1s', 'Q2p', 'Q2s'):
+        fairing = by_name[f'E12_{tag}_shade2']
+        assert fairing.get('role') == 'hull' and fairing.get('machine') == 0, f'{label}: {fairing.name} must be hull'
+        port = by_name[f'E12_{tag}_port_gunv']
+        assert port.get('part_kind') == 'thruster' and port.get('machine') == 1, f'{label}: {port.name} must be thruster'
+
+    ext_tris = sum(_mesh_tris(o.data) for o in ext_objs)
+    assert ext_tris == build_cfg['expected_ext_tris'], (
+        f'{label}: expected {build_cfg["expected_ext_tris"]} ext tris, got {ext_tris}'
+    )
+    total_tris = ext_tris + sum(_mesh_tris(o.data) for o in in_objs)
+    assert total_tris == build_cfg['expected_tris'], (
+        f'{label}: expected {build_cfg["expected_tris"]} tris, got {total_tris}'
+    )
+    glow_objs = [o for o in ext_objs if o.data.materials and o.data.materials[0].name in GLOW_MATS]
+    assert len(glow_objs) == build_cfg['expected_glow_objs'], (
+        f'{label}: expected {build_cfg["expected_glow_objs"]} standalone glow objects, got {len(glow_objs)}'
+    )
+    glow_tris = sum(_mesh_tris(o.data) for o in glow_objs)
+    assert glow_tris == build_cfg['expected_glow_tris'], (
+        f'{label}: expected {build_cfg["expected_glow_tris"]} glow tris, got {glow_tris}'
+    )
+    assert all(_mesh_tris(o.data) > 0 for o in glow_objs), f'{label}: dropped empty glow object'
+    assert len(in_objs) == 24, f'{label}: expected 24 interior meshes, got {len(in_objs)}'
+    in_by_name = {o.name: o for o in in_objs}
+    assert in_by_name['E12_in_engine_room_violet_bus'].get('bay_member') == 'lamp'
+    assert in_by_name['E12_in_engine_room_frame'].get('bay_member') == 'frame'
+    assert in_by_name['E12_in_engine_room_machinery'].get('bay_member') == 'hardware'
+    assert in_by_name['E12_in_seam_B1_frame'].get('bay_member') == 'truss'
+
+    breach_pts = [p for p in ship.points if p.get('kind') == 'breach']
+    assert len(breach_pts) == spec['breach_count'], f'{label}: expected {spec["breach_count"]} breach anchors'
+    k_points_head = _normalize_k_points(ship.points)
+    d_kp, msg_kp = _max_struct_diff(k_points_head, main_rec['k_points'], 'K.points')
+    assert d_kp <= FLOAT_TOL, f'{label}: K.points drift against origin/main ({msg_kp})'
+
+    ship_json = json.loads((RECIPE / 'ships' / build_cfg['recipe']).read_text(encoding='utf-8'))
+    wm_res, wm_probs = weapon_match.run(ship, ship_json['game_ship'])
+    assert wm_res['result'] == 'PASS' and not wm_probs, (
+        f'{label}: weapon_match FAIL ({len(wm_probs)} problems): {wm_probs}'
+    )
+
+    rec = contract.to_recipe(ship, ship_json)
+    assert rec['guns'] == build_cfg['guns'] and rec['engines'] == build_cfg['engines'], f'{label}: {rec}'
+    sc = bpy.context.scene
+    r209_hp_head = json.loads(sc.get('r209_hp', '{}'))
+    r209_points_head = json.loads(sc.get('r209_points', '[]'))
+    r209_guns_head = json.loads(sc.get('r209_guns', '[]'))
+    assert len(r209_hp_head.get('muzzles', [])) == build_cfg['muzzles'], (
+        f'{label}: muzzle hardpoint count drifted ({len(r209_hp_head.get("muzzles", []))} vs {build_cfg["muzzles"]})'
+    )
+    assert len(r209_hp_head.get('engines', [])) == build_cfg['engines'], (
+        f'{label}: engine hardpoint count drifted ({len(r209_hp_head.get("engines", []))} vs {build_cfg["engines"]})'
+    )
+    hp_tag = _verify_hardpoint_parity(
+        label, spec, rec, k_points_head, r209_points_head, r209_hp_head, r209_guns_head, main_rec,
+    )
+
+    mesh_objs = [o for o in sc.objects if o.type == 'MESH']
+    s4_hull = [o for o in mesh_objs if o.get('role') == 'hull']
+    s4_parts = [o for o in mesh_objs if o.get('role') not in ('hull', 'glow', 'interior')]
+    guns_rec = [(g[0], Vector(g[1]), Vector(g[2]) if len(g) > 2 and g[2] is not None else None) for g in r209_guns_head]
+    t_paths = json.loads(sc.get('r209_t_paths', 'null')) or None
+    l_lines = [tuple(v) for v in json.loads(sc['r209_l_lines'])] if 'r209_l_lines' in sc else []
+    au = PB.audit(s4_hull, s4_parts, guns_rec, t_lines=tuple(sc['r209_t_lines']),
+                  l_line=tuple(sc.get('r209_l_line', ())), t_paths=t_paths, l_lines=l_lines)
+    assert not au['problems'] and not au['crossing_break_lines'], f'{label}: stage 4 audit failed: {au}'
+
+    print(
+        f'PASS Eclipse D21-HYBRID ({label}): total_tris={total_tris}, glow_objs={len(glow_objs)}, '
+        f'glow_tris={glow_tris}, rim_only_skin=SOLIDIFY, weapon_match=PASS, hp_parity={hp_tag}, '
+        f'stage4_audit=PASS ({build_cfg["recipe"]})',
+        flush=True,
+    )
+
+
 def check_ship(spec, build_cfg, main_baseline):
+    if spec.get('hybrid') == 'D21-HYBRID':
+        return check_d21_hybrid_ship(spec, build_cfg, main_baseline)
     mod = spec['mod']
     prefix = spec['prefix']
     game = build_cfg['game']
