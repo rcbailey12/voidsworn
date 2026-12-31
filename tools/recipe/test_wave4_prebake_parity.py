@@ -286,5 +286,34 @@ class Wave4PrebakeParityTests(unittest.TestCase):
             self.assertTrue(np.array_equal(atlas_direct, base_atlas))
             self.assertFalse(np.array_equal(atlas_direct[num_sl], zero_atlas[num_sl]))
 
+    def test_v18_hybrid_payload_and_finish_parity(self):
+        sheets_dir = str(ROOT / 'tools' / 'blender' / 'build_sheets')
+        with patch.object(sys, 'path', [sheets_dir, *sys.path]):
+            v18 = importlib.import_module('ships.voidsworn_V18')
+        for rel in v18.HYBRID_FILES:
+            shard = ROOT / 'tools' / 'blender' / 'build_sheets' / 'ships' / rel
+            self.assertTrue(shard.is_file(), rel)
+            self.assertLessEqual(shard.stat().st_size, 2 * 1024 * 1024, rel)
+        rows = v18.payload()
+        ext = [r for r in rows if r['role'] != 'interior']
+        ins = [r for r in rows if r['role'] == 'interior']
+        ntris = lambda r: len(r['F']) + int((r['F'][:, 3] >= 0).sum())
+        ext_tris, in_tris = sum(map(ntris, ext)), sum(map(ntris, ins))
+        self.assertEqual((len(ext), len(ins), ext_tris, in_tris, ext_tris + in_tris), (612, 54, 170844, 36732, 207576))
+        st = STACKS['voidsworn']
+        glow_rows = [r for r in ext if r['zone'] in st.GLOW]
+        self.assertEqual((len(glow_rows), sum(map(ntris, glow_rows))), (26, 4868))
+        by_zone = {}
+        for r in glow_rows:
+            by_zone[r['zone']] = by_zone.get(r['zone'], 0) + 1
+        self.assertEqual(by_zone, {'sun_window': 11, 'glow': 10, 'ember': 4, 'embar': 1})
+        clean = dict(R209_LOOK_VARIANT='', R209_PAINT_VARIANT='', R209_STAGE1='')
+        recipe_path = ROOT / 'tools' / 'recipe' / 'ships' / 'voidsworn_V18.json'
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(recipe_path)}):
+            prof = st.for_ship('V18_51')
+            self.assertEqual(st.ship_code(), 'V18')
+            self.assertEqual(prof.BASE_COLOR_FACTOR, {'hull': (0.25, 0.25, 0.25), 'parts': (0.31, 0.31, 0.31)})
+            self.assertTrue(_W4_SUN(prof))
+
 
 if __name__ == '__main__': unittest.main()
