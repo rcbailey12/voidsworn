@@ -187,7 +187,7 @@ function readArm(path) {
   let type;
   let expectedCount;
   let cohort;
-  let turnMode, lockReact, persona;
+  let lockReact, persona;
   const log = fs.readFileSync(path, 'utf8').replace(/^\uFEFF/, '');
   for (const [index, line] of log.split(/\r?\n/).entries()) {
     const prefix = `${path}:${index + 1}`;
@@ -230,10 +230,9 @@ function readArm(path) {
     if (row.cohort !== undefined && !['fresh', 'playtest_unlock'].includes(row.cohort)) throw new Error(`${prefix} invalid cohort ${row.cohort}`);
     cohort ??= row.cohort ?? 'fresh';
     if (cohort !== (row.cohort ?? 'fresh')) throw new Error(`${prefix} expected cohort ${cohort}, got ${row.cohort ?? 'fresh'}`);
-    if (row.turn_mode !== undefined && !['alternating', 'classic'].includes(row.turn_mode)) throw new Error(`${prefix} invalid turn_mode ${row.turn_mode}`);
+    if (row.turn_mode !== undefined && row.turn_mode !== 'alternating') throw new Error(`${prefix} invalid turn_mode ${row.turn_mode}`);
     if (row.bot_lock_react !== undefined && typeof row.bot_lock_react !== 'boolean') throw new Error(`${prefix} invalid bot_lock_react ${row.bot_lock_react}`);
-    const rowMode = row.turn_mode ?? 'alternating', rowReact = Boolean(row.bot_lock_react);
-    if ((turnMode ??= rowMode) !== rowMode) throw new Error(`${prefix} expected turn_mode ${turnMode}, got ${rowMode}`);
+    const rowReact = Boolean(row.bot_lock_react);
     if ((lockReact ??= rowReact) !== rowReact) throw new Error(`${prefix} expected bot_lock_react ${lockReact}, got ${rowReact}`);
     if (row.persona !== undefined && !pilots.includes(row.persona)) throw new Error(`${prefix} invalid persona ${row.persona}`);
     const rowPersona = row.persona ?? 'baseline';
@@ -248,7 +247,7 @@ function readArm(path) {
   if (!type) throw new Error(`${path} missing TRIAL or RUN records and completion marker`);
   if (expectedCount === undefined) throw new Error(`${path} missing ${formats[type].marker} marker`);
   if (rows.size !== expectedCount) throw new Error(`${path} expected ${expectedCount} ${type} records, found ${rows.size}`);
-  return { arm, cohort, turnMode, lockReact, persona, rows, type };
+  return { arm, cohort, lockReact, persona, rows, type };
 }
 
 function compare(control, treatment) {
@@ -266,7 +265,7 @@ function compare(control, treatment) {
   const maps = [...format.maps, ...enemyMaps.filter(field => all.every(row => row[field] !== undefined))];
   const economies = all.every(row => row.economy !== undefined), blasts = all.every(row => row.blast_stats !== undefined);
   const cohorts = all.some(row => row.cohort !== undefined);
-  const turnModes = all.some(row => row.turn_mode !== undefined), lockReacts = all.some(row => row.bot_lock_react !== undefined);
+  const lockReacts = all.some(row => row.bot_lock_react !== undefined);
   const allMetrics = control.type === 'RUN' && all.every(row => row.sim_metrics !== undefined), hasPersonas = all.some(row => row.persona !== undefined);
   const ctrlEff = effReact(control.persona, control.lockReact), treatEff = effReact(treatment.persona, treatment.lockReact);
   const hasEff = all.some(row => row.bot_lock_react_effective !== undefined) || ctrlEff !== control.lockReact || treatEff !== treatment.lockReact;
@@ -280,7 +279,6 @@ function compare(control, treatment) {
       for (const field of maps) delta[field] = Object.create(null);
       cells.set(groupKey, { ...format.fields(before), control: control.arm, treatment: treatment.arm,
         ...(cohorts && { cohorts: { control: control.cohort, treatment: treatment.cohort } }),
-        ...(turnModes && { turn_modes: { control: control.turnMode, treatment: treatment.turnMode } }),
         ...(lockReacts && { lock_react: { control: control.lockReact, treatment: treatment.lockReact } }),
         ...(hasPersonas && { personas: { control: control.persona, treatment: treatment.persona } }),
         ...(hasEff && { lock_react_effective: { control: ctrlEff, treatment: treatEff } }),
@@ -329,9 +327,9 @@ function summarize(paths) {
   for (const path of paths) {
     const arm = readArm(path);
     if (arm.type !== 'RUN') throw new Error(`${path} holds ${arm.type} records; --summary reads full campaigns`);
-    const armKey = JSON.stringify([arm.cohort, arm.arm]), policy = `${arm.turnMode}/${arm.lockReact}/${arm.persona}`;
+    const armKey = JSON.stringify([arm.cohort, arm.arm]), policy = `${arm.lockReact}/${arm.persona}`;
     const prev = policies.get(armKey);
-    if (prev !== undefined && prev !== policy) throw new Error(`${path} mixes turn_mode/bot_lock_react/persona for ${arm.arm} (${arm.cohort}): expected ${prev}, got ${policy}`);
+    if (prev !== undefined && prev !== policy) throw new Error(`${path} mixes bot_lock_react/persona for ${arm.arm} (${arm.cohort}): expected ${prev}, got ${policy}`);
     policies.set(armKey, policy);
     for (const [key, row] of arm.rows) {
       if (row.economy === undefined) throw new Error(`${path} has no economy ledger; record it again with this version`);
@@ -348,17 +346,17 @@ function summarize(paths) {
   }
   const show = (value, unit = '') => value === null ? '-' : Math.round(value) + unit;
   const rate = (data, foe) => `${show(data[`s3_${foe}_first_win_pct`], '%')} (${data[`s3_${foe}_met`]})`;
-  const hasExtra = [...rows.values()].some(row => row.turn_mode !== undefined || row.bot_lock_react !== undefined || row.blast_stats !== undefined || row.persona !== undefined || row.sim_metrics !== undefined);
+  const hasExtra = [...rows.values()].some(row => row.bot_lock_react !== undefined || row.blast_stats !== undefined || row.persona !== undefined || row.sim_metrics !== undefined);
   const hasMetrics = [...rows.values()].some(row => row.persona !== undefined || row.sim_metrics !== undefined);
   console.log('| Arm | Cohort | Faction | Difficulty | Runs | Win | Ended in S1 / S2 / S3 | S3 dead-ship share | S3 Hunter first try | ' +
-    'S3 boss first try | S3 boss funds, median | Slots filled at S3 boss |' + (hasExtra ? ' Mode | Blast 1st rd | Blast dodge | Ally cancels |' : '') + (hasMetrics ? ' Persona | P95 rds | Mk | Comebacks |' : ''));
+    'S3 boss first try | S3 boss funds, median | Slots filled at S3 boss |' + (hasExtra ? ' React | Blast 1st rd | Blast dodge | Ally cancels |' : '') + (hasMetrics ? ' Persona | P95 rds | Mk | Comebacks |' : ''));
   console.log('|' + ' --- |'.repeat(hasMetrics ? 20 : hasExtra ? 16 : 12));
   for (const [name, group] of groups) {
     const data = economySummary(group), wins = group.filter(row => row.terminal_reason === 'won').length;
     const ended = [1, 2, 3].map(sector => group.filter(row => row.terminal_reason !== 'won' && row.sector === sector).length);
     const b = hasExtra && group.every(row => row.blast_stats !== undefined) ? blastSummary(group) : null;
     const m = hasMetrics && group.every(row => row.sim_metrics !== undefined) ? metricsSummary(group) : null;
-    const extra = (hasExtra ? ` ${(group[0].turn_mode ?? 'alternating') + (group[0].bot_lock_react ? '+react' : '')} | ${b && b.first_shot_round !== null ? b.first_shot_round.toFixed(1) : '-'} | ${b ? show(b.dodge_rate_pct, '%') : '-'} | ${b ? b.ally_cancels : '-'} |` : '') +
+    const extra = (hasExtra ? ` ${group[0].bot_lock_react ? 'on' : 'off'} | ${b && b.first_shot_round !== null ? b.first_shot_round.toFixed(1) : '-'} | ${b ? show(b.dodge_rate_pct, '%') : '-'} | ${b ? b.ally_cancels : '-'} |` : '') +
       (hasMetrics ? ` ${group[0].persona ?? 'baseline'} | ${m?.p95_battle_rounds ?? '-'} | ${m ? m.mk_bought_mean.toFixed(1) : '-'} | ${m ? `${m.comeback_wins}/${group.filter(r => r.sim_metrics.sub35_dips > 0).length}` : '-'} |` : '');
     console.log(`| ${name} | ${group.length} | ${show(share(wins, group.length), '%')} | ${ended.join(' / ')} | ` +
       `${show(data.s3_dead_ship_pct, '%')} | ${rate(data, 'hunter')} | ${rate(data, 'boss')} | ` +

@@ -48,17 +48,18 @@ func _stage_policy_run(rules: Campaign, seed_val: int) -> Dictionary:
 
 
 func _check_cli_and_ryan_matrix() -> bool:
-	var p1 := _parse_args(PackedStringArray(["run", "4", "--persona", "aggro", "--classic"]))
+	var p1 := _parse_args(PackedStringArray(["run", "4", "--persona", "aggro", "--bot-lock-react"]))
 	var p2 := _parse_args(PackedStringArray(["run", "4", "--persona=minmax", "--bot-lock-react"]))
 	var p3 := _parse_args(PackedStringArray(["run", "4", "--persona"]))
 	var p4 := _parse_args(PackedStringArray(["run", "4", "--persona="]))
-	var p5 := _parse_args(PackedStringArray(["run", "4", "--persona", "--classic"]))
+	var p5 := _parse_args(PackedStringArray(["run", "4", "--persona", "--bot-lock-react"]))
 	var p6 := _parse_args(PackedStringArray(["run", "4", "--bogus"]))
-	if p1.has("error") or str(p1.persona) != "aggro" or not ("--classic" in p1.flags):
+	var p7 := _parse_args(PackedStringArray(["run", "4", "--classic"]))
+	if p1.has("error") or str(p1.persona) != "aggro" or not ("--bot-lock-react" in p1.flags):
 		return false
 	if p2.has("error") or str(p2.persona) != "minmax" or not ("--bot-lock-react" in p2.flags):
 		return false
-	if not p3.has("error") or not p4.has("error") or not p5.has("error") or not p6.has("error"):
+	if not p3.has("error") or not p4.has("error") or not p5.has("error") or not p6.has("error") or not p7.has("error"):
 		return false
 	if not Personas.is_valid("") or not Personas.is_valid("all") or not Personas.is_valid("matrix") or Personas.is_valid("bogus"):
 		return false
@@ -78,7 +79,7 @@ func _check_cli_and_ryan_matrix() -> bool:
 	cli_persona = ""
 	OS.unset_environment("SIM_PERSONA")
 	OS.unset_environment("PERSONA")
-	# Verify --persona all dispatches exact 7-profile RYAN_MATRIX and baseline stays byte-identical in both modes.
+	# Verify --persona all dispatches exact 7-profile RYAN_MATRIX and baseline stays byte-identical.
 	named.clear()
 	cli_persona = "all"
 	OS.set_environment("DECISION_LOG", "0")
@@ -89,31 +90,26 @@ func _check_cli_and_ryan_matrix() -> bool:
 	cli_persona = ""
 	if failed or named != Array(Personas.RYAN_MATRIX, TYPE_STRING, "", null) or all_cap.lines.is_empty() or all_cap.lines[-1] != "RUNS_COMPLETE 7":
 		return false
-	for alt_mode in [true, false]:
-		alternating = alt_mode
-		battle.campaign_alternating = alt_mode
-		var base_empty := _sample("", false)
-		var c_s: int = campaign.rng.rng_s
-		var b_s: int = battle.rng.rng_s
-		OS.set_environment("SIM_PERSONA", "baseline")
-		OS.unset_environment("PERSONA")
-		cli_persona = ""
-		var cap_env := Capture.new()
-		OS.add_logger(cap_env)
-		_full_runs(1, "veteran", 0)
-		OS.remove_logger(cap_env)
-		var env_ok: bool = cap_env.lines == base_empty and campaign.rng.rng_s == c_s and battle.rng.rng_s == b_s
-		OS.unset_environment("SIM_PERSONA")
-		cli_persona = "baseline"
-		var cap_cli := Capture.new()
-		OS.add_logger(cap_cli)
-		_full_runs(1, "veteran", 0)
-		OS.remove_logger(cap_cli)
-		cli_persona = ""
-		if failed or not env_ok or cap_cli.lines != base_empty or campaign.rng.rng_s != c_s or battle.rng.rng_s != b_s:
-			return false
-	alternating = true
-	battle.campaign_alternating = true
+	var base_empty := _sample("", false)
+	var c_s: int = campaign.rng.rng_s
+	var b_s: int = battle.rng.rng_s
+	OS.set_environment("SIM_PERSONA", "baseline")
+	OS.unset_environment("PERSONA")
+	cli_persona = ""
+	var cap_env := Capture.new()
+	OS.add_logger(cap_env)
+	_full_runs(1, "veteran", 0)
+	OS.remove_logger(cap_env)
+	var env_ok: bool = cap_env.lines == base_empty and campaign.rng.rng_s == c_s and battle.rng.rng_s == b_s
+	OS.unset_environment("SIM_PERSONA")
+	cli_persona = "baseline"
+	var cap_cli := Capture.new()
+	OS.add_logger(cap_cli)
+	_full_runs(1, "veteran", 0)
+	OS.remove_logger(cap_cli)
+	cli_persona = ""
+	if failed or not env_ok or cap_cli.lines != base_empty or campaign.rng.rng_s != c_s or battle.rng.rng_s != b_s:
+		return false
 	return true
 
 
@@ -172,27 +168,28 @@ func _check_ryan_campaign_policies() -> bool:
 	var pen_count: int = run_sw.fleet.filter(func(s): return s.tpl == "penitent").size()
 	if pen_count != 3 or int(r_sw.flagshipOf().mk) != 1 or r_sw.fleetCP() != 10.0 or SimRun.Ledger.gap(led_sw.book) != 0.0:
 		return false
-	# 2d. Classic round-2 minmax kill priority when enemies still carry round-1 activated=true.
-	var s_cls := SimBattle.new()
-	if not s_cls.load_tables("res://rules/data/tables.json").is_empty(): return false
-	s_cls.AI_LEVEL = "standard"; s_cls.rng.rnd_seed(5097)
-	var sh0 := s_cls.newShip("penitent", false); var sh1 := s_cls.newShip("penitent", false)
-	s_cls.RUN = {"admiral": "vex", "fac": "sunward", "credits": 0, "cpCap": 40, "sector": 1, "relics": [],
+	# 2d. Alternating minmax kill priority tracks unactivated foes only.
+	var s_alt := SimBattle.new()
+	if not s_alt.load_tables("res://rules/data/tables.json").is_empty(): return false
+	s_alt.AI_LEVEL = "standard"; s_alt.rng.rnd_seed(5097)
+	var sh0 := s_alt.newShip("penitent", false); var sh1 := s_alt.newShip("penitent", false)
+	s_alt.RUN = {"admiral": "vex", "fac": "sunward", "credits": 0, "cpCap": 40, "sector": 1, "relics": [],
 		"inventory": [], "fleet": [sh0, sh1], "flagUid": sh0.uid, "boons": [], "patrons": [], "fallen": [],
 		"stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0}}
-	s_cls.startBattle({"seed": 5097, "kind": "battle", "fac": "sunward", "col": 2, "obj": "rout",
+	s_alt.startBattle({"seed": 5097, "kind": "battle", "fac": "sunward", "col": 2, "obj": "rout",
 		"dep": "line", "shape": "open", "map": "open", "enemies": [{"tpl": "warden"}]})
-	s_cls.B.terrain.clear()
-	s_cls.B.alt = false
-	s_cls.B.round = 2
-	var ps_cls := s_cls.caps("player")
-	var e_cls: Dictionary = s_cls.caps("enemy")[0]
-	ps_cls[0].merge({"q": 1, "r": 1, "facing": 0, "abCd": 2}, true)
-	ps_cls[1].merge({"q": 8, "r": 6, "facing": 3, "abCd": 2}, true)
-	e_cls.merge({"q": 5, "r": 6, "facing": 0, "hp": 1, "shp": 0, "sh": [0, 0, 0, 0], "activated": true}, true)
-	var bot_cls := Bot.new(s_cls)
-	bot_cls.persona = Personas.new("minmax", 5097, false)
-	if not bot_cls._foe_pending(e_cls) or not is_same(bot_cls.pick_activation(ps_cls), ps_cls[1]):
+	s_alt.B.terrain.clear()
+	var ps_alt := s_alt.caps("player")
+	var e_alt: Dictionary = s_alt.caps("enemy")[0]
+	ps_alt[0].merge({"q": 1, "r": 1, "facing": 0, "abCd": 2}, true)
+	ps_alt[1].merge({"q": 8, "r": 6, "facing": 3, "abCd": 2}, true)
+	e_alt.merge({"q": 5, "r": 6, "facing": 0, "hp": 1, "shp": 0, "sh": [0, 0, 0, 0], "activated": false}, true)
+	var bot_alt := Bot.new(s_alt)
+	bot_alt.persona = Personas.new("minmax", 5097, false)
+	if not bot_alt._foe_pending(e_alt) or not is_same(bot_alt.pick_activation(ps_alt), ps_alt[1]):
+		return false
+	e_alt.activated = true
+	if bot_alt._foe_pending(e_alt):
 		return false
 	# 3. Trap 4: offer.warning non-empty guards lateBuy: cp on last shipyard.
 	var r_cp := Campaign.new()
@@ -257,7 +254,7 @@ func _check_ryan_campaign_policies() -> bool:
 			var _rt := p.retreat([{"hp": 20.0, "maxHp": 100.0}], [{"hp": 200.0}], 3)
 	if r_cp.rng.rng_s != rng_before or novice_vals.size() < 5:
 		return false
-	var driver := SimRun.new(campaign, battle, bot, true)
+	var driver := SimRun.new(campaign, battle, bot)
 	var new_ids := ["aggro", "kite", "minmax", "econ_hoard", "econ_spend"]
 	for i in range(new_ids.size()):
 		var row := driver.new_record("sunward", "standard", "vex", 5097 + i, "ryan_smoke", "fresh")
@@ -269,50 +266,44 @@ func _check_ryan_campaign_policies() -> bool:
 
 
 func _check_sim_metrics_and_parity() -> bool:
-	# 1. Opt-in SIM_METRICS=1 independent of DECISION_LOG: default RUN bytes & both RNGs bit-identical in Alt and Classic.
+	# 1. Opt-in SIM_METRICS=1 independent of DECISION_LOG: default RUN bytes & both RNGs bit-identical.
 	OS.set_environment("PFACTION", "sunward")
 	OS.set_environment("SIM_ARM", "metrics_parity")
-	var met_log := PackedStringArray()
-	for alt_mode in [true, false]:
-		alternating = alt_mode
-		battle.campaign_alternating = alt_mode
-		var def_lines := _sample("", false, false)
-		var c_rng: int = campaign.rng.rng_s
-		var b_rng: int = battle.rng.rng_s
-		var met_only := _sample("", false, true)
-		if alt_mode: met_log = met_only
-		var c_rng_m: int = campaign.rng.rng_s
-		var b_rng_m: int = battle.rng.rng_s
-		var met_both := _sample("baseline", true, true)
-		var c_rng_b: int = campaign.rng.rng_s
-		var b_rng_b: int = battle.rng.rng_s
-		if failed or def_lines.size() != 2 or met_only.size() != 2 or met_both.size() != 2:
-			return false
-		if c_rng != c_rng_m or b_rng != b_rng_m or c_rng != c_rng_b or b_rng != b_rng_b:
-			return false
-		var r_def: Dictionary = JSON.parse_string(def_lines[0].substr(4))
-		var r_met: Dictionary = JSON.parse_string(met_only[0].substr(4))
-		var r_both: Dictionary = JSON.parse_string(met_both[0].substr(4))
-		if r_def.has("sim_metrics") or r_def.has("bot_lock_react_effective"):
-			return false
-		if not r_met.has("sim_metrics") or r_met.has("decisions") or r_met.has("pace") or r_met.get("bot_lock_react_effective") != false:
-			return false
-		var sm: Dictionary = r_met.sim_metrics
-		var br: Array = sm.battle_rounds
-		var r_sum := int(br.reduce(func(a, b): return int(a) + int(b), 0))
-		if br.size() != int(r_met.battles_fought) or int(r_both.pace.rounds) != r_sum or int(r_both.pace.idle_rounds) != int(sm.idle_rounds):
-			return false
-		if sm != r_both.sim_metrics or SimRun.Ledger.gap(r_met.economy) != 0.0:
-			return false
-		for k in ["sim_metrics", "bot_lock_react_effective"]:
-			r_met.erase(k)
-		if r_met != r_def:
-			return false
-	alternating = true
-	battle.campaign_alternating = true
+	var def_lines := _sample("", false, false)
+	var c_rng: int = campaign.rng.rng_s
+	var b_rng: int = battle.rng.rng_s
+	var met_only := _sample("", false, true)
+	var met_log := met_only
+	var c_rng_m: int = campaign.rng.rng_s
+	var b_rng_m: int = battle.rng.rng_s
+	var met_both := _sample("baseline", true, true)
+	var c_rng_b: int = campaign.rng.rng_s
+	var b_rng_b: int = battle.rng.rng_s
+	if failed or def_lines.size() != 2 or met_only.size() != 2 or met_both.size() != 2:
+		return false
+	if c_rng != c_rng_m or b_rng != b_rng_m or c_rng != c_rng_b or b_rng != b_rng_b:
+		return false
+	var r_def: Dictionary = JSON.parse_string(def_lines[0].substr(4))
+	var r_met: Dictionary = JSON.parse_string(met_only[0].substr(4))
+	var r_both: Dictionary = JSON.parse_string(met_both[0].substr(4))
+	if r_def.has("sim_metrics") or r_def.has("bot_lock_react_effective"):
+		return false
+	if not r_met.has("sim_metrics") or r_met.has("decisions") or r_met.has("pace") or r_met.get("bot_lock_react_effective") != false:
+		return false
+	var sm: Dictionary = r_met.sim_metrics
+	var br: Array = sm.battle_rounds
+	var r_sum := int(br.reduce(func(a, b): return int(a) + int(b), 0))
+	if br.size() != int(r_met.battles_fought) or int(r_both.pace.rounds) != r_sum or int(r_both.pace.idle_rounds) != int(sm.idle_rounds):
+		return false
+	if sm != r_both.sim_metrics or SimRun.Ledger.gap(r_met.economy) != 0.0:
+		return false
+	for k in ["sim_metrics", "bot_lock_react_effective"]:
+		r_met.erase(k)
+	if r_met != r_def:
+		return false
 	OS.unset_environment("SIM_METRICS")
 	# 2. bot_lock_react_effective captured while persona is attached (novice forced off, minmax forced on, baseline inherits).
-	var drv := SimRun.new(campaign, battle, bot, true)
+	var drv := SimRun.new(campaign, battle, bot)
 	for req in [false, true]:
 		bot.lock_react = req
 		for spec in [["baseline", req], ["novice", false], ["minmax", true]]:
@@ -349,7 +340,7 @@ func _check_sim_metrics_and_parity() -> bool:
 	if not rc.load_tables().is_empty():
 		return false
 	var rr := _stage_policy_run(rc, 5111)
-	var d2 := SimRun.new(rc, sb, Bot.new(sb), true)
+	var d2 := SimRun.new(rc, sb, Bot.new(sb))
 	d2.ledger = SimRun.Ledger.new(rc)
 	var r_cb := d2.new_record("sunward", "standard", "vex", 5111, "cb", "fresh")
 	d2.record = r_cb

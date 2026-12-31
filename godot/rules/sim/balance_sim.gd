@@ -38,7 +38,7 @@ var pair_seed := ""
 var pair_index := 0
 var build := {}
 var build_enabled := false
-var alternating := true; var cli_persona := ""
+var cli_persona := ""
 var failed := false
 var unbalanced := 0
 
@@ -46,12 +46,12 @@ var unbalanced := 0
 func _persona_arg() -> String:
 	return cli_persona if not cli_persona.is_empty() else (OS.get_environment("SIM_PERSONA") if not OS.get_environment("SIM_PERSONA").is_empty() else OS.get_environment("PERSONA"))
 func _parse_args(raw: PackedStringArray) -> Dictionary:
-	var args: Array[String] = []; var flags: Array[String] = []; var p := ""; var i := 0; var usage := "Usage: balance_sim.gd -- [campaign|campaignrewards|fmatrix|run] [count per cell] [--classic] [--bot-lock-react] [--persona <name|all|matrix>]"
+	var args: Array[String] = []; var flags: Array[String] = []; var p := ""; var i := 0; var usage := "Usage: balance_sim.gd -- [campaign|campaignrewards|fmatrix|run] [count per cell] [--bot-lock-react] [--persona <name|all|matrix>]"
 	while i < raw.size():
 		var a := raw[i]
 		if a == "--persona" and i + 1 < raw.size() and not raw[i + 1].begins_with("--"): p = raw[i + 1]; i += 2; continue
 		if a.begins_with("--persona=") and a.length() > 10: p = a.substr(10)
-		elif a in ["--classic", "--bot-lock-react"]: flags.append(a)
+		elif a == "--bot-lock-react": flags.append(a)
 		elif a.begins_with("--"): return {"error": usage}
 		else: args.append(a)
 		i += 1
@@ -80,9 +80,7 @@ func _initialize() -> void:
 			_fail("Count per cell must be a positive integer.")
 			return
 		count = int(args[1])
-	alternating = not flags.has("--classic") and OS.get_environment("SIM_CLASSIC") != "1"
 	bot.lock_react = flags.has("--bot-lock-react") or OS.get_environment("BOT_LOCK_REACT") == "1"
-	battle.campaign_alternating = alternating
 	var error := battle.load_tables("res://rules/data/tables.json")
 	if error.is_empty():
 		error = campaign.load_tables()
@@ -111,9 +109,6 @@ func _initialize() -> void:
 	if OS.get_environment("CAP") == "0":
 		battle.RAMP.pwMin = 1.0
 		battle.RAMP.pwMax = 1.0
-	if OS.get_environment("PACE_OLD") == "1":
-		battle.PACE.merge({"move": 1.0, "rot": 0.75, "enemy": 0.65, "tail": 0.65, "swarm": 1.0,
-			"banner": 520, "aiGap": 60, "aiEnd": 120, "volley": 1.0, "bigMin": 1.0}, true)
 	bot.command_enabled = OS.get_environment("BOTCMD") != "0"
 	bot.brace_enabled = OS.get_environment("BOTBRACE") != "0"
 	if mode == "run":
@@ -157,7 +152,6 @@ func _full_runs(count: int, ai: String, seed_base: int) -> void:
 	unbalanced = 0
 	if _cohort() != "fresh":
 		print("COHORT ", _cohort())
-	if not alternating: print("TURN_MODE classic")
 	if bot.lock_react: print("BOT_LOCK_REACT 1")
 	for pilot in pilots:
 		if pilot != "baseline" or pilots.size() > 1:
@@ -175,7 +169,7 @@ func _full_runs(count: int, ai: String, seed_base: int) -> void:
 func _run_grid(factions: Array, levels: Array, count: int, seed_base: int, pilot: String,
 		log_decisions: bool, matrix: bool) -> int:
 	var arm := OS.get_environment("SIM_ARM")
-	var driver := SimRun.new(campaign, battle, bot, alternating)
+	var driver := SimRun.new(campaign, battle, bot)
 	var summaries := []
 	var engine_errors := 0
 	for faction in factions:
@@ -195,7 +189,6 @@ func _run_grid(factions: Array, levels: Array, count: int, seed_base: int, pilot
 				OS.add_logger(errors)
 				if pilot != "baseline" or log_decisions or matrix:
 					row.persona = pilot
-				if not alternating: row.turn_mode = "classic"
 				if bot.lock_react: row.bot_lock_react = true
 				driver.play(row, log_decisions)
 				OS.remove_logger(errors)
@@ -346,7 +339,6 @@ func _campaign_cell(player_faction: String, cell: Array, count: int, carry_rewar
 			"enemy_abilities_fired": battle.enemy_abilities.duplicate() if has_usage else {},
 			"enemy_ai": battle.enemy_ai.duplicate() if has_usage else SimBattle.new_enemy_ai(),
 			"blast_stats": battle.blast_stats.duplicate() if has_usage else SimBattle.new_blast_stats()}
-		if not alternating: record.turn_mode = "classic"
 		if bot.lock_react: record.bot_lock_react = true
 		for metric in ["rounds", "hull", "lost"]:
 			if stats.has(metric):
@@ -414,7 +406,7 @@ func _campaign_trial(player_faction: String, cell: Array, carry_rewards: bool) -
 	for unit in battle.B.units:
 		if not unit.isSq:
 			stats[unit.side] += 1
-	battle.fight(bot, alternating)
+	battle.fight(bot, true)
 	var hp := 0.0
 	var max_hp := 0.0
 	for unit in battle.B.units:
@@ -535,7 +527,7 @@ func _fmatrix(count: int) -> void:
 				var shape: String = battle.pick(battle.SHAPES.keys())
 				battle.startBattle({"seed": int(floor(battle.rnd() * 4294967296.0)), "kind": "battle", "fac": enemy, "col": 3, "dep": "line", "obj": "rout",
 					"shape": shape, "map": "random", "enemies": enemies.map(func(tpl): return {"tpl": tpl})})
-				battle.fight(bot, alternating)
+				battle.fight(bot, true)
 				battle.collect_matrix()
 				var tactics: Dictionary = enemy_tactics.get_or_add(enemy, {"battles": 0, "abilities": {}, "ai": SimBattle.new_enemy_ai()})
 				tactics.battles += 1

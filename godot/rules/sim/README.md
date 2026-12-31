@@ -17,8 +17,8 @@ In battle modes the number is battles per faction in each cell. The two campaign
 each sector and encounter cell, with rounds, hull left, ships lost, and simulated presentation time. The rewards mode
 also reports what it carried from earlier stops. The player ability line shows uses per battle and total uses by
 ability id, including automatic replacement launches. An omitted ability fired zero times in that row. Faction
-matrix prints the `FM` and `FID` JSON lines for existing report consumers. The default activation
-schedule is alternating. In the battle modes, pass `--classic` after the count to exercise the classic bot.
+matrix prints the `FM` and `FID` JSON lines for existing report consumers. All sim modes use the live
+alternating activation schedule.
 `FM.exchange` records the total credited hull damage dealt by each side, including wings, for each ordered matchup.
 Divide `dealt` by `taken` for the player-side damage exchange ratio.
 `FM.enemy_ai` holds the enemy tactics counts below for each enemy faction, with its number of battles.
@@ -59,7 +59,7 @@ Divide `dealt` by `taken` for the player-side damage exchange ratio.
   They all select the same rules. Other values stop the run before play. New states store no switch.
   See [the balance playbook](../../../docs/playbooks/balance.md) for the rules.
 - `AI=standard`, `CAP=0`, `BOTCMD=0`, and `BOTBRACE=0` select the rules or bot options from the prior sim.
-  `PACE_OLD=1` changes the timing estimate. `CATS=1` prints a timing breakdown in plain campaign mode.
+  `CATS=1` prints a timing breakdown in plain campaign mode.
 - Set `SIM_BUILD` to an absolute JSON file path for a build comparison. Apply the same fixture in both arms with
   the item under test changed. For example, use an empty object in the control arm and `{"relics":["lattice"]}`
   in the other. The fields are `relics`, `refits` (each goes on the first compatible ship), `admiral`, and the

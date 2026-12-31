@@ -40,13 +40,13 @@ func _active_lock() -> Dictionary: return _lock() if _lock_react_active() else {
 func _fx(ship: Dictionary) -> Dictionary: return ship.fx if ship.get("fx") is Dictionary else {}
 func _is_ram_ship(ship: Dictionary) -> bool: return ship.fac in ["hullbreakers", "chorus"] or rules.rfx("ramCharter") > 0.0 or ["ramPct", "ramGuard", "ramHeal", "ramArc", "juggBrace"].any(func(k): return rules.jt(_fx(ship).get(k)))
 func _max_range(ship: Dictionary) -> float: return 8.0 if ship.get("ab") == "launch" else float(ship.weapons.reduce(func(m, w): return maxf(m, 0.0 if w.k == "flak" else float(w.r)), 0.0))
-func _foe_pending(e: Dictionary) -> bool: return not rules.jt(rules.B.get("alt")) or not rules.jt(e.get("activated"))
+func _foe_pending(e: Dictionary) -> bool: return not rules.jt(e.get("activated"))
 func _act_score(u: Dictionary, players: Array, foes: Array) -> float:
 	if _is("aggro"): return (200.0 if rules.ramInfo(u) != null else 0.0) + float(u.get("speed", 0)) * 5.0 - _nearest(u, foes)
 	if _is("kite"): return rules.evalThreat(u, foes) + _max_range(u) * 2.0
-	var alt := rules.jt(rules.B.get("alt")); var unact: Array = foes.filter(func(e): return not e.isSq and _foe_pending(e))
+	var unact: Array = foes.filter(func(e): return not e.isSq and _foe_pending(e))
 	var ion: bool = ((rules.canAbility(u) and u.get("ab") == "ionpulse") or u.weapons.any(func(w): return rules.weaponReady(w) and rules.ionOf(u, w) > 1.0 and foes.any(func(e): return not e.isSq and float(rules.z0(e.get("shp"))) > 0.0 and rules.canFire(u, w, e)))) and players.any(func(a): return not is_same(a, u) and a.weapons.any(func(w): return rules.weaponReady(w) and w.id in ["hbattery", "doom", "nlance", "torp", "lance"]))
-	return (35.0 if ion else 0.0) + ((45.0 if alt else 25.0) if unact.any(func(e): return _can_kill_unit(u, e.id)) else 0.0) + (25.0 if alt and float(u.hp) < float(u.maxHp) * 0.45 and rules.evalThreat(u, unact) >= float(u.hp) * 0.35 else 0.0) + (15.0 if rules.canAbility(u) and u.get("ab") in ["focus", "frenzy", "launch"] else 0.0)
+	return (35.0 if ion else 0.0) + (45.0 if unact.any(func(e): return _can_kill_unit(u, e.id)) else 0.0) + (25.0 if float(u.hp) < float(u.maxHp) * 0.45 and rules.evalThreat(u, unact) >= float(u.hp) * 0.35 else 0.0) + (15.0 if rules.canAbility(u) and u.get("ab") in ["focus", "frenzy", "launch"] else 0.0)
 func _order_activation(players: Array) -> Dictionary:
 	var foes := rules.alive("enemy") if players.size() > 1 and (_is("minmax") or _is("aggro") or _is("kite")) else []
 	return players[0] if foes.is_empty() else players.reduce(func(b, u): return u if _act_score(u, players, foes) > _act_score(b, players, foes) else b, players[0])
@@ -58,15 +58,8 @@ func pick_activation(players: Array) -> Dictionary:
 		var threat := _blast_threat(ship, lock)
 		if threat > best_threat: best_threat = threat; best = ship
 	return best if best_threat > 0.0 else _order_activation(players)
-func bot_turn() -> int:
-	var activations := 0; rules.swarmPhase("player"); rules.flush_deferred()
-	for _i in range(40):
-		var pending := [] if rules.B.over else rules.caps("player").filter(func(u): return not rules.jt(u.get("activated")))
-		if pending.is_empty(): break
-		var ship: Dictionary = pick_activation(pending); activations += 1; _activate_ship(ship, true); ship.activated = true
-	return activations
-func bot_unit(ship: Dictionary) -> void: _activate_ship(ship, false)
-func _activate_ship(ship: Dictionary, classic: bool) -> void:
+func bot_unit(ship: Dictionary) -> void: _activate_ship(ship)
+func _activate_ship(ship: Dictionary) -> void:
 	if rules.B.over or ship.dead:
 		return
 	if rules.canStance(ship):
@@ -84,7 +77,7 @@ func _activate_ship(ship: Dictionary, classic: bool) -> void:
 			if may_ram and persona.id in ["brawler", "aggro"]: rammed = rules.ramUnit(ship)
 			elif may_ram and persona.id not in ["turtle", "kiter", "kite"]: rammed = rules.tacticRam(ship)
 			persona.count("combat", "ram", rammed)
-	if rules.B.over or ship.dead or not _move(ship, classic):
+	if rules.B.over or ship.dead or not _move(ship):
 		return
 	if not rules.B.over and not ship.dead and not ship.isSq and (_is("aggro") or (_is("minmax") and _is_ram_ship(ship))) and _ram_safe(ship) and rules.ramInfo(ship) != null:
 		persona.count("combat", "ram", rules.ramUnit(ship) if _is("aggro") else rules.tacticRam(ship))
@@ -225,12 +218,11 @@ func _fire_or_brace(ship: Dictionary) -> void:
 		_fire(ship, lock.get("shooter") if kill_shooter else null)
 
 
-func _move(ship: Dictionary, classic: bool) -> bool:
+func _move(ship: Dictionary) -> bool:
 	var foes := rules.alive("enemy")
 	if foes.is_empty():
 		return false
 	var ready: Array = ship.weapons.filter(rules.weaponReady)
-	var field := rules.pathField(foes.filter(func(foe): return not foe.isSq)) if classic else {}
 	var reach: Dictionary = rules.computeReach(ship, true, true)
 	var states: Array = reach.states
 	var best: Dictionary = {}
@@ -251,8 +243,6 @@ func _move(ship: Dictionary, classic: bool) -> bool:
 		var offense := rules.evalOffenseVet(view, ready, foes, focus) if expert else rules.evalOffense(view, ready, foes)
 		var threat := rules.evalThreat(view, foes)
 		var distance := _nearest(view, foes)
-		if classic:
-			distance = maxf(distance, rules.fieldDist(field, view, distance))
 		var approach_cost := distance * 3.0 if offense <= 0 else 0.0
 		var score := offense - threat * 0.3 - approach_cost - _objective_cost(view, foes) - rules.syncPull(ship, view) * 1.5
 		if not lock.is_empty(): score -= _blast_threat(view, lock)
