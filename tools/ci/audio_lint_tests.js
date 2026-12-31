@@ -64,6 +64,8 @@ plant(c => { delete c.gun_shell.tail; }, /invalid tail/);
 plant(c => { c.ui_click.layers = []; }, /nonempty layers/);
 plant(c => { delete c.ui_click.layers[0].pj; }, /layers.*invalid pj/);
 plant(c => { c.gun_shell.variants.typo = {}; }, /invalid variant id/);
+plant(c => { c.gun_sq.variants['bogus.guns'] = c.gun_sq.variants['chorus.guns']; }, /invalid variant id/);
+plant(c => { c.gun_shell.variants['chorus.guns'] = c.gun_sq.variants['chorus.guns']; }, /invalid variant id/);
 plant(c => { c.gun_shell.variants = []; }, /invalid variants/);
 plant(c => { c.hit.take_gain_db.typo = {}; }, /unknown mix variant/);
 plant(c => { c.hit.take_gain_db[''][0] = [null]; }, /invalid trims/);

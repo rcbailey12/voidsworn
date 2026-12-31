@@ -3379,9 +3379,9 @@ func _apply_stages(fx, want: Array, marks_changed := false) -> void:
 	if wounds_v2:
 		var tier := engine_tier_for(int(stage[0]), _want_eng_hit) if not squadron else 0
 		if tier != eng_tier:
-			# issue 1752: a drive that loses a tier (never a repair, never the arriving state, never the Chorus) fails audibly
-			if tier > eng_tier and _cap_seeded and not dead and faction != "chorus":
-				_cue(fx, "dmg_engine_fail", root.global_position if is_instance_valid(root) else Vector3.ZERO)
+			# issue 1752 / 5335: a drive that loses a tier (never a repair, never the arriving state) fails audibly in its faction voice
+			if tier > eng_tier and _cap_seeded and not dead:
+				_cue(fx, "dmg_engine_fail", root.global_position if is_instance_valid(root) else Vector3.ZERO, 1.0, {"variant": faction})
 			if working_fleet and tier < eng_tier and not dead:
 				_wlog(["eng_recovered", tier, fx.now])
 			eng_tier = tier
@@ -4856,10 +4856,10 @@ func _refresh_capability(fx) -> void:
 		_slot_off[slot] = affected
 		_wlog(["slot_off", slot, fx.now])
 		knocked.append(slot)
-	# issue 1752: metal hulls only (the Chorus throw no sparks, glass and obsidian are not plated guns); once per sync
-	if not knocked.is_empty() and _cap_seen and not dead and HULL.target_substance(faction) == "metal":
+	# issue 1752 / 5335: once per sync, in the ship's faction voice (metal base + non-metal variants)
+	if not knocked.is_empty() and _cap_seen and not dead:
 		var md = _mount_dead.get(knocked[0])
-		_cue(fx, "dmg_turret_knockout", to_world(md["p"]) if md is Dictionary else root.global_position)
+		_cue(fx, "dmg_turret_knockout", to_world(md["p"]) if md is Dictionary else root.global_position, 1.0, {"variant": faction})
 	var g: bool = _want_gen and not dead
 	if g != gen_down:
 		# issue 1752: the generator's false-to-true edge crackles at full level once; its repeats are quiet
@@ -4968,8 +4968,7 @@ func _cue(fx, name: String, p: Vector3, gain := 1.0, extra := {}) -> void:
 		sx.play(name, {"pos": p, "gain": gain}.merged(extra))
 
 
-# Issue 1752 (plan row 3): the stage 4 cutout opening. Every hull vents; metal hulls also shear (glass, bio and obsidian
-# opening sounds come from their own impact cue, so no metal sound on a Chorus or Glasswright breach).
+# Issue 1752 / 5335 (plan row 3): the stage 4 cutout opening. Every hull vents and shears in its faction voice.
 func _breach_sound(fx, i: int) -> void:
 	if squadron or weight <= 0 or hull == null or fx.compat or dead:
 		return
@@ -4978,8 +4977,7 @@ func _breach_sound(fx, i: int) -> void:
 		return
 	var p := to_world(a.p)
 	_cue(fx, "dmg_breach_vent", p)
-	if HULL.target_substance(faction) == "metal":
-		_cue(fx, "dmg_breach_shear", p)
+	_cue(fx, "dmg_breach_shear", p, 1.0, {"variant": faction})
 
 
 func _wlog(e: Array) -> void:

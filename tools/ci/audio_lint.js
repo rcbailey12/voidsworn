@@ -129,6 +129,7 @@ function validVariant(id, variant, stems, tables) {
   if (extra !== undefined) return false;
   if (weapon === undefined) return known(stem) || own(tables.W, stem);
   if (stem === 'craft' && id === 'engine') return known(weapon);
+  if (id === 'gun_sq' && weapon === 'guns') return known(stem);
   return known(stem) && tables.FAC_WPOOL[stems[stem] || stem]?.includes(weapon);
 }
 

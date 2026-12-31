@@ -2996,13 +2996,16 @@ func _launch_wing(carrier_id: String, wing_id: String, hex: Vector3) -> void:
 	gfx.launch(carrier_id, wing_id)
 	var carrier = gfx.ship(carrier_id) if gfx.has_method("ship") else null
 	var run: Dictionary = carrier.get_meta("launch_run", {}) if carrier is Object else {}
+	var carrier_fac := str(VU.get(carrier_id, {}).get("fac", ""))
+	if carrier_fac.is_empty():
+		carrier_fac = str(VU.get(wing_id, {}).get("fac", ""))
 	if run.is_empty():   # no bay to leave from, so no craft fly: the wing shows at once
-		sfx.play("launch", {"pos": hex})
+		sfx.play("launch", {"pos": hex, "variant": carrier_fac})
 		return
 	_wing_due[wing_id] = run   # shared, not copied: the first craft's departure writes its real bay point and arrival
 	(views[wing_id] as ShipView).visible = false
 	# A hair after the craft leaves, so the cue reads the bay where that departure found it.
-	_at_fx(float(run["leave"]) - float(gfx.now) + 0.001, func() -> void: sfx.play("launch", {"pos": run["p"]}))
+	_at_fx(float(run["leave"]) - float(gfx.now) + 0.001, func() -> void: sfx.play("launch", {"pos": run["p"], "variant": carrier_fac}))
 
 
 func _step_wing_arrivals() -> void:
@@ -4379,7 +4382,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 					_launch_wing(str(e["parent"]), str(e["unit"]), wing_hex)
 				else:
 					_flash(board.hex_world(int(e["q"]), int(e["r"]), 2.0), 10.0, Color(1, 0.8, 0.5), 0.4)
-					sfx.play("launch", {"pos": wing_hex})
+					sfx.play("launch", {"pos": wing_hex, "variant": str(par.get("fac", ""))})
 				_live_cpu_end(live_us, "wing.launch", e["unit"])
 			await wait(220.0)
 		"risen":
@@ -4680,30 +4683,38 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 					return
 				_flash(_pos(id) + Vector3(0, 2, 0), 22.0, Color("#ddc4ff"), 0.9)
 			elif ab == "nova" and e.get("hex") != null:
-				var nova_fac := str(VU.get(id, {}).get("fac", ""))
-				var marked_shot: bool = not id.is_empty() and str(_locked_blast().get("shooter", "")) == id and FactionIds.canon(nova_fac) == "sunward"
+				var nova_u: Dictionary = VU.get(id, {})
+				var nova_fac := str(nova_u.get("fac", ""))
+				var canon_fac := FactionIds.canon(nova_fac)
+				var boss_nova_fac: bool = canon_fac in ["sunward", "meridian", "eclipse"]
+				var marked_shot: bool = not id.is_empty() and str(_locked_blast().get("shooter", "")) == id and boss_nova_fac
+				var boss_nova: bool = marked_shot or (boss_nova_fac and (bool(nova_u.get("boss", false)) or bool(nova_u.get("flagship", false)) or str(nova_u.get("tpl", "")) in ["ascendant", "h_boss", "d_boss"]))
 				var empty_dodge: bool = marked_shot and _nova_empty
 				_nova_empty = false
 				var audio_gen := _audio_gen
 				var p: Vector3 = _nova_point(int(e["hex"]["q"]), int(e["hex"]["r"]))
-				speed = _action_speed(VU.get(id, {}), "nova", speed, skip)
+				speed = _action_speed(nova_u, "nova", speed, skip)
 				var fx_now0: float = float(gfx.now) if gfx != null else -1.0
 				var at: float = gfx.nova(id, p, speed) if gfx != null else -1.0
 				var nova_pace: float = maxf(speed, 0.01)
 				var fire_at: float = at - SPECIAL_FX.NOVA_FLIGHT * nova_pace
 				if sfx != null:
 					var charge_opts: Dictionary = {"pos": _pos(id)}
-					if marked_shot and at >= 0.0 and not skip and fire_at - fx_now0 >= 0.06:
-						charge_opts["duration"] = fire_at - fx_now0
-					sfx.play("charge", charge_opts)
+					if boss_nova:
+						charge_opts["variant"] = nova_fac
+						if at >= 0.0 and not skip and fire_at - fx_now0 >= 0.06:
+							charge_opts["duration"] = fire_at - fx_now0
+						sfx.play("boss_charge", charge_opts)
+					else:
+						sfx.play("charge", charge_opts)
 				if at >= 0.0:
-					if marked_shot:
+					if boss_nova:
 						_at_fx(maxf(fire_at - float(gfx.now), 0.0), _play_daybreak_recoil.bind(id))
 					if not await _await_fx(at):
 						return
 				else:
 					_flash(_pos(id) + Vector3(0, 2, 0), 18.0, Color(1, 0.8, 0.5), 0.5)
-					if marked_shot:
+					if boss_nova:
 						await wait(SPECIAL_FX.NOVA_CHARGE * 1000.0)
 						if _stale(gen): return
 						if audio_gen == _audio_gen: _play_daybreak_recoil(id)
