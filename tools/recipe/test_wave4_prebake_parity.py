@@ -10,8 +10,10 @@ _NN = lambda p: p is not None
 _W4_SUN = lambda p: (p is not None and getattr(p, 'AO_FLOOR', 0) == 71 / 255
                      and bool(getattr(p, 'PARTS_EMISSIVE_ATLAS', False)) and not getattr(p, 'SELF_LIGHTS', ()))
 WAVE4 = {
-    'voidsworn': ((('voidsworn_S10', 'V16_37'), ('voidsworn_S11', 'V15_37'), ('voidsworn_V18', 'V18_51'),
-                   ('voidsworn_S8', 'V1b_r_23'), ('voidsworn_S9O', 'V14_23')), ('voidsworn_V17', 'V17_37'), _W4_SUN),
+    'voidsworn': ((('voidsworn_S10', 'V16_37'), ('voidsworn_S10_gunship', 'vs_penitent_g'),
+                   ('voidsworn_S10_lance', 'vs_penitent_l'), ('voidsworn_S11', 'V15_37'),
+                   ('voidsworn_V18', 'V18_51'), ('voidsworn_S8', 'V1b_r_23'), ('voidsworn_S9O', 'V14_23')),
+                  ('voidsworn_V17', 'V17_37'), _W4_SUN),
     'hegemony': ((('hegemony_H9E', 'H9_23'), ('hegemony_H9E_gunship', 'h_vanguard_g'), ('hegemony_IM5', 'H4_11'),
                   ('hegemony_H8', 'H8_23'), ('hegemony_H7', 'H7_23')), ('hegemony_H10', 'H10_23'), _NN),
     'eclipse': ((('deathless_E11', 'D22_23'), ('deathless_E12', 'D21_23'), ('deathless_E12_turreted', 'd_harvester_t'),
@@ -201,7 +203,8 @@ class Wave4PrebakeParityTests(unittest.TestCase):
             for extra in ({}, {'R209_STAGE1': '1'}, *VARIANTS):
                 with patch.dict(os.environ, {**clean, 'R209_SHIP': f'{anchor[0]}.json', **extra}): self.assertIsNone(getattr(st.for_ship(anchor[1]), 'BASE_COLOR_FACTOR', None))
         with patch.dict(os.environ, clean):
-            for code in ('V16_37', 'voidsworn_SF3', 'voidsworn_SB4'): self.assertIsNone(getattr(STACKS['voidsworn'].for_ship(code), 'BASE_COLOR_FACTOR', None))
+            for code in ('V16_37', 'vs_penitent_g', 'vs_penitent_l', 'voidsworn_SF3', 'voidsworn_SB4'):
+                self.assertIsNone(getattr(STACKS['voidsworn'].for_ship(code), 'BASE_COLOR_FACTOR', None))
             self.assertIsNone(STACKS['eclipse'].for_ship('D22_23'))
 
     def test_apply_base_color_factors_and_export7_wiring(self):
@@ -248,6 +251,40 @@ class Wave4PrebakeParityTests(unittest.TestCase):
         self.assertIsNotNone(gun_prof)
         self.assertEqual((gun_prof.LAYERS, gun_prof.ZONES, gun_prof.AO_FLOOR),
                          (base_prof.LAYERS, base_prof.ZONES, base_prof.AO_FLOOR))
+
+    def test_v16_variants_hull_number_and_finish_parity(self):
+        st = STACKS['voidsworn']
+        clean = dict(R209_LOOK_VARIANT='', R209_PAINT_VARIANT='', R209_STAGE1='')
+        ships_dir = ROOT / 'tools' / 'recipe' / 'ships'
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(ships_dir / 'voidsworn_S10.json')}):
+            base_prof = st.for_ship('V16_37')
+            base_code = st.ship_code()
+            base_atlas = st.decal_atlas(res=192)
+        self.assertEqual(base_code, 'V16')
+        zero_atlas = st.decal_atlas(res=192, code='V00')
+        cell = 192 // st.DECAL_CELLS
+        num_sl = (slice(cell, 2 * cell), slice(cell, 2 * cell))
+        self.assertFalse(np.array_equal(base_atlas[num_sl], zero_atlas[num_sl]))
+        for stem, code in (('voidsworn_S10_gunship', 'vs_penitent_g'), ('voidsworn_S10_lance', 'vs_penitent_l')):
+            recipe_path = ships_dir / f'{stem}.json'
+            recipe = json.loads(recipe_path.read_text(encoding='utf-8'))
+            self.assertEqual((recipe['ship'], recipe['game_ship'], recipe['game_code'], recipe['sheet'], recipe['cell']),
+                             (stem, code, code, 'voidsworn_S10', 'S10'))
+            with patch.dict(os.environ, {**clean, 'R209_SHIP': str(recipe_path)}):
+                prof = st.for_ship(code)
+                self.assertEqual(st.ship_code(), 'V16')
+                atlas_env = st.decal_atlas(res=192)
+            atlas_direct = st.decal_atlas(res=192, code=code)
+            self.assertIsNotNone(prof)
+            self.assertEqual((prof.LAYERS, prof.ZONES, prof.AO_FLOOR, prof.BASE_COLOR_FACTOR,
+                              prof.BEVEL_NORMAL, prof.EMISSIVE_ATLAS, prof.PARTS_EMISSIVE_ATLAS,
+                              prof.DECALS, prof.panel_nodes.func, prof.panel_nodes.keywords),
+                             (base_prof.LAYERS, base_prof.ZONES, base_prof.AO_FLOOR, base_prof.BASE_COLOR_FACTOR,
+                              base_prof.BEVEL_NORMAL, base_prof.EMISSIVE_ATLAS, base_prof.PARTS_EMISSIVE_ATLAS,
+                              base_prof.DECALS, base_prof.panel_nodes.func, base_prof.panel_nodes.keywords))
+            self.assertTrue(np.array_equal(atlas_env, base_atlas))
+            self.assertTrue(np.array_equal(atlas_direct, base_atlas))
+            self.assertFalse(np.array_equal(atlas_direct[num_sl], zero_atlas[num_sl]))
 
 
 if __name__ == '__main__': unittest.main()

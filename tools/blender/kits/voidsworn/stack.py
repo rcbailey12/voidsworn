@@ -360,6 +360,10 @@ def _hammer_lights():
     return tuple(lights)
 
 
+VIGIL_CODES = frozenset(('V16_37', 'vs_penitent_g', 'vs_penitent_l'))
+_HULL_NUMBER_CODE = {'V16_37': 'V16', 'vs_penitent_g': 'V16', 'vs_penitent_l': 'V16'}
+
+
 def for_ship(code):
     """Forged scale's finish (2851 r22, Ryan's R547 OK Dec 6 2026) for every Sunward hull: the modeled lames and courses
     carry the shading, so no painted rivets, the hammered grain and the interlocking light and dark plates (issue 3155: an
@@ -391,7 +395,7 @@ def for_ship(code):
         # issue 3829: deeper again (0.32 to 0.46), cloud 4096 read 0.243, thin over the 0.230 floor (2048: 0.261)
         # issue 4574: calmed from 0.46 to 0.12
         layers = dict(layers, **dict(OLD_STRAKES_TONE, colour_grain=.12))
-    if code == 'V16_37':
+    if code in VIGIL_CODES:
         # the approved Vigil (2851 r22/r23, R547) keeps its recipe exactly: it passes the floor without the lift (0.246),
         # and the lift showed as a faint mottle in the no-drift crops (Artoo on b99ed299; board/1207/3155r2)
         # issue 4574: the calm coat and grime are undone here too, so its paint does not move
@@ -402,7 +406,8 @@ def for_ship(code):
     from pathlib import Path
     stem = Path(os.environ.get('R209_SHIP', '')).stem
     if (not (os.environ.get('R209_LOOK_VARIANT') or os.environ.get('R209_PAINT_VARIANT'))
-            and (stem, code) in (('voidsworn_S10', 'V16_37'), ('voidsworn_S11', 'V15_37'),
+            and (stem, code) in (('voidsworn_S10', 'V16_37'), ('voidsworn_S10_gunship', 'vs_penitent_g'),
+                        ('voidsworn_S10_lance', 'vs_penitent_l'), ('voidsworn_S11', 'V15_37'),
                         ('voidsworn_V18', 'V18_51'), ('voidsworn_S8', 'V1b_r_23'),
                         ('voidsworn_S9O', 'V14_23'))):
         # The reference's 43-byte bare specks are not a safe floor for broad iron or exposed wear.
@@ -423,13 +428,13 @@ def for_ship(code):
                                   'hull_bump_distance': lambda _: .0014, 'AO_FLOOR': 71 / 255,
                                   'BEVEL_NORMAL': True, 'EMISSIVE_ATLAS': True, 'PARTS_EMISSIVE_ATLAS': True,
                                   'BASE_COLOR_FACTOR': {'hull': (0.25, 0.25, 0.25), 'parts': (0.31, 0.31, 0.31)},
-                                  'DECALS': vigil_decals() if code == 'V16_37' else DECALS})
+                                  'DECALS': vigil_decals() if code in VIGIL_CODES else DECALS})
     pilot = {}
     if code == 'V17_37' and os.environ.get('R209_STAGE1') == '1':
         pilot.update(BEVEL_NORMAL=True, EMISSIVE_ATLAS=True, PARTS_EMISSIVE_ATLAS=True, SELF_LIGHTS=_hammer_lights())
     return SimpleNamespace(**{**globals(), **pilot, 'LAYERS': layers, 'ZONES': zones, 'panel_nodes': panels,
                               'hull_bump_distance': lambda _: .0014,
-                              'DECALS': vigil_decals() if code == 'V16_37' else DECALS})
+                              'DECALS': vigil_decals() if code in VIGIL_CODES else DECALS})
 
 
 # Run 22 (Neon's r21 look): on the Vigil the hull number sat across two lame steps and the heat-shed marks across a band.
@@ -1234,8 +1239,12 @@ def _digit(u, v, ch, x0, w, y0, h, t):
 
 def ship_code():
     p = os.environ.get('R209_SHIP', '')
-    code = (json.load(open(p)).get('game_code') if p and os.path.exists(p) else '') or 'V00'
-    return code.split('_')[0]
+    code = ''
+    if p and os.path.exists(p):
+        with open(p, encoding='utf-8') as f:
+            code = json.load(f).get('game_code') or ''
+    code = code or 'V00'
+    return _HULL_NUMBER_CODE.get(code, code.split('_')[0])
 
 
 def _srgb(lin_rgb):
@@ -1246,7 +1255,7 @@ def _srgb(lin_rgb):
 def decal_atlas(res=1536, code=None):
     """the decal atlas, RGBA in 0..1 (sRGB colour, the albedo it paints), row 0 at the top; drawn here (own work). Frost white,
     stencilled and worn: never fresh paint. The deck numbers and the wear are seeded by the ship's game code"""
-    code = code or ship_code()
+    code = _HULL_NUMBER_CODE.get(code, code) if code else ship_code()
     c = res // DECAL_CELLS; A = np.zeros((res, res, 4), np.float32)
     rng = np.random.default_rng(sum(ord(ch) * (k + 3) for k, ch in enumerate(code)) + 756)
     frost = _srgb(lin(CONCEPT['frost'][1]))

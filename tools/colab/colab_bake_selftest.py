@@ -853,7 +853,7 @@ class Tests(unittest.TestCase):
         # Sheet-only recipes stage no reference and dump their own sheet (issue 3910).
         targets = bake.discover()
         sheet_only = {name for name in targets if bake.sheet_reference_only(name)}
-        self.assertEqual(sheet_only, {"hegemony_HB1", "hegemony_H9E_gunship"})
+        self.assertEqual(sheet_only, {"hegemony_HB1", "hegemony_H9E_gunship", "voidsworn_S10_gunship", "voidsworn_S10_lance"})
         self.assertEqual(len(list(dest.glob("*_trellis.glb"))), len(targets) - len(missing) - len(sheet_only))
         for name in missing | sheet_only:
             self.assertIn(f"INFO {name}: using build sheet hull", result.stdout)
