@@ -292,6 +292,8 @@ func _check_critical_hull_split(b, vs: Vector2) -> void:
 	var keep_enemy_hp := float(enemy_unit["hp"])
 	var keep_sel := str(b.sel)
 	var keep_r := float(b.cam.r)
+	var keep_a := float(b.cam.a)
+	var keep_b := float(b.cam.b)
 	var keep_t: Vector3 = b.cam.t
 	var keep_rings: bool = b._ov.ov_ship_rings
 
@@ -361,27 +363,26 @@ func _check_critical_hull_split(b, vs: Vector2) -> void:
 	b._board_marks(true)
 	_check(b._mark_layouts == layouts_before and not _critical_mark_shown(sv),
 		"cached board mark layout reapplies displayed HP clear to 26 without rebuilding layout")
-	# Replacing disp[id] via _sync or _disp_gen rebinds BoardMark to the live dict and maxHp on cached layouts.
+	# Real _sync bumps _disp_gen and replaces disp[id]; cached BoardMark rows must rebind without manual bumps.
 	var old_disp: Dictionary = b.disp[pid]
-	unit["maxHp"] = 135.0
-	unit["hp"] = 35.0
-	b._sync(b.api.view())
-	_check(not is_same(b.disp[pid], old_disp), "_sync replaces disp[id] with a fresh dictionary")
-	b._board_marks(true)
-	b._board_marks(true)
-	var sync_layouts: int = b._mark_layouts
+	var gen_before: int = b._disp_gen
+	var kept_marks := b._mark_inputs.duplicate()
 	var pid_mark = null
-	for m in b._mark_inputs:
+	for m in kept_marks:
 		if m.id == pid:
 			pid_mark = m
 			break
-	var fresh_disp: Dictionary = b._display_snapshot(b.VU[pid])
-	b.disp[pid] = fresh_disp
-	b._disp_gen += 1
+	unit["maxHp"] = 135.0
+	unit["hp"] = 35.0
+	b._sync(b.api.view())
+	_check(b._disp_gen > gen_before and not is_same(b.disp[pid], old_disp),
+		"real _sync bumps _disp_gen and replaces disp[id] with a fresh dictionary")
+	b._mark_inputs = kept_marks
+	var sync_layouts: int = b._mark_layouts
 	b.disp[pid]["hp"] = 33.0
 	b._board_marks(true)
-	_check(b._mark_layouts == sync_layouts and pid_mark != null and is_same(pid_mark.crit_disp, fresh_disp) and _critical_mark_shown(sv),
-		"cached BoardMark rebinds after disp replacement and shows ivory split at 33/135")
+	_check(b._mark_layouts == sync_layouts and pid_mark != null and is_same(pid_mark.crit_disp, b.disp[pid]) and _critical_mark_shown(sv),
+		"cached BoardMark rebinds via _sync's _disp_gen bump and shows ivory split at 33/135")
 	b.disp[pid]["hp"] = 34.0
 	b._board_marks(true)
 	_check(b._mark_layouts == sync_layouts and not _critical_mark_shown(sv),
@@ -401,10 +402,11 @@ func _check_critical_hull_split(b, vs: Vector2) -> void:
 	_check(not sv.marker.visible and sv.ring.visible and _critical_mark_shown(sv),
 		"selected critical ally hides mint circle while keeping ember ring and ivory split")
 	var split_pos_before: Vector3 = sv.critical_mark.global_position
+	var split_scale_before: Vector3 = sv.critical_mark.scale
 	var keep_gt := float(b.game_t)
 	b.game_t = 0.4
 	b._breathe_ring(sv, true)
-	_check(not is_equal_approx(sv.ring.scale.x, 1.0) and sv.critical_mark.scale == Vector3.ONE
+	_check(not is_equal_approx(sv.ring.scale.x, 1.0) and sv.critical_mark.scale.is_equal_approx(split_scale_before)
 		and sv.critical_mark.global_position.is_equal_approx(split_pos_before),
 		"ember ring breathing never scales or moves the ivory split")
 	b.game_t = keep_gt
@@ -490,24 +492,74 @@ func _check_critical_hull_split(b, vs: Vector2) -> void:
 	b._board_marks(true)
 	_check(sv.marker.visible and _critical_mark_shown(sv), "clearing overlap restores the ivory split")
 
-	# Two-hex turn stability (one pair per capsule, stays level and anchored on spine) + wreck/dead/reuse reset.
-	var two_hex_sv := ShipView.new()
-	two_hex_sv.set_process(false)
-	two_hex_sv.foot_shift = Vector3(HullTable.HEX_ACROSS * 0.5, 0.0, 0.0)
-	two_hex_sv.hull = Node3D.new()
-	two_hex_sv.add_child(two_hex_sv.hull)
-	b.add_child(two_hex_sv)
-	two_hex_sv._ring()
-	two_hex_sv.set_marker(true)
-	two_hex_sv.set_critical_hull(true)
-	two_hex_sv.set_mark_visibility(true, false)
-	var two_hex_ok := two_hex_sv.critical_mark != null and two_hex_sv.critical_mark.visible
-	for f in 6:
-		two_hex_sv.snap_to(Vector3.ZERO, ShipView.yaw_of(f))
-		two_hex_ok = two_hex_ok and absf(angle_difference(two_hex_sv.critical_mark.global_rotation.y, 0.0)) < 0.001 \
-			and two_hex_sv.critical_mark.position.x >= -0.001 \
-			and two_hex_sv.critical_mark.position.x <= two_hex_sv.foot_shift.x * 2.0 + 0.001
-	_check(two_hex_ok, "two-hex warship keeps one level ivory split inside its capsule across all six facings")
+	# Six-facing real-hull-bounds clearance (cruiser, battleship, two-hex dreadnought) + global capsule containment + orbit levelness + reuse reset.
+	b.cam.t = Vector3.ZERO
+	b.cam.a = -PI * 0.5
+	b.cam.b = 0.98
+	b.cam.r = 170.0
+	b.cam.snap()
+	var hull_specs := [
+		["cruiser", Vector3(8.65, 1.6, 2.5), false],
+		["battleship", Vector3(10.0, 2.0, 3.0), false],
+		["two_hex_dreadnought", Vector3(17.32, 2.2, 3.2), true],
+	]
+	var two_hex_sv: ShipView = null
+	for spec in hull_specs:
+		var probe := ShipView.new()
+		probe.set_process(false)
+		probe.flight_half = spec[1]
+		probe.foot_shift = Vector3(HullTable.HEX_ACROSS * 0.5, 0.0, 0.0) if bool(spec[2]) else Vector3.ZERO
+		probe.hull = Node3D.new()
+		probe.add_child(probe.hull)
+		b.add_child(probe)
+		probe._ring()
+		probe.set_marker(true)
+		probe.set_critical_hull(true)
+		probe.set_mark_visibility(true, false)
+		var geom_ok := probe.critical_mark != null and probe.critical_mark.visible
+		for f in 6:
+			var yaw := ShipView.yaw_of(f)
+			probe.snap_to(Vector3.ZERO, yaw)
+			var mxf: Transform3D = probe.critical_mark.global_transform
+			var box_center: Vector3 = probe.to_global(probe.foot_shift) + Vector3.UP * probe.hull_lift
+			var box_basis := Basis(Vector3.UP, yaw)
+			var cells := probe.mark_cells()
+			# Verify levelness at default camera and zero hull occlusion for every bar corner.
+			geom_ok = geom_ok and absf(angle_difference(probe.critical_mark.global_rotation.y, 0.0)) < 0.001
+			for c in ShipView._CRIT_CORNERS:
+				var wp := mxf * Vector3(c.x, 0.0, c.y)
+				if ShipView._ray_hits_box(b.cam.global_position, wp, box_center, box_basis, probe.flight_half):
+					geom_ok = false
+				# Project corner along camera ray onto board plane y = hull_lift - 0.25 and verify strict capsule containment (r <= 6.95).
+				var dir := wp - b.cam.global_position
+				var pt := b.cam.global_position + dir * (((probe.hull_lift - 0.25) - b.cam.global_position.y) / dir.y)
+				var p2 := Vector2(pt.x, pt.z)
+				var spine_d := p2.distance_to(cells[0])
+				if cells.size() > 1:
+					var seg := cells[1] - cells[0]
+					var proj := clampf((p2 - cells[0]).dot(seg) / seg.length_squared(), 0.0, 1.0)
+					spine_d = p2.distance_to(cells[0] + seg * proj)
+				if spine_d > 6.95:
+					geom_ok = false
+			if bool(spec[2]):
+				# Assert global position stays anchored around the true two-cell footprint center (foot_shift).
+				var foot_center := probe.to_global(probe.foot_shift)
+				var d_foot := Vector2(mxf.origin.x - foot_center.x, mxf.origin.z - foot_center.z).length()
+				geom_ok = geom_ok and d_foot <= 6.65
+		_check(geom_ok, "%s keeps level, unoccluded, inside-capsule ivory split across all six facings" % str(spec[0]))
+		if bool(spec[2]):
+			two_hex_sv = probe
+		else:
+			probe.queue_free()
+	# Verify camera orbit keeps the ivory split level to the orbited screen horizontal axis.
+	b.cam.a = -PI * 0.5 + 0.65
+	b.cam.snap()
+	two_hex_sv.snap_to(Vector3.ZERO, ShipView.yaw_of(1))
+	var orb_rx := Vector3(b.cam.global_basis.x.x, 0.0, b.cam.global_basis.x.z).normalized()
+	_check(two_hex_sv.critical_mark.global_basis.x.normalized().is_equal_approx(orb_rx),
+		"orbiting the camera keeps the ivory split level on screen")
+	b.cam.a = -PI * 0.5
+	b.cam.snap()
 	two_hex_sv.die(true)
 	_check(not two_hex_sv.has_critical_hull() and not _critical_mark_shown(two_hex_sv), "wreck clears and hides the ivory split")
 	two_hex_sv.revive()
@@ -524,6 +576,8 @@ func _check_critical_hull_split(b, vs: Vector2) -> void:
 	enemy_unit["hp"] = keep_enemy_hp
 	b._ov.ov_ship_rings = keep_rings
 	b.cam.t = keep_t
+	b.cam.a = keep_a
+	b.cam.b = keep_b
 	b.cam.r = keep_r
 	b.cam.snap()
 	b.select(keep_sel)

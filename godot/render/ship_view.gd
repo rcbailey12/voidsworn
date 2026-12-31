@@ -1726,25 +1726,46 @@ static func _critical_hull_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var uv := Vector2(0.5, 0.0)
-	# Two short solid ivory bars with staggered, torn inner ends and a dark gap, level inside the near edge.
-	var l0 := Vector3(-2.20, 0.0, 3.45)
-	var l1 := Vector3(-0.12, 0.0, 3.45)
-	var l2 := Vector3(-0.48, 0.0, 4.45)
-	var l3 := Vector3(-0.22, 0.0, 5.40)
-	var l4 := Vector3(-2.20, 0.0, 5.40)
-	for v in [l0, l1, l2, l0, l2, l4, l2, l3, l4]:
-		st.set_uv(uv)
-		st.add_vertex(v)
-	var r0 := Vector3(0.34, 0.0, 3.90)
-	var r1 := Vector3(2.20, 0.0, 3.90)
-	var r2 := Vector3(2.20, 0.0, 5.85)
-	var r3 := Vector3(0.12, 0.0, 5.85)
-	var r4 := Vector3(0.46, 0.0, 4.85)
-	for v in [r0, r1, r4, r1, r2, r4, r2, r3, r4]:
+	# Two short solid ivory bars with staggered, torn inner ends and a dark gap, centered on the local mark origin.
+	var l := [Vector3(-1.55, 0.0, -0.82), Vector3(-0.10, 0.0, -0.82), Vector3(-0.36, 0.0, -0.12), Vector3(-0.18, 0.0, 0.58), Vector3(-1.55, 0.0, 0.58)]
+	var r := [Vector3(0.24, 0.0, -0.58), Vector3(1.55, 0.0, -0.58), Vector3(1.55, 0.0, 0.82), Vector3(0.10, 0.0, 0.82), Vector3(0.36, 0.0, 0.12)]
+	for v in [l[0], l[1], l[2], l[0], l[2], l[4], l[2], l[3], l[4], r[0], r[1], r[4], r[1], r[2], r[4], r[2], r[3], r[4]]:
 		st.set_uv(uv)
 		st.add_vertex(v)
 	_critical_hull_mesh_cache = st.commit()
 	return _critical_hull_mesh_cache
+
+
+static func _ray_hits_box(ray_from: Vector3, ray_to: Vector3, box_center: Vector3, box_basis: Basis, box_half: Vector3) -> bool:
+	var inv := box_basis.transposed()
+	var o := inv * (ray_from - box_center)
+	var d := inv * (ray_to - box_center) - o
+	var tmin := 0.0
+	var tmax := 0.999
+	for i in 3:
+		if absf(d[i]) < 1e-6:
+			if o[i] < -box_half[i] or o[i] > box_half[i]: return false
+		else:
+			var t1 := (-box_half[i] - o[i]) / d[i]
+			var t2 := (box_half[i] - o[i]) / d[i]
+			tmin = maxf(tmin, minf(t1, t2))
+			tmax = minf(tmax, maxf(t1, t2))
+			if tmin > tmax: return false
+	return tmin <= tmax and tmax >= 0.0 and tmin < 0.999
+
+
+const _CRIT_CORNERS: Array[Vector2] = [
+	Vector2(-1.55, -0.82), Vector2(-0.10, -0.82), Vector2(-1.55, 0.58), Vector2(-0.18, 0.58),
+	Vector2(0.24, -0.58), Vector2(1.55, -0.58), Vector2(0.10, 0.82), Vector2(1.55, 0.82),
+]
+
+
+static func _critical_box_occludes(cam_pos: Vector3, base_world: Vector3, rx: Vector3, rz: Vector3,
+		box_center: Vector3, box_basis: Basis, box_half: Vector3) -> bool:
+	for c in _CRIT_CORNERS:
+		if _ray_hits_box(cam_pos, base_world + rx * c.x + rz * c.y, box_center, box_basis, box_half):
+			return true
+	return false
 
 
 func _ensure_critical_mark() -> void:
@@ -1764,9 +1785,58 @@ func _ensure_critical_mark() -> void:
 func _sync_critical_mark_pose() -> void:
 	if critical_mark == null:
 		return
-	var spine := foot_shift.x * (1.0 - sin(rotation.y)) if foot_shift.x > 0.0 else 0.0
-	critical_mark.position = Vector3(spine, hull_lift - 0.25, 0.0)
-	critical_mark.rotation.y = -rotation.y
+	var in_tree := is_inside_tree()
+	var vp := get_viewport() if in_tree else null
+	var cam := vp.get_camera_3d() if vp != null else null
+	var cam_ok := cam != null and is_instance_valid(cam) and cam.is_inside_tree()
+	var rx := Vector3.RIGHT
+	if cam_ok:
+		var cx := Vector3(cam.global_basis.x.x, 0.0, cam.global_basis.x.z)
+		if cx.length_squared() > 1e-6:
+			rx = cx.normalized()
+	var rz := Vector3(-rx.z, 0.0, rx.x)
+	var parent_b := global_basis if in_tree else Basis(Vector3.UP, rotation.y)
+	var u := Vector3(parent_b.x.x, 0.0, parent_b.x.z)
+	u = u.normalized() if u.length_squared() > 1e-6 else Vector3.RIGHT
+	# Smooth near-edge shift relative to the true footprint center (foot_shift), clear of angled hulls and Fold/Cover.
+	var s2 := -2.0 * u.dot(rx) * u.dot(rz)
+	var a2 := minf(absf(s2) / 0.8660254, 1.0)
+	var ox: float
+	var oz: float
+	if foot_shift.x > 0.0:
+		ox = s2 * 2.85
+		oz = 6.00
+	elif s2 >= 0.0:
+		ox = s2 * 2.83
+		oz = 5.72 - a2 * 0.97
+	else:
+		ox = s2 * 3.12
+		oz = 5.72 - a2 * 1.18
+	var foot_local := Vector3(foot_shift.x, hull_lift - 0.25, 0.0)
+	var foot_world := to_global(foot_local) if in_tree else position + parent_b * foot_local
+	var base_world := foot_world + rx * ox + rz * oz
+	var mark_pos := base_world
+	var mark_scale := 1.0
+	var box_half := rest_half()
+	if box_half.x > 0.01 and box_half.y > 0.01 and box_half.z > 0.01:
+		var cam_pos := cam.global_position if cam_ok else base_world + Vector3(0.0, cos(0.98), sin(0.98)) * 170.0
+		var box_local := foot_shift + _rest_s
+		var box_center := (to_global(box_local) if in_tree else position + parent_b * box_local) + Vector3.UP * (hull_lift + band_y)
+		var box_basis := Basis(Vector3.UP, (global_rotation.y if in_tree else rotation.y) + _rest_y)
+		if _critical_box_occludes(cam_pos, base_world, rx, rz, box_center, box_basis, box_half):
+			var top_y := box_center.y + box_half.y + 0.35
+			var v := cam_pos - base_world
+			if v.y > 0.5 and top_y > base_world.y:
+				var t := clampf((top_y - base_world.y) / v.y, 0.0, 0.45)
+				mark_pos = base_world + v * t
+				if not cam_ok or cam.projection == Camera3D.PROJECTION_PERSPECTIVE:
+					mark_scale = 1.0 - t
+	var mark_basis := Basis(rx, Vector3.UP, rz).scaled(Vector3.ONE * mark_scale)
+	if critical_mark.is_inside_tree():
+		critical_mark.global_transform = Transform3D(mark_basis, mark_pos)
+	else:
+		var pxf := global_transform if in_tree else Transform3D(parent_b, position)
+		critical_mark.transform = pxf.affine_inverse() * Transform3D(mark_basis, mark_pos)
 
 
 func _color_critical_mark(mat: ShaderMaterial) -> void:
