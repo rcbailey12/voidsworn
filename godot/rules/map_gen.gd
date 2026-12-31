@@ -188,6 +188,9 @@ static func prepare(R, cfg: Dictionary, enc: String, seed: int, attempt: int) ->
 		m.deadstar = _hex(CENTER + STEPS[wdir] + STEPS[(wdir + 1) % 6])
 		m.map = "storm" if cfg.get("map") == "storm" else "graveyard"
 		m.finaleFallback = true
+	elif m.id == "12":
+		var wdir0: int = floori(_stream(seed, 0).rnd() * 6)
+		m.deadstar = _hex(CENTER + STEPS[wdir0] + STEPS[(wdir0 + 1) % 6])
 	R.ARENA = R.ARENAS[m.arena].duplicate()
 	R.ARENA.kind = m.arena
 	_outline(R, m)
@@ -350,6 +353,12 @@ static func place(R) -> bool:
 			var rear: bool = j % 3 == 2 if m.enc == "break" else j % 2 == 1
 			if not split or int(rear) == i: group.append(enemies[j])
 		if not _formation(R, group, ends[i + 1], ends[0], occ, taken): return false
+	if m.id == "12" and not m.get("finaleFallback") and m.get("deadstar") is Dictionary:
+		var ds_off: Vector2i = _cell(m.deadstar) - CENTER
+		for u in R.alive():
+			if _in_pull(R, u, m.deadstar):
+				m.deadstar = _hex(CENTER - ds_off)
+				break
 	if R._deploy_move_skill() != "":
 		R.B.skillDeployZone = R.boardHexes().filter(func(h): return _skill_pad(m, _cell(h), ends[0], taken))
 	if R.B.has("mapTrialQuarry"):
@@ -818,13 +827,16 @@ static func finish(R) -> bool:
 		# belongs to the battle seed, before the three streams per layout.
 		var direction := floori(_stream(R.B.seed, 0).rnd() * 6)
 		var lateral: Vector2i = STEPS[direction] + STEPS[(direction + 1) % 6]
-		m.deadstar = _hex(CENTER + lateral)
-		# A narrow strip can fold a deployment wing toward the well. Try the
-		# opposite side before rejecting the layout in validate().
-		for u in R.alive():
-			if _in_pull(R, u, m.deadstar):
-				m.deadstar = _hex(CENTER - lateral)
-				break
+		var ds_hex: Variant = m.get("deadstar")
+		var well_hex: Dictionary = ds_hex if (ds_hex is Dictionary and (ds_hex as Dictionary).has("q") and (ds_hex as Dictionary).has("r")) else _hex(CENTER + lateral)
+		if well_hex == _hex(CENTER + lateral):
+			# A narrow strip can fold a deployment wing toward the well. Try the
+			# opposite side before rejecting the layout in validate().
+			for u in R.alive():
+				if _in_pull(R, u, well_hex):
+					well_hex = _hex(CENTER - lateral)
+					break
+		m.deadstar = well_hex
 		R.B.well = m.deadstar
 		var well := _cell(m.deadstar)
 		_hole(R, m, "deadstar", _disk(2).map(func(d): return well + d))

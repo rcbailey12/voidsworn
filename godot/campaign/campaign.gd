@@ -5075,6 +5075,8 @@ func _settle_hunter_battle(result: String, flagDead: bool, o: Dictionary, out: A
 		elif flagDead:
 			N["dead"] = true; out.append(hunterSay(hunterFull() + " is dead. The feud is over.", N))
 			if not jt(beh.get("revive")): _speak(out, N, "fall")   # A1: the Eclipse commander's second, permanent death says nothing
+		elif float(RUN["sector"]) >= 3 and hunterBossOnly(N):
+			out.append(hunterSay(hunterFull() + " breaks off as the flagship falls. The feud ends here.", N))
 		else: out.append(hunterSay(hunterFull() + " withdraws to fight another day.", N))
 		# Settle the raid on death or the last meeting of the run.
 		var recover_raid: bool = beh.get("strike") == "raid" and not hunterCanReturn(N["fac"])
