@@ -85,8 +85,8 @@ try {
   assert.equal(summary.blast, undefined);
   assert.equal(summary.delta.blast_stats, undefined);
 
-  // Issue 5079: turn_mode / bot_lock_react arm consistency and pooled blast telemetry.
-  rejects([...runControl, runDone], [runTreatment[0], campaignRun('treatment', 2, { turn_mode: 'classic' }), runDone], /expected turn_mode/);
+  // Issue 5079 / PR 1A: reject legacy classic turn_mode; verify bot_lock_react consistency and pooled blast telemetry.
+  rejects([...runControl, runDone], [runTreatment[0], campaignRun('treatment', 2, { turn_mode: 'classic' }), runDone], /invalid turn_mode/);
   rejects([...runControl, runDone], [runTreatment[0], campaignRun('treatment', 2, { bot_lock_react: true }), runDone], /expected bot_lock_react/);
   rejects([...runControl, runDone], [campaignRun('treatment', 1, { turn_mode: 'bogus' }), runTreatment[1], runDone], /invalid turn_mode/);
   rejects([...runControl, runDone], [campaignRun('treatment', 1, { bot_lock_react: 'yes' }), runTreatment[1], runDone], /invalid bot_lock_react/);
@@ -103,19 +103,19 @@ try {
   ];
   const blastTreatment = [
     campaignRun('treatment', 1, {
-      turn_mode: 'classic', bot_lock_react: true,
+      turn_mode: 'alternating', bot_lock_react: true,
       blast_stats: {
         ...zeroBlast, first_shot_round_sum: 3, first_shot_battles: 1, locks_announced: 2,
         shots_fired: 2, shots_hit: 1, shots_dodged: 1, cancel_escort: 0,
         ships_acted_in_lock: 2, ships_with_exit: 2, ships_escaped_lock: 1, ships_braced_lock: 1,
       },
     }),
-    campaignRun('treatment', 2, { turn_mode: 'classic', bot_lock_react: true, blast_stats: { ...zeroBlast } }),
+    campaignRun('treatment', 2, { turn_mode: 'alternating', bot_lock_react: true, blast_stats: { ...zeroBlast } }),
   ];
   const pairedBlast = run([...blastControl, runDone], [...blastTreatment, runDone]);
   assert.equal(pairedBlast.status, 0, pairedBlast.stderr);
   const blastOut = JSON.parse(pairedBlast.stdout.slice('PAIRED_RUN '.length));
-  assert.deepEqual(blastOut.turn_modes, { control: 'alternating', treatment: 'classic' });
+  assert.equal(blastOut.turn_modes, undefined);
   assert.deepEqual(blastOut.lock_react, { control: false, treatment: true });
   assert.equal(blastOut.blast.delta.first_shot_round, 1);
   assert.equal(blastOut.blast.treatment.dodge_rate_pct, 50);
@@ -126,35 +126,34 @@ try {
 
   const econ = { currency: 'credits', start: 0, end: 0, sectors: { '1': { start: 0, end: 0, income: {}, spend: {}, ships_lost: 0, hunter: null, boss: null } }, s3_boss: null, unexplained: [] };
   fs.writeFileSync(treatmentPath, [
-    campaignRun('cls_react', 1, { turn_mode: 'classic', bot_lock_react: true, economy: econ, blast_stats: { ...zeroBlast, first_shot_round_sum: 3, first_shot_battles: 1, shots_fired: 2, shots_hit: 1, shots_dodged: 1 } }),
+    campaignRun('alt_react', 1, { bot_lock_react: true, economy: econ, blast_stats: { ...zeroBlast, first_shot_round_sum: 3, first_shot_battles: 1, shots_fired: 2, shots_hit: 1, shots_dodged: 1 } }),
     'RUNS_COMPLETE 1',
   ].join('\n') + '\n');
   const summ = spawnSync(process.execPath, [comparator, '--summary', treatmentPath], { encoding: 'utf8' });
   assert.equal(summ.status, 0, summ.stderr);
-  assert.match(summ.stdout, /\| Mode \| Blast 1st rd \| Blast dodge \| Ally cancels \|/);
-  assert.match(summ.stdout, /\| classic\+react \| 3\.0 \| 50% \| 0 \|/);
+  assert.match(summ.stdout, /\| React \| Blast 1st rd \| Blast dodge \| Ally cancels \|/);
+  assert.match(summ.stdout, /\| on \| 3\.0 \| 50% \| 0 \|/);
 
-  // Round 2: --summary must reject cross-file mode or bot_lock_react mixing for the same arm & cohort in both file orders.
-  const sumAlt = [campaignRun('pooled', 1, { economy: econ, blast_stats: { ...zeroBlast } }), 'RUNS_COMPLETE 1'];
-  const sumCls = [campaignRun('pooled', 2, { turn_mode: 'classic', terminal_reason: 'lost', sector: 2, economy: econ, blast_stats: { ...zeroBlast } }), 'RUNS_COMPLETE 1'];
+  // Round 2: --summary must reject cross-file bot_lock_react mixing for the same arm & cohort in both file orders.
+  const sumReactOff = [campaignRun('pooled', 1, { economy: econ, blast_stats: { ...zeroBlast } }), 'RUNS_COMPLETE 1'];
   const sumReactOn = [campaignRun('pooled', 2, { bot_lock_react: true, economy: econ, blast_stats: { ...zeroBlast } }), 'RUNS_COMPLETE 1'];
-  const sumCls2 = [campaignRun('cls_react', 2, { turn_mode: 'classic', bot_lock_react: true, economy: econ, blast_stats: { ...zeroBlast } }), 'RUNS_COMPLETE 1'];
-  for (const [a, b] of [[sumAlt, sumCls], [sumCls, sumAlt], [sumAlt, sumReactOn], [sumReactOn, sumAlt]]) {
+  const sumAlt2 = [campaignRun('alt_react', 2, { bot_lock_react: true, economy: econ, blast_stats: { ...zeroBlast } }), 'RUNS_COMPLETE 1'];
+  for (const [a, b] of [[sumReactOff, sumReactOn], [sumReactOn, sumReactOff]]) {
     fs.writeFileSync(controlPath, a.join('\n') + '\n');
     fs.writeFileSync(treatmentPath, b.join('\n') + '\n');
     const mixed = spawnSync(process.execPath, [comparator, '--summary', controlPath, treatmentPath], { encoding: 'utf8' });
     assert.equal(mixed.status, 1, `expected --summary rejection, got ${mixed.stdout || mixed.stderr}`);
-    assert.match(mixed.stderr, /mixes turn_mode\/bot_lock_react/);
+    assert.match(mixed.stderr, /mixes bot_lock_react/);
     assert.equal(mixed.stdout, '');
   }
   fs.writeFileSync(controlPath, [
-    campaignRun('cls_react', 1, { turn_mode: 'classic', bot_lock_react: true, economy: econ, blast_stats: { ...zeroBlast, first_shot_round_sum: 3, first_shot_battles: 1, shots_fired: 2, shots_hit: 1, shots_dodged: 1 } }),
+    campaignRun('alt_react', 1, { bot_lock_react: true, economy: econ, blast_stats: { ...zeroBlast, first_shot_round_sum: 3, first_shot_battles: 1, shots_fired: 2, shots_hit: 1, shots_dodged: 1 } }),
     'RUNS_COMPLETE 1',
   ].join('\n') + '\n');
-  fs.writeFileSync(treatmentPath, sumCls2.join('\n') + '\n');
+  fs.writeFileSync(treatmentPath, sumAlt2.join('\n') + '\n');
   const pooledOk = spawnSync(process.execPath, [comparator, '--summary', controlPath, treatmentPath], { encoding: 'utf8' });
   assert.equal(pooledOk.status, 0, pooledOk.stderr);
-  assert.match(pooledOk.stdout, /\| cls_react \| fresh \| deathless \| veteran \| 2 \|/);
+  assert.match(pooledOk.stdout, /\| alt_react \| fresh \| deathless \| veteran \| 2 \|/);
 
   // Issue 5111: compare_trials.js persona arm guard, metricsSummary, partial coverage, and --summary columns.
   const mkMetrics = (overrides = {}) => ({
@@ -217,15 +216,15 @@ try {
   // Implicit + explicit baseline accepted in one arm.
   const baseMixOk = run(
     [mRun('control', 1), mRun('control', 2, { persona: 'baseline' }), runDone],
-    [mRun('treatment', 1, { persona: 'minmax', turn_mode: 'classic', bot_lock_react: false, bot_lock_react_effective: true, shop_buys: { mk: 2 },
+    [mRun('treatment', 1, { persona: 'minmax', bot_lock_react: false, bot_lock_react_effective: true, shop_buys: { mk: 2 },
       sim_metrics: mkMetrics({ battle_rounds: [6, 10], max_battle_rounds: 10, sub35_dips: 1, min_fleet_hull_pct: 25, comeback_win: true, mk2_plus: 2, mk3_plus: 1, duos: ['d_arcflash'] }) }),
-    mRun('treatment', 2, { persona: 'minmax', turn_mode: 'classic', bot_lock_react: false, bot_lock_react_effective: true, terminal_reason: 'lost', sector: 3, shop_buys: { mk: 1 },
+    mRun('treatment', 2, { persona: 'minmax', bot_lock_react: false, bot_lock_react_effective: true, terminal_reason: 'lost', sector: 3, shop_buys: { mk: 1 },
       economy: { ...econ, s3_boss: { funds: 50, ships: 3, slots_filled: 2, slots: 4 } },
       sim_metrics: mkMetrics({ battle_rounds: [8, 12], max_battle_rounds: 12, s3_boss_loss: true }) }), runDone]);
   assert.equal(baseMixOk.status, 0, baseMixOk.stderr);
   const mOut = JSON.parse(baseMixOk.stdout.slice('PAIRED_RUN '.length));
   assert.deepEqual(mOut.personas, { control: 'baseline', treatment: 'minmax' });
-  assert.deepEqual(mOut.turn_modes, { control: 'alternating', treatment: 'classic' });
+  assert.equal(mOut.turn_modes, undefined);
   assert.deepEqual(mOut.lock_react_effective, { control: false, treatment: true });
   assert.equal(mOut.metrics.treatment.p95_battle_rounds, 12);
   assert.equal(mOut.metrics.treatment.s3b_loss_pp, 50);
@@ -246,14 +245,14 @@ try {
     fs.writeFileSync(treatmentPath, b.join('\n') + '\n');
     const r = spawnSync(process.execPath, [comparator, '--summary', controlPath, treatmentPath], { encoding: 'utf8' });
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /mixes turn_mode\/bot_lock_react\/persona/);
+    assert.match(r.stderr, /mixes bot_lock_react\/persona/);
     assert.equal(r.stdout, '');
   }
   fs.writeFileSync(controlPath, sBase.join('\n') + '\n');
   fs.writeFileSync(treatmentPath, sImpBase.join('\n') + '\n');
   const sumMet = spawnSync(process.execPath, [comparator, '--summary', controlPath, treatmentPath], { encoding: 'utf8' });
   assert.equal(sumMet.status, 0, sumMet.stderr);
-  assert.match(sumMet.stdout, /\| Mode \| Blast 1st rd \| Blast dodge \| Ally cancels \| Persona \| P95 rds \| Mk \| Comebacks \|/);
+  assert.match(sumMet.stdout, /\| React \| Blast 1st rd \| Blast dodge \| Ally cancels \| Persona \| P95 rds \| Mk \| Comebacks \|/);
   assert.match(sumMet.stdout, /\| baseline \| 5 \| 0\.0 \| 0\/0 \|/);
 
   // Issue 5111: persona_report.js unified identity, stream partitioning, validation, and all 9 outlier screens + boundaries.
@@ -278,47 +277,47 @@ try {
     };
     return { ...base, ...overrides, sim_metrics: base.sim_metrics };
   };
-  // 1. Artoo #5098 mixed-stream rejection (both orders) + --partition (2 streams, 6 cells) + same-seed cross-mode + individual axis changes.
-  const fileAlt1 = writeLog('alt1.log', [
+  // 1. Artoo #5098 mixed-stream rejection (both orders) + --partition (2 streams, 6 cells) + same-seed cross-react + individual axis changes.
+  const fileOn1 = writeLog('react_on1.log', [
     pRow({ persona: 'novice', seed: 1, turn_mode: 'alternating', bot_lock_react: true }),
     pRow({ persona: 'baseline', seed: 1, turn_mode: 'alternating', bot_lock_react: true }),
     pRow({ persona: 'minmax', seed: 1, turn_mode: 'alternating', bot_lock_react: true }),
   ]);
-  const fileCls2 = writeLog('cls2.log', [
-    pRow({ persona: 'novice', seed: 2, turn_mode: 'classic', bot_lock_react: true }),
-    pRow({ persona: 'baseline', seed: 2, turn_mode: 'classic', bot_lock_react: true }),
-    pRow({ persona: 'minmax', seed: 2, turn_mode: 'classic', bot_lock_react: true }),
+  const fileOff2 = writeLog('react_off2.log', [
+    pRow({ persona: 'novice', seed: 2, bot_lock_react: false }),
+    pRow({ persona: 'baseline', seed: 2, bot_lock_react: false }),
+    pRow({ persona: 'minmax', seed: 2, bot_lock_react: false }),
   ]);
-  for (const pair of [[fileAlt1, fileCls2], [fileCls2, fileAlt1]]) {
+  for (const pair of [[fileOn1, fileOff2], [fileOff2, fileOn1]]) {
     const r = runReport(pair);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /mixed stream settings/);
     assert.equal(r.stdout, '');
   }
-  const part2 = runReport(['--partition', '--json', fileAlt1, fileCls2]);
+  const part2 = runReport(['--partition', '--json', fileOn1, fileOff2]);
   assert.equal(part2.status, 0, part2.stderr);
   const part2Json = JSON.parse(part2.stdout);
   assert.equal(part2Json.streams.length, 2);
   assert.equal(part2Json.streams.reduce((s, st) => s + st.cells.length, 0), 6);
-  // Same seed 1 across Classic (req=false) and Alternating (req=true): 6 cells, novice on->off, minmax off->on, zero cross-stream matches.
-  const fileCls1Off = writeLog('cls1_off.log', [
-    pRow({ persona: 'novice', seed: 1, turn_mode: 'classic', bot_lock_react: false }),
-    pRow({ persona: 'baseline', seed: 1, turn_mode: 'classic', bot_lock_react: false }),
-    pRow({ persona: 'minmax', seed: 1, turn_mode: 'classic', bot_lock_react: false }),
+  // Same seed 1 across req=false and req=true: 6 cells, novice on->off, minmax off->on, zero cross-stream matches.
+  const fileOff1 = writeLog('react_off1.log', [
+    pRow({ persona: 'novice', seed: 1, bot_lock_react: false }),
+    pRow({ persona: 'baseline', seed: 1, bot_lock_react: false }),
+    pRow({ persona: 'minmax', seed: 1, bot_lock_react: false }),
   ]);
-  const sameSeedPart = runReport(['--partition', '--json', fileAlt1, fileCls1Off]);
+  const sameSeedPart = runReport(['--partition', '--json', fileOn1, fileOff1]);
   assert.equal(sameSeedPart.status, 0, sameSeedPart.stderr);
   const ssJson = JSON.parse(sameSeedPart.stdout);
   assert.equal(ssJson.streams.length, 2);
   assert.equal(ssJson.streams.reduce((s, st) => s + st.cells.length, 0), 6);
-  const altNovice = ssJson.streams.find(s => s.stream.turn_mode === 'alternating').cells.find(c => c.cell.persona === 'novice').cell;
-  const clsMinmax = ssJson.streams.find(s => s.stream.turn_mode === 'classic').cells.find(c => c.cell.persona === 'minmax').cell;
-  assert.equal(altNovice.bot_lock_react, true);
-  assert.equal(altNovice.bot_lock_react_effective, false);
-  assert.equal(clsMinmax.bot_lock_react, false);
-  assert.equal(clsMinmax.bot_lock_react_effective, true);
+  const onNovice = ssJson.streams.find(s => s.stream.bot_lock_react === true).cells.find(c => c.cell.persona === 'novice').cell;
+  const offMinmax = ssJson.streams.find(s => s.stream.bot_lock_react === false).cells.find(c => c.cell.persona === 'minmax').cell;
+  assert.equal(onNovice.bot_lock_react, true);
+  assert.equal(onNovice.bot_lock_react_effective, false);
+  assert.equal(offMinmax.bot_lock_react, false);
+  assert.equal(offMinmax.bot_lock_react_effective, true);
   // Plain & Markdown show on->off and off->on labels cleanly.
-  const ssMd = runReport(['--partition', '--markdown', fileAlt1, fileCls1Off]);
+  const ssMd = runReport(['--partition', '--markdown', fileOn1, fileOff1]);
   assert.equal(ssMd.status, 0, ssMd.stderr);
   assert.match(ssMd.stdout, /on->off/);
   assert.match(ssMd.stdout, /off->on/);
@@ -329,17 +328,17 @@ try {
     ['arm', { arm: 'arm2', bot_lock_react: true }],
   ]) {
     const f = writeLog(`vary_${tag}.log`, [pRow({ persona: 'baseline', seed: 1, ...patch })]);
-    const rej = runReport([fileAlt1, f]);
+    const rej = runReport([fileOn1, f]);
     assert.equal(rej.status, 1, `expected mixed stream rejection for ${tag}`);
     assert.match(rej.stderr, /mixed stream settings/);
     assert.equal(rej.stdout, '');
-    const ok = runReport(['--partition', '--json', fileAlt1, f]);
+    const ok = runReport(['--partition', '--json', fileOn1, f]);
     assert.equal(ok.status, 0, ok.stderr);
     assert.equal(JSON.parse(ok.stdout).streams.length, 2);
   }
   // Repeat same file, mixed settings inside a single file (even with --partition), bad footer, unbalanced ledger, 800-step timeout, invalid types, pace disagreement.
-  assert.equal(runReport(['--partition', fileAlt1, fileAlt1]).status, 1);
-  const inFileMix = writeLog('infile_mix.log', [pRow({ seed: 1, turn_mode: 'alternating' }), pRow({ seed: 2, turn_mode: 'classic' })]);
+  assert.equal(runReport(['--partition', fileOn1, fileOn1]).status, 1);
+  const inFileMix = writeLog('infile_mix.log', [pRow({ seed: 1, bot_lock_react: true }), pRow({ seed: 2, bot_lock_react: false })]);
   assert.equal(runReport(['--partition', inFileMix]).status, 1);
   const badFooter = path.join(dir, 'bad_footer.log'); extraPaths.push(badFooter);
   fs.writeFileSync(badFooter, 'RUN ' + JSON.stringify(pRow({ seed: 1 })) + '\nRUNS_COMPLETE 2\n');
@@ -351,6 +350,7 @@ try {
     [pRow({ persona: 'bogus' }), /invalid persona/],
     [pRow({ persona: null }), /invalid persona/],
     [pRow({ cohort: 'bad' }), /invalid cohort/],
+    [pRow({ turn_mode: 'classic' }), /invalid turn_mode/],
     [pRow({ turn_mode: 'bad' }), /invalid turn_mode/],
     [pRow({ bot_lock_react: 'yes' }), /invalid arm or bot_lock_react/],
     [pRow({ persona: 'novice', bot_lock_react: true, bot_lock_react_effective: true }), /contradictory bot_lock_react_effective/],
@@ -373,12 +373,12 @@ try {
   assert.equal(shOk.status, 0, shOk.stderr);
   assert.equal(JSON.parse(shOk.stdout).streams[0].cells[0].summary.n, 2);
 
-  // 2. Plant all 9 outlier flags and boundary controls in BOTH alternating and classic modes!
+  // 2. Plant all 9 outlier flags and boundary controls in alternating mode.
   const facs = ['sunward', 'meridian', 'hullbreakers', 'chorus', 'glasswrights', 'eclipse'];
   const adms = ['vex', 'kade', 'grax', 'matriarch', 'saro', 'khaz'];
-  for (const mode of ['alternating', 'classic']) {
-    const m = (o = {}) => pRow({ turn_mode: mode, ...o });
-    const runF = (name, rows, failFlag = true) => runReport([...(failFlag ? ['--fail-on-flag'] : []), '--json', writeLog(`${mode}_${name}.log`, rows)]);
+  {
+    const m = (o = {}) => pRow(o);
+    const runF = (name, rows, failFlag = true) => runReport([...(failFlag ? ['--fail-on-flag'] : []), '--json', writeLog(`alt_${name}.log`, rows)]);
     // ADMIRAL_OVERPOWERED & FACTION_OVERPOWERED: 4/4 Std -> HIGH (exit 2); 17/20 Std (85.0%) & 13/20 Vet (65.0%) & n=3 -> clean (exit 0).
     const afHigh = runF('af_hi', [1, 2, 3, 4].map(s => m({ seed: s, faction: 'sunward', admiral: 'vex', terminal_reason: 'won' })));
     assert.equal(afHigh.status, 2);
@@ -459,8 +459,8 @@ try {
       delete row.sim_metrics;
       return row;
     };
-    const mixShard1 = writeLog(`${mode}_mix_dec.log`, [decOnly('baseline', 1, 20, 2), decOnly('kite', 1, 28, 8)]);
-    const mixShard2 = writeLog(`${mode}_mix_met.log`, [
+    const mixShard1 = writeLog('alt_mix_dec.log', [decOnly('baseline', 1, 20, 2), decOnly('kite', 1, 28, 8)]);
+    const mixShard2 = writeLog('alt_mix_met.log', [
       m({ persona: 'baseline', seed: 2, sim_metrics: { battle_rounds: [10, 10], max_battle_rounds: 10, idle_rounds: 2 } }),
       m({ persona: 'kite', seed: 2, sim_metrics: { battle_rounds: [14, 14], max_battle_rounds: 14, idle_rounds: 8 } }),
     ]);
@@ -475,8 +475,8 @@ try {
     assert.equal(mixPlain.status, 0, mixPlain.stderr);
     assert.match(mixPlain.stdout, /14\.00\/N\/A\/N\/A/);
     // Negative control: partial fight lengths must NOT trigger p95>=18 even when the SIM_METRICS-only shard has round 18.
-    const mixNoP95A = writeLog(`${mode}_mix_nop95_a.log`, [decOnly('baseline', 1, 20, 2), decOnly('kite', 1, 10, 1)]);
-    const mixNoP95B = writeLog(`${mode}_mix_nop95_b.log`, [
+    const mixNoP95A = writeLog('alt_mix_nop95_a.log', [decOnly('baseline', 1, 20, 2), decOnly('kite', 1, 10, 1)]);
+    const mixNoP95B = writeLog('alt_mix_nop95_b.log', [
       m({ persona: 'baseline', seed: 2, sim_metrics: { battle_rounds: [10, 10], max_battle_rounds: 10, idle_rounds: 2 } }),
       m({ persona: 'kite', seed: 2, sim_metrics: { battle_rounds: [18, 10], max_battle_rounds: 18, idle_rounds: 2 } }),
     ]);

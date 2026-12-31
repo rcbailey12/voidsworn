@@ -22,7 +22,6 @@ var fades := {}
 # Enemy ship tactics in the current battle. They only count, so every mode keeps them.
 var enemy_abilities := {}
 var enemy_ai := new_enemy_ai()
-var campaign_alternating := true
 var blast_stats := new_blast_stats()
 var kited_rounds := 0
 var _round_snap := {"uids": {}, "hp": 0.0}
@@ -81,10 +80,11 @@ func start_campaign(run: Dictionary, cfg: Dictionary) -> Dictionary:
 	if jt(hunter) and hunter.fac == "meridian":
 		B.event.r = 3
 	hook("start")
-	B.alt = campaign_alternating
+	B.alt = true
 	# Muse's mcSetupBattle opens the enemy turn before mcBattleLoop opens it again.
 	_reset_activations()
-	if campaign_alternating: startSideTurn("enemy"); flush_deferred()
+	startSideTurn("enemy")
+	flush_deferred()
 	return B
 
 
@@ -128,14 +128,12 @@ func _sample_round() -> void:
 	kited_rounds += int(not _round_snap.uids.is_empty() and not caps("enemy").is_empty() and cur >= float(_round_snap.hp))
 	_round_snap.hp = cur
 
-func fight(bot: Bot, alternating: bool) -> void:
-	B.alt = alternating
+# _unused_alt keeps the 2-arg signature for external tests (QuickBattle override in economy_ledger_4167_check.gd and pkg3a_4049_check.gd).
+func fight(bot: Bot, _unused_alt: bool) -> void:
+	B.alt = true
 	bot.begin_battle()
 	kited_rounds = 0
 	_round_snap = player_hull()
-	if not alternating:
-		_classic_fight(bot)
-		return
 	_reset_activations()
 	startSideTurn("enemy")
 	flush_deferred()
@@ -160,7 +158,7 @@ func fight(bot: Bot, alternating: bool) -> void:
 			if not players.is_empty():
 				if timed:
 					tempo.player += 1
-				_run_player_ship(bot, bot.pick_activation(players), false)
+				_run_player_ship(bot, bot.pick_activation(players))
 				if jt(B.over):
 					break
 			# Take the reply roster after the player acts, as BattleAPI._ai_step_begin does.
@@ -220,46 +218,13 @@ func _enemy_batch(batch: Array, player_has_ships: bool) -> void:
 		_speed = 1.0
 
 
-func _classic_fight(bot: Bot) -> void:
-	_reset_activations()
-	var saw_loss := false
-	for round_index in range(MAX_ROUNDS):
-		if jt(B.over):
-			break
-		if bot.choose_retreat(): return
-		var round_start := 0.0
-		if timed:
-			saw_loss = _begin_timed_round(saw_loss)
-			round_start = clock.real
-		swarmPhase("player"); flush_deferred()
-		var activations := 0
-		for _i in range(MAX_ACTIVATION_PAIRS):
-			var pending := [] if jt(B.over) else _pending("player")
-			if pending.is_empty(): break
-			activations += 1
-			_run_player_ship(bot, bot.pick_activation(pending), true)
-		if timed:
-			tempo.player += activations
-		if not jt(B.over):
-			B.side = "enemy"
-			turnStart("enemy")
-			if not jt(B.over): _classic_enemy_turn()
-		_sample_round()
-		_finish_timed_round(round_start)
-		if jt(B.over):
-			break
-		B.round += 1
-		B.side = "player"
-		turnStart("player")
-
 func _locked_blast() -> Dictionary: return B.locked_blast if B is Dictionary and B.get("locked_blast") is Dictionary else {}
-func _run_player_ship(bot: Bot, ship: Dictionary, classic: bool) -> void:
+func _run_player_ship(bot: Bot, ship: Dictionary) -> void:
 	var lock := _locked_blast(); var center: Dictionary = lock.center if lock.get("center") is Dictionary else {}
 	var in_lock := not center.is_empty() and hdist(ship, center) <= 1
 	var has_exit: bool = in_lock and computeReach(ship, true, true).states.any(func(st): return hdist(posView(ship, st.q, st.r, st.get("f")), center) > 1)
 	if in_lock: blast_stats.ships_acted_in_lock += 1
-	if classic: bot._activate_ship(ship, true)
-	else: bot.bot_unit(ship)
+	bot.bot_unit(ship)
 	ship.activated = true
 	if in_lock and not jt(ship.get("dead")):
 		if hdist(ship, center) > 1: has_exit = true; blast_stats.ships_escaped_lock += 1
@@ -270,17 +235,6 @@ func aiUnit(u) -> void:
 	_resolving_lock = prev_lock if not prev_lock.is_empty() and js_eq(prev_lock.get("shooter"), u.id) else {}
 	super.aiUnit(u); _resolving_lock = {}; var next_lock := _locked_blast()
 	if not next_lock.is_empty() and next_lock != prev_lock: blast_stats.locks_announced += 1
-
-
-func _classic_enemy_turn() -> void:
-	var order := JSM.ssort(alive("enemy"), func(a, b): return b.speed - a.speed)
-	_enemy_batch(order.filter(func(u): return u.isSq), false)
-	var ships := order.filter(func(u): return not u.isSq and not u.dead)
-	while not ships.is_empty() and not jt(B.over):
-		var ship = aiPickActivation(ships)
-		ships.remove_at(JSM.index_same(ships, ship))
-		_enemy_batch([ship], false)
-		ships = ships.filter(func(u): return not u.dead)
 
 
 func _finish_timed_round(start: float) -> void:

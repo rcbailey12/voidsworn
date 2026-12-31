@@ -12,9 +12,9 @@ const sample = r => JSON.stringify([r.faction, r.admiral, r.seed]);
 const outcomes = ['won', 'lost', 'bot_concession', 'timeout'];
 const { parseArgs } = require('node:util');
 const { ledgerError, isCounts, pilots: PILOTS, effReact, blastSummary, runTelemetryError, metricsSummary } = require('./compare_trials');
-const ENUMS = { persona: [PILOTS, 'baseline'], cohort: [['fresh', 'playtest_unlock'], 'fresh'], turn_mode: [['alternating', 'classic'], 'alternating'], difficulty: [['standard', 'veteran']] };
-const streamOf = r => JSON.stringify([r.arm, r.cohort, r.turn_mode, r.bot_lock_react]);
-const cellOf = r => JSON.stringify([r.cohort, r.turn_mode, r.bot_lock_react, r.bot_lock_react_effective, r.persona, r.difficulty]);
+const ENUMS = { persona: [PILOTS, 'baseline'], cohort: [['fresh', 'playtest_unlock'], 'fresh'], difficulty: [['standard', 'veteran']] };
+const streamOf = r => JSON.stringify([r.arm, r.cohort, r.bot_lock_react]);
+const cellOf = r => JSON.stringify([r.cohort, r.bot_lock_react, r.bot_lock_react_effective, r.persona, r.difficulty]);
 const reactTag = (req, eff) => req === eff ? (eff ? 'on' : 'off') : `${req ? 'on' : 'off'}->${eff ? 'on' : 'off'}`;
 const seedRef = r => ({ arm: r.arm, faction: r.faction, admiral: r.admiral, seed: r.seed });
 const isS3BossLoss = r => r.sim_metrics ? r.sim_metrics.s3_boss_loss : ((r.terminal_reason === 'lost' || r.terminal_reason === 'timeout') && r.sector === 3 && r.economy?.s3_boss != null);
@@ -26,6 +26,7 @@ function validate(r) {
   const te = runTelemetryError(r); need(!te, te);
   const norm = { ...r, arm: r.arm ?? 'single', bot_lock_react: r.bot_lock_react ?? false };
   need(r.arm !== null && r.bot_lock_react !== null && text(norm.arm) && typeof norm.bot_lock_react === 'boolean', 'invalid arm or bot_lock_react');
+  need(r.turn_mode === undefined || r.turn_mode === 'alternating', `invalid turn_mode ${r.turn_mode}`);
   for (const [k, [vals, def]] of Object.entries(ENUMS)) { const v = r[k] === undefined && def !== undefined ? def : r[k]; need(vals.includes(v), `invalid ${k} ${r[k]}`); norm[k] = v; }
   const eff = effReact(norm.persona, norm.bot_lock_react);
   need(r.bot_lock_react_effective === undefined || (typeof r.bot_lock_react_effective === 'boolean' && r.bot_lock_react_effective === eff), 'contradictory bot_lock_react_effective');
@@ -74,7 +75,7 @@ function readLogs(paths, opts = {}) {
           const sk = streamOf(r);
           need((fileStream ??= sk) === sk, `mixed stream settings in file: expected ${fileStream}, got ${sk}`);
           need(opts.partition || (globalStream ??= sk) === sk, `mixed stream settings: expected ${globalStream}, got ${sk}`);
-          const key = JSON.stringify([r.arm, r.cohort, r.turn_mode, r.bot_lock_react, r.bot_lock_react_effective, r.persona, r.difficulty, sample(r)]);
+          const key = JSON.stringify([r.arm, r.cohort, r.bot_lock_react, r.bot_lock_react_effective, r.persona, r.difficulty, sample(r)]);
           if (rows.has(key)) throw Error('duplicate campaign ' + key);
           rows.set(key, r);
         }
@@ -123,9 +124,9 @@ function analyze(rows) {
     else if (w * 100 > list.length * (ctx.cell.difficulty === 'standard' ? 85 : 65)) flag(name, 'HIGH', { ...ctx, [field]: val, wins: w, denom: list.length, seeds: list.map(seedRef) });
   });
   for (const [, sRows] of groupBy(rows, streamOf)) {
-    const s0 = sRows[0], stream = { arm: s0.arm, cohort: s0.cohort, turn_mode: s0.turn_mode, bot_lock_react: s0.bot_lock_react }, cells = [], by_faction = [], gradients = [];
+    const s0 = sRows[0], stream = { arm: s0.arm, cohort: s0.cohort, bot_lock_react: s0.bot_lock_react }, cells = [], by_faction = [], gradients = [];
     for (const [, cRows] of groupBy(sRows, cellOf)) {
-      const c0 = cRows[0], sum = summarize(cRows), cell = { cohort: c0.cohort, turn_mode: c0.turn_mode, bot_lock_react: c0.bot_lock_react, bot_lock_react_effective: c0.bot_lock_react_effective, persona: c0.persona, difficulty: c0.difficulty }, ctx = { stream, cell };
+      const c0 = cRows[0], sum = summarize(cRows), cell = { cohort: c0.cohort, bot_lock_react: c0.bot_lock_react, bot_lock_react_effective: c0.bot_lock_react_effective, persona: c0.persona, difficulty: c0.difficulty }, ctx = { stream, cell };
       cells.push({ cell, summary: sum, convergence: cRows.every(r => r.decisions !== undefined) ? convergence(cRows) : null });
       const facGroups = groupBy(cRows, r => r.faction), combos = new Map();
       facGroups.forEach(([fac, fRows]) => by_faction.push({ cell, faction: fac, summary: summarize(fRows) }));
@@ -213,7 +214,7 @@ function gradient(level, difficulty) {
 }
 
 const fmt = (v, d = 2, u = '') => v === null || v === undefined ? 'N/A' : Number(v).toFixed(d) + u;
-const cellRow = (c, fac, s) => [c.persona, c.difficulty, fac, c.cohort, c.turn_mode, reactTag(c.bot_lock_react, c.bot_lock_react_effective),
+const cellRow = (c, fac, s) => [c.persona, c.difficulty, fac, c.cohort, reactTag(c.bot_lock_react, c.bot_lock_react_effective),
   s.n, pct(s.wins, s.n), `${s.losses.join('/')}/${s.s3_boss}`, `${s.concessions}/${s.terminal_timeouts}`, s.battles,
   `${fmt(s.rounds)}/${s.metrics?.p95_battle_rounds ?? 'N/A'}/${s.metrics?.max_battle_rounds ?? 'N/A'}`, s.idle === null ? 'N/A' : pct(s.idle, 1),
   fmt(s.metrics?.kited_pct, 1, '%'), fmt(s.metrics?.hull_loss_per_battle, 1), s.timeouts, `${fmt(s.mk_bought_mean, 1)}/${fmt(s.purchases_mean, 1)}`,
@@ -222,10 +223,10 @@ const cellRow = (c, fac, s) => [c.persona, c.difficulty, fac, c.cohort, c.turn_m
 
 function report(res, { markdown = false, json = false } = {}) {
   if (json) return console.log(JSON.stringify(res, null, 2));
-  const cols = ['Persona', 'Diff', 'Faction', 'Cohort', 'Mode', 'React', 'Runs', 'Win', 'S1/S2/S3/S3B', 'Conc/TO', 'Fights', 'Rds m/p95/max', 'Idle', 'Kite', 'Hull/F', 'TO', 'Mk/Buys', 'Mk2+/3+', 'Builds', 'BlastDodge', 'Comebacks'];
+  const cols = ['Persona', 'Diff', 'Faction', 'Cohort', 'React', 'Runs', 'Win', 'S1/S2/S3/S3B', 'Conc/TO', 'Fights', 'Rds m/p95/max', 'Idle', 'Kite', 'Hull/F', 'TO', 'Mk/Buys', 'Mk2+/3+', 'Builds', 'BlastDodge', 'Comebacks'];
   const head = (label, lvl = '####') => console.log(markdown ? `\n${lvl} ${label}` : `\n${label}`);
   for (const st of res.streams) {
-    head(`Stream arm=${st.stream.arm} cohort=${st.stream.cohort} mode=${st.stream.turn_mode} react_req=${st.stream.bot_lock_react ? 'on' : 'off'}`, '###');
+    head(`Stream arm=${st.stream.arm} cohort=${st.stream.cohort} react_req=${st.stream.bot_lock_react ? 'on' : 'off'}`, '###');
     table(cols, st.cells.map(c => cellRow(c.cell, 'all', c.summary)), markdown);
     head('By faction');
     table(cols, st.by_faction.map(f => cellRow(f.cell, f.faction, f.summary)), markdown);

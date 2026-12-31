@@ -246,7 +246,6 @@ var record: Dictionary
 var retreats: Dictionary
 var persona: Persona
 var ledger: Ledger
-var alternating := true
 var _metrics := {}
 var _first_dip := 0
 # Compatibility for existing drivers. These inputs all use the game defaults.
@@ -257,12 +256,10 @@ static func valid_balance_pack(raw: String) -> bool:
 	return raw.strip_edges().to_lower() in ["", "0", "off", "false", "pkg3a", "1"]
 
 
-func _init(rules: Campaign, pilot_battle: SimBattle, pilot: Bot, is_alternating := true) -> void:
+func _init(rules: Campaign, pilot_battle: SimBattle, pilot: Bot) -> void:
 	campaign = rules
 	battle = pilot_battle
 	bot = pilot
-	alternating = is_alternating
-	battle.campaign_alternating = alternating
 	policy = Policy.new(rules)
 	policy.act = _act
 	campaign.battle_mode = "external"
@@ -326,7 +323,6 @@ func _play_campaign(row: Dictionary) -> void:
 	campaign.toasts.clear()
 	campaign.tel_log.clear()
 	battle.AI_LEVEL = row.difficulty
-	battle.campaign_alternating = alternating
 	campaign.rng.rnd_seed(row.seed)
 	campaign.picked_faction = row.faction
 	campaign.picked_admiral = row.admiral
@@ -399,7 +395,7 @@ func _fight() -> String:
 			record.boss_biomass = run.get("bio", 0)
 			ledger.enter_last_boss()
 	var start := battle.player_hull() if not _metrics.is_empty() else {}
-	battle.fight(bot, alternating)
+	battle.fight(bot, true)
 	if not battle.not_ported.is_empty():
 		record.error = battle.not_ported
 		return "engine_error"
