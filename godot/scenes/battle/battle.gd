@@ -4128,10 +4128,37 @@ static func event_cue(e: Dictionary) -> Array:
 	return rows[key] if key != "by" and rows.has(key) else rows[""]
 
 
+const TURN_MENDS := ["spore_regen", "eclipse_regen", "hull_regen", "damcon",
+	"khepra_rider", "m3_repay", "m3_regrow"]
+
+
+func _bare_mend_fac(uid: String) -> String:
+	var unit: Variant = VU.get(uid)
+	if uid.is_empty() or not (unit is Dictionary): return ""
+	var cap: Variant = (unit as Dictionary).get("shMax")
+	if not (cap is int or cap is float) or float(cap) != 0.0: return ""
+	var fac: String = FactionIds.canon((unit as Dictionary).get("fac", ""))
+	return fac if fac in ["chorus", "eclipse"] else ""
+
+
 func _event_sfx(e: Dictionary, pos: Variant = null, gap_key := "") -> void:
 	var c := event_cue(e)
 	if sfx == null or c.is_empty():
 		return
+	var revive := str(e.get("t", "")) == "death_save" and str(e.get("kind", "")) == "reanimate"
+	if str(e.get("t", "")) == "heal" or revive:
+		var uid := str(e.get("unit", ""))
+		var material := _bare_mend_fac(uid)
+		if not material.is_empty():
+			if float(_z0(e.get("hp" if revive else "amount"))) <= 0.0: return
+			if revive and _batch_callout_seen.has("%s|revive" % uid): return
+			var passive := not revive and str(e.get("source", "")) in TURN_MENDS
+			if passive:
+				if _batch_callout_seen.has("turn_mend_audio"): return
+				_batch_callout_seen["turn_mend_audio"] = true
+			sfx.play("hull_mend", {"variant": material, "pos": pos,
+				"gain": 0.25 if passive else 0.45, "gap_key": "turn_mend" if passive else uid})
+			return
 	var o := {"gain": c[1], "rate": c[2]}
 	if pos is Vector3:
 		o["pos"] = pos
@@ -4659,7 +4686,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				if sfx != null:
 					match ab:
 						"regrow", "reclaim", "repair":
-							if not _mend_voiced:
+							if not _mend_voiced and _bare_mend_fac(id).is_empty():
 								sfx.play("shd_raise", {"pos": _pos(id), "gain": 0.7, "rate": 0.85})
 						"reload", "rearm":
 							sfx.play("brace_lock", {"pos": _pos(id), "gain": 0.65, "rate": 1.12})

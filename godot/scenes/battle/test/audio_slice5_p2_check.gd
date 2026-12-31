@@ -25,7 +25,7 @@ class Heard extends Sfx:
 	var asked: Array[Dictionary] = []
 
 	func play(cue: String, o := {}) -> void:
-		asked.append({"cue": cue, "pos": o.get("pos"), "ms": battle.clock_ms})
+		asked.append({"cue": cue, "pos": o.get("pos"), "ms": battle.clock_ms, "variant": str(o.get("variant", "")), "gain": float(o.get("gain", 1.0)), "gap_key": str(o.get("gap_key", "")), "rate": float(o.get("rate", 1.0))})
 
 
 # The real battle with no board, effects or picture waits. Its clock counts the waits it was asked for.
@@ -202,6 +202,7 @@ func _repairs(b: Bare) -> void:
 	_one_repair(b, [ids[0]], "a repair that mends nothing")
 	await _batch(b, [use_a, mend_b.merged({"unit": "nobody"}, true)])
 	_one_repair(b, [ids[0]], "a repair of a ship that is not in view")
+	await _bare_repairs(b)
 	finished += 1
 
 
@@ -224,12 +225,79 @@ func _batch(b: Bare, events: Array) -> void:
 
 # One repair sound at each of these ships, in this order, and nothing else.
 func _one_repair(b: Bare, ids: Array, what: String) -> void:
-	var got: Array = b.sfx.asked.filter(func(x): return x["cue"] == "shd_raise")
+	var got: Array = b.sfx.asked.filter(func(x): return x["cue"] in ["shd_raise", "hull_mend"])
 	var clicks: Array = b.sfx.asked.filter(func(x): return x["cue"] == "ui_click")
 	var at := got.map(func(x): return x["pos"])
 	var want := ids.map(func(id): return b._pos(id))
-	_check(at == want and clicks.is_empty(), "%s: %d repair sound%s (heard %s)" % [what, ids.size(), "" if ids.size() == 1 else "s",
+	_check(at == want and got.all(func(x): return x["cue"] == "shd_raise") and clicks.is_empty(), "%s: %d repair sound%s (heard %s)" % [what, ids.size(), "" if ids.size() == 1 else "s",
 		str(got.map(func(x): return "%s at %d ms" % [str(x["pos"]), int(x["ms"])]))])
+
+func _setup_bare(b: Bare, specs: Array) -> void:
+	for old in b.views.values(): old.free()
+	b.views.clear(); b.disp.clear(); var units: Array = []
+	for i in specs.size():
+		var sp: Dictionary = specs[i]; var id := str(sp["id"])
+		var u: Dictionary = {"id": id, "name": id, "fac": str(sp["fac"]), "side": str(sp.get("side", "player")), "cls": "Cruiser", "size": 0.8, "squadron": false, "flagship": false, "dead": false, "fled": false, "q": i, "r": 0, "facing": 0, "hp": float(sp.get("hp", 10.0)), "maxHp": 40.0, "sh": [0, 0, 0, 0], "shMax": sp["shMax"] if sp.get("shMax") is int or sp.get("shMax") is float else 0, "shp": float(sp.get("shp", 0.0)), "shieldOff": false}
+		units.append(u); b.disp[id] = {"hp": float(u["hp"]), "shp": float(u["shp"]), "sh": [0, 0, 0, 0]}
+		if not bool(sp.get("hidden", false)): b.views[id] = _hull(b, Vector3((i + 1) * 20.0, 0.0, 0.0))
+	b._sync({"round": 1, "units": units})
+	for sp: Dictionary in specs:
+		if not sp.has("shMax"): (b.VU[str(sp["id"])] as Dictionary).erase("shMax")
+		elif not (sp["shMax"] is int or sp["shMax"] is float): b.VU[str(sp["id"])]["shMax"] = sp["shMax"]
+
+func _expect_mends(b: Bare, want: Array, what: String) -> void:
+	var got: Array = b.sfx.asked.filter(func(x: Dictionary) -> bool: return x["cue"] in ["hull_mend", "shd_raise"])
+	var ok: bool = got.size() == want.size() and b.sfx.asked.filter(func(x: Dictionary) -> bool: return x["cue"] == "ui_click").is_empty()
+	for i in mini(got.size(), want.size()):
+		var g: Dictionary = got[i]; var w: Array = want[i]
+		ok = ok and str(g["cue"]) == str(w[0]) and g["pos"] == b._pos(str(w[1])) and str(g["variant"]) == str(w[2]) and is_equal_approx(float(g["gain"]), float(w[3])) and str(g["gap_key"]) == str(w[4])
+	_check(ok, "%s (heard %s)" % [what, str(got)])
+
+func _bare_repairs(b: Bare) -> void:
+	var roster: Array = [{"id": "c0", "fac": "chorus", "side": "player", "shMax": 0}, {"id": "c1", "fac": "chorus", "side": "player", "shMax": 0}, {"id": "c2", "fac": "chorus", "side": "player", "shMax": 0}, {"id": "c3", "fac": "chorus", "side": "player", "shMax": 0}, {"id": "e0", "fac": "eclipse", "side": "enemy", "shMax": 0.0}, {"id": "e1", "fac": "eclipse", "side": "enemy", "shMax": 0.0}, {"id": "e2", "fac": "eclipse", "side": "enemy", "shMax": 0.0}, {"id": "e3", "fac": "eclipse", "side": "enemy", "shMax": 0.0}, {"id": "off", "fac": "chorus", "side": "player", "shMax": 0, "hidden": true}]
+	var hl := func(id: String, amt: float, src: String, hp := 14.0) -> Dictionary: return {"t": "heal", "unit": id, "amount": amt, "source": src, "hp": hp}
+	for grp: Array in [[["c0", "c1", "c2", "c3"], "spore_regen", "chorus", 14.0], [["e0", "e1", "e2", "e3"], "eclipse_regen", "eclipse", 15.0]]:
+		_setup_bare(b, roster); var gids: Array = grp[0]
+		await _batch(b, gids.map(func(id: String) -> Dictionary: return hl.call(id, 4.0, str(grp[1]), float(grp[3]))))
+		_expect_mends(b, [["hull_mend", str(gids[0]), str(grp[2]), 0.25, "turn_mend"]], "5293 four %s %s -> one quiet hull_mend" % [str(grp[2]), str(grp[1])])
+		_check(gids.all(func(id: String) -> bool: return is_equal_approx(float(b.disp[id]["hp"]), float(grp[3]))), "5293 all four %s displayed HP updated" % str(grp[2]))
+	_setup_bare(b, roster)
+	for row: Array in [[[hl.call("c1", 4.0, "spore_regen"), hl.call("e1", 4.0, "eclipse_regen")], [["hull_mend", "c1", "chorus", 0.25, "turn_mend"]], "mixed order"],
+			[[hl.call("e1", 4.0, "eclipse_regen"), hl.call("c1", 4.0, "spore_regen")], [["hull_mend", "e1", "eclipse", 0.25, "turn_mend"]], "reversed new batch reset"],
+			[[hl.call("off", 4.0, "spore_regen"), hl.call("c0", 0.0, "spore_regen"), hl.call("c2", 4.0, "spore_regen")], [["hull_mend", "c2", "chorus", 0.25, "turn_mend"]], "off-view and zero first"],
+			[[hl.call("e2", 3.0, "khepra_rider"), hl.call("c2", 3.0, "m3_repay"), hl.call("c3", 3.0, "m3_regrow"), hl.call("e3", 3.0, "hull_regen"), hl.call("c0", 3.0, "damcon")], [["hull_mend", "e2", "eclipse", 0.25, "turn_mend"]], "stacked Khepra/M3"],
+			[[hl.call("off", 4.0, "spore_regen"), hl.call("c0", 0.0, "spore_regen")], [], "no valid repairs"]]:
+		await _batch(b, row[0] as Array); _expect_mends(b, row[1] as Array, "5293 passive %s" % str(row[2]))
+	for src: String in ["regrow", "ram_heal", "maw_feed", "feast"]:
+		await _batch(b, [hl.call("c0", 6.0, src, 16.0)])
+		_expect_mends(b, [["hull_mend", "c0", "chorus", 0.45, "c0"]], "5293 deliberate %s" % src)
+	await _batch(b, [{"t": "ability", "unit": "c0", "ab": "reclaim"}, hl.call("c1", 6.0, "reclaim", 16.0), hl.call("c2", 6.0, "reclaim", 16.0)])
+	_expect_mends(b, [["hull_mend", "c1", "chorus", 0.45, "c1"], ["hull_mend", "c2", "chorus", 0.45, "c2"]], "5293 two reclaim links, quiet full caster")
+	await _batch(b, [hl.call("c0", 4.0, "spore_regen"), hl.call("c0", 6.0, "regrow", 20.0)])
+	_expect_mends(b, [["hull_mend", "c0", "chorus", 0.25, "turn_mend"], ["hull_mend", "c0", "chorus", 0.45, "c0"]], "5293 passive plus active on one ship")
+	for evs: Array in [[{"t": "ability", "unit": "c0", "ab": "regrow"}], [{"t": "ability", "unit": "c0", "ab": "reclaim"}, hl.call("c0", 0.0, "reclaim")], [{"t": "ability", "unit": "e0", "ab": "repair"}, hl.call("off", 6.0, "repair")]]:
+		await _batch(b, evs); _expect_mends(b, [], "5293 bare ability without visible positive heal is silent")
+	await _batch(b, [{"t": "death_save", "unit": "e0", "kind": "reanimate", "hp": 10.0}])
+	_expect_mends(b, [["hull_mend", "e0", "eclipse", 0.45, "e0"]], "5293 standalone positive reanimate")
+	await _batch(b, [{"t": "death_save", "unit": "e0", "kind": "reanimate", "hp": 0.0}])
+	_expect_mends(b, [], "5293 zero-hp reanimate is silent")
+	await _batch(b, [{"t": "risen", "unit": "e0", "q": 0, "r": 0}, {"t": "death_save", "unit": "e0", "kind": "reanimate", "hp": 10.0}, {"t": "death_save", "unit": "e1", "kind": "reanimate", "hp": 10.0}])
+	_expect_mends(b, [["hull_mend", "e1", "eclipse", 0.45, "e1"]], "5293 risen suppresses paired save, preserves other unit")
+	_check(b.sfx.asked.any(func(x: Dictionary) -> bool: return x["cue"] == "phase") and b.sfx.asked.any(func(x: Dictionary) -> bool: return x["cue"] == "arrive_jump"), "5293 risen keeps phase and arrive_jump")
+	for dk: String in ["last_stand", "phylactery", "fold_miss"]:
+		await _batch(b, [{"t": "death_save", "unit": "e0", "kind": dk, "hp": 1.0}])
+		_expect_mends(b, [] if dk == "fold_miss" else [["shd_raise", "e0", "", 0.60, ""]], "5293 preserve %s" % dk)
+		if dk == "fold_miss": _check(b.sfx.asked.any(func(x: Dictionary) -> bool: return x["cue"] == "phase" and is_equal_approx(float(x["gain"]), 0.70)), "5293 fold_miss keeps phase")
+	for sc: Array in [[0.0, 1.0, [["shd_raise", "s0", "", 0.55, ""]], "empty to 1"], [1.0, 4.0, [], "top-up"], [0.0, 0.5, [], "sub-point"]]:
+		_setup_bare(b, [{"id": "s0", "fac": "sunward", "shMax": 20, "shp": float(sc[0])}])
+		var va: Dictionary = {"round": 1, "units": [(b.V["units"][0] as Dictionary).merged({"shp": float(sc[1])}, true)]}
+		b.sfx.asked.clear(); await b._play_batch({"events": [{"t": "shield_regen", "unit": "s0", "amount": float(sc[1]) - float(sc[0]), "shp": float(sc[1])}], "view": va})
+		_expect_mends(b, sc[2] as Array, "5293 shield_regen %s" % str(sc[3]))
+	var edge: Array = [{"id": "no_cap", "fac": "chorus"}, {"id": "null_cap", "fac": "chorus", "shMax": null}, {"id": "bool_cap", "fac": "eclipse", "shMax": false}, {"id": "str_cap", "fac": "eclipse", "shMax": "0"}, {"id": "dr_c", "fac": "chorus", "shMax": 20, "shp": 0.0}, {"id": "dr_e", "fac": "eclipse", "shMax": 20, "shp": 0.0}, {"id": "sun0", "fac": "sunward", "shMax": 0}, {"id": "mer0", "fac": "meridian", "shMax": 0}, {"id": "hb0", "fac": "hullbreakers", "shMax": 0}, {"id": "gw0", "fac": "glasswrights", "shMax": 0}, {"id": "dl_i", "fac": "deathless", "shMax": 0}, {"id": "dl_f", "fac": "deathless", "shMax": 0.0}]
+	_setup_bare(b, edge)
+	for sp: Dictionary in edge:
+		var uid := str(sp["id"]); await _batch(b, [hl.call(uid, 4.0, "spore_regen")])
+		_expect_mends(b, [["hull_mend", uid, "eclipse", 0.25, "turn_mend"]] if uid.begins_with("dl_") else [["shd_raise", uid, "", 0.45, ""]], "5293 edge %s" % uid)
 
 
 # ---------------------------------------------------------------- 2

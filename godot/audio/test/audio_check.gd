@@ -31,7 +31,7 @@ const CUE_FAMILIES := {
 	"shields": ["shield", "shield_break", "shield_sputter", "shd_raise"],
 	"patterns": ["patter_hull", "patter_shield"],
 	"explosions": ["pop", "boom_s", "boom_m", "boom_l"],
-	"ship": ["phase", "launch", "engine", "cough", "puff", "charge", "acid_sizzle", "burn_tick"],
+	"ship": ["phase", "launch", "engine", "cough", "puff", "charge", "acid_sizzle", "burn_tick", "hull_mend"],
 	"ui": ["ui_click", "ui_confirm", "ui_cancel", "ui_round", "ui_your", "ui_enemy", "ui_select", "ui_panel", "ui_reward", "ui_alert", "ui_boss",
 		"ui_hover", "ui_command_issue", "ui_purchase", "ui_module_install", "ui_relic_socket", "ui_rank_up", "ui_event_comm", "ui_ship_lost", "evt_hull_alarm"],
 	"stings": ["sting_win", "sting_loss", "evt_boss_arrival"],
@@ -1477,6 +1477,7 @@ func _run() -> void:
 
 	await _acid_thorns(s)
 	await _p5_01a_shield_break_timing_check(s)
+	_hull_mend_5293(s)
 
 	# Exercise the real observer with controlled FX results, including a late split.
 	var fx := FakeFX.new()
@@ -1698,6 +1699,35 @@ func _result_exit_2659(music_on: bool, long_death: bool, action := "continue", w
 		"2659: only Continue keeps the result playing on the title (action=%s, music=%s)" % [action, music_on])
 	m.release()
 	m.free()
+
+
+func _hull_mend_5293(s: Sfx) -> void:
+	for spec: Array in [["chorus", "weapon_body_organic_waveh", 0.37], ["eclipse", "weapon_body_obsidian_waveh", 0.35]]:
+		var fac := str(spec[0]); var pool_name := str(spec[1]); var dur := float(spec[2]); var pool: Array = s.clips.get(pool_name, [])
+		_ok(pool.size() == 2, "5293 %s pool has both takes (%d)" % [pool_name, pool.size()])
+		var prev: AudioStream = null; var seen: Array = []
+		for i in 4:
+			s.stop_all(); heard.clear(); s.play("hull_mend", {"variant": fac, "pos": Vector3.ZERO, "gain": 0.25, "gap_key": "turn_mend"})
+			var vs: Array = s.by_cue.get("hull_mend", []); var ok_v: bool = vs.size() == 1 and ((vs[0] as Dictionary)["players"] as Array).size() == 1
+			var st: AudioStream = ((vs[0] as Dictionary)["players"] as Array)[0].stream if ok_v else null
+			var span: float = float((vs[0] as Dictionary)["end"]) - float((vs[0] as Dictionary)["start"]) if ok_v else 0.0
+			_ok(ok_v and pool.has(st) and is_equal_approx(span, dur + 0.05) and (i == 0 or st != prev), "5293 %s take %d: 1 layer, dur %.2f, alternates" % [fac, i, dur])
+			prev = st
+			if st != null and not seen.has(st): seen.append(st)
+		_ok(seen.size() == 2, "5293 %s visits both takes" % fac)
+	var orig_clips: Dictionary = s.clips
+	for spec: Array in [["chorus", "weapon_body_organic_waveh"], ["eclipse", "weapon_body_obsidian_waveh"]]:
+		var partial: Dictionary = orig_clips.duplicate(); partial.erase(str(spec[1])); s.clips = partial; s.stop_all(); heard.clear()
+		s.play("hull_mend", {"variant": str(spec[0]), "pos": Vector3.ZERO, "gain": 0.25, "gap_key": "turn_mend"})
+		_ok(heard.is_empty() and (s.by_cue.get("hull_mend", []) as Array).is_empty() and (s.by_cue.get("shd_raise", []) as Array).is_empty(), "5293 %s late load silent" % str(spec[0]))
+	s.clips = orig_clips; s.stop_all(); heard.clear(); s.set_on(false)
+	s.play("hull_mend", {"variant": "chorus", "pos": Vector3.ZERO, "gain": 0.25, "gap_key": "turn_mend"})
+	_ok(heard.is_empty() and (s.by_cue.get("hull_mend", []) as Array).is_empty(), "5293 sound off starts nothing")
+	s.set_on(true); s.stop_all(); heard.clear(); s.set_effects_volume(0.0)
+	s.play("hull_mend", {"variant": "eclipse", "pos": Vector3.ZERO, "gain": 0.25, "gap_key": "turn_mend"})
+	var evs: Array = s.by_cue.get("hull_mend", [])
+	_ok(AudioServer.is_bus_mute(AudioServer.get_bus_index("battle_sfx")) and AudioServer.get_bus_send(AudioServer.get_bus_index("impacts")) == &"battle_sfx" and evs.size() == 1 and ((evs[0] as Dictionary)["players"] as Array)[0].bus == &"impacts", "5293 Effects=0 mutes bus separately from voice count")
+	s.set_effects_volume(1.0); s.stop_all(); heard.clear()
 
 
 func _shield_recovery_2366(s: Node) -> void:
