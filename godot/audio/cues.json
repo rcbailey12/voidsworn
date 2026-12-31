@@ -5173,5 +5173,14 @@
     "pj": null
    }
   ]
+ },
+ "hull_mend": {
+  "bus":"impacts", "g":0.24, "max":4, "gap":0.06, "defer":0, "pri":0, "spj":0,
+  "salvo":null, "duck":0, "duration":0.37,
+  "layers":[{"s":"weapon_body_organic_waveh","g":1,"r":1,"d":0,"pj":0}],
+  "variants":{
+   "chorus":{"replace":true,"layers":[{"s":"weapon_body_organic_waveh","g":1,"r":1,"d":0,"pj":0}]},
+   "deathless":{"replace":true,"duration":0.35,"layers":[{"s":"weapon_body_obsidian_waveh","g":1.12,"r":1,"d":0,"pj":0}]}
+  }
  }
 }
