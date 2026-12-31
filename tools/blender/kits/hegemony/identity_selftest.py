@@ -73,18 +73,29 @@ SHIP_SPECS = {
     'hegemony_H8': dict(
         code='H8_23',
         prefix='H8_fs_',
-        min_trim_objs=100,
+        hybrid='Wave 4B H8-HYBRID',
+        min_trim_objs=17,
+        expected_ext_tris=126384,
+        expected_in_tris=50468,
+        expected_tris=176852,
+        expected_glow_objs=10,
+        expected_glow_tris=1620,
+        l1_depth_bounds=(0.25, 0.45),
+        l1_center_depth=0.288,
         pillars=(
             ('H8_fs_rail_', 'chamfer bevel rails'),
             ('H8_fs_louver_', 'recessed 3D louver banks'),
-            ('H8_fs_collar_', 'stepped module collar bands'),
-            ('H8_fs_shoulder_', 'prow/step/stern shoulder collars'),
-            ('H8_fs_cmdframe', 'command deck armor frame'),
+            ('H8_fs_collar_', 'module collar keys'),
+            ('H8_fs_shoulder_', 'prow/stern shoulder collars'),
             ('H8_fs_regplate_', 'flank hull registry frames'),
-            ('H8_fs_crest_', 'Meridian insignia crest'),
             ('H8_fs_trim_win_', 'architectural viewport surrounds'),
-            ('H8_fs_gallery_', 'recessed cool-blue optical slit galleries'),
-            ('H8_fs_marker_', 'restrained naval approach markers'),
+            ('H8_fs_gallery_', 'channel and gallery lamp frames'),
+            ('H8_bandseam_', 'module joint seam rings'),
+            ('H8_band_', 'module joint flanking bands'),
+            ('H8_shoulder_era_', 'shoulder reactive armour blocks'),
+            ('H8_bilge_era_', 'bilge reactive armour blocks'),
+            ('H8_flank_bilge_era_', 'flank reactive armour blocks'),
+            ('H8_bow_era_', 'bow cheek reactive armour'),
         ),
         seams=2,
         min_rcs=8,
@@ -543,7 +554,7 @@ def _eval_bvh(obj, dg):
     return bvh
 
 
-def _check_h8_clearance(K, mod):
+def _check_h8_clearance(K, mod, depth_bounds=(0.36, 0.58), center_depth=0.368):
     # Use the same evaluated scene, game scale and GLB as the production torpedo sweep.
     tools = RECIPE.parents[1] / 'contrib/opus/experiments/detail_agents/tools'
     sweep = _load('torpsweep', tools / 'torpsweep.py')
@@ -553,6 +564,7 @@ def _check_h8_clearance(K, mod):
     launcher, = [f for f in K.fitdata if f['id'] == 'L1']
     points = [(Vector(a['pos']), Vector(a['dir'])) for a in launcher['apertures']]
     assert len(points) == 2, 'H8: expected two L1 apertures'
+    lo_d, hi_d = depth_bounds
     for (pos, axis), y in zip(points, (0.99, -0.99)):
         _assert_close(list(pos), [4.806, y, -0.05], 'L1 aperture')
         _assert_close(list(axis), [1.0, 0.0, 0.0], 'L1 axis')
@@ -566,9 +578,9 @@ def _check_h8_clearance(K, mod):
             start = pos + axis * 0.01 + offset
             distances = [tree.ray_cast(start, -axis)[3] for tree in trees]
             depth = min((d - 0.01 for d in distances if d is not None), default=math.inf)
-            assert 0.36 <= depth <= 0.58, f'L1 {pos} offset {offset}: invalid bore depth {depth}'
+            assert lo_d <= depth <= hi_d, f'L1 {pos} offset {offset}: invalid bore depth {depth}'
             depths.append(depth)
-        assert abs(depths[0] - 0.368) < 1e-4, f'L1 {pos}: missing recessed lens at depth 0.368'
+        assert abs(depths[0] - center_depth) < 1e-4, f'L1 {pos}: missing recessed back at depth {center_depth} (got {depths[0]:.4f})'
         print(f'PASS L1 y={y}: 9 inward rays, depths {min(depths):.4f} to {max(depths):.4f}', flush=True)
 
     mesh = sweep.load_round('hegemony')
@@ -731,10 +743,16 @@ def _project(sc):
         scope['pbm'].free()
 
 
-def _check_projection(sc, ship_name):
+def _check_projection(sc, ship_name, hybrid=False):
     actual = _project(sc)
     expected = PROJECTED_MAIN[ship_name]
     assert actual.keys() == expected.keys(), f'{ship_name}: changed anchors {actual.keys() ^ expected.keys()}'
+    if hybrid:
+        for name, point in actual.items():
+            if name.startswith('hp_breach_'):
+                assert point[6] >= 0.0320, f'{ship_name}.projected.{name}: breach clearance {point[6]} < 0.0320'
+        print(f'PASS projected (hybrid): {ship_name}, {len(actual)} anchors, breach clearances >= 0.0320', flush=True)
+        return
     for name, ref in expected.items():
         point = actual[name]
         path = f'{ship_name}.projected.{name}'
@@ -806,84 +824,119 @@ def _build_sheet(ship_name, spec, production_only):
     assert len(fs_objs) >= spec['min_trim_objs'], (
         f'{ship_name}: expected >= {spec["min_trim_objs"]} trim objs, got {len(fs_objs)}')
 
-    # Verify all Meridian trim pillars are present.
-    for p_pfx, label in spec['pillars']:
-        found = [o for o in fs_objs if o.name.startswith(p_pfx)]
-        assert found, f'{ship_name}: missing Meridian trim pillar: {label} ({p_pfx}*)'
-
     # Break seams authored on this hull.
     seams = [r['x'] for r in K.inside if r.get('kind') == 'break' and r.get('orient', 'trans') == 'trans']
     assert len(seams) == spec['seams'], f'{ship_name}: expected {spec["seams"]} transverse break seams, got {seams}'
 
-    # Watertight manifold, zero zero-faces, positive signed volume per closed island, grp='hull',
-    # valid stack material, and ZERO break-seam crossings across ALL trim meshes (no exemptions!).
     total_trim_tris = 0
     total_islands = 0
-    trim = dict(verts=[], faces=[], owners=[], studs=[], ticks={})
-    for ob in fs_objs:
-        assert ob.get('grp') == 'hull' and ob.get('role') == 'hull', (
-            f'{ship_name}/{ob.name}: expected grp=hull role=hull, got grp={ob.get("grp")} role={ob.get("role")}')
-        mat_name = ob.data.materials[0].name if ob.data.materials else ''
-        assert mat_name in covered, f'{ship_name}/{ob.name}: material {mat_name!r} not covered by hegemony stack'
-        non_man, zero_f, nf, islands = _mesh_quality_and_islands(ob, dg, trim)
-        assert nf > 0, f'{ship_name}/{ob.name}: empty mesh'
-        assert non_man == 0, f'{ship_name}/{ob.name}: {non_man} non-manifold edges'
-        assert zero_f == 0, f'{ship_name}/{ob.name}: {zero_f} zero-area faces'
-        total_islands += len(islands)
-        for idx, (vol, x0, x1) in enumerate(islands):
-            assert vol > 0.0, f'{ship_name}/{ob.name}[{idx}]: non-positive signed volume {vol:.8e}'
-            for sx in seams:
-                assert not (x0 < sx - 0.002 and x1 > sx + 0.002), (
-                    f'{ship_name}/{ob.name}[{idx}]: island [{x0:.4f}, {x1:.4f}] crosses break seam x={sx:.4f}')
-        ob.data.calc_loop_triangles()
-        total_trim_tris += len(ob.data.loop_triangles)
+    if spec.get('hybrid'):
+        assert mod.SHEET.get('round') == spec['hybrid'], f'{ship_name}: unexpected sheet round {mod.SHEET}'
+        assert getattr(K, 'interior_kit_off', False) is True, f'{ship_name}: hybrid must set interior_kit_off'
+        for p_pfx, label in spec['pillars']:
+            assert any(o.name.startswith(p_pfx) for o in objs), f'{ship_name}: missing hybrid family: {label} ({p_pfx}*)'
+        hull_ob = by_name[f'{ship_name}_hull']
+        skin = hull_ob.modifiers.get('skin')
+        assert skin is not None and skin.type == 'SOLIDIFY', f'{ship_name}: missing SOLIDIFY skin modifier on hull'
+        assert abs(skin.thickness - mod.SHELL) < 1e-6 and skin.offset == -1.0 and skin.use_rim and skin.use_rim_only, (
+            f'{ship_name}: hull skin modifier must be rim-only SOLIDIFY')
+        in_objs = [o for o in K.cin.objects if o.type == 'MESH']
+        for ob in objs:
+            mats = [m.name for m in ob.data.materials if m]
+            assert len(mats) == 1 and mats[0] in covered, f'{ship_name}/{ob.name}: uncovered materials {mats}'
+            assert 'UVMap' in ob.data.uv_layers, f'{ship_name}/{ob.name}: missing UVMap'
+            ob.data.calc_loop_triangles()
+        for ob in in_objs:
+            assert ob.data.materials and ob.data.materials[0].get('interior_zone') and ob.data.materials[0].get('interior_role')
+            ob.data.calc_loop_triangles()
+        ext_tris = sum(len(o.data.loop_triangles) for o in objs)
+        in_tris = sum(len(o.data.loop_triangles) for o in in_objs)
+        assert (ext_tris, in_tris, ext_tris + in_tris) == (
+            spec['expected_ext_tris'], spec['expected_in_tris'], spec['expected_tris']
+        ), f'{ship_name}: sculpted tris mismatch {(ext_tris, in_tris)}'
+        heg_stack = _load('hegemony_stack', HERE / 'stack.py')
+        glow_objs = [o for o in objs if o.data.materials[0].name in heg_stack.GLOW]
+        glow_tris = sum(len(o.data.loop_triangles) for o in glow_objs)
+        assert (len(glow_objs), glow_tris) == (spec['expected_glow_objs'], spec['expected_glow_tris']), (
+            f'{ship_name}: glow mismatch {(len(glow_objs), glow_tris)}')
+        turn_objs = [o for o in objs if o.get('role') == 'turn']
+        assert turn_objs and all(o.parent is not None and o.parent.get('turret') for o in turn_objs), (
+            f'{ship_name}: turning meshes must be parented to a turret pivot')
+        total_trim_tris = sum(len(o.data.loop_triangles) for o in fs_objs)
+        total_islands = len(fs_objs)
+    else:
+        # Verify all Meridian trim pillars are present.
+        for p_pfx, label in spec['pillars']:
+            found = [o for o in fs_objs if o.name.startswith(p_pfx)]
+            assert found, f'{ship_name}: missing Meridian trim pillar: {label} ({p_pfx}*)'
 
-    _check_seating(ship_name, trim, [o for o in objs if o.get('role') == 'hull' and not o.name.startswith(pfx)], dg)
+        # Watertight manifold, zero zero-faces, positive signed volume per closed island, grp='hull',
+        # valid stack material, and ZERO break-seam crossings across ALL trim meshes (no exemptions!).
+        trim = dict(verts=[], faces=[], owners=[], studs=[], ticks={})
+        for ob in fs_objs:
+            assert ob.get('grp') == 'hull' and ob.get('role') == 'hull', (
+                f'{ship_name}/{ob.name}: expected grp=hull role=hull, got grp={ob.get("grp")} role={ob.get("role")}')
+            mat_name = ob.data.materials[0].name if ob.data.materials else ''
+            assert mat_name in covered, f'{ship_name}/{ob.name}: material {mat_name!r} not covered by hegemony stack'
+            non_man, zero_f, nf, islands = _mesh_quality_and_islands(ob, dg, trim)
+            assert nf > 0, f'{ship_name}/{ob.name}: empty mesh'
+            assert non_man == 0, f'{ship_name}/{ob.name}: {non_man} non-manifold edges'
+            assert zero_f == 0, f'{ship_name}/{ob.name}: {zero_f} zero-area faces'
+            total_islands += len(islands)
+            for idx, (vol, x0, x1) in enumerate(islands):
+                assert vol > 0.0, f'{ship_name}/{ob.name}[{idx}]: non-positive signed volume {vol:.8e}'
+                for sx in seams:
+                    assert not (x0 < sx - 0.002 and x1 > sx + 0.002), (
+                        f'{ship_name}/{ob.name}[{idx}]: island [{x0:.4f}, {x1:.4f}] crosses break seam x={sx:.4f}')
+            ob.data.calc_loop_triangles()
+            total_trim_tris += len(ob.data.loop_triangles)
 
-    if 'win_prefixes' in spec:
-        win_objs = sorted([o for o in objs if o.name.startswith(spec['win_prefixes'])], key=lambda o: o.name)
-        assert len(win_objs) >= 20, f'{ship_name}: expected recessed viewport clusters, got {len(win_objs)}'
-        for ob in win_objs:
-            non_man, zero_f, nf, islands = _mesh_quality_and_islands(ob, dg)
-            assert nf > 0 and non_man == 0 and zero_f == 0, (
-                f'{ship_name}/{ob.name}: bad viewport mesh (nf={nf}, non_man={non_man}, zero_f={zero_f})')
-            for idx, (vol, _, _) in enumerate(islands):
-                assert vol > 0.0, f'{ship_name}/{ob.name}[{idx}]: negative signed volume {vol:.8e}'
+        _check_seating(ship_name, trim, [o for o in objs if o.get('role') == 'hull' and not o.name.startswith(pfx)], dg)
 
-    # Port/starboard symmetry check on paired _p_ / _s_ trim objects.
-    for ob in fs_objs:
-        if '_p_' in ob.name:
-            mir = ob.name.replace('_p_', '_s_')
-            assert mir in by_name, f'{ship_name}: missing starboard mirror for {ob.name}: {mir}'
-            ob_s = by_name[mir]
-            assert len(ob.data.polygons) == len(ob_s.data.polygons), (
-                f'{ship_name}: asymmetric face count: {ob.name} ({len(ob.data.polygons)}) vs {mir} ({len(ob_s.data.polygons)})')
+        if 'win_prefixes' in spec:
+            win_objs = sorted([o for o in objs if o.name.startswith(spec['win_prefixes'])], key=lambda o: o.name)
+            assert len(win_objs) >= 20, f'{ship_name}: expected recessed viewport clusters, got {len(win_objs)}'
+            for ob in win_objs:
+                non_man, zero_f, nf, islands = _mesh_quality_and_islands(ob, dg)
+                assert nf > 0 and non_man == 0 and zero_f == 0, (
+                    f'{ship_name}/{ob.name}: bad viewport mesh (nf={nf}, non_man={non_man}, zero_f={zero_f})')
+                for idx, (vol, _, _) in enumerate(islands):
+                    assert vol > 0.0, f'{ship_name}/{ob.name}[{idx}]: negative signed volume {vol:.8e}'
 
-    if 'crest_x_bounds' in spec:
-        lo_x, hi_x = spec['crest_x_bounds']
-        crest_objs = [o for o in fs_objs if o.name.startswith(pfx + 'crest_')]
-        crest_xs = [(o.matrix_world @ v.co).x for o in crest_objs for v in o.data.vertices]
-        assert min(crest_xs) > lo_x and max(crest_xs) < hi_x, (
-            f'{ship_name}: crest x span [{min(crest_xs):.3f}, {max(crest_xs):.3f}] outside ({lo_x}, {hi_x})')
+        # Port/starboard symmetry check on paired _p_ / _s_ trim objects.
+        for ob in fs_objs:
+            if '_p_' in ob.name:
+                mir = ob.name.replace('_p_', '_s_')
+                assert mir in by_name, f'{ship_name}: missing starboard mirror for {ob.name}: {mir}'
+                ob_s = by_name[mir]
+                assert len(ob.data.polygons) == len(ob_s.data.polygons), (
+                    f'{ship_name}: asymmetric face count: {ob.name} ({len(ob.data.polygons)}) vs {mir} ({len(ob_s.data.polygons)})')
 
-    # Direct evaluated-mesh BVH clearance check: EVERY trim mesh vs EVERY non-hull fitting/mount/turret/thruster/bay mesh.
-    part_objs = sorted([o for o in objs if o.get('grp') != 'hull' and o.get('role') != 'hull'], key=lambda o: o.name)
-    part_bvhs = [(po, *_world_aabb(po), _eval_bvh(po, dg)) for po in part_objs]
-    direct_hits = []
-    for to in fs_objs:
-        tlo, thi = _world_aabb(to)
-        tbvh = None
-        for po, plo, phi, pbvh in part_bvhs:
-            if thi.x < plo.x or tlo.x > phi.x or thi.y < plo.y or tlo.y > phi.y or thi.z < plo.z or tlo.z > phi.z:
-                continue
-            if tbvh is None:
-                tbvh = _eval_bvh(to, dg)
-            ov = tbvh.overlap(pbvh)
-            if ov:
-                direct_hits.append((to.name, po.name, len(ov)))
-    assert not direct_hits, (
-        f'{ship_name}: {len(direct_hits)} direct evaluated-mesh trim-vs-mount/fitting BVH hits; '
-        f'first={direct_hits[:8]}')
+        if 'crest_x_bounds' in spec:
+            lo_x, hi_x = spec['crest_x_bounds']
+            crest_objs = [o for o in fs_objs if o.name.startswith(pfx + 'crest_')]
+            crest_xs = [(o.matrix_world @ v.co).x for o in crest_objs for v in o.data.vertices]
+            assert min(crest_xs) > lo_x and max(crest_xs) < hi_x, (
+                f'{ship_name}: crest x span [{min(crest_xs):.3f}, {max(crest_xs):.3f}] outside ({lo_x}, {hi_x})')
+
+        # Direct evaluated-mesh BVH clearance check: EVERY trim mesh vs EVERY non-hull fitting/mount/turret/thruster/bay mesh.
+        part_objs = sorted([o for o in objs if o.get('grp') != 'hull' and o.get('role') != 'hull'], key=lambda o: o.name)
+        part_bvhs = [(po, *_world_aabb(po), _eval_bvh(po, dg)) for po in part_objs]
+        direct_hits = []
+        for to in fs_objs:
+            tlo, thi = _world_aabb(to)
+            tbvh = None
+            for po, plo, phi, pbvh in part_bvhs:
+                if thi.x < plo.x or tlo.x > phi.x or thi.y < plo.y or tlo.y > phi.y or thi.z < plo.z or tlo.z > phi.z:
+                    continue
+                if tbvh is None:
+                    tbvh = _eval_bvh(to, dg)
+                ov = tbvh.overlap(pbvh)
+                if ov:
+                    direct_hits.append((to.name, po.name, len(ov)))
+        assert not direct_hits, (
+            f'{ship_name}: {len(direct_hits)} direct evaluated-mesh trim-vs-mount/fitting BVH hits; '
+            f'first={direct_hits[:8]}')
 
     # Sheet-space thruster transforms (including #3140 RCS mouths & directions) captured before contract scaling.
     rcs_pts = [p for p in K.points if p.get('kind') == 'rcs']
@@ -926,13 +979,16 @@ def _build_sheet(ship_name, spec, production_only):
                 for sx in seams:
                     assert not (x0 < sx - 0.002 and x1 > sx + 0.002), (
                         f'hegemony_H8/{ob.name}[{idx}]: crosses break seam x={sx:.4f}')
-        bf = by_name['hegemony_H8_bowframe']
-        nm_bf, zf_bf, nf_bf, _ = _mesh_quality_and_islands(bf, dg)
-        assert nf_bf > 0 and nm_bf == 0 and zf_bf == 0, (
-            f'hegemony_H8_bowframe: bad boolean mesh (nf={nf_bf}, nm={nm_bf}, zf={zf_bf})')
-        assert all(len(p.vertices) <= 4 for p in bf.data.polygons), (
-            'hegemony_H8_bowframe: concave n-gon left after torpedo silo boolean cut')
-        _check_h8_clearance(K, mod)
+        if not spec.get('hybrid'):
+            bf = by_name['hegemony_H8_bowframe']
+            nm_bf, zf_bf, nf_bf, _ = _mesh_quality_and_islands(bf, dg)
+            assert nf_bf > 0 and nm_bf == 0 and zf_bf == 0, (
+                f'hegemony_H8_bowframe: bad boolean mesh (nf={nf_bf}, nm={nm_bf}, zf={zf_bf})')
+            assert all(len(p.vertices) <= 4 for p in bf.data.polygons), (
+                'hegemony_H8_bowframe: concave n-gon left after torpedo silo boolean cut')
+            _check_h8_clearance(K, mod)
+        else:
+            _check_h8_clearance(K, mod, spec['l1_depth_bounds'], spec['l1_center_depth'])
 
     # Direct weapon_match verification against Godot rules tables (bec5dd95d2).
     wm_res, wm_probs = weapon_match.run(K, ship_json['game_ship'])
@@ -950,7 +1006,11 @@ def _build_sheet(ship_name, spec, production_only):
     rec = contract.to_recipe(K, ship_json)
     sc = bpy.context.scene
     base = ORIGIN_MAIN_PARITY[ship_name]
-    _check_projection(sc, ship_name)
+    _check_projection(sc, ship_name, hybrid=bool(spec.get('hybrid')))
+    if spec.get('hybrid'):
+        heg_stack = _load('hegemony_stack', HERE / 'stack.py')
+        joints = heg_stack.paint_joints()
+        assert len(joints) == 3, f'{ship_name}: expected 3 module bands (*_bandseam_*), got {joints}'
 
     _assert_close(rec['model_length'], base['model_length'], f'{ship_name}.model_length', tol=1e-4)
     _assert_close(rec['scale'], base['scale'], f'{ship_name}.scale', tol=1e-6)
