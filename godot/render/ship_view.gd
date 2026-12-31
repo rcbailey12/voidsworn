@@ -65,6 +65,9 @@ var dead := false:
 		dead = value
 		if dead:
 			_move_age = INF
+			_critical_hull = false
+			if critical_mark != null:
+				critical_mark.visible = false
 			restore_wing_craft()
 			clear_rcs_puffs()
 			_clear_silhouette()
@@ -165,6 +168,7 @@ static func clear_static() -> void:
 	_sunward_throat_tex = null
 	_rcs_mesh = null
 	_rcs_mats.clear()
+	_critical_hull_mesh_cache = null
 
 
 # Issue 1434 (Artoo on PR 1445): a battle that leaves mid-build (the title backdrop when the player clicks) must not wait
@@ -684,6 +688,13 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, _use_hi := true, defer_ro
 	var t0 := Time.get_ticks_usec()
 	stage_us = {}
 	_map_scene = null
+	_critical_hull = false
+	_board_mark_death_at = -1.0
+	_board_mark_alpha = 1.0
+	_cut_overlay_alpha = 1.0
+	if critical_mark != null:
+		critical_mark.queue_free()
+		critical_mark = null
 	u = unit
 	fac = str(u.get("fac", "meridian"))
 	if not FLOOK.has(fac):
@@ -1694,8 +1705,12 @@ func _ring() -> void:
 
 
 # the footprint under every ship (B1 markers): a mint ring under yours, a broken violet hex under the enemy's
+const CRITICAL_HULL_COL := Color("#f0eade")
+static var _critical_hull_mesh_cache: ArrayMesh = null
 var marker: MeshInstance3D
+var critical_mark: MeshInstance3D
 var marker_friend := -1
+var _critical_hull := false
 var _cut_overlay_alpha := 1.0
 var _board_mark_alpha := 1.0
 var _board_mark_death_at := -1.0
@@ -1705,7 +1720,88 @@ var _targeted := false
 var _target_col: Color = LINE_STYLE.ROLE["target"]
 
 
+static func _critical_hull_mesh() -> ArrayMesh:
+	if _critical_hull_mesh_cache != null:
+		return _critical_hull_mesh_cache
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var uv := Vector2(0.5, 0.0)
+	# Two short solid ivory bars with staggered, torn inner ends and a dark gap, level inside the near edge.
+	var l0 := Vector3(-2.20, 0.0, 3.45)
+	var l1 := Vector3(-0.12, 0.0, 3.45)
+	var l2 := Vector3(-0.48, 0.0, 4.45)
+	var l3 := Vector3(-0.22, 0.0, 5.40)
+	var l4 := Vector3(-2.20, 0.0, 5.40)
+	for v in [l0, l1, l2, l0, l2, l4, l2, l3, l4]:
+		st.set_uv(uv)
+		st.add_vertex(v)
+	var r0 := Vector3(0.34, 0.0, 3.90)
+	var r1 := Vector3(2.20, 0.0, 3.90)
+	var r2 := Vector3(2.20, 0.0, 5.85)
+	var r3 := Vector3(0.12, 0.0, 5.85)
+	var r4 := Vector3(0.46, 0.0, 4.85)
+	for v in [r0, r1, r4, r1, r2, r4, r2, r3, r4]:
+		st.set_uv(uv)
+		st.add_vertex(v)
+	_critical_hull_mesh_cache = st.commit()
+	return _critical_hull_mesh_cache
+
+
+func _ensure_critical_mark() -> void:
+	if critical_mark != null:
+		return
+	critical_mark = MeshInstance3D.new()
+	critical_mark.name = "fx_critical_mark"
+	critical_mark.mesh = _critical_hull_mesh()
+	var mat := LINE_STYLE.mark_material(CRITICAL_HULL_COL)
+	_color_critical_mark(mat)
+	critical_mark.material_override = mat
+	critical_mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	critical_mark.visible = false
+	add_child(critical_mark)
+
+
+func _sync_critical_mark_pose() -> void:
+	if critical_mark == null:
+		return
+	var spine := foot_shift.x * (1.0 - sin(rotation.y)) if foot_shift.x > 0.0 else 0.0
+	critical_mark.position = Vector3(spine, hull_lift - 0.25, 0.0)
+	critical_mark.rotation.y = -rotation.y
+
+
+func _color_critical_mark(mat: ShaderMaterial) -> void:
+	var col := CRITICAL_HULL_COL
+	col.a *= _cut_overlay_alpha * _board_mark_alpha
+	mat.set_shader_parameter("col", col)
+
+
+func critical_mark_color() -> Color:
+	return LINE_STYLE.mark_col(critical_mark.material_override) if critical_mark != null else Color(0, 0, 0, 0)
+
+
+func has_critical_hull() -> bool:
+	return _critical_hull
+
+
+func set_critical_hull(on: bool) -> void:
+	var want := on and marker_friend != 0 and squad_kind.is_empty() and not campaign_map and not dead and not wreck and fleeing <= 0.0
+	if _critical_hull == want:
+		if not want and critical_mark != null:
+			critical_mark.visible = false
+		return
+	_critical_hull = want
+	if want:
+		_ensure_critical_mark()
+		_sync_critical_mark_pose()
+		_color_critical_mark(critical_mark.material_override)
+	if critical_mark != null:
+		var won_mark := (marker != null and marker.visible) or (ring != null and ring.visible)
+		critical_mark.visible = want and won_mark and _board_mark_alpha > 0.0
+
+
 func set_marker(friend: bool) -> void:
+	if not friend:
+		set_critical_hull(false)
 	if marker_friend == int(friend):
 		return
 	marker_friend = int(friend)
@@ -1793,6 +1889,8 @@ func set_cut_overlay_alpha(alpha: float) -> void:
 		_color_ring(ring.material_override)
 	if marker != null:
 		_color_marker(marker.material_override)
+	if critical_mark != null:
+		_color_critical_mark(critical_mark.material_override)
 	_draw_drop()
 	_sync_silhouette_state()
 
@@ -1812,11 +1910,15 @@ func step_board_mark_alpha(now: float, zoom_alpha: float) -> void:
 			_color_ring(ring.material_override)
 		if marker != null:
 			_color_marker(marker.material_override)
+		if critical_mark != null:
+			_color_critical_mark(critical_mark.material_override)
 	if alpha <= 0.0:
 		if ring != null:
 			ring.visible = false
 		if marker != null:
 			marker.visible = false
+		if critical_mark != null:
+			critical_mark.visible = false
 
 
 var wreck := false
@@ -1843,6 +1945,7 @@ func _remember_live_hull() -> void:
 func die(as_wreck: bool) -> void:
 	dead = true
 	wreck = as_wreck
+	_critical_hull = false
 	_targeted = false
 	_clear_silhouette()
 	path_dur = 0.0
@@ -1850,6 +1953,8 @@ func die(as_wreck: bool) -> void:
 	thrust = 0.0
 	if marker != null:
 		marker.visible = false
+	if critical_mark != null:
+		critical_mark.visible = false
 	ring.visible = false
 	for e in engines:
 		(e as Sprite3D).visible = false
@@ -1878,6 +1983,9 @@ func revive() -> void:
 	dead = false
 	_board_mark_death_at = -1.0
 	wreck = false
+	_critical_hull = false
+	if critical_mark != null:
+		critical_mark.visible = false
 	visible = true
 	if hull_pivot != null:
 		hull_pivot.transform = Transform3D.IDENTITY
@@ -1921,11 +2029,14 @@ var fleeing := 0.0
 
 func flee() -> void:
 	dead = true
+	_critical_hull = false
 	_targeted = false
 	_clear_silhouette()
 	fleeing = 0.001
 	if marker != null:
 		marker.visible = false
+	if critical_mark != null:
+		critical_mark.visible = false
 	ring.visible = false
 
 
@@ -2104,8 +2215,15 @@ func has_highlight() -> bool:
 # Battle owns arbitration between neighbours. Keep the requested highlight so
 # a suppressed mark comes back as soon as the ships move clear of one another.
 func set_mark_visibility(footprint: bool, highlight: bool) -> void:
-	marker.visible = footprint and _board_mark_alpha > 0.0
-	ring.visible = highlight and _board_mark_alpha > 0.0
+	var vis_alpha := _board_mark_alpha > 0.0
+	var show_foot := footprint and vis_alpha
+	var show_ring := highlight and vis_alpha
+	marker.visible = show_foot
+	ring.visible = show_ring
+	if critical_mark != null:
+		critical_mark.visible = _critical_hull and not dead and not wreck and fleeing <= 0.0 and (show_foot or show_ring)
+		if critical_mark.visible:
+			_sync_critical_mark_pose()
 
 
 func mark_radius(highlight: bool) -> float:
@@ -4261,6 +4379,8 @@ func snap_to(p: Vector3, yaw: float) -> void:
 	_prev_pos = p
 	cur_yaw = yaw
 	rotation.y = yaw
+	if critical_mark != null:
+		_sync_critical_mark_pose()
 	restore_wing_craft()
 
 
@@ -5224,3 +5344,5 @@ func _step_motion(dt: float) -> void:
 		_sync_silhouette_state()
 	if is_instance_valid(ring) and ring.visible:
 		ring.rotation.y = 0.0 if foot_shift.x > 0.0 else -rotation.y
+	if is_instance_valid(critical_mark) and critical_mark.visible:
+		_sync_critical_mark_pose()

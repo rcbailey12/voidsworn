@@ -204,6 +204,7 @@ func _round_three(b) -> void:
 			b.target = ""
 			break
 	_check_forced_crossing(b, pair)
+	await _check_critical_hull_split(b, vs)
 	_check_losses(b)
 	await _check_playback(b, vs)
 	quit(1 if fails else 0)
@@ -256,6 +257,251 @@ func _check_forced_crossing(b, pair: Array[String]) -> void:
 	_check(a.marker.visible and c.marker.visible and _visible_crossings(b) == 0, "both footprints come back at their real length")
 	b.select(keep_sel)
 	b.target = keep_target
+	b._board_marks(true)
+
+
+func _critical_mark_shown(sv: ShipView) -> bool:
+	return sv != null and sv.critical_mark != null and sv.critical_mark.visible
+
+
+func _check_critical_hull_split(b, vs: Vector2) -> void:
+	# Issue 5273 (P1-03A): steady ivory split (#f0eade) strictly for critical surviving player warships at
+	# 0 < 4 * displayed_hp <= maxHp, independent of selection/breathing, with native fades and suppressions.
+	var players: Array[String] = []
+	var enemy_id := ""
+	for id: String in b.VU:
+		var u: Dictionary = b.VU[id]
+		if str(u.get("side", "")) == "player" and not bool(u.get("squadron", false)):
+			players.append(id)
+		elif enemy_id.is_empty() and str(u.get("side", "")) == "enemy":
+			enemy_id = id
+	players.sort()
+	_check(players.size() >= 2 and not enemy_id.is_empty(), "critical split fixture has two player warships and an enemy")
+	if players.size() < 2 or enemy_id.is_empty():
+		return
+	var pid := players[0]
+	var other_pid := players[1]
+	var sv: ShipView = b.views[pid]
+	var other_sv: ShipView = b.views[other_pid]
+	var enemy_sv: ShipView = b.views[enemy_id]
+	var unit: Dictionary = b.api.unit(pid)
+	var enemy_unit: Dictionary = b.api.unit(enemy_id)
+	var keep_hp := float(unit["hp"])
+	var keep_max := float(unit["maxHp"])
+	var keep_fac := str(unit["fac"])
+	var keep_enemy_hp := float(enemy_unit["hp"])
+	var keep_sel := str(b.sel)
+	var keep_r := float(b.cam.r)
+	var keep_t: Vector3 = b.cam.t
+	var keep_rings: bool = b._ov.ov_ship_rings
+
+	# Threshold ladder 35 -> 30 -> 26 -> 25 -> 24 -> 26 -> 35 (plate red < 35%, ivory split <= 25%) + 135 maxHp boundary.
+	unit["maxHp"] = 100.0
+	b.cam.r = 170.0
+	b.cam.snap()
+	b.select(other_pid)
+	var layer: PlateLayer = b.hud.plates_root
+	for step in [[35.0, false, false], [30.0, true, false], [26.0, true, false], [25.0, true, true], [24.0, true, true]]:
+		unit["hp"] = float(step[0])
+		b._sync(b.api.view())
+		b._ship_plates(vs, Vector2(-10, -10), true)
+		b._board_marks(true)
+		var plate: Plate = layer.plates.get(pid)
+		var red_pips := plate != null and plate._hull_bar_color(float(plate.state["hull_fraction"])).is_equal_approx(Plate.GS.HULL_LOW)
+		_check(red_pips == bool(step[1]) and _critical_mark_shown(sv) == bool(step[2]),
+			"hull %.0f/100: red pips=%s, ivory split=%s" % [float(step[0]), str(step[1]), str(step[2])])
+	_check(sv.critical_mark != null and sv.critical_mark.material_override is ShaderMaterial
+		and sv.critical_mark_color().is_equal_approx(ShipView.CRITICAL_HULL_COL),
+		"critical split uses solid ivory #f0eade on the existing mark shader")
+
+	# Repair via real heal events: 24 -> 26 clears ivory split while red pips stay; 26 -> 35 clears red pips too.
+	await b._play_event({"t": "heal", "unit": pid, "amount": 2.0, "hp": 26.0, "source": "damcon"})
+	b._ship_plates(vs, Vector2(-10, -10), true)
+	b._board_marks(true)
+	var p_repaired: Plate = layer.plates.get(pid)
+	_check(p_repaired != null and p_repaired._hull_bar_color(float(p_repaired.state["hull_fraction"])).is_equal_approx(Plate.GS.HULL_LOW)
+		and not _critical_mark_shown(sv) and not sv.has_critical_hull(),
+		"repair to 26/100 clears the ivory split while keeping red compact pips")
+	await b._play_event({"t": "heal", "unit": pid, "amount": 9.0, "hp": 35.0, "source": "damcon"})
+	b._ship_plates(vs, Vector2(-10, -10), true)
+	b._board_marks(true)
+	_check(p_repaired != null and p_repaired._hull_bar_color(float(p_repaired.state["hull_fraction"])).is_equal_approx(Plate.GS.TEXT)
+		and not _critical_mark_shown(sv),
+		"repair to 35/100 clears both red compact pips and the ivory split")
+
+	# Exact integer-ratio boundary: for 135 maxHp, 34 stays clear (4 * 34 = 136 > 135) and 33 splits (4 * 33 = 132 <= 135).
+	unit["maxHp"] = 135.0
+	unit["hp"] = 34.0
+	b._sync(b.api.view())
+	b._board_marks(true)
+	_check(not sv.has_critical_hull() and not _critical_mark_shown(sv), "135 maxHp: 34 HP stays clear")
+	unit["hp"] = 33.0
+	b._sync(b.api.view())
+	b._board_marks(true)
+	_check(sv.has_critical_hull() and _critical_mark_shown(sv), "135 maxHp: 33 HP shows the ivory split")
+
+	# Cached layout reapply and staged hit timing (queued rules damage never leaks before displayed hit lands).
+	unit["maxHp"] = 100.0
+	unit["hp"] = 30.0
+	b._sync(b.api.view())
+	b._board_marks(true)
+	b._board_marks(true)
+	var layouts_before: int = b._mark_layouts
+	unit["hp"] = 20.0
+	b._board_marks(true)
+	_check(not _critical_mark_shown(sv), "unlanded rules HP drop to 20 does not leak the ivory split early")
+	b._apply_hit({"target": pid, "hull": 4.0, "shield": 0.0, "quad": 0})
+	b._board_marks(true)
+	_check(not _critical_mark_shown(sv), "staged hit to 26 displayed HP keeps the ivory split clear")
+	b._apply_hit({"target": pid, "hull": 2.0, "shield": 0.0, "quad": 0})
+	b._board_marks(true)
+	_check(b._mark_layouts == layouts_before and _critical_mark_shown(sv),
+		"staged hit to 24 displayed HP shows the ivory split even when board mark layout is cached")
+	b.disp[pid]["hp"] = 26.0
+	b._board_marks(true)
+	_check(b._mark_layouts == layouts_before and not _critical_mark_shown(sv),
+		"cached board mark layout reapplies displayed HP clear to 26 without rebuilding layout")
+	b.disp[pid]["hp"] = 24.0
+	b._board_marks(true)
+
+	# Selected vs unselected persistence + ember ring breathing independence + all 6 factions including Chorus.
+	b.select(other_pid)
+	b._board_marks(true)
+	_check(sv.marker.visible and not sv.ring.visible and _critical_mark_shown(sv),
+		"unselected critical ally shows footprint and ivory split")
+	b.select(pid)
+	b._board_marks(true)
+	_check(not sv.marker.visible and sv.ring.visible and _critical_mark_shown(sv),
+		"selected critical ally hides mint circle while keeping ember ring and ivory split")
+	var split_pos_before: Vector3 = sv.critical_mark.global_position
+	var keep_gt := float(b.game_t)
+	b.game_t = 0.4
+	b._breathe_ring(sv, true)
+	_check(not is_equal_approx(sv.ring.scale.x, 1.0) and sv.critical_mark.scale == Vector3.ONE
+		and sv.critical_mark.global_position.is_equal_approx(split_pos_before),
+		"ember ring breathing never scales or moves the ivory split")
+	b.game_t = keep_gt
+	b._breathe_ring(sv, false)
+	for fac_id in ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]:
+		_check(b.critical_hull_active({"side": "player", "fac": fac_id, "cls": "Cruiser", "squadron": false, "maxHp": 100.0}, 25.0),
+			"critical split predicate holds identically for faction %s" % fac_id)
+	unit["fac"] = "chorus"
+	unit["hp"] = 25.0
+	b._sync(b.api.view())
+	b._board_marks(true)
+	_check(_critical_mark_shown(sv), "Chorus player warship shows the same ivory split at 25/100")
+
+	# Enemy, wing, wreck, dead, and ghost exclusions.
+	enemy_unit["hp"] = 10.0
+	b._sync(b.api.view())
+	b._board_marks(true)
+	_check(not enemy_sv.has_critical_hull() and not _critical_mark_shown(enemy_sv),
+		"critical enemy warship never shows the ivory split")
+	_check(not b.critical_hull_active({"side": "player", "fac": "sunward", "cls": "Squadron", "squadron": true, "maxHp": 10.0}, 1.0),
+		"player strike wing is excluded from the critical split")
+	var wing_sv := ShipView.new()
+	wing_sv.set_process(false)
+	wing_sv.squad_kind = "fighter"
+	b.add_child(wing_sv)
+	wing_sv._ring()
+	wing_sv.set_marker(true)
+	wing_sv.set_critical_hull(true)
+	_check(not wing_sv.has_critical_hull() and not _critical_mark_shown(wing_sv),
+		"ShipView rejects critical split on strike wings")
+	wing_sv.queue_free()
+
+	# Suppressions and restores: zoom fade (cam 26), cut overlay, rings off, cinema, player fire, and overlap.
+	b.cam.r = 26.0
+	b.cam.snap()
+	b._board_marks(true)
+	_check(not _critical_mark_shown(sv) and sv.critical_mark_color().a == 0.0,
+		"ivory split fades out completely at camera 26")
+	b.cam.r = 65.0
+	b.cam.snap()
+	b._board_marks(true)
+	_check(_critical_mark_shown(sv) and sv.critical_mark_color().a > 0.05 and sv.critical_mark_color().a < 0.95,
+		"ivory split follows the 75-to-55 zoom fade")
+	b.cam.r = 170.0
+	b.cam.snap()
+	b._board_marks(true)
+	_check(_critical_mark_shown(sv) and is_equal_approx(sv.critical_mark_color().a, 1.0),
+		"ivory split restores cleanly at camera 170")
+	sv.set_cut_overlay_alpha(0.0)
+	_check(sv.critical_mark_color().a == 0.0, "ivory split follows cut overlay alpha fade")
+	sv.set_cut_overlay_alpha(1.0)
+	_check(is_equal_approx(sv.critical_mark_color().a, 1.0), "ivory split restores after cut overlay fade")
+	b._ov.ov_ship_rings = false
+	b._board_marks(true)
+	_check(not _critical_mark_shown(sv), "rings-off hides the ivory split")
+	b._ov.ov_ship_rings = true
+	b._board_marks(true)
+	_check(_critical_mark_shown(sv), "rings-on restores the ivory split")
+	b._set_cinematic(true, false)
+	b._board_marks(true)
+	_check(not _critical_mark_shown(sv), "cinema mode hides the ivory split")
+	b._set_cinematic(false, false)
+	b._board_marks(true)
+	_check(_critical_mark_shown(sv), "leaving cinema mode restores the ivory split")
+	var fire_land := {"t_id": enemy_id}
+	b._aim_on(pid, enemy_id, fire_land)
+	_check(not _critical_mark_shown(sv), "player fire immediately hides the ivory split")
+	b._board_marks(true)
+	_check(not _critical_mark_shown(sv), "player fire keeps the ivory split hidden across board mark updates")
+	b._aim_off(fire_land)
+	b._board_marks(true)
+	_check(_critical_mark_shown(sv), "ending player fire restores the ivory split")
+	# Forced overlap: select the other player ship so the critical ally loses arbitration, then restore.
+	b.select(other_pid)
+	var keep_l0 := sv.L
+	var keep_l1 := other_sv.L
+	sv.L = 400.0
+	other_sv.L = 400.0
+	b._board_marks(true)
+	_check(not sv.marker.visible and not _critical_mark_shown(sv), "overlap filtering hides the blocked critical split")
+	sv.L = keep_l0
+	other_sv.L = keep_l1
+	b._board_marks(true)
+	_check(sv.marker.visible and _critical_mark_shown(sv), "clearing overlap restores the ivory split")
+
+	# Two-hex turn stability (one pair per capsule, stays level and anchored on spine) + wreck/dead/reuse reset.
+	var two_hex_sv := ShipView.new()
+	two_hex_sv.set_process(false)
+	two_hex_sv.foot_shift = Vector3(HullTable.HEX_ACROSS * 0.5, 0.0, 0.0)
+	two_hex_sv.hull = Node3D.new()
+	two_hex_sv.add_child(two_hex_sv.hull)
+	b.add_child(two_hex_sv)
+	two_hex_sv._ring()
+	two_hex_sv.set_marker(true)
+	two_hex_sv.set_critical_hull(true)
+	two_hex_sv.set_mark_visibility(true, false)
+	var two_hex_ok := two_hex_sv.critical_mark != null and two_hex_sv.critical_mark.visible
+	for f in 6:
+		two_hex_sv.snap_to(Vector3.ZERO, ShipView.yaw_of(f))
+		two_hex_ok = two_hex_ok and absf(angle_difference(two_hex_sv.critical_mark.global_rotation.y, 0.0)) < 0.001 \
+			and two_hex_sv.critical_mark.position.x >= -0.001 \
+			and two_hex_sv.critical_mark.position.x <= two_hex_sv.foot_shift.x * 2.0 + 0.001
+	_check(two_hex_ok, "two-hex warship keeps one level ivory split inside its capsule across all six facings")
+	two_hex_sv.die(true)
+	_check(not two_hex_sv.has_critical_hull() and not _critical_mark_shown(two_hex_sv), "wreck clears and hides the ivory split")
+	two_hex_sv.revive()
+	_check(not two_hex_sv.has_critical_hull() and not _critical_mark_shown(two_hex_sv), "revive starts with critical split reset")
+	two_hex_sv.set_critical_hull(true)
+	two_hex_sv.set_marker(false)
+	_check(not two_hex_sv.has_critical_hull() and not _critical_mark_shown(two_hex_sv), "switching side on reuse clears the ivory split")
+	two_hex_sv.queue_free()
+
+	# Restore the fixture state cleanly for the remaining loss and playback checks.
+	unit["maxHp"] = keep_max
+	unit["hp"] = keep_hp
+	unit["fac"] = keep_fac
+	enemy_unit["hp"] = keep_enemy_hp
+	b._ov.ov_ship_rings = keep_rings
+	b.cam.t = keep_t
+	b.cam.r = keep_r
+	b.cam.snap()
+	b.select(keep_sel)
+	b._sync(b.api.view())
+	b._ship_plates(vs, Vector2(-10, -10), true)
 	b._board_marks(true)
 
 

@@ -1330,7 +1330,7 @@ func _begin(a) -> void:
 		cam.r = clampf(cam.home_r * 0.95, 120.0, 210.0)
 		cam.b = 1.05
 		for id in views:
-			for n in [views[id].ring, views[id].marker]:
+			for n in [views[id].ring, views[id].marker, views[id].critical_mark]:
 				if n != null:
 					n.visible = false
 		showcase_ready = true
@@ -1941,6 +1941,7 @@ func _make_view_node(u: Dictionary) -> ShipView:
 	views[u["id"]] = sv
 	sv.calm = reduce_motion   # issue 1581: Reduce motion per view (no drift, bob or nod; half the ignition beat)
 	disp[u["id"]] = _display_snapshot(u)
+	_sync_critical_hull(u["id"], u)
 	return sv
 
 
@@ -2720,6 +2721,7 @@ func _make_views_sliced(gen: int) -> bool:
 					return false
 		views[u["id"]] = sv
 		disp[u["id"]] = _display_snapshot(u)
+		_sync_critical_hull(u["id"], u)
 		_ls["setup"] += used
 		if used > _ls["worst_setup"]:
 			_ls["worst_setup"] = used
@@ -2891,6 +2893,30 @@ func _display_snapshot(u: Dictionary) -> Dictionary:
 		"shp": float(_z0(u.get("shp"))), "regenLock": bool(u.get("regenLock", false))}
 
 
+# Issue 5273 (P1-03A): steady ivory split strictly for surviving player warships at 0 < 4 * displayed_hp <= maxHp.
+static func critical_hull_active(u: Dictionary, displayed_hp: float) -> bool:
+	if u.is_empty() or str(u.get("side", "")) != "player":
+		return false
+	if bool(u.get("squadron", false)) or str(u.get("cls", "")) == "Squadron":
+		return false
+	var max_hp := float(u.get("maxHp", 0.0))
+	return max_hp > 0.0 and displayed_hp > 0.0 and 4.0 * displayed_hp <= max_hp
+
+
+func _sync_critical_hull(id, unit_override: Dictionary = {}) -> void:
+	var sv: ShipView = views.get(id)
+	if not is_instance_valid(sv):
+		return
+	var u: Dictionary = unit_override if not unit_override.is_empty() else VU.get(id, {})
+	if u.is_empty():
+		sv.set_critical_hull(false)
+		return
+	var d: Dictionary = disp.get(id, {})
+	var hp := float(d.get("hp", u.get("hp", 0.0)))
+	var dead_now := sv.dead or sv.wreck or wrecked.has(id) or (not unit_override.is_empty() and bool(u.get("dead", false)))
+	sv.set_critical_hull(not dead_now and critical_hull_active(u, hp))
+
+
 func _sync(v: Dictionary) -> void:
 	LOOK.battle_ssr(env, str(args.get("quality", "max")), v.get("units", []), _cinema_enabled(), _ssr_close)
 	V = v
@@ -2904,6 +2930,7 @@ func _sync(v: Dictionary) -> void:
 		var sv = views[u["id"]]
 		disp[u["id"]] = _display_snapshot(u)
 		sv.set_marker(u["side"] == "player")
+		_sync_critical_hull(u["id"], u)
 		if gfx != null and gfx.has_method("sync_ship"):
 			var su: Dictionary = u.duplicate()
 			if su.get("sec") == null:
@@ -4381,6 +4408,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			if disp.has(uid):
 				var new_hp := float(e["hp"]) if e.get("hp") != null else minf(float(VU.get(uid, {}).get("maxHp", 9999.0)), float(disp[uid].get("hp", 0.0)) + amt)
 				disp[uid]["hp"] = new_hp
+				_sync_critical_hull(uid)
 				if is_instance_valid(hud) and hud is HUD:
 					hud.update_enemy_turn_hull(uid, new_hp, float(disp[uid].get("shp", 0.0)))
 			if gfx != null and gfx.has_method("ship"):
@@ -4458,6 +4486,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			if disp.has(uid):
 				var new_hp := float(e["hp"]) if e.get("hp") != null else maxf(0.0, float(disp[uid].get("hp", 0.0)) - hull_dmg)
 				disp[uid]["hp"] = new_hp
+				_sync_critical_hull(uid)
 				if is_instance_valid(hud) and hud is HUD:
 					hud.update_enemy_turn_hull(uid, new_hp, float(disp[uid].get("shp", 0.0)))
 			# issue 4212: Brace counter-fire also sends its own quiet hit (rules.gd _quietHit), which already drew and
@@ -4485,6 +4514,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			if disp.has(uid):
 				var new_hp := float(e["hp"]) if e.get("hp") != null else maxf(0.0, float(disp[uid].get("hp", 0.0)) - hull_dmg)
 				disp[uid]["hp"] = new_hp
+				_sync_critical_hull(uid)
 				if is_instance_valid(hud) and hud is HUD:
 					hud.update_enemy_turn_hull(uid, new_hp, float(disp[uid].get("shp", 0.0)))
 			if gfx != null and gfx.has_method("ship"):
@@ -4505,6 +4535,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			if disp.has(uid) and e.get("hp") != null:
 				var new_hp := float(e["hp"])
 				disp[uid]["hp"] = new_hp
+				_sync_critical_hull(uid)
 				if is_instance_valid(hud) and hud is HUD:
 					hud.update_enemy_turn_hull(uid, new_hp, float(disp[uid].get("shp", 0.0)))
 			if gfx != null and gfx.has_method("ship"):
@@ -4558,6 +4589,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			var d: Dictionary = disp.get(tuid, {})
 			if d.has("hp"):
 				d["hp"] = float(d["hp"]) - hull
+				_sync_critical_hull(tuid)
 			var lbl := {"fire": ["Fire", "#f08a4b"], "acid": ["Acid", "#c8e04a"], "tidal": ["Tidal stress", "#c79bff"], "storm": ["Ion storm", "#9fd4ff"]}.get(norm_tk, ["", "#ffffff"])
 			_float(tuid, "%s −%d" % [lbl[0], int(hull)] if hull > 0.0 else str(lbl[0]), Color(lbl[1]))
 			if norm_tk == "storm" and views.has(tuid):
@@ -4681,6 +4713,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			var d: Dictionary = disp.get(e["target"], {})
 			if d.has("hp"):
 				d["hp"] = float(d["hp"]) - float(e["dmg"])
+				_sync_critical_hull(e["target"])
 			if e.get("sh") is Array and d.has("sh"):
 				d["sh"] = (e["sh"] as Array).duplicate()   # issue 1481: the ram's soak shows on the shield readout too
 			# issue 4212: the shield pool the ram's soak spent (rules.gd ramUnit _spend_shield) comes off the readout too
@@ -4691,6 +4724,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			var d2: Dictionary = disp.get(e["unit"], {})
 			if d2.has("hp"):
 				d2["hp"] = float(d2["hp"]) - float(e["recoil"])
+				_sync_critical_hull(e["unit"])
 			# issue 4765: a ram that kills either ship goes straight to the death, which has its own hold
 			await wait(80.0 if dying.has(str(e["target"])) or dying.has(str(e["unit"])) else 500.0)
 			if not _stale(gen) and float(d.get("hp", 1)) > 0.0 and float(d2.get("hp", 1)) > 0.0:
@@ -4762,6 +4796,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 					if sv.marker != null:
 						sv.marker.visible = false
 					sv.ring.visible = false
+					sv.set_critical_hull(false)
 				else:
 					sv.flee()
 					# The fallback flies longer than the event hold. Park it when it hides, not when the hold ends.
@@ -4887,6 +4922,7 @@ func _reassemble(e: Dictionary, batch_view: Dictionary) -> void:
 		var d: Dictionary = disp.get(id, _display_snapshot(prior if not prior.is_empty() else ru)).duplicate()
 		d["hp"] = hp
 		disp[id] = d
+		_sync_critical_hull(id, ru)
 		var sec := {}
 		if ru.get("sec") is Dictionary:
 			for key in ru["sec"]:
@@ -6041,6 +6077,8 @@ func _aim_on(a_id, t_id, land: Dictionary) -> void:
 					sv.ring.visible = false
 				if sv.marker != null:
 					sv.marker.visible = false
+				if sv.critical_mark != null:
+					sv.critical_mark.visible = false
 		if board != null and is_instance_valid(board) and board.fills != null and board.rings != null:
 			_overlay()
 		_sync_target_silhouette()
@@ -6119,6 +6157,7 @@ func _apply_hit(h: Dictionary, show_regen_lock := true) -> void:
 	if show_regen_lock and bool(h.get("regenLock", false)):
 		_show_regen_lock(t_id, true)
 	d["hp"] = maxf(0.0, float(d["hp"]) - float(h["hull"]))
+	_sync_critical_hull(t_id)
 	# The event carries the real remaining pool, including routing loss or an immediate refill.
 	if h.has("shieldFraction"):
 		d["shp"] = float(h["shieldFraction"]) * float(VU.get(t_id, {}).get("shMax", 0.0))
@@ -6967,6 +7006,7 @@ func _start_death(e: Dictionary, batch_view: Dictionary, slow: bool) -> float:
 	_batch_dead[str(id)] = true
 	if disp.has(id):
 		disp[id]["hp"] = 0.0
+	_sync_critical_hull(id)
 	var L: float = sv.L
 	var p: Vector3 = sv.visual_position() + Vector3(0, 2, 0)
 	var big := death_reads_big(gfx, str(id), VU.get(id, {}), L)
@@ -14044,6 +14084,7 @@ func _board_marks(show_up: bool) -> void:
 	# Reapply even on a cache hit: zero alpha hides both meshes, and selection can reset the ring.
 	var rings_on: bool = _ov.ov_ship_rings and not _cinematic_mode   # issue 4407
 	for mark in _mark_inputs:
+		_sync_critical_hull(mark.id)
 		mark.view.set_mark_visibility(rings_on and mark.footprint and not mark.blocked, rings_on and mark.highlight and not mark.blocked)
 
 
