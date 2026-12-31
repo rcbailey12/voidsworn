@@ -555,6 +555,83 @@ def _check_carrier_hybrid(sc, objs, scale):
           'iris_leaves=7 O1_24_headings=clear trim_tris=0', flush=True)
 
 
+I14_HYBRID_UNITS = 6.261775732040405
+I14_HYBRID_EXTERIOR = frozenset((
+    'ithar_GS1_mosaic_core', 'ithar_GS1_tracery', 'ithar_GS1_ribbon_pairs', 'ithar_GS1_frame_feet',
+    *(f'ithar_GS1_Crest{i}' for i in range(6)),
+    *(f'ithar_GS1_Crest{i}_light' for i in range(6)),
+    *(f'ithar_GS1_hp_rcs_{i}' for i in range(4)),
+    *(f'ithar_GS1_hp_rcs_{i}_Lens{k}_light' for i in range(4) for k in ('m1', '0', '1')),
+    'ithar_GS1_drive', 'ithar_GS1_drive_light',
+    'ithar_GS1_S1', 'ithar_GS1_S1_Crystal', 'ithar_GS1_S1_Crystal_light',
+    *(f'ithar_GS1_S1_Shaft{i}' for i in range(3)),
+    *(f'ithar_GS1_S1_Shaft{i}_light' for i in range(3)),
+    'ithar_GS1_heart', 'ithar_GS1_heart_light',
+))
+I14_HYBRID_PINNED_FRAMES = (
+    'hp_core', 'hp_eng_0', 'hp_w0_shard_F_0', 'hp_w0_shard_F_1', 'hp_w0_shard_F_2',
+)
+
+
+def _check_sliver_hybrid(sc, objs, scale):
+    """Strong geometry, glow, shell, attribute, and machine checks for I14-HYBRID."""
+    assert abs(scale * I14_HYBRID_UNITS - 1.0) < 1e-6, scale
+    by_name = {o.name: o for o in objs}
+    assert set(by_name) == I14_HYBRID_EXTERIOR, (set(by_name) ^ I14_HYBRID_EXTERIOR)
+    light_objs = [o for o in objs if o.name.endswith('_light')]
+    assert len(light_objs) == 24, len(light_objs)
+    for o in objs:
+        mats = [m.name for m in o.data.materials]
+        if o.name.endswith('_light'):
+            assert mats == ['gw_light'] and o.get('emissive_zone') == 'gw_light', (o.name, mats)
+        else:
+            assert 'gw_light' not in mats, (o.name, mats)
+    feet = by_name['ithar_GS1_frame_feet']
+    skin_mods = [m for m in feet.modifiers if m.type == 'SOLIDIFY']
+    assert len(skin_mods) == 1 and skin_mods[0].use_rim and skin_mods[0].use_rim_only, feet.name
+    core = by_name['ithar_GS1_mosaic_core']
+    assert core.get('closed_packet_skin') is True and not any(m.type == 'SOLIDIFY' for m in core.modifiers), core.name
+    me = core.data
+    for attr in ('gw_along', 'gw_across', 'gw_blown', 'gw_smooth', 'gw_tint', 'gw_glow',
+                 'gw_lattice', 'gw_along_cell', 'gw_around_cell'):
+        assert me.attributes.get(attr) is not None, (core.name, attr)
+    assert all(v.value == 1.0 for v in me.attributes['gw_blown'].data), core.name
+    assert all(v.value == 1.0 for v in me.attributes['gw_lattice'].data), core.name
+    around = me.attributes['gw_around_cell']
+    along = me.attributes['gw_along_cell']
+    assert (me.attributes['gw_lattice'].domain, along.domain, around.domain) == ('POINT', 'POINT', 'CORNER')
+    phases = {}
+    for loop in me.loops:
+        phase = around.data[loop.index].value
+        offset = phase - phases.setdefault(loop.vertex_index, phase)
+        assert abs(offset - round(offset)) < 1e-4, 'fractional step at the wrap'
+    assert np.ptp(list(phases.values())) > 4 and np.ptp([v.value for v in along.data]) > 10
+    # Closed islands on tracery/frame_feet plus combined welded hull and exterior shells.
+    hull_islands = _check_hull([by_name['ithar_GS1_tracery'], by_name['ithar_GS1_frame_feet']])
+    for label, group in (
+        ('hull', ('ithar_GS1_mosaic_core', 'ithar_GS1_tracery', 'ithar_GS1_ribbon_pairs', 'ithar_GS1_frame_feet')),
+        ('exterior', sorted(by_name)),
+    ):
+        verts, faces = [], []
+        for name in group:
+            ob = by_name[name]
+            off = len(verts)
+            verts.extend(ob.matrix_world @ v.co for v in ob.data.vertices)
+            faces.extend(tuple(off + i for i in p.vertices) for p in ob.data.polygons)
+        assert _volume(verts, faces) > 0, f'ithar_GS1 combined {label} shell has non-positive volume'
+    for name in ('ithar_GS1_drive', 'ithar_GS1_drive_light'):
+        ob = by_name[name]
+        assert ob.get('grp') == 'E1' and ob.get('machine') == 1 and ob.get('part_kind') == 'engine', name
+    s1_names = [n for n in sorted(by_name) if n.startswith('ithar_GS1_S1')]
+    assert len(s1_names) == 9, s1_names
+    for name in s1_names:
+        ob = by_name[name]
+        assert (ob.get('grp') == 'S1' and ob.get('machine') == 1
+                and ob.get('part_kind') == 'gun' and ob.get('gun_fixed') == 1), name
+    print(f'PASS ithar_GS1: hybrid_exterior={len(objs)} light_objs={len(light_objs)} '
+          f'hull_islands={hull_islands} trim_tris=0', flush=True)
+
+
 def _check_carrier_joins(objs):
     """Test all twelve cuts inside the E1 roll and their bow and bay contacts."""
     roll = next(o for o in objs if o.name == 'E1_outer_roll')
@@ -767,6 +844,10 @@ def check_scene(identity):
         if code == 'ithar_GA1':
             assert not trim_objs, 'the surface grid must not add physical fixture geometry'
             _check_carrier_hybrid(sc, objs, scale)
+            return
+        if code == 'ithar_GS1':
+            assert not trim_objs, 'the surface grid must not add physical fixture geometry'
+            _check_sliver_hybrid(sc, objs, scale)
             return
         if code == 'ithar_GW4':
             _check_bomber_joins(sc)
@@ -990,6 +1071,28 @@ def main():
                     assert abs(np.linalg.norm(row['normal']) - 1.0) < 1e-4, (code, name, row)
             total += len(actual)
             print(code, 'I16-HYBRID Stage 7 projected verified', len(actual),
+                  'ARC=PASS SWEEP=PASS CLASH=PASS weapon_match=PASS', flush=True)
+            check_scene(identity)
+            continue
+        if code == 'ithar_GS1':
+            # BASE (253e4d7b) predates the Ryan-approved I14-HYBRID sculpt. Keep exact hardpoint
+            # key-set and weapon/engine/core frame parity against BASE while enforcing zero
+            # clashes/arc/sweep faults and >= 0.030 G breach clearance on the hybrid surface.
+            assert not any(values[k] for k in ('CLASH', 'ARC', 'SWEEP')), (code, fit['counts'])
+            assert abs(values['scale'] * I14_HYBRID_UNITS - 1.0) < 1e-6, values['scale']
+            assert abs(values['length'] - I14_HYBRID_UNITS) < 1e-4, values['length']
+            assert len(values['lines']) == 1 and len(values['seams']) == 1
+            assert len(values['points']) == 8 and len(values['hp']['engines']) == 1
+            assert len(values['hp']['muzzles']) == 3 and not values['hp']['bays']
+            assert len(values['guns']) == 1 and values['guns'][0][0] == 'S1'
+            for name in I14_HYBRID_PINNED_FRAMES:
+                got_row, exp_row = actual[name], expected[name]
+                for field in ('p', 'fwd', 'up'):
+                    assert np.allclose(got_row[field], exp_row[field], atol=1e-4), (code, name, field, got_row, exp_row)
+            breach = actual['hp_breach_0']
+            assert breach['clear'] >= 0.030 and abs(np.linalg.norm(breach['normal']) - 1.0) < 1e-4, (code, breach)
+            total += len(actual)
+            print(code, 'I14-HYBRID Stage 7 projected verified', len(actual),
                   'ARC=PASS SWEEP=PASS CLASH=PASS weapon_match=PASS', flush=True)
             check_scene(identity)
             continue

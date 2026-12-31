@@ -1,16 +1,22 @@
-"""GS1, the Glasswright sliver (data.js i_wisp, Frigate). Issue 1415, Ryan's Nov 16 pick R2a
-(contrib/muse/design/glasswright_family_2026_11/frigate.md): two ribbons twisting round each other, fused at the bow and the
-stern, pressed together along most of the length, with a short glowing cleft amidships.
+"""GS1 Sliver, I14-HYBRID. Ryan's 2C silhouette and 3A steering optics.
 
-Built in the R337 finish on the shared Glasswright kit (tools/blender/kits/ithar: parts.py, stack.py, hull.py): opaque
-reflective pearl ribbons with silver edges over glowing amber, violet and green mosaic; the cleft holds seafoam stored light.
-Nothing is see-through. Replaces the Nov 1 hull I14_23 (R368).
-  python THIS_FILE review TEMP_OUT            (or blender -b -P THIS_FILE -- review TEMP_OUT)
-  python THIS_FILE layout TEMP_OUT docs/ship_pipeline/build_sheets/ithar_GS1
+Eight silver arches gather at twelve triple clasps over inset diamond panes.
+A single shard mount has three hollow-ground needles. All exit coordinates
+are in the original sheet frame (+X bow, +Y port, +Z crown). The split
+galleries and ten fitted rooms keep the original seven-point shatter line.
+The solid glass already includes its inner surface. The adjacent frame
+shell is closed, so its rim-only modifier cannot add a second liner.
 """
+
 import math
 from pathlib import Path
 import sys
+
+try:
+    import numpy as np
+except ModuleNotFoundError:
+    np = None  # Plain Python reads the weapon list without loading geometry.
+
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[4]
@@ -24,14 +30,41 @@ LENGTH = 6.5
 GAME_SHIP = 'i_wisp'
 GAME = 'data.js i_wisp (Frigate); CLS_LEN Frigate = 6.5, SHIP_K 1.6 = 10.4 on the board'
 BEAUTY = 'contrib/muse/design/glasswright_family_2026_11/img/frigate_sliver_r2a.webp'
-SHEET = dict(version=1, round='R337 / issue 1415', date='2026-11-20', stage='blockout + paint preview')
+SHEET = dict(version=2, round='I14-HYBRID 2C', date='2026-12-30', stage='hybrid sculpt')
 CAMERA = dict(az=300.0, el=40.0, roll=12.0, scale=31.0)
 CLOSE = dict(daz=10, del_=8, scale=0.55, target=(0.05, 0, 0.02))
-COMPARE_NOTE = ['Two pearl ribbons twist round each other, fused at bow and stern; a short seafoam cleft amidships.',
-                'Opaque: the sketch\'s clear glass is now pearl over glowing panels (R337). Three shard needles at the bow.']
-SIDE_NOTE = 'One long axis, about 4.6 to 1; the two lobes twist about 150 degrees bow to stern.'
-INSIDE_NOTE = 'Two shaped glass decks, open annealed frames and three braided light cores, cut at the break line.'
+COMPARE_NOTE = ['Paired silver ribbons over diamond glass, with three clasps at each meeting.',
+                'A long split prow carries three veined shard emitters.']
+SIDE_NOTE = 'Four almond steering optics, one fluted stern drive and a tapered bow.'
+INSIDE_NOTE = 'Ten annealed rooms, two decks and three light guides divide at the aft fracture.'
+SKIN = 0.02
+HYBRID_FILES = (
+    'i14_hybrid/glass.npz',
+    'i14_hybrid/ribbons.npz',
+    'i14_hybrid/fittings.npz',
+    'i14_hybrid/rooms.npz',
+)
+ZONES = ('gw_pearl', 'gw_silver', 'gw_mosaic', 'gw_light', 'gw_smoke', 'gw_lance', 'gw_in_frame', 'gw_in_amber',
+ 'gw_in_socket', 'gw_in_violet', 'gw_in_green', 'gw_in_light')
+JETS = (((-1.8999999762, 0.325373441, 0.0), (-0.18087825179100037, 0.8459076881408691, 0.5017204880714417)),
+ ((-1.8999999762, -0.325373441, 0.0), (-0.18087825179100037, -0.8459076881408691, -0.5017204880714417)),
+ ((1.5, 0.351881355, 0.0), (0.19279997050762177, 0.8591507077217102, -0.47401291131973267)),
+ ((1.5, -0.351881355, 0.0), (0.19279997050762177, -0.8591507077217102, 0.47401291131973267)))
+BREACH = (0.35, 0.5724878214, 0.4726971102)
+BOARDS = ((-2.2, 0.2660982703, 0.0), (1.2, -0.4204450727, 0.0))
+DRIVE = {'radius': 0.2322, 'width': 0.4644, 'height': 0.4752, 'recess': 0.0837, 'inner_r': 0.1215}
+ROOMS = (('gw_crew_01', 'crew', (-1.996, -1.714), (-0.232916891, 0.139750135), (0.161742309, 0.238138531)),
+ ('gw_engroom_01', 'engroom', (-1.996, -1.714), (-0.139750135, 0.232916891), (-0.238138531, -0.176241027)),
+ ('gw_crew_02', 'crew', (-1.506, -1.236), (-0.333607873, 0.111202624), (0.173279207, 0.284239043)),
+ ('gw_engroom_02', 'engroom', (-1.506, -1.236), (-0.111202624, 0.333607873), (-0.284239043, -0.189700742)),
+ ('gw_machineryp_10', 'machinery', (-0.664, 0.225), (0.180625852, 0.513099405), (-0.048175927, 0.030615081)),
+ ('gw_machinerys_10', 'machinery', (-0.664, 0.225), (-0.513099405, -0.180625852), (-0.048175927, 0.030615081)),
+ ('gw_crew_10', 'crew', (-0.664, 0.225), (-0.543683816, -0.341382861), (0.182135057, 0.240635057)),
+ ('gw_crew_11', 'crew', (0.277, 1.166), (0.151462753, 0.389475651), (0.17965876, 0.262001616)),
+ ('gw_magazine_11', 'magazine', (0.277, 1.166), (-0.389475651, -0.151462753), (-0.264624335, -0.197143554)),
+ ('gw_crew_12', 'crew', (1.374, 1.796), (-0.128668243, 0.214447071), (0.159543404, 0.219254646)))
 
+# Original section helpers for the fitted room envelope and the sheet tools.
 XS, XB = -2.95, 2.85          # the fused stern and bow of the twisted body
 W = 0.70                      # half beam at the widest
 CLEFT = (-1.25, 1.15)         # the short cleft amidships
@@ -117,48 +150,170 @@ def light(x, a):
     return max(0.7 * groove, min(1.0, wide) * cleft(x) ** 0.6)
 
 
+def payload(path):
+    """[object] of one payload: name, points, triangles, paint zones, hard edges, and the opening move of an iris"""
+    if np is None:
+        raise RuntimeError('building the GS1 sheet needs numpy')
+    with np.load(Path(__file__).with_name(path.split('/')[0]) / path.split('/')[1], allow_pickle=False) as d:
+        return [dict(name=str(n), **{k: d[k + str(i)] for k in ('v', 'f', 'z', 'e', 'open') if k + str(i) in d.files})
+                for i, n in enumerate(d['names'])]
+
+
+def field(me, name, values, kind='FLOAT'):
+    key = {'FLOAT': 'value', 'FLOAT_VECTOR': 'vector', 'FLOAT_COLOR': 'color'}[kind]
+    me.attributes.new(name, kind, 'POINT').data.foreach_set(key, np.ascontiguousarray(values, dtype=np.float32).ravel())
+
+
+def marble(p, seed=2.0):
+    """(colour, glow) of the poured glass behind the ribs: amber, violet, green and blue currents folded through each other and
+    drawn out along the ship, deep at the ribs and warm in the heart of a pane"""
+    noise, st = hk('blown_body').value_noise, hk('stack')
+    deep, hot = (np.array([st.TONES[n][k] for n in st.PALETTE], float) for k in (0, 1))
+    deep += (np.array([0.020, 0.018, 0.026]) - deep) * 0.35                      # smoked
+    share = np.asarray(st.WEIGHTS, float) / sum(st.WEIGHTS)
+    mid = np.cumsum(share) - share / 2
+    q = p * [0.45, 1.0, 1.0]
+    q = q + 0.55 * np.stack([noise(q, 0.55, seed + k * 7.3) - 0.5 for k in range(3)], 1)
+    u = np.mod(1.17 * noise(q, 0.6, seed + 31.0) + 0.33 * noise(q, 0.22, seed + 53.0) - 0.25 + 0.03 * p[:, 0], 1.0)
+    j = np.searchsorted(mid, u) % len(mid)
+    i = (j - 1) % len(mid)
+    t = np.mod(u - mid[i], 1.0) / np.mod(mid[j] - mid[i], 1.0)
+    t = (t * t * (3 - 2 * t))[:, None]
+    heart = 0.35 + 0.65 * noise(p, 0.9, seed + 91.0)
+    glow = 0.05 + 0.24 * heart * (0.55 + 0.45 * noise(p, 0.045, seed + 77.0))
+    lit = (glow ** 1.5)[:, None]
+    tone = lambda k: deep[k] + (hot[k] - deep[k]) * lit
+    return (tone(i) * (1 - t) + tone(j) * t) * (0.45 + 0.55 * np.sqrt(heart))[:, None], glow
+
+
+def paint(me, p, zones, keep_out):
+    """the paint stack's fields, one continuous set over the whole ship. gw_lattice 1 asks for the prism grade on the glass (0 in
+    the galleries); the corner field wraps once round each section"""
+    n = len(p)
+    field(me, 'gw_along', (p[:, 0] - XS) / (XB - XS))
+    field(me, 'gw_across', np.arctan2(p[:, 2], np.abs(p[:, 1])) / math.pi)
+    field(me, 'gw_blown', np.ones(n))
+    field(me, 'gw_smooth', np.ones(n))
+    if 'gw_mosaic' in zones:
+        rgb, glow = marble(p)
+        field(me, 'gw_tint', np.column_stack((rgb, np.ones(n))), 'FLOAT_COLOR')
+        field(me, 'gw_glow', glow)
+        field(me, 'gw_lattice', np.zeros(n) if keep_out else np.ones(n))
+        field(me, 'gw_along_cell', (p[:, 0] - XS) * 24 / (XB - XS))
+        # Interpolate across the wrap on the short arc of each triangle.
+        loops = np.empty(len(me.loops), dtype=np.int32)
+        me.loops.foreach_get('vertex_index', loops)
+        angle = np.arctan2(p[:, 2], p[:, 1])[loops].reshape(-1, 3)
+        phase = np.unwrap(angle.astype(float), axis=1) * (8 / math.pi)
+        attr = me.attributes.new('gw_around_cell', 'FLOAT', 'CORNER')
+        attr.data.foreach_set('value', phase.ravel().astype(np.float32))
+
+
+def lay(K, ob, xyz=None, grp='hull', role='hull', name=None):
+    """one payload object as a sheet object, its triangles exactly as authored"""
+    v, f, zone = ob['v'], ob['f'], ob['z']
+    xyz = np.asarray(v if xyz is None else xyz, np.float32)
+    used, slot = np.unique(zone, return_inverse=True)
+    inside = role == 'interior'
+    made = K._obj(name or CODE + '_' + ob['name'] if not inside else ob['name'], xyz.tolist(), f.tolist(), ZONES[used[0]], inside=inside,
+                  smooth=True, grp=grp, role=role, recalc_normals=False)
+    me = made.data
+    co, corner = np.empty(xyz.size, np.float32), np.empty(f.size, np.int32)
+    if len(me.vertices) == len(v) and len(me.loops) == f.size:
+        me.vertices.foreach_get('co', co)
+        me.loops.foreach_get('vertex_index', corner)
+    if not np.array_equal(co, xyz.ravel()) or not np.array_equal(corner, f.ravel()):
+        raise ValueError('GS1: Blender repaired the mesh of ' + ob['name'])
+    for k in used[1:]:
+        me.materials.append(hk('hull').mat_of(ZONES[k]))
+    me.polygons.foreach_set('material_index', slot.reshape(-1).astype(np.int32))
+    ends = np.empty(2 * len(me.edges), np.int32)
+    me.edges.foreach_get('vertices', ends)
+    ends, hard = np.sort(ends.reshape(-1, 2).astype(np.int64), 1), ob['e'].astype(np.int64)
+    me.edges.foreach_set('use_edge_sharp', np.isin(ends[:, 0] * len(v) + ends[:, 1], hard[:, 0] * len(v) + hard[:, 1]))
+    if inside:
+        import interior_kit
+        interior_kit.box_uv(made, interior_kit.TILE * LENGTH)
+        made['interior_kit'], made['wreck_skin_ratio'] = 3, SKIN / LENGTH
+        for m in me.materials:
+            m.node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.0
+        return made
+    if used[0] != ZONES.index('gw_light'):
+        paint(me, v, {ZONES[k] for k in used}, grp == 'bays')
+    if grp in ('E1', 'S1'):
+        made['machine'], made['part_kind'] = 1, 'engine' if grp == 'E1' else 'gun'
+        if grp != 'E1':
+            made['gun_fixed'] = 1
+    return made
+
+
+def still(ob):
+    """keep every authored triangle: the bake's clean-up passes leave an object with a modifier alone, and the surface is triangles
+    already, so this changes nothing else"""
+    ob.modifiers.new(name='GS1 authored triangles', type='TRIANGULATE')
+
+
+
 def build(K):
     hl = hk('hull')
-    gw = hk('parts')
     hl.material_setup(CODE, LENGTH)
-    f = field()
-    core = hl.mosaic_core(K, CODE + '_mosaic_core', skin, XS, XB, f.gap_of, nu=160, nv=128, thick=0.02, seed=3)   # R431: no seafoam wash in the cleft, the glass is the same colours all round
-    K.mass('Twisted mosaic core', core, 'opaque glowing stained-glass mosaic',
-           note='Two lobes twisting round each other, fused at both ends; the cleft shows the same coloured glass (R431). Never see-through.')
+    K.interior_kit_off = True
+    for i, path in enumerate(HYBRID_FILES):
+        for ob in payload(path):
+            key = ob['name']
+            grp = 'E1' if key.startswith('drive') else 'S1' if key.startswith('S1') else 'hull'
+            role = ('hull', 'hull', 'mount', 'interior')[i]
+            made = lay(K, ob, grp=grp, role=role)
+            if key == 'frame_feet':
+                shell = made.modifiers.new(name='shell', type='SOLIDIFY')
+                shell.thickness, shell.offset = SKIN, -1.0
+                shell.use_rim = shell.use_rim_only = True
+                shell.use_even_offset = False
+            elif i != 3:
+                still(made)
+            if key == 'mosaic_core':
+                made['closed_packet_skin'] = True
+                K.mass('Diamond glass', made, 'smoked inner glass and bright cut panes', note='The closed inner wall encloses the gallery.')
+            if key.endswith('_light'):
+                made['emissive_zone'] = 'gw_light'
     K.mark('flowing_hull', 'hull', ['bevel', 'step', 'overhang'])
-    hl.i8_shell(K, skin, f, XS + 0.08, XB - 0.10, 'gs1', scale=S, leaves=8, seed=4, width=1.12)
-    hl.shard_cluster(K, 'S1', (2.50, 0.0, 0.0), 0.75, 0.085, spread=0.075)
-    hl.stern_drive(K, 'E1', (XS + 0.22, 0.0, 0.0), 0.27)
-    breaks = (-0.95,)
-    breach_x = (0.35,)
-    # issue 3950: the decks' edge margin (s, deck width only; frames, light cores and rooms keep the envelope). At the
-    # kit's 1.0 every deck span ran out through the twisted lobes' inner glass toward bow and stern, so the interior
-    # kit's skin fit baked away each deck's solidify and the sheet contract found 0 skin modifiers. At 2.0 three of the
-    # four spans sit inside the glass whole and keep their real thickness; the lower forward span still meets the
-    # cleft's notch and is fitted there as before.
-    hl.insides(K, half_w, half_h, XS + 0.45, XB - 0.55, breaks, breach_x, decks=(-0.35, 0.3), frames=6, s=2.0)
-    hk('rooms').rooms(K, half_w, half_h, XS + 0.45, XB - 0.55, breaks, breach_x, decks=(-0.35, 0.3), frames=6)   # rooms (Ryan, Nov 23)
-    K.armour('annealed outer glass', 0.02, 'actual shell thickness; layered blown glass, no armour plates')
-    hl.ragged_break(K, 'B1', breaks[0], 1.6, 'ragged shatter path aft of the cleft; the shard needles and the stern optic stay whole')
-    K.point('core', 'hp_core', (-0.3, 0, 0.0))
-    K.point('breach', 'hp_breach_0', skin(breach_x[0], theta(breach_x[0]) + 0.40), side='port', section='mid')
-    for i, (x, a, side) in enumerate(((-1.9, 0.0, 'port'), (-1.9, math.pi, 'stbd'), (1.5, 0.0, 'port'), (1.5, math.pi, 'stbd'))):
-        hl.rcs_vent(K, 'hp_rcs_%d' % i, skin, x, a, side, radius=0.048)
-    for i, (x, a, side) in enumerate(((-1.9, 0.0, 'port'), (1.5, math.pi, 'stbd'))):
-        K.point('board', 'hp_board_%d' % i, skin(x - 0.3, a), side=side)
-    hk('identity').apply_ribbons(K, core)
-    K.colour('opaque pearl ribbons, silver edges', XB, XS, 'eight long ribbons over the twisted core, two bracketing each lobe\'s crest')
-    K.colour('amber, violet, green mosaic panels', XB, XS, 'the core between the ribbons; glows from within')
-    K.colour('soft white bloom', XS + 0.2, XS - 0.2, 'stern drive optic, no flame')
-    K.change('Opaque pearl ribbons over a glowing mosaic core instead of the sketch\'s clear glass',
-             'R337 (Ryan, Nov 19): the Glasswright finish is opaque reflective pearl with glowing stained-glass panels; nothing see-through.')
-    K.change('The cleft is a short deep groove over a core of seafoam stored light, not an opening through the ship',
-             'Nothing see-through; the pick asks for a short glowing cleft with the ribbons pressed together elsewhere.')
-    K.change('The lobes stay level amidships and turn about 77 degrees each way toward bow and stern',
-             'Keeps one clear long axis and a leaf outline from above at the battle camera (the small-hull habit, frigate.md).')
-    K.change('Shard F is three short drawn needles grown from the bow on the centreline',
-             'The sketch\'s bow spikes; data.js shard fires three shots, one per needle; grown, never a tube or a crystal.')
-    K.change('One stern drive optic with a white bloom and a rose-cut face', 'Family language (CD5); no flame.')
+
+    optic = hl.own_part()
+    tips = [(0.75, 0.075 * math.cos(math.pi / 2 + i * math.tau / 3),
+             0.075 * math.sin(math.pi / 2 + i * math.tau / 3)) for i in range(3)]
+    optic.fit = dict(pivot=('p', (0.75, 0, 0)), reach=0.06, radius=0.16,
+                     muzzles=[('p', tip) for tip in tips], aim=('d', (1, 0, 0)))
+    K.gun('S1', (2.50, 0, 0), 0, cal=0.05, blen=0.75, fixed=True, slot='F', weapon='shard',
+          part=optic, inv=['bow_shards'], band=(0, 5, 10), note='Three fixed shard tips, firing forward.')
+    K.built[-1].update(detailed=True, subs=['hollow grinds', 'silver petals', 'light wells'])
+    at = (-3.0054, 0, 0)
+    K.features.append(dict(id='E1', kind='engine', what='fluted stern optic', count=1, pos=at, exit=at,
+                           shape='optic', aspect=0.977273, aim=(180, 0), src='picture', note='One concentric lens.',
+                           inv=['stern_drive'], **DRIVE))
+    K.fitdata.append(dict(id='E1', kind='engine', cones=[dict(apex=at, dir=(-1, 0, 0), r0=DRIVE['radius'],
+                                                               half=10, length=LENGTH * 0.2)]))
+    K.built.append(dict(id='E1', kind='engine', inv=['stern_drive'], shaped=True, detailed=True,
+                        subs=['flutes', 'rose cut', 'lens rings']))
+    K.point('core', 'hp_core', (-0.3, 0, 0))
+    K.point('breach', 'hp_breach_0', BREACH, side='port', section='mid')
+    for i, (p, direction) in enumerate(JETS):
+        K.point('rcs', 'hp_rcs_%d' % i, p, side='port' if i % 2 == 0 else 'stbd',
+                mouths=[p], mouth_dir=direction, radius=0.048)
+    for i, p in enumerate(BOARDS):
+        K.point('board', 'hp_board_%d' % i, p, side='port' if i == 0 else 'stbd')
+    for z in (-0.35, 0.30):
+        K.inside.append(dict(kind='deck', name='annealed deck %g' % z, x=(-2.5, 2.3), z=z, note='Split at B1.'))
+    for x in (-2.1, -1.61, 1.27, 1.90):
+        K.inside.append(dict(kind='bulkhead', name='frame %g' % x, x=x, note='Open frame.'))
+    for name, role, x, y, z in ROOMS:
+        K.inside.append(dict(kind='space', name=name, x=x, y=y, z=z, mat='layered glass and light', note=role))
+    K.armour('annealed outer glass', SKIN, 'Closed wall behind the prismatic panes.')
+    hl.ragged_break(K, 'B1', -0.95, 1.6, 'Aft shatter path through the two split decks.')
+    K.colour('silver ribbons', XB, XS, 'four pairs of arches with triple clasps')
+    K.colour('stained glass', XB, XS, 'the diamond field behind the silver')
+    K.change('Double ribs gather at twelve triple clasps', '2C combines the wide arcs and the finer woven field.')
+    K.change('Twelve crystals in four almond bezels', '3A keeps the Ark steering optics on the original jet axes.')
+    K.change('Six veins on each hollow-ground tip', 'Each needle ends at its original shot origin.')
 
 
 if __name__ == '__main__':
