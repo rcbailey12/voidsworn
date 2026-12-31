@@ -163,6 +163,7 @@ func _run() -> void:
 	_check_4321(m)
 	_check_4325()
 	_check_p5_08()
+	_check_p5_02_arm1()
 	m.call("play_map", 2)
 	_step(m, 4.0)
 	_ok(String(m.call("state")["mode"]) == "map", "back to the map after a sting")
@@ -754,3 +755,33 @@ func _check_p5_08() -> void:
 	f.call("release")
 	_ok(not bool(f.get("_preview_chain")) and is_zero_approx(float(f.get("_single_base"))) and (f.get("_old") as Array).is_empty() and (f.get("_streams") as Dictionary).is_empty(), "P5-08 release clears state")
 	f.free()
+
+
+func _check_p5_02_arm1() -> void:
+	var f: Node = Player.new()
+	root.add_child(f); f.set_process(false)
+	_ok(is_equal_approx(Player.RESULT_FADE_OUT, 0.35) and is_equal_approx(Player.FADE_IN, 2.5) and is_equal_approx(Player.TRANSITION_FADE_S, 0.4), "P5-02 constants")
+	for row: Array in [["boss_win", true, true, "sting_champion"], ["win", false, true, "sting_victory"], ["loss", false, false, "sting_lose"]]:
+		f.call("play_battle", "sunward", "chorus", bool(row[1])); f.call("set_intensity", 1.0); f.set("_ival", 1.0); _step(f, 3.0)
+		var started: bool = bool(f.call("victory", bool(row[1])) if bool(row[2]) else f.call("defeat"))
+		var sp: AudioStreamPlayer = f.get("_sting")
+		var hot: AudioStreamPlayer = f.get("_hot")
+		f.call("_process", 0.175)
+		var g_mid: float = float(f.get("_battle_gain"))
+		var rel_mid: float = hot.volume_db - float(f.get("_hot_db")); f.call("_process", 0.175)
+		var g_end: float = float(f.get("_battle_gain")); f.call("_process", 0.05)
+		_ok(started and sp.playing and sp.stream == f.call("_stream", str(row[3]), false) and is_equal_approx(g_mid, 0.5) and absf(rel_mid - linear_to_db(sqrt(0.5))) < 0.25
+			and g_end <= 1e-4 and not (f.get("_calm") as AudioStreamPlayer).playing and not hot.playing and not (f.get("_bed") as AudioStreamPlayer).playing,
+			"P5-02 %s 0.35s fade (mid=%.2fdB end=%.4f)" % [str(row[0]), rel_mid, g_end])
+	for dest: String in ["map", "yard"]:
+		f.call("play_battle", "sunward", "meridian", false); _step(f, 3.0); f.call("play_" + dest, 1); f.call("_process", Player.FADE_IN * 0.5)
+		var mid_g: float = float(f.get("_battle_gain")); _step(f, Player.FADE_IN * 0.5 + 0.1)
+		_ok(is_equal_approx(mid_g, 0.5) and is_equal_approx(float(f.get("_battle_fade_dur")), Player.FADE_IN) and not (f.get("_calm") as AudioStreamPlayer).playing,
+			"P5-02 battle->%s keeps 2.50s fade (mid=%.3f)" % [dest, mid_g])
+	f.call("play_battle", "sunward", "chorus", true); _step(f, 3.0); f.call("victory", true); f.call("carry_sting_on_continue"); f.call("play_map", 1); f.call("_process", 0.40)
+	_ok((f.get("_sting") as AudioStreamPlayer).playing and not (f.get("_calm") as AudioStreamPlayer).playing and not (f.get("_hot") as AudioStreamPlayer).playing, "P5-02 carry sting clears battle in 0.35s")
+	f.call("set_on", false); _ok(not bool(f.call("victory", false)), "P5-02 music off returns false")
+	f.call("set_on", true); f.call("set_master", 0.0); _ok(not bool(f.call("victory", true)), "P5-02 muted master returns false"); f.call("set_master", 1.0)
+	var stings: Dictionary = (f.get("man") as Dictionary)["stings"]
+	var sv: String = str(stings["victory"]); stings["victory"] = ""; _ok(not bool(f.call("victory", false)), "P5-02 missing sting returns false"); stings["victory"] = sv
+	f.call("release"); _ok(is_equal_approx(float(f.get("_battle_fade_dur")), Player.FADE_IN), "P5-02 release resets _battle_fade_dur"); f.free()

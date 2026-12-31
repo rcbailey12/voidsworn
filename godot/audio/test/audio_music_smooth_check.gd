@@ -217,6 +217,39 @@ func _check_music_handoff_and_fade_in() -> void:
 		"stop(0.0) stops active players and clears all _old fading players immediately")
 	await process_frame
 	_check(m.get_child_count() == 4, "only the 4 persistent AudioStreamPlayer slots remain after stop(0.0) (%d)" % m.get_child_count())
+	# 5. P5-02 Arm 1: result stings fade outgoing battle stems over 0.35 s; non-sting exits keep FADE_IN = 2.50 s.
+	_check(is_equal_approx(Music.RESULT_FADE_OUT, 0.35) and is_equal_approx(Music.FADE_IN, 2.5), "RESULT_FADE_OUT is 0.35 s and FADE_IN stays 2.50 s")
+	for row: Array in [["boss victory(true)", true, true], ["ordinary victory(false)", false, true], ["defeat()", false, false]]:
+		m.play_battle("sunward", "chorus", bool(row[1])); m.set_intensity(1.0); m.set("_ival", 1.0); _step(m, Music.FADE_IN + 0.1)
+		var ok_s: bool = bool(m.victory(bool(row[1])) if bool(row[2]) else m.defeat())
+		_step(m, Music.RESULT_FADE_OUT * 0.5)
+		var g_mid: float = float(m.get("_battle_gain"))
+		var hot: AudioStreamPlayer = m.get("_hot")
+		var mid_rel: float = hot.volume_db - float(m.get("_hot_db"))
+		_step(m, Music.RESULT_FADE_OUT * 0.5)
+		var g_35: float = float(m.get("_battle_gain"))
+		_step(m, 0.05)
+		_check(ok_s and (m.get("_sting") as AudioStreamPlayer).playing and is_equal_approx(g_mid, 0.5) and absf(mid_rel - want_mid) < 0.25
+			and g_35 <= 1e-4 and not (m.get("_calm") as AudioStreamPlayer).playing and not hot.playing and not (m.get("_bed") as AudioStreamPlayer).playing,
+			"%s fades battle stems over 0.35 s (mid=%.2f dB, end=%.4f)" % [str(row[0]), mid_rel, g_35])
+	for dest: String in ["map", "yard"]:
+		m.play_battle("sunward", "meridian", false); _step(m, Music.FADE_IN + 0.1)
+		if dest == "map": m.play_map(1)
+		else: m.play_yard(1)
+		_step(m, Music.FADE_IN * 0.5)
+		var g_non: float = float(m.get("_battle_gain"))
+		_step(m, Music.FADE_IN * 0.5 + 0.1)
+		_check(is_equal_approx(g_non, 0.5) and is_equal_approx(float(m.get("_battle_fade_dur")), Music.FADE_IN) and not (m.get("_calm") as AudioStreamPlayer).playing,
+			"non-sting battle -> %s preserves FADE_IN = 2.50 s (mid=%.3f)" % [dest, g_non])
+	m.play_battle("sunward", "chorus", true); _step(m, Music.FADE_IN + 0.1); m.victory(true); m.carry_sting_on_continue(); m.play_map(1); _step(m, 0.40)
+	_check((m.get("_sting") as AudioStreamPlayer).playing and not (m.get("_calm") as AudioStreamPlayer).playing and not (m.get("_hot") as AudioStreamPlayer).playing,
+		"carry_sting_on_continue keeps sting alive while battle clears in 0.35 s")
+	sting_done.clear()
+	m.set_on(false); _check(not bool(m.victory(false)), "music off victory returns false")
+	m.set_on(true); m.set_master(0.0); _check(not bool(m.victory(true)), "muted master victory returns false")
+	m.set_master(1.0); m.stop(2.0)
+	_check(sting_done == ["victory", "victory"] and is_equal_approx(float(m.get("_battle_fade_dur")), Music.FADE_IN),
+		"music off/muted emits sting_finished and stop() resets _battle_fade_dur")
 	m.release()
 	m.free()
 	await process_frame

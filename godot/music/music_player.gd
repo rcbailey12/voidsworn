@@ -27,6 +27,7 @@ const BUS := "music"
 const MUSIC_LIFT_DB := 0.9
 const SMOOTH := 1.6          # seconds, time constant of the intensity follower
 const FADE_IN := 2.5
+const RESULT_FADE_OUT: float = 0.35
 const XFADE := 3.0           # seconds for a map or title change
 const YARD_XFADE := 2.0      # issue 3525: seconds for shipyard / dry dock crossfade
 const END_FADE_IN := 3.0     # issue 3525: seconds for run-end bed fade-in
@@ -56,6 +57,7 @@ var _carry_sting := false
 var _bed_db := -14.0
 var _battle_gain := 0.0             # 0..1 master fade for the battle group
 var _battle_target := 0.0
+var _battle_fade_dur: float = FADE_IN
 var _min_hot_gain := 0.0            # belongs to the playing stems, including their fade under a sting
 var _single_gain := 0.0
 var _single_target := 0.0
@@ -484,6 +486,8 @@ func _play_single(id: String, mode: String, fade_dur := XFADE, start_pos := 0.0)
 		_carry_sting = false
 	else:
 		_stop_sting()
+	if _mode != "sting":
+		_battle_fade_dur = FADE_IN
 	var menu_mode: bool = mode == "title" or mode == "preview"
 	if id != "" and _single != null and _single.playing and _single.get_meta("id", "") == id:
 		_mode = mode
@@ -669,6 +673,7 @@ func play_battle(player_fac := "", enemy_fac := "", boss := false) -> void:
 	_bed_db += _gain(bed_id)
 	_battle_gain = 0.0
 	_battle_target = 1.0
+	_battle_fade_dur = FADE_IN
 
 
 func _flavour(fac: String) -> Dictionary:
@@ -800,6 +805,7 @@ func carry_sting_on_continue() -> void:
 func _sting_play(kind: String, slot := "") -> bool:
 	_stop_sting()
 	_battle_target = 0.0
+	_battle_fade_dur = RESULT_FADE_OUT
 	_boss = false
 	_retreat_calm = false
 	_fade_out_single(1.2)
@@ -858,6 +864,7 @@ func stop(dur := 2.0) -> void:
 	else:
 		_fade_out_single(dur)
 	_battle_target = 0.0
+	_battle_fade_dur = FADE_IN
 	_boss = false
 	_retreat_calm = false
 	_ending = false
@@ -893,6 +900,7 @@ func release() -> void:
 	_boss = false
 	_retreat_calm = false
 	_min_hot_gain = 0.0
+	_battle_fade_dur = FADE_IN
 	_ending = false
 	_accents.clear()
 	_mode = ""
@@ -910,7 +918,8 @@ func _process(dt: float) -> void:
 	var rise := SMOOTH if _accents.is_empty() else 0.55
 	var k := dt / (rise if target > _ival else SMOOTH * 2.5)
 	_ival += (target - _ival) * clampf(k, 0.0, 1.0)
-	_battle_gain = _approach(_battle_gain, _battle_target, dt / FADE_IN)
+	var battle_dur: float = _battle_fade_dur if _battle_target < _battle_gain else FADE_IN
+	_battle_gain = _approach(_battle_gain, _battle_target, dt / maxf(battle_dur, 1e-4))
 	var battle_env := equal_power_in(_battle_gain)
 	var hot := maxf(_min_hot_gain, smoothstep(LO, HI, _ival))
 	# Paired mixes carry the same music (phase-locked linear blend). At full intensity, only the full mix is audible.
