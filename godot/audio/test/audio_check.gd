@@ -73,10 +73,12 @@ class LaterFxStub extends Node:
 	var now := 0.0
 	var queue: Array = []
 	var auto_step: bool = true
+	var fail_nova: bool = false
 	var booked: Array[float] = []
 	func later(at: float, fn: Callable) -> void:
 		booked.append(at); queue.append({"at": at, "fn": fn})
 	func nova(_id: String, _p: Vector3, pace: float = 1.0) -> float:
+		if fail_nova: return -1.0
 		var impact: float = now + 0.85 * maxf(pace, 0.01)
 		if auto_step: call_deferred("advance", impact)
 		return impact
@@ -893,8 +895,13 @@ func _battle_audio_polish_4281(s: Sfx) -> void:
 	var log_events: Array = []
 	var spy := func(n: String, o: Dictionary) -> void:
 		var c_pri: int = int((s.cues[n] as Dictionary).get("pri", 0)) if s.cues.has(n) else 0
+		var vs: Array = s.by_cue.get(n, []) as Array
+		var lv: Dictionary = (vs[-1] as Dictionary) if not vs.is_empty() else {}
+		var st_t: float = float(lv.get("start", 0.0))
 		log_events.append({"cue": n, "gain": float(o.get("gain", 1.0)), "rate": float(o.get("rate", 1.0)),
-			"variant": str(o.get("variant", "")), "pri": int(o.get("pri", c_pri))})
+			"variant": str(o.get("variant", "")), "pri": int(o.get("pri", c_pri)),
+			"has_dur": o.has("duration"), "duration": float(o.get("duration", -1.0)),
+			"fade_dt": float(lv.get("fade_at", INF)) - st_t, "end_dt": float(lv.get("end", 0.0)) - st_t})
 	s.cue_started.connect(spy)
 
 	# Burning deduplicates once per ship per batch (including when status_apply fire follows).
@@ -1207,7 +1214,76 @@ func _daybreak_3beat_5244(s: Sfx, b: PolishBattle, log_events: Array) -> void:
 	b._audio_gen += 1; b._gen += 1; nfx.advance(8.0)
 	await process_frame
 	_ok(queued_n == 1 and _cues_named(log_events, "gun_shell").is_empty() and _cues_named(log_events, "boom_s").is_empty() and _cues_named(log_events, "boom_l").is_empty(), "5244 stale _at_fx callback is suppressed after generation advance")
+	await _daybreak_charge_cap_5313(s, b, nfx, log_events, units, lock_a, nova_ev)
 	s.stop_all(); s.max_voices = orig_max; b.gfx = null; nfx.free(); b.hud = null; hud_ear.free()
+
+
+# Issue 5313 (P5-06 Stage 1): cap marked Daybreak Nova charge duration at bow recoil without altering other cues.
+func _daybreak_charge_cap_5313(s: Sfx, b: PolishBattle, nfx: LaterFxStub, log_events: Array, units: Array, lock_a: Dictionary, nova_ev: Dictionary) -> void:
+	b.gfx = nfx; b.skip = false; nfx.fail_nova = false
+	await _run_nova_5244(s, b, nfx, log_events, units, lock_a, [nova_ev], 1.0, 4.0)
+	var ch_norm: Array = _cues_named(log_events, "charge")
+	var cn: Dictionary = (ch_norm[0] as Dictionary) if not ch_norm.is_empty() else {}
+	_ok(ch_norm.size() == 1 and bool(cn.get("has_dur", false)) and is_equal_approx(float(cn.get("duration", -1.0)), 0.50) and is_equal_approx(float(cn.get("fade_dt", -1.0)), 0.44) and is_equal_approx(float(cn.get("end_dt", -1.0)), 0.55) and nfx.booked.size() == 1 and is_equal_approx(nfx.booked[0], 4.50) and _cues_named(log_events, "gun_shell").size() == 1, "5313 marked Daybreak Normal pace caps charge duration at 0.50 s (fade 0.44 s, end 0.55 s) aligned to recoil")
+	await _run_nova_5244(s, b, nfx, log_events, units, lock_a, [nova_ev, {"t": "hit", "unit": "db", "target": "p1", "weapon": "nova", "hull": 25, "shield": 0}], 1.0, 6.0)
+	var ch_hit: Array = _cues_named(log_events, "charge")
+	var chi: Dictionary = (ch_hit[0] as Dictionary) if not ch_hit.is_empty() else {}
+	_ok(ch_hit.size() == 1 and bool(chi.get("has_dur", false)) and is_equal_approx(float(chi.get("duration", -1.0)), 0.50) and _cues_named(log_events, "gun_shell").size() == 1 and _cues_named(log_events, "boom_l").size() == 1 and _cues_named(log_events, "bass_drop").size() == 1, "5313 marked Daybreak Normal hit keeps 0.50 s charge cap and boom_l + bass_drop")
+	await _run_nova_5244(s, b, nfx, log_events, units, lock_a, [nova_ev], 0.45, 8.0)
+	var ch_fast: Array = _cues_named(log_events, "charge")
+	var cf: Dictionary = (ch_fast[0] as Dictionary) if not ch_fast.is_empty() else {}
+	_ok(ch_fast.size() == 1 and bool(cf.get("has_dur", false)) and is_equal_approx(float(cf.get("duration", -1.0)), 0.225) and is_equal_approx(float(cf.get("fade_dt", -1.0)), 0.165) and is_equal_approx(float(cf.get("end_dt", -1.0)), 0.275) and nfx.booked.size() == 1 and is_equal_approx(nfx.booked[0], 8.225) and _cues_named(log_events, "gun_shell").size() == 1, "5313 marked Daybreak Fast pace caps charge duration at 0.225 s (fade 0.165 s, end 0.275 s)")
+	b.skip = true
+	await _run_nova_5244(s, b, nfx, log_events, units, lock_a, [nova_ev], 1.0, 12.0)
+	var ch_skip: Array = _cues_named(log_events, "charge")
+	var cs: Dictionary = (ch_skip[0] as Dictionary) if not ch_skip.is_empty() else {}
+	_ok(ch_skip.size() == 1 and not bool(cs.get("has_dur", true)) and is_inf(float(cs.get("fade_dt", 0.0))) and _cues_named(log_events, "gun_shell").size() == 1 and _cues_named(log_events, "boom_s").size() == 1, "5313 skip preserves uncapped P1-02 charge behavior")
+	b.skip = false
+	await _run_nova_5244(s, b, nfx, log_events, units, lock_a, [nova_ev], 0.10, 14.0)
+	var ch_min: Array = _cues_named(log_events, "charge")
+	var cm: Dictionary = (ch_min[0] as Dictionary) if not ch_min.is_empty() else {}
+	_ok(ch_min.size() == 1 and not bool(cm.get("has_dur", true)) and is_inf(float(cm.get("fade_dt", 0.0))) and _cues_named(log_events, "gun_shell").size() == 1, "5313 sub-60ms recoil window leaves charge uncapped")
+	for row: Array in [["unmarked_sunward", "db", "sunward", {}], ["chorus_p1", "p1", "chorus", {}], ["h_boss_meridian", "db", "meridian", lock_a], ["d_boss_eclipse", "db", "eclipse", lock_a]]:
+		var test_units: Array = []
+		for u_item: Dictionary in units:
+			var u_copy: Dictionary = u_item.duplicate()
+			if str(u_copy["id"]) == str(row[1]) and str(row[1]) == "db":
+				u_copy["fac"] = str(row[2])
+				u_copy["boss"] = str(row[2]) != "sunward"
+			test_units.append(u_copy)
+		var ev_u: Dictionary = {"t": "ability", "unit": str(row[1]), "ab": "nova", "hex": {"q": 1, "r": 0}}
+		await _run_nova_5244(s, b, nfx, log_events, test_units, row[3] as Dictionary, [ev_u], 1.0, 2.0)
+		var ch_u: Array = _cues_named(log_events, "charge")
+		var cu: Dictionary = (ch_u[0] as Dictionary) if not ch_u.is_empty() else {}
+		_ok(ch_u.size() == 1 and not bool(cu.get("has_dur", true)) and is_inf(float(cu.get("fade_dt", 0.0))) and _cues_named(log_events, "gun_shell").is_empty() and _cues_named(log_events, "boom_l").size() == 1 and _cues_named(log_events, "bass_drop").size() == 1, "5313 %s Nova keeps uncapped charge and #4281 boom_l + bass_drop" % str(row[0]))
+	nfx.fail_nova = true
+	await _run_nova_5244(s, b, nfx, log_events, units, lock_a, [nova_ev], 1.0, 5.0)
+	nfx.fail_nova = false
+	var ch_fail: Array = _cues_named(log_events, "charge")
+	var cfl: Dictionary = (ch_fail[0] as Dictionary) if not ch_fail.is_empty() else {}
+	_ok(ch_fail.size() == 1 and not bool(cfl.get("has_dur", true)) and is_inf(float(cfl.get("fade_dt", 0.0))) and _cues_named(log_events, "gun_shell").size() == 1 and _cues_named(log_events, "boom_s").size() == 1, "5313 negative FX booking keeps uncapped charge and fallback recoil")
+	b.gfx = null; s.stop_all(); s.last.clear(); log_events.clear(); b.user_speed = 1.0; b._sync({"round": 1, "units": units, "locked_blast": lock_a})
+	await b._play_batch({"events": [nova_ev], "view": {"round": 1, "units": units, "locked_blast": {}}})
+	var ch_nofx: Array = _cues_named(log_events, "charge")
+	var cnf: Dictionary = (ch_nofx[0] as Dictionary) if not ch_nofx.is_empty() else {}
+	_ok(ch_nofx.size() == 1 and not bool(cnf.get("has_dur", true)) and is_inf(float(cnf.get("fade_dt", 0.0))) and _cues_named(log_events, "gun_shell").size() == 1 and _cues_named(log_events, "boom_s").size() == 1, "5313 gfx == null fallback keeps uncapped charge and P1-02 recoil + dodge")
+	for ab_name: String in ["surge", "focus", "overburn", "frenzy", "ionpulse", "evasive"]:
+		s.stop_all(); s.last.clear(); log_events.clear()
+		await b._play_event({"t": "ability", "unit": "p1", "ab": ab_name})
+		var ch_ab: Array = _cues_named(log_events, "charge")
+		var cab: Dictionary = (ch_ab[0] as Dictionary) if not ch_ab.is_empty() else {}
+		_ok(ch_ab.size() == 1 and not bool(cab.get("has_dur", true)) and is_inf(float(cab.get("fade_dt", 0.0))) and is_equal_approx(float(cab.get("gain", 0.0)), 0.55), "5313 non-Nova %s keeps uncapped charge at gain 0.55" % ab_name)
+	for dur_spec: Array in [[0.50, 0.44, 0.55], [0.225, 0.165, 0.275]]:
+		var lim: float = float(dur_spec[0]); var f_exp: float = float(dur_spec[1]); var e_exp: float = float(dur_spec[2])
+		var dur_ok: bool = true
+		for _k: int in 6:
+			s.stop_all(); s.last.clear(); log_events.clear()
+			s.play("charge", {"pos": Vector3.ZERO, "duration": lim})
+			var cv: Array = _cues_named(log_events, "charge")
+			var cvi: Dictionary = (cv[0] as Dictionary) if not cv.is_empty() else {}
+			dur_ok = dur_ok and cv.size() == 1 and is_equal_approx(float(cvi.get("fade_dt", -1.0)), f_exp) and is_equal_approx(float(cvi.get("end_dt", -1.0)), e_exp)
+		_ok(dur_ok, "5313 charge duration %.3f holds fade_at/end across pitch jitter" % lim)
+	b.gfx = nfx
 
 
 func _audio_exits(restart: bool) -> void:
