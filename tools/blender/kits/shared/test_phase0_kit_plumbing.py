@@ -1,0 +1,1096 @@
+"""CPU-only unit tests, planted-fault controls, real GA1/C13 samples, and cross-Python bundle check (Refs #5325)."""
+
+import argparse
+import importlib.util
+import json
+import math
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import numpy as np
+
+SHARED = Path(__file__).resolve().parent
+KITS = SHARED.parent
+ROOT = SHARED.parents[3]
+for p in (SHARED, KITS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+import geometry_guards as guards
+import pbr_layer0 as pbr
+import shard_pack as sp
+
+
+def _load_without_numpy(mod_name):
+    spec = importlib.util.spec_from_file_location(f"_nonp_{mod_name}", SHARED / f"{mod_name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    with patch.dict(sys.modules, {"numpy": None}):
+        spec.loader.exec_module(mod)
+    return mod
+
+
+def _unit_box():
+    """Closed outward-wound unit cube [0, 1]^3 (8 verts, 12 tris, signed volume = +1.0)."""
+    V = np.array([
+        [0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0],
+        [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1],
+    ], dtype=np.float32)
+    F = np.array([
+        [0, 2, 1], [0, 3, 2],  # -Z
+        [4, 5, 6], [4, 6, 7],  # +Z
+        [0, 1, 5], [0, 5, 4],  # -Y
+        [2, 3, 7], [2, 7, 6],  # +Y
+        [0, 4, 7], [0, 7, 3],  # -X
+        [1, 2, 6], [1, 6, 5],  # +X
+    ], dtype=np.int32)
+    return V, F
+
+
+def _closed_grid_sphere(nu, nv, *, seed=19, jitter=0.04):
+    """Build a closed, manifold, outward-wound triangulated sphere with incompressible high-entropy surface noise."""
+    rng = np.random.default_rng(seed)
+    verts = [[0.0, 0.0, 1.0]]  # north pole = 0
+    for j in range(1, nv):
+        phi = math.pi * j / nv
+        sp_j, cp_j = math.sin(phi), math.cos(phi)
+        for i in range(nu):
+            th = 2.0 * math.pi * i / nu
+            r = 1.0 + float(rng.uniform(-jitter, jitter))
+            verts.append([r * sp_j * math.cos(th), r * sp_j * math.sin(th), r * cp_j])
+    south = len(verts)
+    verts.append([0.0, 0.0, -1.0])
+    V = np.asarray(verts, dtype=np.float32)
+
+    def _vid(j, i):
+        return 1 + (j - 1) * nu + (i % nu)
+
+    faces = []
+    for i in range(nu):
+        faces.append([0, _vid(1, i), _vid(1, i + 1)])
+    for j in range(1, nv - 1):
+        for i in range(nu):
+            a, b = _vid(j, i), _vid(j, i + 1)
+            c, d = _vid(j + 1, i), _vid(j + 1, i + 1)
+            faces.append([a, c, d])
+            faces.append([a, d, b])
+    for i in range(nu):
+        faces.append([south, _vid(nv - 1, i + 1), _vid(nv - 1, i)])
+    F = np.asarray(faces, dtype=np.int32)
+    return V, F
+
+
+def _ga1_marble(p, seed=2.0):
+    """Exact GA1 marble(p) colour & glow using repo tools/blender/kits/ithar/{blown_body,stack}.py (pure NumPy)."""
+    from ithar import blown_body, stack as ithar_stack
+
+    p = np.asarray(p, dtype=np.float64)
+    noise = blown_body.value_noise
+    deep, hot = (np.array([ithar_stack.TONES[n][k] for n in ithar_stack.PALETTE], float) for k in (0, 1))
+    deep += (np.array([0.020, 0.018, 0.026]) - deep) * 0.35
+    share = np.asarray(ithar_stack.WEIGHTS, float) / sum(ithar_stack.WEIGHTS)
+    mid = np.cumsum(share) - share / 2
+    q = p * [0.45, 1.0, 1.0]
+    q = q + 0.55 * np.stack([noise(q, 0.55, seed + k * 7.3) - 0.5 for k in range(3)], 1)
+    u = np.mod(1.17 * noise(q, 0.6, seed + 31.0) + 0.33 * noise(q, 0.22, seed + 53.0) - 0.25 + 0.03 * p[:, 0], 1.0)
+    j = np.searchsorted(mid, u) % len(mid)
+    i = (j - 1) % len(mid)
+    t = np.mod(u - mid[i], 1.0) / np.mod(mid[j] - mid[i], 1.0)
+    t = (t * t * (3 - 2 * t))[:, None]
+    heart = 0.35 + 0.65 * noise(p, 0.9, seed + 91.0)
+    glow = 0.05 + 0.24 * heart * (0.55 + 0.45 * noise(p, 0.045, seed + 77.0))
+    lit = (glow ** 1.5)[:, None]
+    tone = lambda k: deep[k] + (hot[k] - deep[k]) * lit
+    rgb = (tone(i) * (1 - t) + tone(j) * t) * (0.45 + 0.55 * np.sqrt(heart))[:, None]
+    return np.clip(rgb, 0.0, 1.0).astype(np.float32), np.clip(glow, 0.0, 1.0).astype(np.float32)
+
+
+def _load_real_ga1_sample(max_faces=400):
+    """Load real I16 GA1 weave, gallery, and needle geometry directly from in-repo i16_hybrid payloads."""
+    ships_dir = ROOT / "tools" / "blender" / "build_sheets" / "ships" / "i16_hybrid"
+    ga1_zones = (
+        "gw_pearl", "gw_silver", "gw_mosaic", "gw_light", "gw_smoke",
+        "gw_in_frame", "gw_in_amber", "gw_in_socket", "gw_in_violet", "gw_in_green", "gw_in_light",
+    )
+
+    def _extract_obj(npz_name, obj_name, n_cap):
+        with np.load(ships_dir / npz_name, allow_pickle=False) as d:
+            names = [str(x) for x in d["names"]]
+            idx = names.index(obj_name)
+            v_all = d[f"v{idx}"].astype(np.float32)
+            f_all = d[f"f{idx}"].astype(np.int64)
+            z_all = d[f"z{idx}"].astype(np.int64)
+        # Pick a deterministic slice containing both gw_pearl (0) and gw_mosaic (2) when present.
+        sel_faces = []
+        for zid in (0, 2, 1, 4):
+            hits = np.flatnonzero(z_all == zid)
+            if len(hits):
+                sel_faces.append(hits[: max(1, n_cap // 2)])
+        if sel_faces:
+            f_idx = np.unique(np.concatenate(sel_faces))[:n_cap]
+        else:
+            f_idx = np.arange(min(len(f_all), n_cap), dtype=np.int64)
+        f_sub = f_all[f_idx]
+        z_sub = z_all[f_idx]
+        used_v = np.unique(f_sub)
+        v_sub = v_all[used_v]
+        f_local = np.searchsorted(used_v, f_sub).astype(np.int32)
+        # Assign each vertex the zone of the first incident face in our slice.
+        v_zone = np.empty(len(v_sub), dtype=np.uint8)
+        v_zone[f_local.ravel()] = np.repeat(z_sub, 3)
+        z_names = [ga1_zones[int(k)] if int(k) < len(ga1_zones) else "gw_pearl" for k in v_zone]
+        return v_sub, f_local, z_sub, z_names
+
+    weave = _extract_obj("hull.npz", "weave", max_faces)
+    gallery = _extract_obj("fittings.npz", "gallery", min(max_faces, 240))
+    needle = _extract_obj("fittings.npz", "needle", min(max_faces, 200))
+    return {"weave": weave, "gallery": gallery, "needle": needle}
+
+
+def _build_real_b20_c13_scute_sample():
+    """Build deterministic curved osteoderm plates matching B20 chorus_C13 station envelope (LENGTH=9.5)."""
+    # Exact C13 dorsal carapace envelope: x in [-2.35, +3.75], half-beam ~1.35, dorsal crown z ~1.25.
+    plate_specs = [
+        (0, -1.8, -0.7, 1.15),
+        (1, -0.5, 0.6, 1.24),
+        (2, 0.8, 1.9, 1.12),
+        (3, 2.1, 3.2, 0.88),
+    ]
+    nu, nv = 8, 6
+    verts_list, faces_list, u_list, v_list, id_list = [], [], [], [], []
+    v_off = 0
+    for pid, x0, x1, z_crown in plate_specs:
+        us = np.linspace(0.0, 1.0, nu, dtype=np.float32)
+        vs = np.linspace(-1.0, 1.0, nv, dtype=np.float32)
+        uu, vv = np.meshgrid(us, vs, indexing="ij")
+        x = x0 + (x1 - x0) * uu
+        y = 1.15 * vv
+        z = z_crown - 0.35 * (vv ** 2) + 0.04 * np.sin(math.pi * uu)
+        pts = np.stack([x.ravel(), y.ravel(), z.ravel()], axis=1).astype(np.float32)
+        verts_list.append(pts)
+        u_list.append(uu.ravel().astype(np.float32))
+        v_list.append(vv.ravel().astype(np.float32))
+        id_list.append(np.full(len(pts), pid, dtype=np.int32))
+        for iu in range(nu - 1):
+            for iv in range(nv - 1):
+                a = v_off + iu * nv + iv
+                b = v_off + (iu + 1) * nv + iv
+                c = v_off + (iu + 1) * nv + (iv + 1)
+                d = v_off + iu * nv + (iv + 1)
+                faces_list.append([a, b, c])
+                faces_list.append([a, c, d])
+        v_off += len(pts)
+    V = np.vstack(verts_list)
+    F = np.asarray(faces_list, dtype=np.int32)
+    return V, F, np.concatenate(u_list), np.concatenate(v_list), np.concatenate(id_list)
+
+
+def _legacy_b20_c13_masks(V, mat="carapace", name="chorus_C13_hull"):
+    """Exact Wave 4B B20 candidate chorus_C13.py:42-55 masks() formula (uses cos(x*4.08), damp=0.36, seam<=0.28)."""
+    x, y, z = V.T.astype(np.float64)
+    band = 0.5 + 0.5 * np.cos(x * 4.08 + 0.66 * z + 0.59 * np.abs(y))
+    plate = np.full(len(V), float(mat in ("carapace", "bone")), dtype=np.float32)
+    seam = ((1.0 - 0.72 * plate) * (band ** 4)).astype(np.float32)
+    pore = (np.clip((band - 0.78) / 0.22, 0.0, 1.0) ** 3 * (1.0 - plate)).astype(np.float32)
+    return {
+        "scute_tone": (0.27 + 0.38 * plate + 0.09 * band).astype(np.float32),
+        "scute_progress": np.clip((x + 4.688) / 9.5, 0.0, 1.0).astype(np.float32),
+        "scute_ridge": (plate * band).astype(np.float32),
+        "scute_damp": (0.36 + 0.15 * (1.0 - plate)).astype(np.float32),
+        "scute_sac_skin": np.full(len(V), float("bile_valve" in name), dtype=np.float32),
+        "scute_sac_mouth": np.zeros(len(V), dtype=np.float32),
+        "scute_plate": plate,
+        "scute_seam": seam,
+        "scute_pore": pore,
+        "scute_bio": (0.40 * (pore ** 3)).astype(np.float32),
+    }
+
+
+def _make_cross_python_bundle_meshes():
+    """Create a real GA1 + B20 C13 + mirrored mixed-slot seam bundle for Python 3.12 <-> Blender 3.11 parity."""
+    ga1 = _load_real_ga1_sample(max_faces=180)
+    wv, wf, wz_f, wz_names = ga1["weave"]
+    rgb, glow = _ga1_marble(wv)
+    rgba = np.column_stack([rgb, np.ones(len(wv), dtype=np.float32)]).astype(np.float32)
+    # Assign deterministic ribbon coordinates spanning [-1, 1] per pearl ribbon.
+    ribbon_u = np.clip((wv[:, 0] + 7.05) / 14.0, 0.0, 1.0).astype(np.float32)
+    ribbon_v = np.linspace(-1.0, 1.0, len(wv), dtype=np.float32)
+    graded = np.array([z == "gw_mosaic" for z in wz_names], dtype=np.bool_)
+    gw_fields = pbr.build_glasswright_fields(
+        wv, ribbon_u=ribbon_u, ribbon_v=ribbon_v, zones=wz_names,
+        tint_rgba=rgba, leaf_glow=glow, graded_glass_mask=graded, blown=1.0, knot=0.0,
+    )
+    gw_attrs = {k: sp.field_spec(v, "POINT", v.dtype) for k, v in gw_fields.items()}
+    # Remap face zone ids to compact ordered material_slots.
+    used_z, mat_idx = np.unique(wz_f, return_inverse=True)
+    ga1_slots = [f"slot_{int(k)}" for k in used_z]
+    ga1_mesh = {
+        "name": "i16_ga1_weave",
+        "shard": "z_ga1_glazing",
+        "part_id": "i16_weave_root",
+        "parent_id": None,
+        "transform": np.eye(4, dtype=np.float32),
+        "material_slots": ga1_slots,
+        "material_index": mat_idx.astype(np.int32),
+        "smooth": np.ones(len(wf), dtype=np.bool_),
+        "sharp_edges": np.array([[0, 1], [1, 2]], dtype=np.int32),
+        "V": wv,
+        "F": wf,
+        "UV": sp.field_spec(np.column_stack([ribbon_u, 0.5 * (ribbon_v + 1.0)]).astype(np.float32), "POINT", "float32"),
+        "attrs": gw_attrs,
+    }
+
+    cv, cf, cu, cv_loc, cids = _build_real_b20_c13_scute_sample()
+    c_masks = pbr.build_chorus_masks(cu, cv_loc, cids, bio_mask=0.05 * cu, sac_skin_mask=0.0, sac_mouth_mask=0.0, pack_u8=True)
+    c_attrs = {k: sp.field_spec(v, "POINT", "uint8") for k, v in c_masks.items()}
+    c13_mesh = {
+        "name": "b20_c13_scutes",
+        "shard": "a_c13_carapace",
+        "part_id": "b20_scute_shell",
+        "parent_id": "i16_weave_root",
+        "transform": np.eye(4, dtype=np.float32),
+        "material_slots": ["carapace", "seam"],
+        "material_index": (np.arange(len(cf), dtype=np.int32) % 2),
+        "smooth": np.ones(len(cf), dtype=np.bool_),
+        "V": cv,
+        "F": cf,
+        "attrs": c_attrs,
+    }
+
+    # Mirrored mixed-slot seam with CORNER UV, CORNER split normals, and CORNER micro_id.
+    mv = np.array([[0.0, 0.5, 0.0], [1.0, 0.5, 0.0], [0.5, 1.5, 0.8], [0.5, 1.2, -0.6]], dtype=np.float32)
+    mf = np.array([[0, 1, 2], [1, 0, 3]], dtype=np.int32)
+    muv = np.array([[0.0, 0.0], [0.5, 0.0], [0.25, 0.5], [0.5, 0.5], [1.0, 0.5], [0.75, 1.0]], dtype=np.float32)
+    mn = np.array([
+        [0.0, -0.6, 0.8], [0.1, -0.6, 0.7937], [0.0, -0.6, 0.8],
+        [0.0, -0.5, -0.866], [-0.1, -0.5, -0.8602], [0.0, -0.5, -0.866],
+    ], dtype=np.float32)
+    mn /= np.linalg.norm(mn, axis=1, keepdims=True)
+    port_seam = {
+        "name": "seam_port",
+        "shard": "m_seam",
+        "part_id": "seam_port_id",
+        "parent_id": None,
+        "transform": np.eye(4, dtype=np.float32),
+        "material_slots": ["gw_pearl", "gw_mosaic"],
+        "material_index": np.array([0, 1], dtype=np.int32),
+        "smooth": np.array([True, False], dtype=np.bool_),
+        "sharp_edges": np.array([[0, 1]], dtype=np.int32),
+        "V": mv,
+        "F": mf,
+        "UV": sp.field_spec(muv, "CORNER", "float32"),
+        "N": sp.field_spec(mn, "CORNER", "float32"),
+        "attrs": {"micro_id": sp.field_spec(np.array([10, 20, 30, 40, 50, 60], dtype=np.uint8), "CORNER", "uint8")},
+    }
+    stbd_seam = sp.mirror_mesh(port_seam, axis=1, new_name="seam_stbd", new_part_id="seam_stbd_id")
+    return [ga1_mesh, c13_mesh, port_seam, stbd_seam]
+
+
+class TestNumpyOptionalImports(unittest.TestCase):
+    def test_clean_import_when_numpy_blocked(self):
+        for name in ("shard_pack", "geometry_guards", "pbr_layer0"):
+            mod = _load_without_numpy(name)
+            self.assertIsNone(mod.np, f"{name} must bind np=None when numpy is blocked")
+            with self.assertRaises(RuntimeError):
+                mod._need_np()
+
+
+class TestShardPack(unittest.TestCase):
+    def _sample_meshes(self):
+        v0 = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=np.float32)
+        f0 = np.array([[0, 1, 2], [0, 1, 3]], dtype=np.int32)
+        uv0 = sp.field_spec(np.array([[0, 0], [1, 0], [0, 1], [1, 1]], dtype=np.float32), "POINT", "float32")
+        n0 = sp.field_spec(np.array([[0, 0, 1], [0, 1, 0], [1, 0, 0], [0, 0, -1]], dtype=np.float32), "POINT", "float32")
+        attrs0 = {
+            "scute_damp": sp.field_spec(np.array([30, 120, 210, 240], dtype=np.uint8), "POINT", "uint8"),
+            "gw_across": sp.field_spec(np.array([-1.0, -0.33, 0.33, 1.0], dtype=np.float16), "POINT", "float16"),
+            "face_tag": sp.field_spec(np.array([1, 2], dtype=np.int32), "FACE", "int32"),
+            "micro_id": sp.field_spec(np.array([1, 2, 3, 4, 5, 6], dtype=np.uint8), "CORNER", "uint8"),
+        }
+        tf = np.eye(4, dtype=np.float32)
+        tf[0, 3] = 2.5
+        return [
+            {
+                "name": "z_bow_shell", "shard": "z_hull_fore",
+                "part_id": "part_bow", "parent_id": None, "transform": tf,
+                "material_slots": ["carapace", "seam"], "material_index": np.array([0, 1], dtype=np.int32),
+                "sharp_edges": np.array([[0, 1], [2, 0]], dtype=np.int32),
+                "smooth": np.array([True, False], dtype=np.bool_),
+                "V": v0, "F": f0, "UV": uv0, "N": n0, "attrs": attrs0, "meta": {"zone": "carapace"},
+            },
+            {
+                "name": "a_turret", "shard": "a_weapons",
+                "part_id": "part_turret", "parent_id": "part_bow",
+                "material_slots": ["metal"], "material_index": np.array([0, 0], dtype=np.int32),
+                "V": v0 + 2.0, "F": f0, "N": n0,
+            },
+        ]
+
+    def test_deterministic_roundtrip_input_order_and_metadata(self):
+        meshes = self._sample_meshes()
+        with tempfile.TemporaryDirectory() as d1, tempfile.TemporaryDirectory() as d2:
+            c1, c2 = sp.write_shards(d1, meshes), sp.write_shards(d2, meshes)
+            self.assertEqual(c1, c2)
+            self.assertEqual(c1["mesh_order"], ["z_bow_shell", "a_turret"])
+            self.assertEqual([s["group"] for s in c1["shards"]], ["z_hull_fore", "a_weapons"])
+            self.assertEqual(c1["changed_bytes"], c1["total_bytes"])
+            # Rewrite identical payload into d1: changed_bytes must drop to 0.
+            c1_again = sp.write_shards(d1, meshes)
+            self.assertEqual(c1_again["changed_bytes"], 0)
+            self.assertTrue(sp.verify_contract(d1, c1)["ok"])
+
+            loaded = sp.load_shards(d1, c1)
+            # Exact input order restored (never sorted alphabetically).
+            self.assertEqual([m["name"] for m in loaded], ["z_bow_shell", "a_turret"])
+            m0 = loaded[0]
+            self.assertEqual(m0["part_id"], "part_bow")
+            self.assertIsNone(m0["parent_id"])
+            self.assertEqual(loaded[1]["parent_id"], "part_bow")
+            self.assertEqual(m0["material_slots"], ["carapace", "seam"])
+            np.testing.assert_array_equal(m0["material_index"], np.array([0, 1], dtype=np.int32))
+            np.testing.assert_array_equal(m0["smooth"], np.array([True, False], dtype=np.bool_))
+            np.testing.assert_array_equal(m0["sharp_edges"], np.array([[0, 1], [0, 2]], dtype=np.int32))
+            np.testing.assert_allclose(m0["transform"], meshes[0]["transform"], atol=1e-6)
+            self.assertEqual(m0["F"].dtype, np.uint16)
+            np.testing.assert_allclose(m0["V"], meshes[0]["V"], atol=1e-6)
+            np.testing.assert_allclose(m0["UV"]["data"], meshes[0]["UV"]["data"], atol=1e-6)
+            self.assertEqual((m0["UV"]["domain"], m0["UV"]["dtype"]), ("POINT", "float32"))
+            np.testing.assert_allclose(m0["N"]["data"], meshes[0]["N"]["data"], atol=1e-3)
+            self.assertEqual(m0["N"]["domain"], "POINT")
+            np.testing.assert_array_equal(m0["attrs"]["micro_id"]["data"], meshes[0]["attrs"]["micro_id"]["data"])
+            self.assertEqual(m0["attrs"]["micro_id"]["domain"], "CORNER")
+
+    def test_reject_nan_inf_non_integer_faces_and_bad_field_declarations(self):
+        v = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], dtype=np.float32)
+        f = np.array([[0, 1, 2]], dtype=np.int32)
+        base = {"name": "ok", "shard": "hull", "V": v, "F": f}
+        with tempfile.TemporaryDirectory() as d:
+            # NaN / Inf in V, UV, N, transform, and attrs
+            for bad_val in (np.nan, np.inf, -np.inf):
+                v_bad = v.copy()
+                v_bad[1, 0] = bad_val
+                with self.assertRaises(ValueError):
+                    sp.write_shards(d, [dict(base, V=v_bad)])
+                uv_bad = np.array([[0, 0], [bad_val, 0], [0, 1]], dtype=np.float32)
+                with self.assertRaises(ValueError):
+                    sp.write_shards(d, [dict(base, UV=sp.field_spec(uv_bad, "POINT", "float32"))])
+                n_bad = np.array([[0, 0, 1], [0, bad_val, 0], [0, 0, 1]], dtype=np.float32)
+                with self.assertRaises(ValueError):
+                    sp.write_shards(d, [dict(base, N=sp.field_spec(n_bad, "POINT", "float32"))])
+                a_bad = np.array([0.0, bad_val, 1.0], dtype=np.float32)
+                with self.assertRaises(ValueError):
+                    sp.write_shards(d, [dict(base, attrs={"x": sp.field_spec(a_bad, "POINT", "float32")})])
+
+            # Non-integer face indices before casting (0.9, 1.9, 2.2 must fail) + negative + out-of-range + bool
+            for bad_f in (
+                np.array([[0.9, 1.9, 2.2]], dtype=np.float64),
+                np.array([[0.5, 1.0, 2.0]], dtype=np.float32),
+                np.array([[-1, 0, 1]], dtype=np.int32),
+                np.array([[0, 1, 3]], dtype=np.int32),
+                np.array([[True, False, True]], dtype=np.bool_),
+            ):
+                with self.assertRaises(ValueError):
+                    sp.write_shards(d, [dict(base, F=bad_f)])
+
+            # Undeclared bare arrays and count mismatches (7 normals on 3 verts, 99 values on 3 verts)
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, [dict(base, UV=np.zeros((3, 2), dtype=np.float32))])
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, [dict(base, N=np.ones((7, 3), dtype=np.float32))])
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, [dict(base, N=sp.field_spec(np.ones((7, 3), dtype=np.float32), "POINT", "float32"))])
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, [dict(base, attrs={"bad": sp.field_spec(np.zeros(99, dtype=np.float32), "POINT", "float32")})])
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, [dict(base, attrs={"bad": np.zeros(3, dtype=np.float32)})])
+
+            # Zero-length normal must NEVER silently turn into +Z
+            n_zero = np.array([[0, 0, 1], [0, 0, 0], [0, 1, 0]], dtype=np.float32)
+            with self.assertRaises(ValueError):
+                sp.quantize_normals(n_zero)
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, [dict(base, N=sp.field_spec(n_zero, "POINT", "float32"))])
+            with self.assertRaises(ValueError):
+                sp.dequantize_normals(np.array([[0, 0, 0]], dtype=np.int16))
+
+            # Duplicate mesh names and duplicate part_ids rejected
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, [base, dict(base, shard="other")])
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, [dict(base, name="m1", part_id="dup"), dict(base, name="m2", part_id="dup")])
+
+            # Refuse float16 for UV and any bake coordinate
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, [dict(base, UV=sp.field_spec(np.zeros((3, 2), dtype=np.float16), "POINT", "float16"))])
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, [dict(base, attrs={"bake_uv": sp.field_spec(np.zeros((3, 2), dtype=np.float16), "POINT", "float16")})])
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, [dict(base, attrs={"custom_c": sp.field_spec(np.zeros((3, 2), dtype=np.float16), "POINT", "float16", bake_coord=True)})])
+
+            # Out-of-range material_index and missing material_index with multiple slots
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, [dict(base, material_slots=["a", "b"])])
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, [dict(base, material_slots=["a", "b"], material_index=np.array([2], dtype=np.int32))])
+
+    def test_filename_collision_guard_hull_vs_hull_00(self):
+        rng = np.random.default_rng(11)
+        m_hull_a = {"name": "hull_a", "shard": "hull", "V": rng.random((450, 3), dtype=np.float32), "F": np.array([[0, 1, 2]], dtype=np.int32)}
+        m_hull_b = {"name": "hull_b", "shard": "hull", "V": rng.random((450, 3), dtype=np.float32), "F": np.array([[0, 1, 2]], dtype=np.int32)}
+        m_hull_00 = {"name": "hull_00_part", "shard": "hull_00", "V": rng.random((200, 3), dtype=np.float32), "F": np.array([[0, 1, 2]], dtype=np.int32)}
+        with tempfile.TemporaryDirectory() as d:
+            c = sp.write_shards(d, [m_hull_a, m_hull_b, m_hull_00], target_bytes=7000, max_bytes=20000)
+            fnames = [s["file"] for s in c["shards"]]
+            self.assertEqual(len(fnames), len(set(fnames)))
+            self.assertGreaterEqual(len([s for s in c["shards"] if s["group"] == "hull"]), 2)
+            self.assertTrue(sp.verify_contract(d, c)["ok"])
+            loaded = sp.load_shards(d, c)
+            self.assertEqual([m["name"] for m in loaded], ["hull_a", "hull_b", "hull_00_part"])
+            np.testing.assert_array_equal(loaded[0]["V"], m_hull_a["V"])
+            np.testing.assert_array_equal(loaded[2]["V"], m_hull_00["V"])
+
+    def test_vertex_index_65535_65536_65537_boundary(self):
+        with tempfile.TemporaryDirectory() as d:
+            for n_verts, expected_dtype in ((65535, np.uint16), (65536, np.int32), (65537, np.int32)):
+                v = np.zeros((n_verts, 3), dtype=np.float32)
+                v[-1] = [1.0, 2.0, 3.0]
+                f = np.array([[0, 1, n_verts - 1]], dtype=np.int32)
+                rec = sp.write_shard(Path(d) / f"v_{n_verts}.npz", [{"name": f"m{n_verts}", "shard": "hull", "V": v, "F": f}])
+                self.assertLessEqual(rec["bytes"], sp.MAX_BYTES)
+                loaded = sp.load_shard(Path(d) / f"v_{n_verts}.npz")
+                self.assertEqual(loaded[0]["F"].dtype, expected_dtype, f"Wrong index dtype for {n_verts} verts")
+                self.assertEqual(int(loaded[0]["F"][0, 2]), n_verts - 1)
+                np.testing.assert_array_equal(loaded[0]["V"][-1], np.array([1.0, 2.0, 3.0], dtype=np.float32))
+
+    def test_oversized_incompressible_solid_split_and_reassembly_before_topology_check(self):
+        # Closed manifold sphere with high-entropy float32 noise + POINT/FACE/CORNER attrs + sharp edges.
+        V, F = _closed_grid_sphere(48, 36, seed=77, jitter=0.04)
+        self.assertTrue(guards.check_closed_solid(V, F)["ok"])
+        rng = np.random.default_rng(77)
+        uv_corner = rng.random((3 * len(F), 2), dtype=np.float32)
+        n_point = V / np.maximum(np.linalg.norm(V, axis=1, keepdims=True), 1e-6)
+        face_tags = (np.arange(len(F), dtype=np.int32) % 3)
+        smooth = (np.arange(len(F)) % 2 == 0).astype(np.bool_)
+        sharp = np.array([[0, 1], [1, 2], [2, 3], [10, 11]], dtype=np.int32)
+        solid = {
+            "name": "incompressible_hull",
+            "shard": "hull_main",
+            "part_id": "incomp_0",
+            "material_slots": ["plate_a", "plate_b", "plate_c"],
+            "material_index": face_tags,
+            "smooth": smooth,
+            "sharp_edges": sharp,
+            "V": V,
+            "F": F,
+            "UV": sp.field_spec(uv_corner, "CORNER", "float32"),
+            "N": sp.field_spec(n_point.astype(np.float32), "POINT", "float32"),
+            "attrs": {
+                "p_noise": sp.field_spec(rng.random(len(V), dtype=np.float32), "POINT", "float32"),
+                "c_id": sp.field_spec(rng.integers(0, 255, size=3 * len(F), dtype=np.uint8), "CORNER", "uint8"),
+            },
+        }
+        with tempfile.TemporaryDirectory() as d:
+            # Force splitting this single solid across >= 3 shards under tight target/max caps.
+            c = sp.write_shards(d, [solid], target_bytes=45_000, max_bytes=65_000)
+            self.assertGreaterEqual(len(c["shards"]), 3)
+            for s in c["shards"]:
+                self.assertLessEqual(s["bytes"], 65_000)
+            self.assertTrue(sp.verify_contract(d, c, max_bytes=65_000)["ok"])
+            loaded = sp.load_shards(d, c, max_bytes=65_000)
+            self.assertEqual(len(loaded), 1)
+            out = loaded[0]
+            self.assertEqual(out["name"], "incompressible_hull")
+            np.testing.assert_array_equal(out["V"], V)
+            np.testing.assert_array_equal(out["F"].astype(np.int32), F)
+            np.testing.assert_array_equal(out["UV"]["data"], uv_corner)
+            np.testing.assert_array_equal(out["material_index"], face_tags)
+            np.testing.assert_array_equal(out["smooth"], smooth)
+            np.testing.assert_array_equal(out["sharp_edges"], sharp)
+            np.testing.assert_array_equal(out["attrs"]["p_noise"]["data"], solid["attrs"]["p_noise"]["data"])
+            np.testing.assert_array_equal(out["attrs"]["c_id"]["data"], solid["attrs"]["c_id"]["data"])
+            # Reassembled solid MUST pass closed-solid check cleanly.
+            closed = guards.check_closed_solid(out["V"], out["F"])
+            self.assertTrue(closed["ok"], closed)
+
+        # Also verify splitting a 65,537-vertex mesh into local uint16 pieces and reassembling to int32.
+        n_v = 65537
+        v_big = np.zeros((n_v, 3), dtype=np.float32)
+        v_big[:, 0] = np.arange(n_v, dtype=np.float32) * 1e-4
+        f_big = np.array([[0, 1, 2], [32768, 32769, 32770], [65534, 65535, 65536]], dtype=np.int32)
+        with tempfile.TemporaryDirectory() as d:
+            c_big = sp.write_shards(d, [{"name": "wide_idx", "shard": "hull", "V": v_big, "F": f_big}], target_bytes=120_000, max_bytes=200_000)
+            self.assertGreaterEqual(len(c_big["shards"]), 2)
+            # Each individual shard piece references <= 65535 local vertices (uint16), while reassembled solid uses int32!
+            for rec in c_big["shards"]:
+                raw_piece = sp.load_shard(Path(d) / rec["file"])[0]
+                self.assertEqual(raw_piece["F"].dtype, np.uint16)
+            re_big = sp.load_shards(d, c_big, max_bytes=200_000)[0]
+            self.assertEqual(re_big["F"].dtype, np.int32)
+            self.assertEqual(int(re_big["F"][2, 2]), 65536)
+            np.testing.assert_array_equal(re_big["V"], v_big)
+
+    def test_stale_missing_tampered_reordered_and_zlib_independent_arrays_hash(self):
+        rng = np.random.default_rng(13)
+        meshes_3 = [
+            {"name": f"m{i}", "shard": "hull", "V": rng.random((420, 3), dtype=np.float32), "F": np.array([[0, 1, 2]], dtype=np.int32)}
+            for i in range(3)
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            c3 = sp.write_shards(d, meshes_3, target_bytes=6500, max_bytes=20000)
+            self.assertGreaterEqual(len(c3["shards"]), 3)
+
+            # Reordering contract["shards"] must fail verify_contract.
+            c_reordered = json.loads(json.dumps(c3))
+            c_reordered["shards"] = list(reversed(c_reordered["shards"]))
+            with self.assertRaises(ValueError):
+                sp.verify_contract(d, c_reordered)
+
+            # Shorter run with stale_policy="error" fails on leftover shards.
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, meshes_3[:1], target_bytes=6500, max_bytes=20000, stale_policy="error")
+
+            # Shorter run with stale_policy="clean" removes leftover shards.
+            c1 = sp.write_shards(d, meshes_3[:1], target_bytes=6500, max_bytes=20000, stale_policy="clean")
+            self.assertEqual(len(list(Path(d).glob("*.npz"))), 1)
+            self.assertTrue(sp.verify_contract(d, c1)["ok"])
+
+            # Dropping a stray stale shard file into out_dir causes verify_contract to reject it.
+            stray = Path(d) / "g099_p000_stale.npz"
+            stray.write_bytes((Path(d) / c1["shards"][0]["file"]).read_bytes())
+            with self.assertRaises(ValueError):
+                sp.verify_contract(d, c1, reject_stale=True)
+            stray.unlink()
+
+            # Re-packing the shard with ZIP_STORED (simulating zlib stream differences) changes file SHA-256
+            # while keeping canonical decoded arrays_sha256 bit-for-bit identical.
+            fpath = Path(d) / c1["shards"][0]["file"]
+            orig_bytes = fpath.read_bytes()
+            rezip_buf = sp.io.BytesIO()
+            with zipfile.ZipFile(sp.io.BytesIO(orig_bytes), "r") as zin, zipfile.ZipFile(rezip_buf, "w", compression=zipfile.ZIP_STORED) as zout:
+                for info in zin.infolist():
+                    new_info = zipfile.ZipInfo(filename=info.filename, date_time=info.date_time)
+                    new_info.compress_type = zipfile.ZIP_STORED
+                    zout.writestr(new_info, zin.read(info.filename))
+            fpath.write_bytes(rezip_buf.getvalue())
+            self.assertNotEqual(sp.sha256_bytes(fpath.read_bytes()), c1["shards"][0]["sha256"])
+            with self.assertRaises(ValueError):
+                sp.verify_contract(d, c1, check_file_hash=True)
+            res_semantic = sp.verify_contract(d, c1, check_file_hash=False)
+            self.assertTrue(res_semantic["ok"])
+            self.assertEqual(res_semantic["arrays_sha256"], c1["arrays_sha256"])
+
+            # Missing shard fails with FileNotFoundError.
+            fpath.unlink()
+            with self.assertRaises(FileNotFoundError):
+                sp.verify_contract(d, c1)
+
+    def test_mirror_mesh_mixed_slot_seam_corner_permutation_and_inverse_transpose_normals(self):
+        # Asymmetric 2-face mixed-slot seam with non-uniform reflection matrix.
+        V = np.array([[0.0, 0.5, 0.0], [1.0, 0.5, 0.0], [0.5, 1.5, 0.8], [0.5, 1.2, -0.6]], dtype=np.float32)
+        F = np.array([[0, 1, 2], [1, 0, 3]], dtype=np.int32)
+        # True outward face normals duplicated to CORNER domain so we can compare against geometric normal after mirror.
+        f_nrms = []
+        for tri in F:
+            n = np.cross(V[tri[1]] - V[tri[0]], V[tri[2]] - V[tri[0]]).astype(np.float64)
+            n /= np.linalg.norm(n)
+            f_nrms.extend([n, n, n])
+        N_corner = np.asarray(f_nrms, dtype=np.float32)
+        UV_corner = np.array([[0.0, 0.0], [1.0, 0.0], [0.5, 1.0], [0.2, 0.1], [0.8, 0.1], [0.5, 0.9]], dtype=np.float32)
+        micro_corner = np.array([11, 22, 33, 44, 55, 66], dtype=np.uint8)
+        mesh = {
+            "name": "seam_p", "shard": "seams",
+            "material_slots": ["gw_pearl", "gw_mosaic"],
+            "material_index": np.array([0, 1], dtype=np.int32),
+            "smooth": np.array([True, False], dtype=np.bool_),
+            "sharp_edges": np.array([[0, 1]], dtype=np.int32),
+            "V": V, "F": F,
+            "UV": sp.field_spec(UV_corner, "CORNER", "float32"),
+            "N": sp.field_spec(N_corner, "CORNER", "float32"),
+            "attrs": {"micro_id": sp.field_spec(micro_corner, "CORNER", "uint8")},
+        }
+        M = np.diag([1.5, -1.0, 0.75, 1.0])
+        M[:3, 3] = [0.25, 0.0, -0.1]
+        mir = sp.mirror_mesh(mesh, matrix=M, new_name="seam_s")
+        # Winding flipped: (0, 2, 1) on every triangle.
+        np.testing.assert_array_equal(mir["F"], F[:, [0, 2, 1]])
+        # Identical (c0, c2, c1) corner permutation on UV and micro_id.
+        np.testing.assert_array_equal(mir["UV"]["data"], UV_corner[[0, 2, 1, 3, 5, 4]])
+        np.testing.assert_array_equal(mir["attrs"]["micro_id"]["data"], micro_corner[[0, 2, 1, 3, 5, 4]])
+        # Inverse-transpose normals match transformed geometric outward face normals (dot > 0.9999).
+        for fi, tri in enumerate(mir["F"]):
+            gn = np.cross(mir["V"][tri[1]] - mir["V"][tri[0]], mir["V"][tri[2]] - mir["V"][tri[0]]).astype(np.float64)
+            gn /= np.linalg.norm(gn)
+            for c in range(3):
+                got_n = mir["N"]["data"][3 * fi + c].astype(np.float64)
+                self.assertAlmostEqual(float(np.linalg.norm(got_n)), 1.0, places=5)
+                self.assertGreater(float(np.dot(got_n, gn)), 0.9999)
+        self.assertEqual(mir["material_slots"], ["gw_pearl", "gw_mosaic"])
+        np.testing.assert_array_equal(mir["material_index"], np.array([0, 1], dtype=np.int32))
+        with tempfile.TemporaryDirectory() as d:
+            c = sp.write_shards(d, [mesh, mir])
+            loaded = sp.load_shards(d, c)
+            self.assertEqual([m["name"] for m in loaded], ["seam_p", "seam_s"])
+            np.testing.assert_array_equal(loaded[1]["UV"]["data"], mir["UV"]["data"])
+            np.testing.assert_array_equal(loaded[1]["attrs"]["micro_id"]["data"], mir["attrs"]["micro_id"]["data"])
+
+    def test_hull_budget_enforcement_and_override(self):
+        rng = np.random.default_rng(5)
+        m = {"name": "heavy_part", "shard": "hull", "V": rng.random((800, 3), dtype=np.float32), "F": np.array([[0, 1, 2]], dtype=np.int32)}
+        self.assertEqual(sp.HULL_BUDGET_STANDARD, 8_000_000)
+        self.assertEqual(sp.HULL_BUDGET_BOSS, 12_000_000)
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, [m], hull_budget_bytes=5000)
+            self.assertEqual(list(Path(d).glob("*.npz")), [])
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, [m], hull_budget_bytes=5000, budget_override_reason="   ")
+            c = sp.write_shards(d, [m], hull_budget_bytes=5000, budget_override_reason="Cam 26/60/170 verified proof")
+            self.assertEqual(c["budget_override_reason"], "Cam 26/60/170 verified proof")
+            self.assertGreater(c["total_bytes"], 5000)
+            self.assertEqual(c["changed_bytes"], c["total_bytes"])
+
+
+class TestGeometryGuards(unittest.TestCase):
+    def _assert_receipt(self, res):
+        for k in ("ok", "metric", "limit", "details"):
+            self.assertIn(k, res)
+        json.dumps(res)
+
+    def test_aspect_ratios_and_quad_fold(self):
+        r_ok = guards.check_aspect_ratios(np.array([[0, 0, 0], [1, 0, 0], [0.5, math.sqrt(3) / 2, 0]]), [[0, 1, 2]])
+        self._assert_receipt(r_ok)
+        self.assertTrue(r_ok["ok"])
+        r_fail = guards.check_aspect_ratios(np.array([[0, 0, 0], [22.0, 0, 0], [11.0, 1.0, 0]]), [[0, 1, 2]])
+        self.assertFalse(r_fail["ok"])
+        self.assertAlmostEqual(r_fail["metric"], 22.0, places=3)
+
+        rad, h = math.radians(4.5), math.sqrt(0.5)
+        u = np.array([1.0, 1.0, 0.0]) / math.sqrt(2.0)
+        v2 = np.array([0.5, 0.5, 0.0]) + (h * math.cos(rad)) * u + np.array([0.0, 0.0, h * math.sin(rad)])
+        self.assertFalse(guards.check_quad_fold(np.array([[0, 0, 0], [1, 0, 0], v2, [0, 1, 0]], float), [[0, 1, 2, 3]], max_deg=1.0)["ok"])
+
+    def test_closed_solid_happy_and_planted_faults(self):
+        V, F = _unit_box()
+        r_ok = guards.check_closed_solid(V, F)
+        self._assert_receipt(r_ok)
+        self.assertTrue(r_ok["ok"])
+        self.assertAlmostEqual(r_ok["details"]["signed_volume"], 1.0, places=6)
+        self.assertEqual(r_ok["details"]["boundary_edge_count"], 0)
+        self.assertEqual(r_ok["details"]["non_manifold_edge_count"], 0)
+        self.assertEqual(r_ok["details"]["inconsistent_winding_edge_count"], 0)
+
+        # Open shell (1 missing triangle -> 3 boundary edges)
+        r_open = guards.check_closed_solid(V, F[:-1])
+        self.assertFalse(r_open["ok"])
+        self.assertEqual(r_open["details"]["boundary_edge_count"], 3)
+
+        # Non-manifold extra fin sharing edge (0, 1)
+        V_fin = np.vstack([V, np.array([[0.5, -1.0, 0.5]], dtype=np.float32)])
+        F_fin = np.vstack([F, np.array([[0, 1, 8]], dtype=np.int32)])
+        r_nm = guards.check_closed_solid(V_fin, F_fin)
+        self.assertFalse(r_nm["ok"])
+        self.assertGreaterEqual(r_nm["details"]["non_manifold_edge_count"], 1)
+
+        # Single flipped triangle -> inconsistent directed-edge winding
+        F_flip1 = F.copy()
+        F_flip1[0] = F_flip1[0, [0, 2, 1]]
+        r_w = guards.check_closed_solid(V, F_flip1)
+        self.assertFalse(r_w["ok"])
+        self.assertEqual(r_w["details"]["inconsistent_winding_edge_count"], 3)
+
+        # Inside-out closed box -> negative signed volume
+        r_neg = guards.check_closed_solid(V, F[:, [0, 2, 1]])
+        self.assertFalse(r_neg["ok"])
+        self.assertAlmostEqual(r_neg["details"]["signed_volume"], -1.0, places=6)
+
+        # Non-integer face indices rejected
+        with self.assertRaises(ValueError):
+            guards.check_closed_solid(V, F.astype(np.float32))
+
+    def test_explicit_mask_or_tag_required_no_whole_ship_default(self):
+        V_hinge = np.array([[0, 0, 0], [1, 0, 0], [0.5, 1, 0], [0.5, -math.cos(math.radians(64)), math.sin(math.radians(64))], [0.5, -1, 0]], float)
+        F_hinge = np.array([[0, 1, 2], [1, 0, 3], [1, 0, 4]], int)
+        with self.assertRaises(ValueError):
+            guards.check_rolled_rim_dihedrals(V_hinge, F_hinge, max_deg=58.0)
+        # Mask selecting only the flat 0-deg pair [0, 2] passes; selecting [0, 1] (64 deg) fails.
+        self.assertTrue(guards.check_rolled_rim_dihedrals(V_hinge, F_hinge, max_deg=58.0, face_mask=[True, False, True])["ok"])
+        r_bad = guards.check_rolled_rim_dihedrals(V_hinge, F_hinge, max_deg=58.0, tag="rolled_rim", face_tags=["rolled_rim", "rolled_rim", "other"])
+        self._assert_receipt(r_bad)
+        self.assertFalse(r_bad["ok"])
+        self.assertAlmostEqual(r_bad["metric"], 64.0, places=3)
+
+        vp = np.array([[1.0, 0.5, 0.2], [2.0, 1.25, -0.4], [-0.5, 0.1, 0.8]])
+        vs = vp.copy()
+        vs[:, 1] *= -1.0
+        with self.assertRaises(ValueError):
+            guards.check_mirror_symmetry(vp, vs)
+        self.assertTrue(guards.check_mirror_symmetry(vp, vs[::-1], tag="bow_flanks")["ok"])
+        vs_bad = vs.copy()
+        vs_bad[1, 1] += 2e-4
+        self.assertFalse(guards.check_mirror_symmetry(vp, vs_bad, tol=1e-5, tag="bow_flanks")["ok"])
+        # Masking out the asymmetric element (index 1) passes symmetry on the scoped subset.
+        self.assertTrue(guards.check_mirror_symmetry(vp, vs_bad, tol=1e-5, mask_port=[True, False, True], mask_stbd=[True, False, True])["ok"])
+
+        v_in = np.array([[0, 0, 0], [2, 0, 0], [2, 2, 0], [0, 2, 0]], float)
+        f = np.array([[0, 1, 2], [0, 2, 3]])
+        with self.assertRaises(ValueError):
+            guards.check_surface_separation(v_in + [0, 0, 0.025], f, v_in, f)
+
+    def test_surface_separation_catches_crossing_edges_and_bounded_memory(self):
+        v_in = np.array([[0, 0, 0], [2, 0, 0], [2, 2, 0], [0, 2, 0]], float)
+        f = np.array([[0, 1, 2], [0, 2, 3]])
+        r_ok = guards.check_surface_separation(v_in + [0, 0, 0.025], f, v_in, f, min_dt=0.015, tag="hull_layers")
+        self._assert_receipt(r_ok)
+        self.assertTrue(r_ok["ok"])
+        self.assertAlmostEqual(r_ok["metric"], 0.025, places=6)
+
+        # Planted X-crossing triangles where ALL 6 vertices and BOTH centroids are > 0.35 away from opposite triangle!
+        # T1 lies in z=0 plane spanning x in [-1, 1], y in [-0.2, 0.2]; T2 pierces vertically along x=0, y=0!
+        v_cross_o = np.array([[-1.0, -0.2, 0.0], [1.0, 0.0, 0.0], [-1.0, 0.2, 0.0]], float)
+        v_cross_i = np.array([[0.0, 0.0, -1.0], [0.0, 0.0, 1.0], [0.0, 1.5, 0.0]], float)
+        f_one = np.array([[0, 1, 2]], int)
+        # Hint misses it (proving why sampled hint is not exact); exact check MUST fail with metric == 0.0!
+        hint = guards.check_surface_separation_sampled_hint(v_cross_o, f_one, v_cross_i, f_one, min_dt=0.015, tag="cross")
+        self.assertTrue(hint["ok"] and hint["details"]["hint_only"])
+        exact = guards.check_surface_separation(v_cross_o, f_one, v_cross_i, f_one, min_dt=0.015, tag="cross")
+        self._assert_receipt(exact)
+        self.assertFalse(exact["ok"])
+        self.assertAlmostEqual(exact["metric"], 0.0, places=9)
+        self.assertEqual(exact["details"]["intersection_count"], 1)
+
+        # Stress test: 200 random crossing triangle pairs MUST ALL fail exact separation (0 false passes).
+        rng = np.random.default_rng(2026)
+        for _ in range(200):
+            # Construct two triangles guaranteed to intersect through a shared interior segment around origin.
+            e1 = rng.normal(size=3)
+            e1 /= max(np.linalg.norm(e1), 1e-6)
+            e2 = rng.normal(size=3)
+            e2 /= max(np.linalg.norm(e2), 1e-6)
+            e3 = np.cross(e1, e2)
+            if np.linalg.norm(e3) < 1e-3:
+                continue
+            e3 /= np.linalg.norm(e3)
+            vo = np.array([-e1 - 0.4 * e2, 1.2 * e1, -e1 + 0.4 * e2], float)
+            vi = np.array([-e3 + 0.1 * e1, e3 + 0.1 * e1, 1.4 * e2], float)
+            res = guards.check_surface_separation(vo, f_one, vi, f_one, min_dt=0.015, tag="rand_cross")
+            self.assertFalse(res["ok"])
+            self.assertLessEqual(res["metric"], 1e-8)
+
+        # Near-edge clearance (0.005) between skew edges whose vertices are all > 0.5 apart.
+        v_skew_o = np.array([[-1.0, 0.0, 0.005], [1.0, 0.0, 0.005], [0.0, 1.0, 0.5]], float)
+        v_skew_i = np.array([[0.0, -1.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, -0.5]], float)
+        r_skew = guards.check_surface_separation(v_skew_o, f_one, v_skew_i, f_one, min_dt=0.015, tag="skew_edge")
+        self.assertFalse(r_skew["ok"])
+        self.assertAlmostEqual(r_skew["metric"], 0.005, places=6)
+
+        # Bounded-memory large strip test (2,000 vs 2,000 tris with small pair_chunk=512).
+        n_strip = 1000
+        xs = np.linspace(0.0, 100.0, n_strip + 1)
+        vo_s = np.vstack([np.column_stack([xs, np.zeros_like(xs), np.full_like(xs, 0.03)]),
+                          np.column_stack([xs, np.ones_like(xs), np.full_like(xs, 0.03)])])
+        vi_s = vo_s.copy()
+        vi_s[:, 2] = 0.0
+        idx = np.arange(n_strip)
+        fs = np.vstack([
+            np.column_stack([idx, idx + 1, idx + n_strip + 1]),
+            np.column_stack([idx + 1, idx + n_strip + 2, idx + n_strip + 1]),
+        ])
+        r_big = guards.check_surface_separation(vo_s, fs, vi_s, fs, min_dt=0.015, tag="strip", pair_chunk=512)
+        self.assertTrue(r_big["ok"])
+        self.assertAlmostEqual(r_big["metric"], 0.03, places=6)
+
+    def test_calm_fraction_report_only_and_blown_pixels_clay_only(self):
+        areas = np.ones(5)
+        for mask, want_band in (
+            ([True, False, False, False, False], False),
+            ([True, True, False, False, False], True),
+            ([True, True, True, True, False], False),
+        ):
+            r = guards.check_calm_fraction(areas, mask, 0.35, 0.50)
+            self._assert_receipt(r)
+            # Report-only: NEVER hard-fails even outside the art guidance band!
+            self.assertTrue(r["ok"])
+            self.assertTrue(r["details"]["report_only"])
+            self.assertEqual(r["details"]["in_guidance_band"], want_band)
+
+        img = np.full((8, 8, 3), 235, dtype=np.uint8)
+        r_clay = guards.check_no_blown_pixels(img, max_val=235)
+        self._assert_receipt(r_clay)
+        self.assertTrue(r_clay["ok"])
+        self.assertEqual(r_clay["details"]["scope"], "clay_captures_only")
+        img[3, 4, 1] = 238
+        self.assertFalse(guards.check_no_blown_pixels(img, max_val=235)["ok"])
+        with self.assertRaises(ValueError):
+            guards.check_no_blown_pixels(img, max_val=235, capture_kind="painted")
+
+
+class TestPbrLayer0AndRealSamples(unittest.TestCase):
+    def test_crown_normals_object_space_and_tagged_pearl_loops_only(self):
+        V = np.zeros((4, 3), dtype=np.float32)
+        n_15 = [0.0, math.sin(math.radians(15)), math.cos(math.radians(15))]
+        n_80 = [0.0, math.sin(math.radians(80)), math.cos(math.radians(80))]
+        N = np.array([n_15, n_15, n_80, [0.0, 0.0, -1.0]], dtype=np.float32)
+        # Missing pearl_mask MUST fail (never bank whole ship silently).
+        with self.assertRaises(ValueError):
+            pbr.crown_normals(V, N, pearl_mask=None)
+        # Bank ONLY index 0 and 2; indices 1 and 3 must stay bit-exact unchanged.
+        mask = np.array([True, False, True, False], dtype=np.bool_)
+        banked = pbr.crown_normals(V, N, pearl_mask=mask)
+        self.assertAlmostEqual(math.degrees(math.acos(float(np.clip(banked[0, 2], -1.0, 1.0)))), 15.0 * pbr.CROWN_KEEP, places=2)
+        np.testing.assert_allclose(banked[1], N[1], atol=1e-6)
+        self.assertAlmostEqual(math.degrees(math.acos(float(np.clip(banked[2, 2], -1.0, 1.0)))), 80.0, places=2)
+        np.testing.assert_allclose(banked[3], N[3], atol=1e-6)
+
+        # Object-space banking: rotate object +90 deg around X so world +Z maps to object +Y (m3 @ [0,1,0] = [0,0,1]).
+        rot_x90 = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=np.float64)
+        # A normal 15 deg off object +Y should bank toward object +Y!
+        n_obj = np.array([[0.0, math.cos(math.radians(15)), math.sin(math.radians(15))]], dtype=np.float32)
+        b_obj = pbr.crown_normals(np.zeros((1, 3), np.float32), n_obj, pearl_mask=[True], object_matrix=rot_x90)
+        self.assertAlmostEqual(math.degrees(math.acos(float(np.clip(b_obj[0, 1], -1.0, 1.0)))), 15.0 * pbr.CROWN_KEEP, places=2)
+
+    def test_real_i16_ga1_glazing_gallery_lance_and_faults(self):
+        ga1 = _load_real_ga1_sample(max_faces=360)
+        wv, wf, wz_f, wz_names = ga1["weave"]
+        rgb, glow = _ga1_marble(wv)
+        rgba = np.column_stack([rgb, np.ones(len(wv), dtype=np.float32)]).astype(np.float32)
+        n = len(wv)
+        graded = np.array([z == "gw_mosaic" for z in wz_names], dtype=np.bool_)
+        self.assertTrue(np.any(graded), "Real I16 weave sample must contain gw_mosaic glass")
+        self.assertTrue(any(z == "gw_pearl" for z in wz_names), "Real I16 weave sample must contain gw_pearl ribbons")
+
+        # 1) Legacy broken GA1 paint() (polar gw_across + gw_smooth=1 everywhere) MUST fail validation.
+        legacy_fields = {
+            "gw_along": np.clip((wv[:, 0] + 7.05) / 14.0, 0.0, 1.0).astype(np.float32),
+            "gw_across": (np.arctan2(wv[:, 2], np.abs(wv[:, 1]) + 1e-12) / math.pi).astype(np.float32),
+            "gw_blown": np.ones(n, dtype=np.float32),
+            "gw_smooth": np.ones(n, dtype=np.float32),
+            "gw_zone": np.array([pbr.GLASSWRIGHT_ZONE_IDS[z] for z in wz_names], dtype=np.uint8),
+            "gw_tint": rgba,
+            "gw_glow": glow,
+            "gw_lattice": graded.astype(np.float32),
+            "gw_along_cell": np.full(n, 0.5, dtype=np.float32),
+            "gw_around_cell": np.zeros(n, dtype=np.float32),
+        }
+        r_legacy = pbr.validate_glasswright_fields(legacy_fields, V=wv, graded_glass_mask=graded)
+        self.assertFalse(r_legacy["ok"])
+
+        # 2) Repaired GA1 graded glass (real ribbon across, pearl smooth=0, gw_lattice=1 + (.5, 0) on graded glass,
+        #    linear RGBA gw_tint, gw_blown, gw_knot) MUST pass!
+        ribbon_u = np.clip((wv[:, 0] + 7.05) / 14.0, 0.0, 1.0).astype(np.float32)
+        ribbon_v = np.linspace(-1.0, 1.0, n, dtype=np.float32)
+        repaired = pbr.build_glasswright_fields(
+            wv, ribbon_u=ribbon_u, ribbon_v=ribbon_v, zones=wz_names,
+            tint_rgba=rgba, leaf_glow=glow, graded_glass_mask=graded,
+            blown=1.0, knot=np.where(graded, 0.0, 0.25).astype(np.float32),
+        )
+        self.assertEqual(repaired["gw_tint"].shape, (n, 4))
+        self.assertEqual(repaired["gw_tint"].dtype, np.float32)
+        for req_k in ("gw_along_cell", "gw_around_cell", "gw_blown", "gw_knot"):
+            self.assertIn(req_k, repaired)
+        r_ok = pbr.validate_glasswright_fields(repaired, V=wv, graded_glass_mask=graded)
+        self.assertTrue(r_ok["ok"], r_ok)
+
+        # 3) Planted faults on graded glass:
+        #    (a) 3-channel RGB gw_tint rejected
+        self.assertFalse(pbr.validate_glasswright_fields(dict(repaired, gw_tint=rgb), V=wv, graded_glass_mask=graded)["ok"])
+        #    (b) Non-(0.5, 0.0) cell coords on graded glass rejected
+        self.assertFalse(pbr.validate_glasswright_fields(dict(repaired, gw_along_cell=np.full(n, 0.25, np.float32)), V=wv, graded_glass_mask=graded)["ok"])
+        self.assertFalse(pbr.validate_glasswright_fields(dict(repaired, gw_around_cell=np.full(n, 0.15, np.float32)), V=wv, graded_glass_mask=graded)["ok"])
+        #    (c) gw_lattice == 1 on pearl zone rejected
+        self.assertFalse(pbr.validate_glasswright_fields(dict(repaired, gw_lattice=np.ones(n, np.float32)), V=wv)["ok"])
+
+        # 4) Real GA1 gallery keep-out: gw_lattice MUST be 0 in galleries.
+        gv, gf, _, gz_names = ga1["gallery"]
+        g_rgb, g_glow = _ga1_marble(gv)
+        g_rgba = np.column_stack([g_rgb, np.ones(len(gv), dtype=np.float32)]).astype(np.float32)
+        gal_mask = np.ones(len(gv), dtype=np.bool_)
+        gal_across = np.sin(np.arange(len(gv), dtype=np.float32) * 0.7).astype(np.float32)
+        gal_fields = pbr.build_glasswright_fields(
+            gv, ribbon_u=np.linspace(0.0, 1.0, len(gv), dtype=np.float32),
+            ribbon_v=gal_across,
+            zones=gz_names, tint_rgba=g_rgba, leaf_glow=g_glow, gallery_mask=gal_mask, blown=1.0,
+        )
+        self.assertTrue(pbr.validate_glasswright_fields(gal_fields, V=gv, gallery_mask=gal_mask)["ok"])
+        bad_gal = dict(gal_fields, gw_lattice=np.ones(len(gv), np.float32), gw_along_cell=np.full(len(gv), 0.5, np.float32), gw_around_cell=np.zeros(len(gv), np.float32))
+        self.assertFalse(pbr.validate_glasswright_fields(bad_gal, V=gv, gallery_mask=gal_mask)["ok"])
+
+        # 5) Real GA1 lance-only mesh (needle, zone=gw_lance, gw_smooth=1 everywhere, constant across=0) MUST pass!
+        nv, _, _, _ = ga1["needle"]
+        lance_fields = pbr.build_glasswright_fields(
+            nv, ribbon_u=np.linspace(0.0, 1.0, len(nv), dtype=np.float32),
+            ribbon_v=np.zeros(len(nv), dtype=np.float32),
+            zones=["gw_lance"] * len(nv), blown=1.0,
+        )
+        self.assertTrue(np.all(lance_fields["gw_smooth"] == 1.0))
+        r_lance = pbr.validate_glasswright_fields(lance_fields, V=nv)
+        self.assertTrue(r_lance["ok"], r_lance)
+
+    def test_real_b20_c13_scutes_10_fields_wetness_tone_and_move_invariance(self):
+        V, F, local_u, local_v, ids = _build_real_b20_c13_scute_sample()
+        self.assertEqual(len(pbr.CHORUS_MASK_KEYS), 10)
+        for k in ("scute_bio", "scute_sac_skin", "scute_sac_mouth"):
+            self.assertIn(k, pbr.CHORUS_MASK_KEYS)
+
+        # 1) Exact Wave 4B B20 C13 legacy masks() (cos(x*4.08), plate=1, damp=0.36, seam<=0.28) MUST fail BOTH wetness and move test!
+        legacy_b20 = _legacy_b20_c13_masks(V, mat="carapace")
+        r_b20_legacy = pbr.validate_chorus_masks(legacy_b20, V=V, osteoderm_ids=ids, plate_builder=lambda pts: _legacy_b20_c13_masks(pts, mat="carapace"))
+        self.assertFalse(r_b20_legacy["ok"])
+        err_text = " ".join(r_b20_legacy["details"]["errors"])
+        self.assertIn("wetness", err_text)
+        self.assertIn("translation invariant", err_text)
+
+        # 2) Even if wetness is artificially patched onto the x*4.08 or x*15 world-X wave, move test STILL catches it!
+        def _fake_wave_builder(freq):
+            def _b(pts):
+                m = _legacy_b20_c13_masks(pts, mat="carapace")
+                x = pts[:, 0].astype(np.float64)
+                m["scute_ridge"] = (0.5 + 0.5 * np.cos(x * freq)).astype(np.float32)
+                m["scute_damp"] = np.linspace(0.15, 0.85, len(pts), dtype=np.float32)
+                return m
+            return _b
+
+        for freq in (4.08, 15.0):
+            mv = pbr.check_chorus_translation_invariance(V, _fake_wave_builder(freq))
+            self.assertFalse(mv["ok"], f"Move test must catch world-X wave freq={freq}")
+            self.assertIn("scute_ridge", mv["details"]["shifted_keys"])
+
+        # 3) True per-osteoderm 10-field builder (computes plate-local u, v relative to each plate's own bounds).
+        def _true_plate_builder(pts):
+            u_out = np.empty(len(pts), dtype=np.float32)
+            v_out = np.empty(len(pts), dtype=np.float32)
+            for pid in np.unique(ids):
+                m = ids == pid
+                px = pts[m, 0]
+                py = pts[m, 1]
+                u_out[m] = (px - px.min()) / max(float(px.max() - px.min()), 1e-6)
+                v_out[m] = 2.0 * (py - py.min()) / max(float(py.max() - py.min()), 1e-6) - 1.0
+            return pbr.build_chorus_masks(u_out, v_out, ids, bio_mask=0.1 * u_out, sac_skin_mask=0.0, sac_mouth_mask=0.0, pack_u8=True)
+
+        packed = _true_plate_builder(V)
+        for k in pbr.CHORUS_MASK_KEYS:
+            self.assertIn(k, packed)
+            self.assertEqual(packed[k].dtype, np.uint8)
+        r_good = pbr.validate_chorus_masks(packed, V=V, osteoderm_ids=ids, plate_builder=_true_plate_builder)
+        self.assertTrue(r_good["ok"], r_good)
+
+        # Missing any of the 10 Chorus fields must fail.
+        for drop_k in ("scute_bio", "scute_sac_skin", "scute_sac_mouth"):
+            partial = {k: v for k, v in packed.items() if k != drop_k}
+            self.assertFalse(pbr.validate_chorus_masks(partial, V=V, osteoderm_ids=ids)["ok"])
+
+        # 4) Independent wetness paths: seam > 0.32 alone PASSES, damp > 0.52 alone PASSES, neither FAILS.
+        unp = pbr.unpack_chorus_masks(packed)
+        seam_only = dict(unp, scute_damp=np.full(len(V), 0.36, dtype=np.float32), scute_seam=np.linspace(0.0, 0.72, len(V), dtype=np.float32))
+        self.assertTrue(pbr.validate_chorus_masks(seam_only, V=V, osteoderm_ids=ids)["ok"])
+        damp_only = dict(unp, scute_seam=np.full(len(V), 0.15, dtype=np.float32), scute_damp=np.linspace(0.12, 0.84, len(V), dtype=np.float32))
+        self.assertTrue(pbr.validate_chorus_masks(damp_only, V=V, osteoderm_ids=ids)["ok"])
+        neither_wet = dict(unp, scute_seam=np.full(len(V), 0.28, dtype=np.float32), scute_damp=np.full(len(V), 0.36, dtype=np.float32))
+        self.assertFalse(pbr.validate_chorus_masks(neither_wet, V=V, osteoderm_ids=ids)["ok"])
+
+        # 5) Single plate: constant tone AND smooth X ramp BOTH allowed; multi-plate flat tone REJECTED!
+        p0_mask = ids == 0
+        V0, ids0 = V[p0_mask], ids[p0_mask]
+        single_base = {k: v[p0_mask] for k, v in unp.items()}
+        single_const = dict(single_base, scute_tone=np.full(len(V0), 0.45, dtype=np.float32))
+        self.assertTrue(pbr.validate_chorus_masks(single_const, V=V0, osteoderm_ids=ids0)["ok"])
+        x_ramp = ((V0[:, 0] - V0[:, 0].min()) / max(float(V0[:, 0].max() - V0[:, 0].min()), 1e-6)).astype(np.float32)
+        single_ramp = dict(single_base, scute_tone=(0.30 + 0.40 * x_ramp).astype(np.float32))
+        self.assertTrue(pbr.validate_chorus_masks(single_ramp, V=V0, osteoderm_ids=ids0)["ok"])
+        multi_flat_tone = dict(unp, scute_tone=np.full(len(V), 0.45, dtype=np.float32))
+        self.assertFalse(pbr.validate_chorus_masks(multi_flat_tone, V=V, osteoderm_ids=ids)["ok"])
+
+        # 6) Round-trip packed 10-field B20 scutes through shard_pack.
+        with tempfile.TemporaryDirectory() as d:
+            mesh = {
+                "name": "b20_c13_plates", "shard": "carapace",
+                "V": V, "F": F,
+                "attrs": {k: sp.field_spec(v, "POINT", "uint8") for k, v in packed.items()},
+            }
+            c = sp.write_shards(d, [mesh])
+            loaded_attrs = {k: v["data"] for k, v in sp.load_shards(d, c)[0]["attrs"].items()}
+            self.assertTrue(pbr.validate_chorus_masks(loaded_attrs, V=V, osteoderm_ids=ids)["ok"])
+
+
+def _write_cross_python_bundle(bundle_dir):
+    out_dir = Path(bundle_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    meshes = _make_cross_python_bundle_meshes()
+    contract = sp.write_shards(out_dir / "shards", meshes, target_bytes=25_000, max_bytes=60_000)
+    (out_dir / "contract.json").write_text(json.dumps(contract, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    loaded = sp.load_shards(out_dir / "shards", contract, dequantize=False)
+    ref_arrays = {}
+    for i, m in enumerate(loaded):
+        ref_arrays[f"m{i}_V"] = m["V"]
+        ref_arrays[f"m{i}_F"] = m["F"]
+        ref_arrays[f"m{i}_material_index"] = m["material_index"]
+        ref_arrays[f"m{i}_smooth"] = m["smooth"]
+        ref_arrays[f"m{i}_sharp_edges"] = m["sharp_edges"]
+        if "UV" in m:
+            ref_arrays[f"m{i}_UV"] = m["UV"]["data"]
+        if "N" in m:
+            ref_arrays[f"m{i}_N"] = m["N"]["data"]
+        for k, v in sorted(m["attrs"].items()):
+            ref_arrays[f"m{i}_attr_{k}"] = v["data"]
+    np.savez(out_dir / "reference_arrays.npz", **ref_arrays)
+    print(f"WROTE bundle python={sys.version.split()[0]} numpy={np.__version__} arrays_sha256={contract['arrays_sha256']} shards={len(contract['shards'])}")
+
+
+def _verify_cross_python_bundle(bundle_dir):
+    out_dir = Path(bundle_dir)
+    contract = json.loads((out_dir / "contract.json").read_text(encoding="utf-8"))
+    ver = sp.verify_contract(out_dir / "shards", contract, max_bytes=60_000, check_file_hash=False)
+    assert ver["ok"] and ver["arrays_sha256"] == contract["arrays_sha256"], ver
+    loaded_q = sp.load_shards(out_dir / "shards", contract, max_bytes=60_000, dequantize=False, check_file_hash=False)
+    loaded_f = sp.load_shards(out_dir / "shards", contract, max_bytes=60_000, dequantize=True, check_file_hash=False)
+    with np.load(out_dir / "reference_arrays.npz", allow_pickle=False) as ref:
+        for i, m in enumerate(loaded_q):
+            np.testing.assert_array_equal(m["V"], ref[f"m{i}_V"])
+            np.testing.assert_array_equal(m["F"], ref[f"m{i}_F"])
+            np.testing.assert_array_equal(m["material_index"], ref[f"m{i}_material_index"])
+            np.testing.assert_array_equal(m["smooth"], ref[f"m{i}_smooth"])
+            np.testing.assert_array_equal(m["sharp_edges"], ref[f"m{i}_sharp_edges"])
+            if "UV" in m:
+                np.testing.assert_array_equal(m["UV"]["data"], ref[f"m{i}_UV"])
+            if "N" in m:
+                np.testing.assert_array_equal(m["N"]["data"], ref[f"m{i}_N"])
+            for k, v in sorted(m["attrs"].items()):
+                np.testing.assert_array_equal(v["data"], ref[f"m{i}_attr_{k}"])
+    # Re-pack the decoded meshes under this Python/NumPy runtime and verify canonical arrays_sha256 is bit-exact!
+    with tempfile.TemporaryDirectory() as tmp:
+        c_repack = sp.write_shards(tmp, loaded_q, target_bytes=25_000, max_bytes=60_000)
+        assert c_repack["arrays_sha256"] == contract["arrays_sha256"], (
+            f"Cross-Python repack arrays_sha256 mismatch: {c_repack['arrays_sha256']} != {contract['arrays_sha256']}"
+        )
+    # Also rebuild C13 scutes + mirrored seam from scratch under this runtime and verify exact bit-for-bit parity.
+    rebuilt = _make_cross_python_bundle_meshes()
+    with tempfile.TemporaryDirectory() as tmp_a, tempfile.TemporaryDirectory() as tmp_b:
+        c_orig_non_noise = sp.write_shards(tmp_a, loaded_q[1:], target_bytes=25_000, max_bytes=60_000)
+        c_rebuilt_non_noise = sp.write_shards(tmp_b, rebuilt[1:], target_bytes=25_000, max_bytes=60_000)
+        assert c_rebuilt_non_noise["arrays_sha256"] == c_orig_non_noise["arrays_sha256"], (
+            "Cross-Python rebuild mismatch on C13 scutes + mirrored seam"
+        )
+    # Verify GA1 marble noise recomputation stays within floating-point libm tolerance across NumPy 1.26 / 2.5.
+    np.testing.assert_allclose(rebuilt[0]["attrs"]["gw_tint"]["data"], loaded_q[0]["attrs"]["gw_tint"]["data"], atol=1e-5)
+    np.testing.assert_allclose(rebuilt[0]["attrs"]["gw_glow"]["data"], loaded_q[0]["attrs"]["gw_glow"]["data"], atol=1e-5)
+    # Check dequantized normals are unit finite vectors.
+    for m in loaded_f:
+        if "N" in m:
+            lens = np.linalg.norm(m["N"]["data"].astype(np.float64), axis=1)
+            np.testing.assert_allclose(lens, 1.0, atol=1e-5)
+    print(f"PASS cross-python verify python={sys.version.split()[0]} numpy={np.__version__} arrays_sha256={ver['arrays_sha256']} meshes={len(loaded_q)}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--write-bundle")
+    parser.add_argument("--verify-bundle")
+    known, rest = parser.parse_known_args()
+    if known.write_bundle:
+        _write_cross_python_bundle(known.write_bundle)
+    elif known.verify_bundle:
+        _verify_cross_python_bundle(known.verify_bundle)
+    else:
+        unittest.main(argv=[sys.argv[0]] + rest)

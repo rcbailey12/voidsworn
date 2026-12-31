@@ -1,0 +1,676 @@
+"""Stage 3 Phase 0 pure-NumPy mathematical craft guards (zero bpy, numpy-optional import)."""
+
+try:
+    import numpy as np
+except Exception:
+    np = None
+
+_PAIR_CHUNK = 8192
+
+
+def _need_np():
+    if np is None:
+        raise RuntimeError("numpy is required for geometry_guards checks")
+    return np
+
+
+def _result(ok, metric, limit, **details):
+    return {"ok": bool(ok), "metric": metric, "limit": limit, "details": details}
+
+
+def _tri_normals(V, F):
+    v0, v1, v2 = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+    cross = np.cross(v1 - v0, v2 - v0)
+    lens = np.linalg.norm(cross, axis=1)
+    safe = np.where(lens > 1e-12, lens, 1.0)
+    return cross / safe[:, None], 0.5 * lens
+
+
+def _require_face_scope(n_faces, *, face_mask=None, tag=None, face_tags=None, caller="check"):
+    if face_mask is not None:
+        mask = np.asarray(face_mask)
+        if mask.dtype == np.bool_:
+            if mask.ndim != 1 or len(mask) != n_faces:
+                raise ValueError(f"{caller}: boolean face_mask length {mask.shape} != face count {n_faces}")
+            return np.flatnonzero(mask), {"scope": "face_mask", "tag": tag}
+        if np.issubdtype(mask.dtype, np.integer):
+            idx = mask.ravel().astype(np.int64)
+            if len(idx) and (int(idx.min()) < 0 or int(idx.max()) >= n_faces):
+                raise ValueError(f"{caller}: face_mask index out of range for {n_faces} faces")
+            return idx, {"scope": "face_mask", "tag": tag}
+        raise ValueError(f"{caller}: face_mask must be boolean or integer indices")
+    if tag is not None:
+        if isinstance(tag, str) and not tag.strip():
+            raise ValueError(f"{caller}: tag must be non-empty")
+        if face_tags is not None:
+            tags = np.asarray(face_tags)
+            if tags.ndim != 1 or len(tags) != n_faces:
+                raise ValueError(f"{caller}: face_tags length {tags.shape} != face count {n_faces}")
+            return np.flatnonzero(tags == tag), {"scope": "face_tags", "tag": str(tag)}
+        return np.arange(n_faces, dtype=np.int64), {"scope": "tagged_surface", "tag": str(tag)}
+    raise ValueError(f"{caller}: explicit face_mask or tag is required (no silent whole-ship default)")
+
+
+def check_aspect_ratios(V, F, max_ar=15.0, warn_ar=12.0):
+    """Check triangle aspect ratios (longest_edge / shortest_altitude); reject > max_ar."""
+    _need_np()
+    V = np.asarray(V, dtype=np.float64)
+    raw_f = np.asarray(F)
+    if raw_f.size > 0 and (np.issubdtype(raw_f.dtype, np.bool_) or not np.issubdtype(raw_f.dtype, np.integer)):
+        raise ValueError(f"Expected integer face indices F, got dtype {raw_f.dtype}")
+    F = raw_f.astype(np.int64, copy=False).reshape(-1, 3) if raw_f.size == 0 else raw_f.astype(np.int64, copy=False)
+    if len(F) == 0:
+        return _result(True, 0.0, float(max_ar), warn_ar=float(warn_ar), warn_count=0, fail_count=0, degenerate_count=0, tri_count=0)
+    p0, p1, p2 = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+    lmax = np.maximum(np.maximum(np.linalg.norm(p1 - p0, axis=1), np.linalg.norm(p2 - p1, axis=1)), np.linalg.norm(p0 - p2, axis=1))
+    area = 0.5 * np.linalg.norm(np.cross(p1 - p0, p2 - p0), axis=1)
+    degen = area <= 1e-12
+    ar = np.where(degen, np.inf, (lmax * lmax) / np.where(degen, 1.0, 2.0 * area))
+    fail_n = int(np.sum(ar > max_ar))
+    return _result(
+        fail_n == 0 and not np.any(degen), float(np.max(ar)), float(max_ar),
+        warn_ar=float(warn_ar), warn_count=int(np.sum(ar > warn_ar)),
+        fail_count=fail_n, degenerate_count=int(np.sum(degen)), tri_count=int(len(F)),
+    )
+
+
+def check_closed_solid(V, F):
+    """Strict closed-solid topology check: 0 boundary edges, 0 non-manifold edges, consistent winding, positive signed volume."""
+    _need_np()
+    V = np.asarray(V, dtype=np.float64)
+    raw_f = np.asarray(F)
+    if raw_f.size > 0 and (np.issubdtype(raw_f.dtype, np.bool_) or not np.issubdtype(raw_f.dtype, np.integer)):
+        raise ValueError(f"Expected integer face indices F, got dtype {raw_f.dtype}")
+    F = raw_f.astype(np.int64, copy=False).reshape(-1, 3) if raw_f.size == 0 else raw_f.astype(np.int64, copy=False)
+    if V.ndim != 2 or V.shape[1] != 3 or not np.all(np.isfinite(V)):
+        raise ValueError(f"Expected finite V shape (N, 3), got {V.shape}")
+    if F.ndim != 2 or F.shape[1] != 3:
+        raise ValueError(f"Expected F shape (M, 3), got {F.shape}")
+    if len(F) < 4:
+        return _result(
+            False, 0.0, ">0",
+            boundary_edge_count=int(3 * len(F)), non_manifold_edge_count=0,
+            inconsistent_winding_edge_count=0, degenerate_face_count=0,
+            signed_volume=0.0, tri_count=int(len(F)),
+        )
+    if int(F.min()) < 0 or int(F.max()) >= len(V):
+        raise ValueError(f"Face indices out of range for {len(V)} vertices")
+
+    v0, v1, v2 = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+    areas = 0.5 * np.linalg.norm(np.cross(v1 - v0, v2 - v0), axis=1)
+    repeated = (F[:, 0] == F[:, 1]) | (F[:, 1] == F[:, 2]) | (F[:, 2] == F[:, 0])
+    degen_n = int(np.sum((areas <= 1e-12) | repeated))
+
+    # Build all 3M directed half-edges (a -> b).
+    a = np.concatenate([F[:, 0], F[:, 1], F[:, 2]])
+    b = np.concatenate([F[:, 1], F[:, 2], F[:, 0]])
+    u = np.minimum(a, b)
+    w = np.maximum(a, b)
+    direction = np.where(a < b, 1, -1).astype(np.int8)
+    stride = max(int(len(V)), 1)
+    keys = u * stride + w
+    order = np.argsort(keys, kind="mergesort")
+    sk = keys[order]
+    sd = direction[order]
+    _, idx, counts = np.unique(sk, return_index=True, return_counts=True)
+
+    boundary_n = int(np.sum(counts == 1))
+    non_man_n = int(np.sum(counts > 2))
+    shared_mask = counts == 2
+    shared_idx = idx[shared_mask]
+    # Across a consistently oriented shared edge, the two half-edges run in opposite directions (sum == 0).
+    inconsistent_n = int(np.sum((sd[shared_idx] + sd[shared_idx + 1]) != 0)) if len(shared_idx) else 0
+
+    # Translate by centroid before summing tetrahedra for numerical stability away from origin.
+    c = V.mean(axis=0)
+    p0, p1, p2 = v0 - c, v1 - c, v2 - c
+    signed_vol = float(np.sum(np.einsum("ij,ij->i", p0, np.cross(p1, p2))) / 6.0)
+
+    ok = (boundary_n == 0) and (non_man_n == 0) and (inconsistent_n == 0) and (degen_n == 0) and (signed_vol > 1e-12)
+    return _result(
+        ok, signed_vol, ">0",
+        boundary_edge_count=boundary_n, non_manifold_edge_count=non_man_n,
+        inconsistent_winding_edge_count=inconsistent_n, degenerate_face_count=degen_n,
+        signed_volume=signed_vol, tri_count=int(len(F)),
+    )
+
+
+def check_quad_fold(V, quads, max_deg=1.0):
+    """Auto-Fail #6 bend-miter planar quad fold guard; reject fold dihedral > max_deg."""
+    _need_np()
+    V = np.asarray(V, dtype=np.float64)
+    Q = np.asarray(quads, dtype=np.int64)
+    if len(Q) == 0:
+        return _result(True, 0.0, float(max_deg), fail_count=0, quad_count=0, degenerate_count=0)
+    if Q.ndim != 2 or Q.shape[1] != 4:
+        raise ValueError(f"Expected quads shape (Q, 4), got {Q.shape}")
+
+    def _diag_deg(t0, t1):
+        n0, a0 = _tri_normals(V, t0)
+        n1, a1 = _tri_normals(V, t1)
+        bad = (a0 <= 1e-12) | (a1 <= 1e-12)
+        dots = np.clip(np.sum(n0 * n1, axis=1), -1.0, 1.0)
+        return np.where(bad, 180.0, np.degrees(np.arccos(dots))), bad
+
+    d02, b02 = _diag_deg(Q[:, [0, 1, 2]], Q[:, [0, 2, 3]])
+    d13, b13 = _diag_deg(Q[:, [0, 1, 3]], Q[:, [1, 2, 3]])
+    fold = np.maximum(d02, d13)
+    degen = b02 | b13
+    fail_n = int(np.sum(fold > max_deg))
+    return _result(
+        fail_n == 0 and not np.any(degen), float(np.max(fold)), float(max_deg),
+        fail_count=fail_n, quad_count=int(len(Q)), degenerate_count=int(np.sum(degen)),
+    )
+
+
+def check_rolled_rim_dihedrals(V, F, max_deg=58.0, *, face_mask=None, tag=None, face_tags=None):
+    """Scoped sharp-edge / rolled-rim exterior dihedral guard across shared edges of tagged/masked faces only."""
+    _need_np()
+    V = np.asarray(V, dtype=np.float64)
+    raw_f = np.asarray(F)
+    if raw_f.size > 0 and (np.issubdtype(raw_f.dtype, np.bool_) or not np.issubdtype(raw_f.dtype, np.integer)):
+        raise ValueError(f"Expected integer face indices F, got dtype {raw_f.dtype}")
+    F = raw_f.astype(np.int64, copy=False).reshape(-1, 3) if raw_f.size == 0 else raw_f.astype(np.int64, copy=False)
+    sel, scope_info = _require_face_scope(
+        len(F), face_mask=face_mask, tag=tag, face_tags=face_tags, caller="check_rolled_rim_dihedrals",
+    )
+    F_sel = F[sel]
+    if len(F_sel) == 0:
+        return _result(
+            True, 0.0, float(max_deg), fail_edge_count=0, interior_edge_count=0,
+            boundary_edge_count=0, non_manifold_edge_count=0, selected_face_count=0, **scope_info,
+        )
+    normals, areas = _tri_normals(V, F_sel)
+    edges = np.vstack([np.sort(F_sel[:, [0, 1]], axis=1), np.sort(F_sel[:, [1, 2]], axis=1), np.sort(F_sel[:, [2, 0]], axis=1)])
+    fids = np.tile(np.arange(len(F_sel), dtype=np.int64), 3)
+    keys = edges[:, 0] * max(int(F_sel.max()) + 1, 1) + edges[:, 1]
+    order = np.argsort(keys, kind="mergesort")
+    _, idx, counts = np.unique(keys[order], return_index=True, return_counts=True)
+    sf = fids[order]
+    interior = counts == 2
+    boundary_n = int(np.sum(counts == 1))
+    non_man_n = int(np.sum(counts > 2))
+    if not np.any(interior):
+        return _result(
+            non_man_n == 0, 0.0, float(max_deg), fail_edge_count=0, interior_edge_count=0,
+            boundary_edge_count=boundary_n, non_manifold_edge_count=non_man_n,
+            selected_face_count=int(len(F_sel)), **scope_info,
+        )
+    i0 = idx[interior]
+    fa, fb = sf[i0], sf[i0 + 1]
+    degen = (areas[fa] <= 1e-12) | (areas[fb] <= 1e-12)
+    degs = np.where(degen, 180.0, np.degrees(np.arccos(np.clip(np.sum(normals[fa] * normals[fb], axis=1), -1.0, 1.0))))
+    fail_n = int(np.sum(degs > max_deg))
+    return _result(
+        fail_n == 0 and non_man_n == 0, float(np.max(degs)), float(max_deg),
+        fail_edge_count=fail_n, interior_edge_count=int(np.sum(interior)),
+        boundary_edge_count=boundary_n, non_manifold_edge_count=non_man_n,
+        selected_face_count=int(len(F_sel)), **scope_info,
+    )
+
+
+def _directed_nn_max(A, B, tol):
+    Bs = B[np.argsort(B[:, 0])]
+    bx = Bs[:, 0]
+    worst, n_b = 0.0, len(Bs)
+    for p in A:
+        r = max(tol * 2.0, 1e-4)
+        while True:
+            lo = int(np.searchsorted(bx, p[0] - r, side="left"))
+            hi = int(np.searchsorted(bx, p[0] + r, side="right"))
+            if lo < hi:
+                d = float(np.sqrt(np.min(np.sum((Bs[lo:hi] - p) ** 2, axis=1))))
+                if d <= r or (lo == 0 and hi == n_b):
+                    worst = max(worst, d)
+                    break
+            elif lo == 0 and hi == n_b:
+                break
+            r *= 4.0
+    return worst
+
+
+def check_mirror_symmetry(
+    V_port,
+    V_stbd,
+    tol=1e-5,
+    ordered=False,
+    *,
+    mask_port=None,
+    mask_stbd=None,
+    face_mask=None,
+    tag=None,
+    tags_port=None,
+    tags_stbd=None,
+):
+    """Scoped Y-mirror symmetry guard requiring an explicit mask or tag (no silent whole-ship default)."""
+    _need_np()
+    vp = np.asarray(V_port, dtype=np.float64).reshape(-1, 3)
+    vs = np.asarray(V_stbd, dtype=np.float64).reshape(-1, 3)
+    scope_info = {}
+    if mask_port is not None or mask_stbd is not None:
+        if mask_port is None or mask_stbd is None:
+            raise ValueError("check_mirror_symmetry: provide both mask_port and mask_stbd")
+        vp = vp[np.asarray(mask_port)]
+        vs = vs[np.asarray(mask_stbd)]
+        scope_info = {"scope": "mask_pair", "tag": tag}
+    elif tags_port is not None or tags_stbd is not None:
+        if tag is None or tags_port is None or tags_stbd is None:
+            raise ValueError("check_mirror_symmetry: provide tag, tags_port, and tags_stbd together")
+        vp = vp[np.asarray(tags_port) == tag]
+        vs = vs[np.asarray(tags_stbd) == tag]
+        scope_info = {"scope": "tags", "tag": str(tag)}
+    elif face_mask is not None:
+        fm = np.asarray(face_mask)
+        vp = vp[fm]
+        vs = vs[fm]
+        scope_info = {"scope": "face_mask", "tag": tag}
+    elif tag is not None:
+        if isinstance(tag, str) and not tag.strip():
+            raise ValueError("check_mirror_symmetry: tag must be non-empty")
+        scope_info = {"scope": "tagged_surface", "tag": str(tag)}
+    else:
+        raise ValueError("check_mirror_symmetry: explicit mask_port/mask_stbd, face_mask, or tag is required (no silent whole-ship default)")
+
+    if len(vp) != len(vs):
+        return _result(False, float("inf"), float(tol), port_count=int(len(vp)), stbd_count=int(len(vs)), mode="count_mismatch", **scope_info)
+    if len(vp) == 0:
+        return _result(True, 0.0, float(tol), port_count=0, stbd_count=0, mode="empty", **scope_info)
+    vm = vs.copy()
+    vm[:, 1] *= -1.0
+    direct = float(np.max(np.linalg.norm(vp - vm, axis=1)))
+    if ordered or direct <= tol:
+        return _result(direct <= tol, direct, float(tol), port_count=int(len(vp)), stbd_count=int(len(vs)), mode="matched", **scope_info)
+    if len(vp) <= 512:
+        d2 = np.sum((vp[:, None, :] - vm[None, :, :]) ** 2, axis=2)
+        haus = float(np.sqrt(max(np.max(np.min(d2, axis=1)), np.max(np.min(d2, axis=0)))))
+    else:
+        haus = max(_directed_nn_max(vp, vm, tol), _directed_nn_max(vm, vp, tol))
+    return _result(haus <= tol, haus, float(tol), port_count=int(len(vp)), stbd_count=int(len(vs)), mode="order_independent", **scope_info)
+
+
+def _point_to_tri_pair_dist2(P, A, B, C):
+    """Exact 3D squared distance from point P[k] to triangle (A[k], B[k], C[k]) (Ericson RTCD)."""
+    ab = B - A
+    ac = C - A
+    bc = C - B
+    ap = P - A
+    bp = P - B
+    cp = P - C
+    d1 = np.einsum("ij,ij->i", ab, ap)
+    d2 = np.einsum("ij,ij->i", ac, ap)
+    d3 = np.einsum("ij,ij->i", ab, bp)
+    d4 = np.einsum("ij,ij->i", ac, bp)
+    d5 = np.einsum("ij,ij->i", ab, cp)
+    d6 = np.einsum("ij,ij->i", ac, cp)
+    vc = d1 * d4 - d3 * d2
+    vb = d5 * d2 - d1 * d6
+    va = d3 * d6 - d5 * d4
+    s = va + vb + vc
+    den = np.where(np.abs(s) > 1e-18, s, 1.0)
+    q = A + ab * (vb / den)[:, None] + ac * (vc / den)[:, None]
+    bc2 = np.einsum("ij,ij->i", bc, bc)
+    ac2 = np.einsum("ij,ij->i", ac, ac)
+    ab2 = np.einsum("ij,ij->i", ab, ab)
+    w_bc = np.clip((d4 - d3) / np.where(bc2 > 1e-18, bc2, 1.0), 0.0, 1.0)
+    q = np.where(((va <= 0.0) & ((d4 - d3) >= 0.0) & ((d5 - d6) >= 0.0))[:, None], B + bc * w_bc[:, None], q)
+    w_ac = np.clip(d2 / np.where(ac2 > 1e-18, ac2, 1.0), 0.0, 1.0)
+    q = np.where(((vb <= 0.0) & (d2 >= 0.0) & (d6 <= 0.0))[:, None], A + ac * w_ac[:, None], q)
+    v_ab = np.clip(d1 / np.where(ab2 > 1e-18, ab2, 1.0), 0.0, 1.0)
+    q = np.where(((vc <= 0.0) & (d1 >= 0.0) & (d3 <= 0.0))[:, None], A + ab * v_ab[:, None], q)
+    q = np.where(((d6 >= 0.0) & (d5 <= d6))[:, None], C, q)
+    q = np.where(((d3 >= 0.0) & (d4 <= d3))[:, None], B, q)
+    q = np.where(((d1 <= 0.0) & (d2 <= 0.0))[:, None], A, q)
+    diff = P - q
+    return np.einsum("ij,ij->i", diff, diff)
+
+
+def _segment_segment_dist2(P1, Q1, P2, Q2):
+    """Exact 3D squared distance between paired segments (P1[k], Q1[k]) and (P2[k], Q2[k]) (Ericson RTCD)."""
+    d1 = Q1 - P1
+    d2 = Q2 - P2
+    r = P1 - P2
+    a = np.einsum("ij,ij->i", d1, d1)
+    e = np.einsum("ij,ij->i", d2, d2)
+    f = np.einsum("ij,ij->i", d2, r)
+    c = np.einsum("ij,ij->i", d1, r)
+    b = np.einsum("ij,ij->i", d1, d2)
+    eps = 1e-18
+    both_pt = (a <= eps) & (e <= eps)
+    first_pt = (a <= eps) & (e > eps)
+    second_pt = (a > eps) & (e <= eps)
+
+    denom = a * e - b * b
+    s = np.where(denom > eps, np.clip((b * f - c * e) / np.where(denom > eps, denom, 1.0), 0.0, 1.0), 0.0)
+    t = (b * s + f) / np.where(e > eps, e, 1.0)
+    t_lo = t < 0.0
+    t_hi = t > 1.0
+    s = np.where(t_lo, np.clip(-c / np.where(a > eps, a, 1.0), 0.0, 1.0), s)
+    t = np.where(t_lo, 0.0, t)
+    s = np.where(t_hi, np.clip((b - c) / np.where(a > eps, a, 1.0), 0.0, 1.0), s)
+    t = np.where(t_hi, 1.0, t)
+
+    s = np.where(both_pt, 0.0, s)
+    t = np.where(both_pt, 0.0, t)
+    s = np.where(first_pt, 0.0, s)
+    t = np.where(first_pt, np.clip(f / np.where(e > eps, e, 1.0), 0.0, 1.0), t)
+    s = np.where(second_pt, np.clip(-c / np.where(a > eps, a, 1.0), 0.0, 1.0), s)
+    t = np.where(second_pt, 0.0, t)
+
+    c1 = P1 + d1 * s[:, None]
+    c2 = P2 + d2 * t[:, None]
+    diff = c1 - c2
+    return np.einsum("ij,ij->i", diff, diff)
+
+
+def _segment_tri_intersect(P0, P1, A, B, C):
+    """Vectorized Moller-Trumbore test: True where segment (P0[k], P1[k]) pierces triangle (A[k], B[k], C[k])."""
+    d = P1 - P0
+    e1 = B - A
+    e2 = C - A
+    h = np.cross(d, e2)
+    det = np.einsum("ij,ij->i", e1, h)
+    valid = np.abs(det) > 1e-12
+    inv_det = np.where(valid, 1.0 / np.where(valid, det, 1.0), 0.0)
+    s = P0 - A
+    u = inv_det * np.einsum("ij,ij->i", s, h)
+    q = np.cross(s, e1)
+    v = inv_det * np.einsum("ij,ij->i", d, q)
+    t = inv_det * np.einsum("ij,ij->i", e2, q)
+    eps = 1e-10
+    return valid & (u >= -eps) & (v >= -eps) & (u + v <= 1.0 + eps) & (t >= -eps) & (t <= 1.0 + eps)
+
+
+def _tri_pair_exact_dist(A0, B0, C0, A1, B1, C1):
+    """Exact 3D distance between paired triangles (A0, B0, C0) and (A1, B1, C1); returns 0.0 on any intersection."""
+    hit = (
+        _segment_tri_intersect(A0, B0, A1, B1, C1)
+        | _segment_tri_intersect(B0, C0, A1, B1, C1)
+        | _segment_tri_intersect(C0, A0, A1, B1, C1)
+        | _segment_tri_intersect(A1, B1, A0, B0, C0)
+        | _segment_tri_intersect(B1, C1, A0, B0, C0)
+        | _segment_tri_intersect(C1, A1, A0, B0, C0)
+    )
+    d2 = np.full(len(A0), np.inf, dtype=np.float64)
+    d2 = np.where(hit, 0.0, d2)
+    rem = ~hit
+    if not np.any(rem):
+        return np.zeros(len(A0), dtype=np.float64), hit
+
+    a0, b0, c0 = A0[rem], B0[rem], C0[rem]
+    a1, b1, c1 = A1[rem], B1[rem], C1[rem]
+    best = _point_to_tri_pair_dist2(a0, a1, b1, c1)
+    best = np.minimum(best, _point_to_tri_pair_dist2(b0, a1, b1, c1))
+    best = np.minimum(best, _point_to_tri_pair_dist2(c0, a1, b1, c1))
+    best = np.minimum(best, _point_to_tri_pair_dist2(a1, a0, b0, c0))
+    best = np.minimum(best, _point_to_tri_pair_dist2(b1, a0, b0, c0))
+    best = np.minimum(best, _point_to_tri_pair_dist2(c1, a0, b0, c0))
+
+    edges0 = ((a0, b0), (b0, c0), (c0, a0))
+    edges1 = ((a1, b1), (b1, c1), (c1, a1))
+    for p0, q0 in edges0:
+        for p1, q1 in edges1:
+            best = np.minimum(best, _segment_segment_dist2(p0, q0, p1, q1))
+
+    d2[rem] = np.maximum(best, 0.0)
+    hit_all = hit | (d2 <= 1e-22)
+    return np.sqrt(d2), hit_all
+
+
+def _aabb_sweep_candidates(lo_o, hi_o, lo_i, hi_i, pad, *, max_chunk=_PAIR_CHUNK):
+    """Yield bounded (oi, ii) candidate triangle index arrays whose AABBs are within `pad`."""
+    # Sort inner triangles by lower bound along the axis with widest spread.
+    all_lo = np.minimum(lo_o.min(axis=0), lo_i.min(axis=0))
+    all_hi = np.maximum(hi_o.max(axis=0), hi_i.max(axis=0))
+    axis = int(np.argmax(all_hi - all_lo))
+    other = [k for k in (0, 1, 2) if k != axis]
+
+    order_i = np.argsort(lo_i[:, axis], kind="mergesort")
+    lo_is = lo_i[order_i]
+    hi_is = hi_i[order_i]
+    # Prefix maximum of hi_is[:, axis] enables exact lower-bound skipping on the sweep axis.
+    pmax_hi = np.maximum.accumulate(hi_is[:, axis])
+    lo_is_ax = lo_is[:, axis]
+    ax1, ax2 = other[0], other[1]
+
+    buf_o, buf_i = [], []
+    buf_len = 0
+    for oi in range(len(lo_o)):
+        o_lo0, o_hi0 = lo_o[oi, axis] - pad, hi_o[oi, axis] + pad
+        hi_pos = int(np.searchsorted(lo_is_ax, o_hi0, side="right"))
+        if hi_pos == 0:
+            continue
+        lo_pos = int(np.searchsorted(pmax_hi[:hi_pos], o_lo0, side="left"))
+        if lo_pos >= hi_pos:
+            continue
+        sub_lo = lo_is[lo_pos:hi_pos]
+        sub_hi = hi_is[lo_pos:hi_pos]
+        ok = (
+            (sub_hi[:, axis] >= o_lo0)
+            & (sub_lo[:, ax1] <= hi_o[oi, ax1] + pad)
+            & (sub_hi[:, ax1] >= lo_o[oi, ax1] - pad)
+            & (sub_lo[:, ax2] <= hi_o[oi, ax2] + pad)
+            & (sub_hi[:, ax2] >= lo_o[oi, ax2] - pad)
+        )
+        if not np.any(ok):
+            continue
+        hits = order_i[lo_pos:hi_pos][ok]
+        # Split large hit rows so even a single outer triangle never exceeds max_chunk.
+        for s in range(0, len(hits), max_chunk):
+            sl = hits[s:s + max_chunk]
+            buf_o.append(np.full(len(sl), oi, dtype=np.int64))
+            buf_i.append(sl)
+            buf_len += len(sl)
+            if buf_len >= max_chunk:
+                yield np.concatenate(buf_o), np.concatenate(buf_i)
+                buf_o, buf_i, buf_len = [], [], 0
+    if buf_len:
+        yield np.concatenate(buf_o), np.concatenate(buf_i)
+
+
+def _eval_pair_chunk(Vo, Fo, Vi, Fi, oi, ii):
+    t0 = Vo[Fo[oi]]
+    t1 = Vi[Fi[ii]]
+    return _tri_pair_exact_dist(t0[:, 0], t0[:, 1], t0[:, 2], t1[:, 0], t1[:, 1], t1[:, 2])
+
+
+def check_surface_separation(
+    V_outer,
+    F_outer,
+    V_inner,
+    F_inner,
+    min_dt=0.015,
+    *,
+    outer_mask=None,
+    inner_mask=None,
+    face_mask=None,
+    tag=None,
+    outer_tags=None,
+    inner_tags=None,
+    pair_chunk=_PAIR_CHUNK,
+):
+    """Exact AABB-culled triangle-triangle intersection and edge/triangle clearance guard with bounded memory."""
+    _need_np()
+    Vo = np.asarray(V_outer, dtype=np.float64).reshape(-1, 3)
+    Fo = np.asarray(F_outer, dtype=np.int64).reshape(-1, 3)
+    Vi = np.asarray(V_inner, dtype=np.float64).reshape(-1, 3)
+    Fi = np.asarray(F_inner, dtype=np.int64).reshape(-1, 3)
+
+    if outer_mask is not None or inner_mask is not None:
+        if outer_mask is None or inner_mask is None:
+            raise ValueError("check_surface_separation: provide both outer_mask and inner_mask")
+        sel_o, _ = _require_face_scope(len(Fo), face_mask=outer_mask, tag=tag, caller="check_surface_separation(outer)")
+        sel_i, _ = _require_face_scope(len(Fi), face_mask=inner_mask, tag=tag, caller="check_surface_separation(inner)")
+        scope_info = {"scope": "mask_pair", "tag": tag}
+    elif outer_tags is not None or inner_tags is not None:
+        if tag is None or outer_tags is None or inner_tags is None:
+            raise ValueError("check_surface_separation: provide tag, outer_tags, and inner_tags together")
+        sel_o, _ = _require_face_scope(len(Fo), tag=tag, face_tags=outer_tags, caller="check_surface_separation(outer)")
+        sel_i, _ = _require_face_scope(len(Fi), tag=tag, face_tags=inner_tags, caller="check_surface_separation(inner)")
+        scope_info = {"scope": "face_tags", "tag": str(tag)}
+    elif face_mask is not None:
+        sel_o, _ = _require_face_scope(len(Fo), face_mask=face_mask, tag=tag, caller="check_surface_separation")
+        sel_i = np.arange(len(Fi), dtype=np.int64)
+        scope_info = {"scope": "face_mask", "tag": tag}
+    elif tag is not None:
+        if isinstance(tag, str) and not tag.strip():
+            raise ValueError("check_surface_separation: tag must be non-empty")
+        sel_o = np.arange(len(Fo), dtype=np.int64)
+        sel_i = np.arange(len(Fi), dtype=np.int64)
+        scope_info = {"scope": "tagged_surface", "tag": str(tag)}
+    else:
+        raise ValueError("check_surface_separation: explicit outer_mask/inner_mask, face_mask, or tag is required (no silent whole-ship default)")
+
+    Fo_s = Fo[sel_o]
+    Fi_s = Fi[sel_i]
+    if len(Fo_s) == 0 or len(Fi_s) == 0:
+        return _result(
+            True, float("inf"), float(min_dt),
+            violation_count=0, intersection_count=0, candidate_pairs=0,
+            outer_tris=int(len(Fo_s)), inner_tris=int(len(Fi_s)), **scope_info,
+        )
+
+    to = Vo[Fo_s]
+    ti = Vi[Fi_s]
+    lo_o, hi_o = to.min(axis=1), to.max(axis=1)
+    lo_i, hi_i = ti.min(axis=1), ti.max(axis=1)
+
+    min_d = float("inf")
+    viol_n = 0
+    inter_n = 0
+    cand_n = 0
+    chunk = max(int(pair_chunk), 1)
+    for oi, ii in _aabb_sweep_candidates(lo_o, hi_o, lo_i, hi_i, float(min_dt) + 1e-9, max_chunk=chunk):
+        dists, hits = _eval_pair_chunk(Vo, Fo_s, Vi, Fi_s, oi, ii)
+        cand_n += len(oi)
+        inter_n += int(np.sum(hits))
+        viol_n += int(np.sum((dists < min_dt) | hits))
+        cmin = float(np.min(dists))
+        if cmin < min_d:
+            min_d = cmin
+
+    # If no pair fell within min_dt, find exact minimum clearance using a tight upper bound so metric is exact and bounded-memory.
+    if viol_n == 0 and min_d == float("inf"):
+        # Compute fast upper bound from nearest triangle centroids (bounded chunk).
+        co = to.mean(axis=1)
+        ci = ti.mean(axis=1)
+        sample_o = np.linspace(0, len(co) - 1, min(len(co), 64), dtype=np.int64)
+        sample_i = np.linspace(0, len(ci) - 1, min(len(ci), 64), dtype=np.int64)
+        d_est = np.sqrt(np.sum((co[sample_o, None, :] - ci[None, sample_i, :]) ** 2, axis=2))
+        bi, bj = np.unravel_index(int(np.argmin(d_est)), d_est.shape)
+        ub_d, _ = _eval_pair_chunk(Vo, Fo_s, Vi, Fi_s, np.array([sample_o[bi]]), np.array([sample_i[bj]]))
+        ub = float(ub_d[0])
+        min_d = ub
+        for oi, ii in _aabb_sweep_candidates(lo_o, hi_o, lo_i, hi_i, ub + 1e-9, max_chunk=chunk):
+            dists, _ = _eval_pair_chunk(Vo, Fo_s, Vi, Fi_s, oi, ii)
+            cand_n += len(oi)
+            cmin = float(np.min(dists))
+            if cmin < min_d:
+                min_d = cmin
+
+    return _result(
+        viol_n == 0 and inter_n == 0, float(min_d), float(min_dt),
+        violation_count=viol_n, intersection_count=inter_n, candidate_pairs=cand_n,
+        outer_tris=int(len(Fo_s)), inner_tris=int(len(Fi_s)),
+        pair_chunk=chunk, **scope_info,
+    )
+
+
+def _point_to_tris_min_dist_bounded(pts, V, F, *, tri_chunk=512, pt_chunk=64):
+    """Bounded-memory point-to-triangle minimum distance helper (never allocates N x M x 3 float64)."""
+    mins = np.full(len(pts), np.inf, dtype=np.float64)
+    for ts in range(0, len(F), tri_chunk):
+        f_blk = F[ts:ts + tri_chunk]
+        A, B, C = V[f_blk[:, 0]], V[f_blk[:, 1]], V[f_blk[:, 2]]
+        m_blk = len(f_blk)
+        for ps in range(0, len(pts), pt_chunk):
+            p_blk = pts[ps:ps + pt_chunk]
+            n_blk = len(p_blk)
+            P = np.repeat(p_blk, m_blk, axis=0)
+            d2 = _point_to_tri_pair_dist2(P, np.tile(A, (n_blk, 1)), np.tile(B, (n_blk, 1)), np.tile(C, (n_blk, 1)))
+            blk_min = np.sqrt(np.maximum(d2.reshape(n_blk, m_blk).min(axis=1), 0.0))
+            mins[ps:ps + pt_chunk] = np.minimum(mins[ps:ps + pt_chunk], blk_min)
+    return mins
+
+
+def check_surface_separation_sampled_hint(
+    V_outer, F_outer, V_inner, F_inner, min_dt=0.015, *, tag=None, face_mask=None, outer_mask=None, inner_mask=None,
+):
+    """Fast approximate vertex+centroid sampled hint only (NOT exact; crossing edges can pass; use check_surface_separation for gates)."""
+    _need_np()
+    Vo = np.asarray(V_outer, dtype=np.float64).reshape(-1, 3)
+    Fo = np.asarray(F_outer, dtype=np.int64).reshape(-1, 3)
+    Vi = np.asarray(V_inner, dtype=np.float64).reshape(-1, 3)
+    Fi = np.asarray(F_inner, dtype=np.int64).reshape(-1, 3)
+    if outer_mask is not None or inner_mask is not None:
+        if outer_mask is None or inner_mask is None:
+            raise ValueError("check_surface_separation_sampled_hint: provide both outer_mask and inner_mask")
+        sel_o, _ = _require_face_scope(len(Fo), face_mask=outer_mask, tag=tag, caller="sampled_hint(outer)")
+        sel_i, _ = _require_face_scope(len(Fi), face_mask=inner_mask, tag=tag, caller="sampled_hint(inner)")
+        Fo, Fi = Fo[sel_o], Fi[sel_i]
+    elif face_mask is not None:
+        sel_o, _ = _require_face_scope(len(Fo), face_mask=face_mask, tag=tag, caller="sampled_hint")
+        Fo = Fo[sel_o]
+    elif tag is None or (isinstance(tag, str) and not tag.strip()):
+        raise ValueError("check_surface_separation_sampled_hint: explicit mask or tag is required")
+    if len(Fo) == 0 or len(Fi) == 0:
+        return _result(True, float("inf"), float(min_dt), violation_count=0, sample_count=0, hint_only=True)
+    vo_pts = np.vstack([Vo[np.unique(Fo)], Vo[Fo].mean(axis=1)])
+    vi_pts = np.vstack([Vi[np.unique(Fi)], Vi[Fi].mean(axis=1)])
+    d_o = _point_to_tris_min_dist_bounded(vo_pts, Vi, Fi)
+    d_i = _point_to_tris_min_dist_bounded(vi_pts, Vo, Fo)
+    all_d = np.concatenate([d_o, d_i])
+    viol = int(np.sum(all_d < min_dt))
+    return _result(viol == 0, float(np.min(all_d)), float(min_dt), violation_count=viol, sample_count=int(len(all_d)), hint_only=True)
+
+
+def check_calm_fraction(areas, calm_mask, min_frac=0.0, max_frac=1.0):
+    """Report-only calm resting surface telemetry (art guidance only; never hard-fails)."""
+    _need_np()
+    a, m = np.asarray(areas, dtype=np.float64).ravel(), np.asarray(calm_mask).ravel()
+    if len(a) != len(m):
+        raise ValueError(f"areas ({len(a)}) and calm_mask ({len(m)}) length mismatch")
+    if not (0.0 <= min_frac <= max_frac <= 1.0):
+        raise ValueError("Require 0.0 <= min_frac <= max_frac <= 1.0")
+    if np.any(a < 0.0) or not np.all(np.isfinite(a)):
+        raise ValueError("areas must be finite and non-negative")
+    total = float(np.sum(a))
+    if total <= 0.0:
+        return _result(
+            True, 0.0, [float(min_frac), float(max_frac)],
+            report_only=True, in_guidance_band=False, calm_area=0.0, total_area=total,
+            min_frac=float(min_frac), max_frac=float(max_frac),
+        )
+    weights = m.astype(np.float64) if m.dtype == np.bool_ else np.clip(m.astype(np.float64), 0.0, 1.0)
+    calm = float(np.sum(a * weights))
+    frac = calm / total
+    in_band = bool(min_frac <= frac <= max_frac)
+    return _result(
+        True, frac, [float(min_frac), float(max_frac)],
+        report_only=True, in_guidance_band=in_band, calm_area=calm, total_area=total,
+        min_frac=float(min_frac), max_frac=float(max_frac),
+    )
+
+
+def check_no_blown_pixels(rgb_u8, max_val=235, *, capture_kind="clay"):
+    """Clay captures only: 0 px > max_val (235) highlight clipping guard (painted emission uses faction limits)."""
+    _need_np()
+    if capture_kind != "clay":
+        raise ValueError(
+            f"check_no_blown_pixels is for clay captures only (got capture_kind={capture_kind!r}); "
+            "painted emission is judged by faction emission limits"
+        )
+    arr = np.asarray(rgb_u8)
+    if arr.size == 0:
+        return _result(
+            True, 0, int(max_val), blown_pixels=0, total_pixels=0, blown_fraction=0.0,
+            scope="clay_captures_only", capture_kind="clay",
+        )
+    has_ch = arr.ndim >= 2 and arr.shape[-1] in (3, 4)
+    rgb = arr[..., :3] if has_ch else arr
+    blown = np.any(rgb > max_val, axis=-1) if has_ch else (rgb > max_val)
+    total, blown_n = int(blown.size), int(np.sum(blown))
+    return _result(
+        blown_n == 0, int(np.max(rgb)), int(max_val),
+        blown_pixels=blown_n, total_pixels=total, blown_fraction=float(blown_n / total) if total else 0.0,
+        scope="clay_captures_only", capture_kind="clay",
+    )

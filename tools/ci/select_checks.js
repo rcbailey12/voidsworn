@@ -541,6 +541,12 @@ const ROW_GROUPS = [
   // #4043: the hull decimation selftest builds its ship in a temporary folder and reads no game data.
   opusGroup('hull decimation tests', ['decimate_hull_glb_tests'],
     ['tools/recipe/decimate_hull_glb.py', 'tools/recipe/decimate_hull_glb_selftest.py']),
+  // #5325: Stage 3 Phase 0 pure-NumPy kit plumbing tests (shard_pack, geometry_guards, pbr_layer0, real GA1/C13 samples).
+  { what: 'phase0 kit plumbing tests', rows: ['phase0_kit_plumbing_tests'],
+    inputs: ['tools/blender/kits/shared/', 'tools/ci/phase0_kit_plumbing_tests.js',
+      'tools/blender/build_sheets/ships/ithar_GA1.py', 'tools/blender/build_sheets/ships/i16_hybrid/',
+      'tools/blender/kits/ithar/stack.py', 'tools/blender/kits/ithar/blown_body.py',
+      'tools/blender/kits/chorus/stack.py'] },
   opusGroup('VFX bake tests', ['death_pick_a_3562_tests', 'combat_vfx_3563_tests'],
     ['tools/blender/vfx/', 'tools/pc/', ...opusFiles(['find_python', 'job_bat_lint', 'pc_ephemeral_lint'])]),
   { what: 'Claude hook tests', rows: ['guard.test.cjs'], inputs: ['.claude/hooks/', '.claude/settings.json',
@@ -638,6 +644,8 @@ function selfTest() {
     [['tools/ci/run_local_godot_check.ps1'], true],
     [['tools/recipe/kit.py'], false, [windows, ship, jobs]],
     [['tools/recipe/decimate_hull_glb.py'], false, [windows, ship, jobs, 'hull decimation tests']],
+    [['tools/blender/kits/shared/shard_pack.py'], false, ['ship manifests', ship, jobs, 'phase0 kit plumbing tests']],
+    [['tools/blender/kits/ithar/stack.py'], false, ['ship manifests', ship, jobs, 'phase0 kit plumbing tests']],
     [['contrib/opus/tools/runner_stall_tests.js'], false, [windows, ci]],
     [['contrib/opus/tools/memory_lint.js'], false, [ci]],
     [['contrib/opus/tools/helper_clone_tests.js'], false, [pc, ci]],

@@ -127,9 +127,10 @@ const ciRows = ['ci_plan_tests', 'ci_false_red_3050_tests', 'godot_shard_tests',
 const exportRows = ['look_warnings_tests', 'open_bore_tests', 'detail_check_tests', 'destruct_v2_tests'];
 const shipRows = ['ship_job_tests', 'publish_ship_tests', 'publish_station_tests'];
 const hullDecimateRows = ['decimate_hull_glb_tests'];
+const phase0KitRows = ['phase0_kit_plumbing_tests'];
 const vfxRows = ['death_pick_a_3562_tests', 'combat_vfx_3563_tests'];
 const tools = [...pcRows, ...windowsRows, ...whereRows, ...slotRows, ...ciRows, 'build_manifest_tests', ...exportRows, ...shipRows,
-  ...hullDecimateRows, ...vfxRows, 'guard.test.cjs'];
+  ...hullDecimateRows, ...phase0KitRows, ...vfxRows, 'guard.test.cjs'];
 const bookkeepingRows = ['seat_facts_tests', 'retired_names_lint'];
 // This fixture is independent of the selector so an accidental addition cannot hide in both CLIs.
 const browserRows = [
@@ -149,13 +150,15 @@ try {
     ['docs only', 'docs/fixture.md', [...tools, 'r1_tests', 'naming_lint_game', 'seat_facts_tests', ...browserRows]],
     ['live plan', 'docs/plans/pc/guard.md', [...tools, 'r1_tests', 'naming_lint_game', ...browserRows]],
     ['effects only', 'godot/fx/fx_weapons.gd', [...pcRows, ...windowsRows, ...whereRows, 'janitor_ephemeral_tests', ...ciRows, 'build_manifest_tests', ...shipRows,
-      ...hullDecimateRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', ...bookkeepingRows, ...browserRows]],
+      ...hullDecimateRows, ...phase0KitRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', ...bookkeepingRows, ...browserRows]],
     ['bench shot list', 'godot/bench/where_ryan_plays.json', [...pcRows, ...windowsRows, ...slotRows, ...ciRows, 'build_manifest_tests',
-      ...exportRows, ...shipRows, ...hullDecimateRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', ...bookkeepingRows, ...browserRows]],
+      ...exportRows, ...shipRows, ...hullDecimateRows, ...phase0KitRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', ...bookkeepingRows, ...browserRows]],
     ['recipe only', 'tools/recipe/stage5_fail_selftest.js', [...pcRows, ...whereRows, ...slotRows, ...ciRows, 'build_manifest_tests',
-      ...hullDecimateRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
-    ['PC tools only', 'tools/pc/lane_tools_refresh.ps1', ['build_manifest_tests', ...exportRows, ...hullDecimateRows,
+      ...hullDecimateRows, ...phase0KitRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
+    ['PC tools only', 'tools/pc/lane_tools_refresh.ps1', ['build_manifest_tests', ...exportRows, ...hullDecimateRows, ...phase0KitRows,
       'guard.test.cjs', 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
+    ['phase0 kit plumbing', 'tools/blender/kits/shared/shard_pack.py', [...pcRows, ...windowsRows, ...whereRows, ...slotRows, ...ciRows,
+      ...hullDecimateRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
     ['browser rules', 'battle.js', [...tools, ...bookkeepingRows]],
     // Issue 4735: a linter or helper in tools/ci/ runs its own readers. The CI core still runs every live row.
     ['CI linter only', 'tools/ci/ui_voice_lint.js', [...tools, 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
@@ -171,7 +174,7 @@ try {
     ['a skill copy', '.claude/skills/ship-kit/SKILL.md', [...tools, 'r1_tests', 'naming_lint_game', 'retired_names_lint', ...browserRows]],
     ['a story arc', 'godot/story/data/arcs/chorus.json', [...tools, 'r1_tests', ...bookkeepingRows, ...browserRows]],
     ['a Godot test', 'godot/fx/test/death_seam_check.gd', [...pcRows, ...windowsRows, ...whereRows, 'janitor_ephemeral_tests', ...ciRows,
-      'build_manifest_tests', ...shipRows, ...hullDecimateRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', ...bookkeepingRows, ...browserRows]],
+      'build_manifest_tests', ...shipRows, ...hullDecimateRows, ...phase0KitRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', ...bookkeepingRows, ...browserRows]],
   ];
   for (const [label, changed, expected] of rowCases) {
     fs.writeFileSync(changedFile, changed + '\n');

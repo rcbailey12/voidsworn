@@ -1,0 +1,1230 @@
+"""Stage 3 Phase 0 deterministic multi-shard .npz mesh packer (pure NumPy, zero bpy)."""
+
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import zipfile
+
+try:
+    import numpy as np
+except Exception:
+    np = None
+
+FORMAT_VERSION = 2
+TARGET_BYTES = 1_850_000
+MAX_BYTES = 2_097_152
+HULL_BUDGET_STANDARD = 8_000_000
+HULL_BUDGET_BOSS = 12_000_000
+UINT16_MAX_VERTS = 65_535
+VALID_DOMAINS = ("POINT", "FACE", "CORNER")
+_ZIP_DATE = (2026, 1, 1, 0, 0, 0)
+_ALLOWED_DTYPE_NAMES = ("bool", "uint8", "int16", "int32", "float16", "float32")
+_UV_BAKE_RE = re.compile(r"(?:^|_)(?:uv|uv\d+|texcoord\d*|bake_uv|bake_coord|atlas_uv)(?:_|$)", re.IGNORECASE)
+
+
+def _need_np():
+    if np is None:
+        raise RuntimeError("numpy is required for shard_pack array operations")
+    return np
+
+
+def _canonical_dtype_name(dt):
+    _need_np()
+    d = np.dtype(dt)
+    name = d.name
+    if name not in _ALLOWED_DTYPE_NAMES:
+        raise ValueError(f"Unsupported field dtype {name!r}; allowed: {_ALLOWED_DTYPE_NAMES}")
+    return name
+
+
+def _is_uv_or_bake_coord(name, spec=None):
+    if isinstance(spec, dict) and (spec.get("is_uv") or spec.get("bake_coord")):
+        return True
+    return bool(_UV_BAKE_RE.search(str(name)))
+
+
+def _expected_domain_count(domain, n_verts, n_faces):
+    if domain == "POINT":
+        return int(n_verts)
+    if domain == "FACE":
+        return int(n_faces)
+    if domain == "CORNER":
+        return int(3 * n_faces)
+    raise ValueError(f"Invalid field domain {domain!r}; expected one of {VALID_DOMAINS}")
+
+
+def field_spec(data, domain, dtype, *, bake_coord=False):
+    """Build an explicit field descriptor carrying domain (POINT/FACE/CORNER) and exact dtype."""
+    _need_np()
+    if domain not in VALID_DOMAINS:
+        raise ValueError(f"Invalid field domain {domain!r}; expected one of {VALID_DOMAINS}")
+    dt_name = _canonical_dtype_name(dtype)
+    arr = np.asarray(data)
+    if arr.dtype != np.dtype(dt_name):
+        raise ValueError(f"Field array dtype {arr.dtype.name!r} does not match declared dtype {dt_name!r}")
+    out = {"data": arr, "domain": str(domain), "dtype": dt_name}
+    if bake_coord:
+        out["bake_coord"] = True
+    return out
+
+
+def _require_finite(arr, label):
+    if np.issubdtype(arr.dtype, np.floating) and not np.all(np.isfinite(arr)):
+        raise ValueError(f"{label} contains NaN or infinite values")
+
+
+def _require_exact_int_array(raw, label, *, expected_ndim=None, last_dim=None):
+    _need_np()
+    arr = np.asarray(raw)
+    if expected_ndim is not None and arr.ndim != expected_ndim:
+        raise ValueError(f"{label} must have ndim {expected_ndim}, got shape {arr.shape}")
+    if last_dim is not None and arr.shape[-1] != last_dim:
+        raise ValueError(f"{label} must have trailing dim {last_dim}, got shape {arr.shape}")
+    if np.issubdtype(arr.dtype, np.bool_):
+        raise ValueError(f"{label} must contain integers, got bool")
+    if np.issubdtype(arr.dtype, np.integer):
+        return arr.astype(np.int64, copy=False)
+    if np.issubdtype(arr.dtype, np.floating):
+        if not np.all(np.isfinite(arr)):
+            raise ValueError(f"{label} contains NaN or infinite values")
+        if not np.all(np.trunc(arr) == arr):
+            raise ValueError(f"{label} contains non-integer values before casting")
+        if arr.size and (float(arr.min()) < -(1 << 53) or float(arr.max()) > (1 << 53)):
+            raise ValueError(f"{label} float values exceed exact integer range")
+        return arr.astype(np.int64)
+    raise ValueError(f"{label} must contain exact integers, got dtype {arr.dtype}")
+
+
+def quantize_normals(normals):
+    """Quantize non-zero finite unit normals (N, 3) into deterministic int16 [-32767, 32767]."""
+    _need_np()
+    raw = np.asarray(normals)
+    if raw.ndim != 2 or raw.shape[1] != 3:
+        raise ValueError(f"Expected normals shape (N, 3), got {raw.shape}")
+    if not (np.issubdtype(raw.dtype, np.floating) or np.issubdtype(raw.dtype, np.integer)):
+        raise ValueError(f"Expected numeric normals, got dtype {raw.dtype}")
+    n = raw.astype(np.float64, copy=False)
+    if not np.all(np.isfinite(n)):
+        raise ValueError("Normals contain NaN or infinite values")
+    if len(n) == 0:
+        return np.empty((0, 3), dtype=np.int16)
+    lens = np.linalg.norm(n, axis=1)
+    if np.any(lens <= 1e-12):
+        raise ValueError("Zero-length normal rejected before int16 encoding")
+    unit = n / lens[:, None]
+    q = np.round(np.clip(unit, -1.0, 1.0) * 32767.0).astype(np.int16)
+    if np.any(np.all(q == 0, axis=1)):
+        raise ValueError("Normal quantized to zero vector")
+    return q
+
+
+def dequantize_normals(normals_i16):
+    """Dequantize int16 normals back to unit float32 vectors; reject zero-length rows."""
+    _need_np()
+    raw = np.asarray(normals_i16)
+    if raw.ndim != 2 or raw.shape[1] != 3:
+        raise ValueError(f"Expected int16 normals shape (N, 3), got {raw.shape}")
+    if raw.dtype != np.int16:
+        raise ValueError(f"Expected int16 normals, got dtype {raw.dtype}")
+    if len(raw) == 0:
+        return np.empty((0, 3), dtype=np.float32)
+    n = raw.astype(np.float64) / 32767.0
+    lens = np.linalg.norm(n, axis=1)
+    if np.any(lens <= 1e-12):
+        raise ValueError("Zero-length int16 normal rejected on decode")
+    return (n / lens[:, None]).astype(np.float32)
+
+
+def _unpack_declared_field(spec, label, n_verts, n_faces, *, allowed_domains=VALID_DOMAINS, force_float32=False):
+    _need_np()
+    if not isinstance(spec, dict) or "data" not in spec or "domain" not in spec or "dtype" not in spec:
+        raise ValueError(f"{label} must be a dict declaring 'data', 'domain', and 'dtype'")
+    domain = str(spec["domain"])
+    if domain not in allowed_domains:
+        raise ValueError(f"{label}: invalid domain {domain!r}; allowed {allowed_domains}")
+    dt_name = _canonical_dtype_name(spec["dtype"])
+    if force_float32 and dt_name != "float32":
+        raise ValueError(f"{label}: UV and bake coordinates must use float32; refusing {dt_name!r}")
+    arr = np.asarray(spec["data"])
+    if arr.dtype != np.dtype(dt_name):
+        raise ValueError(f"{label}: array dtype {arr.dtype.name!r} != declared dtype {dt_name!r}")
+    if force_float32 and arr.dtype != np.float32:
+        raise ValueError(f"{label}: UV and bake coordinates must be float32; got {arr.dtype.name!r}")
+    _require_finite(arr, label)
+    expected = _expected_domain_count(domain, n_verts, n_faces)
+    if arr.ndim < 1 or arr.shape[0] != expected:
+        raise ValueError(f"{label}: domain {domain} requires count {expected}, got shape {arr.shape}")
+    return arr, domain, dt_name
+
+
+def _normalize_sharp_edges(raw_edges, n_verts, name):
+    _need_np()
+    if raw_edges is None:
+        return np.empty((0, 2), dtype=np.int32)
+    edges = _require_exact_int_array(raw_edges, f"Mesh {name!r}: sharp_edges", expected_ndim=2, last_dim=2)
+    if len(edges) == 0:
+        return np.empty((0, 2), dtype=np.int32)
+    if int(edges.min()) < 0 or int(edges.max()) >= n_verts:
+        raise ValueError(f"Mesh {name!r}: sharp_edges index out of range for {n_verts} verts")
+    if np.any(edges[:, 0] == edges[:, 1]):
+        raise ValueError(f"Mesh {name!r}: sharp_edges contains self-edge (u == v)")
+    canon = np.sort(edges, axis=1).astype(np.int32)
+    return np.unique(canon, axis=0)
+
+
+def _normalize_mesh(mesh):
+    _need_np()
+    if not isinstance(mesh, dict):
+        raise ValueError("Mesh entry must be a dict")
+    name = str(mesh.get("name", "")).strip()
+    if not name:
+        raise ValueError("Mesh must have a non-empty 'name'")
+    shard = str(mesh.get("shard", "default")).strip()
+    if not shard:
+        raise ValueError(f"Mesh {name!r}: 'shard' group name must be non-empty")
+    part_id = str(mesh.get("part_id", name)).strip()
+    if not part_id:
+        raise ValueError(f"Mesh {name!r}: 'part_id' must be non-empty")
+    parent_raw = mesh.get("parent_id", None)
+    if parent_raw is None:
+        parent_id = None
+    else:
+        parent_id = str(parent_raw).strip()
+        if not parent_id:
+            raise ValueError(f"Mesh {name!r}: 'parent_id' cannot be blank when provided")
+        if parent_id == part_id:
+            raise ValueError(f"Mesh {name!r}: 'parent_id' cannot equal 'part_id'")
+
+    raw_tf = mesh.get("transform", None)
+    if raw_tf is None:
+        transform = np.eye(4, dtype=np.float32)
+    else:
+        tf_in = np.asarray(raw_tf, dtype=np.float64)
+        if tf_in.shape != (4, 4) or not np.all(np.isfinite(tf_in)):
+            raise ValueError(f"Mesh {name!r}: transform must be a finite (4, 4) matrix")
+        transform = tf_in.astype(np.float32)
+
+    raw_v = np.asarray(mesh["V"])
+    if raw_v.ndim != 2 or raw_v.shape[1] != 3:
+        raise ValueError(f"Mesh {name!r}: V must have shape (N, 3), got {raw_v.shape}")
+    if not (np.issubdtype(raw_v.dtype, np.floating) or np.issubdtype(raw_v.dtype, np.integer)):
+        raise ValueError(f"Mesh {name!r}: V must be numeric, got dtype {raw_v.dtype}")
+    v64 = raw_v.astype(np.float64, copy=False)
+    if not np.all(np.isfinite(v64)):
+        raise ValueError(f"Mesh {name!r}: V contains NaN or infinite values")
+    verts = v64.astype(np.float32)
+    if not np.all(np.isfinite(verts)):
+        raise ValueError(f"Mesh {name!r}: V overflows float32 to infinite values")
+    n_verts = len(verts)
+
+    faces_i64 = _require_exact_int_array(mesh["F"], f"Mesh {name!r}: F", expected_ndim=2, last_dim=3)
+    n_faces = len(faces_i64)
+    if n_faces and (int(faces_i64.min()) < 0 or int(faces_i64.max()) >= n_verts):
+        raise ValueError(f"Mesh {name!r}: face index out of range for {n_verts} verts")
+    idx_dtype = np.uint16 if n_verts <= UINT16_MAX_VERTS else np.int32
+    faces = faces_i64.astype(idx_dtype)
+
+    raw_slots = mesh.get("material_slots", None)
+    if raw_slots is None:
+        material_slots = ["default"]
+    else:
+        material_slots = [str(s) for s in raw_slots]
+        if any(not s.strip() for s in material_slots):
+            raise ValueError(f"Mesh {name!r}: material_slots cannot contain blank names")
+        if n_faces > 0 and len(material_slots) == 0:
+            raise ValueError(f"Mesh {name!r}: material_slots cannot be empty when mesh has faces")
+
+    raw_mat_idx = mesh.get("material_index", None)
+    if raw_mat_idx is None:
+        if n_faces > 0 and len(material_slots) > 1:
+            raise ValueError(f"Mesh {name!r}: material_index is required when multiple material_slots exist")
+        material_index = np.zeros(n_faces, dtype=np.int32)
+    else:
+        mi64 = _require_exact_int_array(raw_mat_idx, f"Mesh {name!r}: material_index", expected_ndim=1)
+        if len(mi64) != n_faces:
+            raise ValueError(f"Mesh {name!r}: material_index length {len(mi64)} != face count {n_faces}")
+        if n_faces and (int(mi64.min()) < 0 or int(mi64.max()) >= len(material_slots)):
+            raise ValueError(f"Mesh {name!r}: material_index out of range for {len(material_slots)} material_slots")
+        material_index = mi64.astype(np.int32)
+
+    raw_smooth = mesh.get("smooth", None)
+    if raw_smooth is None:
+        smooth = np.ones(n_faces, dtype=np.bool_)
+    else:
+        sm = np.asarray(raw_smooth)
+        if sm.ndim != 1 or len(sm) != n_faces:
+            raise ValueError(f"Mesh {name!r}: smooth length {sm.shape} != face count {n_faces}")
+        if sm.dtype != np.bool_:
+            raise ValueError(f"Mesh {name!r}: smooth must have dtype bool, got {sm.dtype}")
+        smooth = sm.copy()
+
+    sharp_edges = _normalize_sharp_edges(mesh.get("sharp_edges", None), n_verts, name)
+
+    rec = {
+        "name": name,
+        "shard": shard,
+        "part_id": part_id,
+        "parent_id": parent_id,
+        "transform": transform,
+        "material_slots": material_slots,
+        "material_index": material_index,
+        "sharp_edges": sharp_edges,
+        "smooth": smooth,
+        "V": verts,
+        "F": faces,
+        "attrs": {},
+        "attr_specs": {},
+        "meta": dict(mesh.get("meta") or {}),
+    }
+
+    if mesh.get("UV") is not None:
+        uv_arr, uv_dom, uv_dt = _unpack_declared_field(
+            mesh["UV"], f"Mesh {name!r}: UV", n_verts, n_faces,
+            allowed_domains=("POINT", "CORNER"), force_float32=True,
+        )
+        if uv_arr.ndim != 2 or uv_arr.shape[1] != 2:
+            raise ValueError(f"Mesh {name!r}: UV must have shape (K, 2), got {uv_arr.shape}")
+        rec["UV"] = np.ascontiguousarray(uv_arr, dtype=np.float32)
+        rec["uv_spec"] = {"domain": uv_dom, "dtype": uv_dt, "shape": list(uv_arr.shape), "count": int(uv_arr.shape[0])}
+
+    if mesh.get("N") is not None:
+        n_arr, n_dom, n_dt = _unpack_declared_field(
+            mesh["N"], f"Mesh {name!r}: N", n_verts, n_faces, allowed_domains=VALID_DOMAINS,
+        )
+        if n_arr.ndim != 2 or n_arr.shape[1] != 3:
+            raise ValueError(f"Mesh {name!r}: N must have shape (K, 3), got {n_arr.shape}")
+        if n_dt == "int16":
+            if len(n_arr) and np.any(np.all(n_arr == 0, axis=1)):
+                raise ValueError(f"Mesh {name!r}: N contains zero-length int16 normal")
+            n_q = np.ascontiguousarray(n_arr, dtype=np.int16)
+        elif n_dt == "float32":
+            n_q = quantize_normals(n_arr)
+        else:
+            raise ValueError(f"Mesh {name!r}: N dtype must be 'float32' or 'int16', got {n_dt!r}")
+        rec["N"] = n_q
+        rec["n_spec"] = {"domain": n_dom, "dtype": "float32", "stored_dtype": "int16", "shape": list(n_q.shape), "count": int(n_q.shape[0])}
+
+    raw_attrs = mesh.get("attrs") or {}
+    if not isinstance(raw_attrs, dict):
+        raise ValueError(f"Mesh {name!r}: attrs must be a dict")
+    for k in sorted(raw_attrs.keys()):
+        key = str(k)
+        spec = raw_attrs[k]
+        force_f32 = _is_uv_or_bake_coord(key, spec)
+        arr, dom, dt_name = _unpack_declared_field(
+            spec, f"Mesh {name!r}: attr {key!r}", n_verts, n_faces, force_float32=force_f32,
+        )
+        rec["attrs"][key] = np.ascontiguousarray(arr)
+        rec["attr_specs"][key] = {"domain": dom, "dtype": dt_name, "shape": list(arr.shape), "count": int(arr.shape[0])}
+    return rec
+
+
+def _hash_array(h, tag, arr):
+    a = np.ascontiguousarray(arr)
+    if a.dtype.byteorder == ">":
+        a = a.astype(a.dtype.newbyteorder("<"))
+    header = f"{tag}|{a.dtype.name}|{list(a.shape)}|".encode("utf-8")
+    h.update(header)
+    h.update(a.tobytes())
+
+
+def _mesh_arrays_digest(meshes):
+    """Compute a deterministic, zlib-independent SHA-256 over canonical decoded mesh arrays."""
+    h = hashlib.sha256()
+    h.update(f"shard_pack_arrays_v{FORMAT_VERSION}:count={len(meshes)}\n".encode("utf-8"))
+    for m in meshes:
+        meta_obj = {
+            "name": m["name"],
+            "shard": m["shard"],
+            "part_id": m["part_id"],
+            "parent_id": m["parent_id"],
+            "material_slots": m["material_slots"],
+            "meta": m["meta"],
+            "split": m.get("split"),
+            "uv_spec": m.get("uv_spec"),
+            "n_spec": m.get("n_spec"),
+            "attr_specs": m["attr_specs"],
+        }
+        h.update(json.dumps(meta_obj, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+        _hash_array(h, "transform", m["transform"])
+        _hash_array(h, "V", m["V"])
+        _hash_array(h, "F", m["F"])
+        _hash_array(h, "material_index", m["material_index"])
+        _hash_array(h, "smooth", m["smooth"])
+        _hash_array(h, "sharp_edges", m["sharp_edges"])
+        if "orig_v" in m:
+            _hash_array(h, "orig_v", m["orig_v"])
+        if "UV" in m:
+            _hash_array(h, "UV", m["UV"])
+        if "N" in m:
+            _hash_array(h, "N", m["N"])
+        for k in sorted(m["attrs"].keys()):
+            _hash_array(h, f"attr:{k}", m["attrs"][k])
+    return h.hexdigest()
+
+
+def canonical_arrays_sha256(meshes):
+    """Public helper returning canonical decoded-array SHA-256 for normalized or loaded meshes."""
+    norm = [m if ("attr_specs" in m and "transform" in m and isinstance(m.get("F"), np.ndarray)
+                  and not isinstance(m.get("UV"), dict) and not isinstance(m.get("N"), dict)
+                  and not any(isinstance(v, dict) for v in (m.get("attrs") or {}).values()))
+            else _normalize_mesh(m) for m in meshes]
+    return _mesh_arrays_digest(norm)
+
+
+def _encode_npz_bytes(meshes):
+    _need_np()
+    arrays = {}
+    manifest = []
+    for i, m in enumerate(meshes):
+        p = f"m{i:04d}__"
+        arrays[f"{p}transform"] = m["transform"]
+        arrays[f"{p}V"] = m["V"]
+        arrays[f"{p}F"] = m["F"]
+        arrays[f"{p}material_index"] = m["material_index"]
+        arrays[f"{p}smooth"] = m["smooth"]
+        arrays[f"{p}sharp_edges"] = m["sharp_edges"]
+        if "orig_v" in m:
+            arrays[f"{p}orig_v"] = m["orig_v"]
+        if "UV" in m:
+            arrays[f"{p}UV"] = m["UV"]
+        if "N" in m:
+            arrays[f"{p}N"] = m["N"]
+        for k, v in m["attrs"].items():
+            arrays[f"{p}attr__{k}"] = v
+        entry = {
+            "name": m["name"],
+            "shard": m["shard"],
+            "part_id": m["part_id"],
+            "parent_id": m["parent_id"],
+            "material_slots": list(m["material_slots"]),
+            "verts": int(len(m["V"])),
+            "tris": int(len(m["F"])),
+            "has_uv": "UV" in m,
+            "uv_spec": m.get("uv_spec"),
+            "has_n": "N" in m,
+            "n_spec": m.get("n_spec"),
+            "attrs": sorted(m["attrs"].keys()),
+            "attr_specs": m["attr_specs"],
+            "has_orig_v": "orig_v" in m,
+            "split": m.get("split"),
+            "meta": m["meta"],
+        }
+        manifest.append(entry)
+    meta_bytes = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    arrays["__meta__"] = np.frombuffer(meta_bytes, dtype=np.uint8).copy()
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for key in sorted(arrays.keys()):
+            arr_buf = io.BytesIO()
+            np.lib.format.write_array(arr_buf, np.ascontiguousarray(arrays[key]), allow_pickle=False)
+            info = zipfile.ZipInfo(filename=f"{key}.npy", date_time=_ZIP_DATE)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(info, arr_buf.getvalue())
+    return out.getvalue(), manifest, _mesh_arrays_digest(meshes)
+
+
+def sha256_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _slice_field(arr, spec, orig_v, f0, f1):
+    dom = spec["domain"]
+    if dom == "POINT":
+        sliced = np.ascontiguousarray(arr[orig_v])
+    elif dom == "FACE":
+        sliced = np.ascontiguousarray(arr[f0:f1])
+    elif dom == "CORNER":
+        sliced = np.ascontiguousarray(arr[3 * f0:3 * f1])
+    else:
+        raise ValueError(f"Unsupported domain {dom!r}")
+    new_spec = dict(spec, shape=list(sliced.shape), count=int(sliced.shape[0]))
+    return sliced, new_spec
+
+
+def _build_split_piece(m, f0, f1, part_idx, part_count, *, extra_verts=None, edges_slice=None):
+    n_verts_total = len(m["V"])
+    n_faces_total = len(m["F"])
+    f_slice = m["F"][f0:f1].astype(np.int64, copy=False)
+    used_v = np.unique(f_slice) if len(f_slice) else np.empty(0, dtype=np.int64)
+    if extra_verts is not None and len(extra_verts):
+        orig_v = np.unique(np.concatenate([used_v, np.asarray(extra_verts, dtype=np.int64)]))
+    else:
+        orig_v = used_v
+    v_local = np.ascontiguousarray(m["V"][orig_v], dtype=np.float32)
+    f_local_i64 = np.searchsorted(orig_v, f_slice) if len(f_slice) else np.empty((0, 3), dtype=np.int64)
+    idx_dtype = np.uint16 if len(orig_v) <= UINT16_MAX_VERTS else np.int32
+    f_local = np.ascontiguousarray(f_local_i64, dtype=idx_dtype)
+    piece = {
+        "name": f"{m['name']}__part{part_idx:04d}",
+        "shard": m["shard"],
+        "part_id": m["part_id"],
+        "parent_id": m["parent_id"],
+        "transform": m["transform"],
+        "material_slots": list(m["material_slots"]),
+        "material_index": np.ascontiguousarray(m["material_index"][f0:f1], dtype=np.int32),
+        "smooth": np.ascontiguousarray(m["smooth"][f0:f1], dtype=np.bool_),
+        "sharp_edges": np.empty((0, 2), dtype=np.int32) if edges_slice is None else np.ascontiguousarray(edges_slice, dtype=np.int32),
+        "V": v_local,
+        "F": f_local,
+        "orig_v": orig_v.astype(np.int32),
+        "attrs": {},
+        "attr_specs": {},
+        "meta": dict(m["meta"]),
+        "split": {
+            "parent_mesh": m["name"],
+            "part_index": int(part_idx),
+            "part_count": int(part_count),
+            "face_start": int(f0),
+            "face_end": int(f1),
+            "total_verts": int(n_verts_total),
+            "total_faces": int(n_faces_total),
+        },
+    }
+    if "UV" in m:
+        piece["UV"], piece["uv_spec"] = _slice_field(m["UV"], m["uv_spec"], orig_v, f0, f1)
+    if "N" in m:
+        piece["N"], piece["n_spec"] = _slice_field(m["N"], m["n_spec"], orig_v, f0, f1)
+    for k, arr in m["attrs"].items():
+        piece["attrs"][k], piece["attr_specs"][k] = _slice_field(arr, m["attr_specs"][k], orig_v, f0, f1)
+    return piece
+
+
+def _split_oversized_mesh(m, target_bytes, max_bytes):
+    """Split one oversized solid by stable face ranges with deterministic local vertex remapping."""
+    n_verts = len(m["V"])
+    n_faces = len(m["F"])
+    if n_faces == 0:
+        raise ValueError(f"Single mesh {m['name']!r} with 0 faces exceeds target/max bytes and cannot split by faces")
+    full_blob, _, _ = _encode_npz_bytes([m])
+    full_size = len(full_blob)
+    if full_size <= target_bytes:
+        return [m]
+    used_all = np.unique(m["F"].astype(np.int64, copy=False))
+    all_verts = np.arange(n_verts, dtype=np.int64)
+    unreferenced = np.setdiff1d(all_verts, used_all, assume_unique=True)
+
+    ranges = []
+    f0 = 0
+    all_edges = m["sharp_edges"]
+    n_edges = len(all_edges)
+    while f0 < n_faces:
+        rem = n_faces - f0
+        est = max(1, min(rem, int(rem * (target_bytes * 0.85) / max(full_size * (rem / n_faces), 1.0))))
+        # Probe current estimate (including proportional sharp_edges share) and binary-search largest count <= target_bytes.
+        def _fits(cnt):
+            e_cnt = min(n_edges, max(1, int(round(n_edges * cnt / n_faces)))) if n_edges else 0
+            e_est = all_edges[:e_cnt] if e_cnt else None
+            p = _build_split_piece(m, f0, f0 + cnt, 0, 1, edges_slice=e_est)
+            b, _, _ = _encode_npz_bytes([p])
+            return len(b) <= target_bytes, len(b)
+
+        ok, sz = _fits(est)
+        if ok:
+            lo = est
+            hi = min(rem, est * 2)
+            while hi < rem and _fits(hi)[0]:
+                lo = hi
+                hi = min(rem, hi * 2)
+            if hi == rem and _fits(rem)[0]:
+                best = rem
+            else:
+                best = lo
+                l_b, r_b = lo + 1, hi - 1
+                while l_b <= r_b:
+                    mid = (l_b + r_b) // 2
+                    if _fits(mid)[0]:
+                        best = mid
+                        l_b = mid + 1
+                    else:
+                        r_b = mid - 1
+        else:
+            lo_ok, lo_sz = _fits(1)
+            if not lo_ok:
+                if lo_sz > max_bytes:
+                    raise ValueError(f"Single face of mesh {m['name']!r} ({lo_sz} B) exceeds hard cap {max_bytes}")
+                best = 1
+            else:
+                best = 1
+                l_b, r_b = 2, est - 1
+                while l_b <= r_b:
+                    mid = (l_b + r_b) // 2
+                    if _fits(mid)[0]:
+                        best = mid
+                        l_b = mid + 1
+                    else:
+                        r_b = mid - 1
+        ranges.append((f0, f0 + best))
+        f0 += best
+
+    # Attach any unreferenced vertices to extra vertex-only tail chunk(s) if needed, or last chunk if small.
+    extra_chunks = []
+    if len(unreferenced):
+        # Try placing unreferenced vertices on the last range first.
+        lf0, lf1 = ranges[-1]
+        test_last = _build_split_piece(m, lf0, lf1, len(ranges) - 1, len(ranges), extra_verts=unreferenced)
+        if len(_encode_npz_bytes([test_last])[0]) <= target_bytes:
+            extra_chunks = [None] * (len(ranges) - 1) + [unreferenced]
+        else:
+            extra_chunks = [None] * len(ranges)
+            u0 = 0
+            while u0 < len(unreferenced):
+                step = max(1, min(len(unreferenced) - u0, int(max(target_bytes // 32, 1))))
+                while step > 1:
+                    tp = _build_split_piece(m, n_faces, n_faces, 0, 1, extra_verts=unreferenced[u0:u0 + step])
+                    if len(_encode_npz_bytes([tp])[0]) <= target_bytes:
+                        break
+                    step //= 2
+                ranges.append((n_faces, n_faces))
+                extra_chunks.append(unreferenced[u0:u0 + step])
+                u0 += step
+    else:
+        extra_chunks = [None] * len(ranges)
+
+    # Distribute sharp_edges proportionally to face ranges (stored in global vertex indices for exact reassembly).
+    part_count = len(ranges)
+    if n_edges:
+        counts = [max(b - a, 0) for a, b in ranges]
+        total_c = sum(counts) or 1
+        cuts = []
+        acc = 0
+        for i_r, c_r in enumerate(counts[:-1]):
+            acc += c_r
+            cuts.append(int(round(n_edges * acc / total_c)))
+        edge_splits = np.split(all_edges, cuts)
+    else:
+        edge_splits = [np.empty((0, 2), dtype=np.int32)] * part_count
+
+    pieces = []
+    for idx, ((a, b), ext_v, e_slice) in enumerate(zip(ranges, extra_chunks, edge_splits)):
+        piece = _build_split_piece(m, a, b, idx, part_count, extra_verts=ext_v, edges_slice=e_slice)
+        blob, _, _ = _encode_npz_bytes([piece])
+        if len(blob) > max_bytes:
+            raise ValueError(f"Split piece {idx} of mesh {m['name']!r} ({len(blob)} B) exceeds hard cap {max_bytes}")
+        pieces.append(piece)
+    return pieces
+
+
+def _slug_group(group):
+    s = re.sub(r"[^A-Za-z0-9_-]+", "_", str(group)).strip("_")
+    return s or "group"
+
+
+def _write_norm_shard(path, norm_meshes, *, max_bytes=MAX_BYTES):
+    if not norm_meshes:
+        raise ValueError("Cannot write an empty shard")
+    blob, manifest, arrays_sha = _encode_npz_bytes(norm_meshes)
+    if len(blob) > max_bytes:
+        raise ValueError(f"Shard {Path(path).name} size {len(blob)} exceeds hard cap {max_bytes} bytes")
+    dest = Path(path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(blob)
+    return {
+        "file": dest.name,
+        "group": norm_meshes[0]["shard"],
+        "sha256": sha256_bytes(blob),
+        "arrays_sha256": arrays_sha,
+        "bytes": len(blob),
+        "meshes": [m["name"] for m in manifest],
+        "verts": sum(m["verts"] for m in manifest),
+        "tris": sum(m["tris"] for m in manifest),
+    }
+
+
+def write_shard(path, meshes, *, max_bytes=MAX_BYTES):
+    """Write one deterministic .npz shard and reject payloads over max_bytes."""
+    norm = [_normalize_mesh(m) for m in meshes]
+    if not norm:
+        raise ValueError("Cannot write an empty shard")
+    seen_names, seen_ids = set(), set()
+    for m in norm:
+        if m["name"] in seen_names:
+            raise ValueError(f"Duplicate mesh name rejected: {m['name']!r}")
+        if m["part_id"] in seen_ids:
+            raise ValueError(f"Duplicate part_id rejected: {m['part_id']!r}")
+        seen_names.add(m["name"])
+        seen_ids.add(m["part_id"])
+    return _write_norm_shard(path, norm, max_bytes=max_bytes)
+
+
+def build_contract(
+    shard_records,
+    *,
+    target_bytes=TARGET_BYTES,
+    max_bytes=MAX_BYTES,
+    mesh_order=None,
+    arrays_sha256=None,
+    prefix="",
+    hull_budget_bytes=HULL_BUDGET_STANDARD,
+    changed_bytes=None,
+    budget_override_reason=None,
+):
+    """Build a deterministic manifest contract dict preserving exact shard and mesh input order."""
+    ordered = list(shard_records)
+    total_bytes = sum(int(r["bytes"]) for r in ordered)
+    contract = {
+        "format_version": FORMAT_VERSION,
+        "prefix": str(prefix),
+        "target_bytes": int(target_bytes),
+        "max_bytes": int(max_bytes),
+        "hull_budget_bytes": int(hull_budget_bytes),
+        "total_meshes": len(mesh_order) if mesh_order is not None else sum(len(r["meshes"]) for r in ordered),
+        "total_verts": sum(int(r["verts"]) for r in ordered),
+        "total_tris": sum(int(r["tris"]) for r in ordered),
+        "total_bytes": total_bytes,
+        "changed_bytes": total_bytes if changed_bytes is None else int(changed_bytes),
+        "shard_order": [r["file"] for r in ordered],
+        "mesh_order": list(mesh_order) if mesh_order is not None else [n for r in ordered for n in r["meshes"]],
+        "arrays_sha256": arrays_sha256,
+        "shards": ordered,
+    }
+    if budget_override_reason:
+        contract["budget_override_reason"] = str(budget_override_reason).strip()
+    return contract
+
+
+def write_shards(
+    out_dir,
+    meshes,
+    *,
+    target_bytes=TARGET_BYTES,
+    max_bytes=MAX_BYTES,
+    prefix="",
+    hull_budget_bytes=None,
+    boss=False,
+    budget_override_reason=None,
+    stale_policy="clean",
+):
+    """Pack meshes into semantic .npz shards with order preservation, solid splitting, and budget checks."""
+    if target_bytes <= 0 or max_bytes <= 0 or target_bytes > max_bytes:
+        raise ValueError("Require 0 < target_bytes <= max_bytes")
+    if stale_policy not in ("clean", "error"):
+        raise ValueError(f"Invalid stale_policy {stale_policy!r}; expected 'clean' or 'error'")
+    if any(ch in str(prefix) for ch in ("/", "\\", "..")):
+        raise ValueError(f"Invalid shard prefix {prefix!r}")
+    budget = int(hull_budget_bytes) if hull_budget_bytes is not None else (HULL_BUDGET_BOSS if boss else HULL_BUDGET_STANDARD)
+    if budget <= 0:
+        raise ValueError("hull_budget_bytes must be positive")
+
+    norm = [_normalize_mesh(m) for m in meshes]
+    if not norm:
+        raise ValueError("No meshes provided to write_shards")
+
+    seen_names, seen_ids = set(), set()
+    for m in norm:
+        if m["name"] in seen_names:
+            raise ValueError(f"Duplicate mesh name rejected: {m['name']!r}")
+        if m["part_id"] in seen_ids:
+            raise ValueError(f"Duplicate part_id rejected: {m['part_id']!r}")
+        seen_names.add(m["name"])
+        seen_ids.add(m["part_id"])
+
+    mesh_order = [m["name"] for m in norm]
+    full_arrays_sha = _mesh_arrays_digest(norm)
+
+    # Preserve exact first-encounter group order (never sort alphabetically).
+    groups = {}
+    for m in norm:
+        groups.setdefault(m["shard"], []).append(m)
+
+    # Plan all shard payloads in memory BEFORE touching disk so budget/cap failures stay atomic.
+    planned = []
+    seen_fnames = set()
+    for g_idx, (group, group_meshes) in enumerate(groups.items()):
+        expanded = []
+        for m in group_meshes:
+            single_blob, _, _ = _encode_npz_bytes([m])
+            if len(single_blob) > target_bytes:
+                expanded.extend(_split_oversized_mesh(m, target_bytes, max_bytes))
+            else:
+                expanded.append(m)
+        chunks = []
+        cur = []
+        cur_raw_est = 0
+        for item in expanded:
+            item_raw = int(item["V"].nbytes + item["F"].nbytes + sum(a.nbytes for a in item["attrs"].values()))
+            if not cur:
+                cur = [item]
+                cur_raw_est = item_raw
+                continue
+            # Avoid O(N^2) prefix recompression when raw sum already clearly exceeds a generous multiple.
+            if cur_raw_est + item_raw > target_bytes * 8:
+                chunks.append(cur)
+                cur = [item]
+                cur_raw_est = item_raw
+                continue
+            trial = cur + [item]
+            blob, _, _ = _encode_npz_bytes(trial)
+            if len(blob) > target_bytes:
+                chunks.append(cur)
+                cur = [item]
+                cur_raw_est = item_raw
+            else:
+                cur = trial
+                cur_raw_est += item_raw
+        if cur:
+            chunks.append(cur)
+
+        slug = _slug_group(group)
+        for p_idx, chunk in enumerate(chunks):
+            fname = f"{prefix}g{g_idx:03d}_p{p_idx:03d}_{slug}.npz"
+            if fname.lower() in seen_fnames:
+                raise ValueError(f"Shard filename collision detected: {fname!r}")
+            seen_fnames.add(fname.lower())
+            blob, manifest, arrays_sha = _encode_npz_bytes(chunk)
+            if len(blob) > max_bytes:
+                raise ValueError(f"Shard {fname} size {len(blob)} exceeds hard cap {max_bytes} bytes")
+            planned.append((fname, group, blob, manifest, arrays_sha))
+
+    total_bytes = sum(len(p[2]) for p in planned)
+    override = budget_override_reason.strip() if isinstance(budget_override_reason, str) else ""
+    if total_bytes > budget and not override:
+        raise ValueError(
+            f"Hull total shard bytes {total_bytes} exceeds budget {budget} bytes; "
+            "pass a non-empty budget_override_reason to override"
+        )
+
+    root = Path(out_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    existing = {}
+    for fp in sorted(root.glob(f"{prefix}*.npz")):
+        if fp.is_file():
+            existing[fp.name] = sha256_bytes(fp.read_bytes())
+
+    new_names = {fname for fname, *_ in planned}
+    stale = sorted(set(existing.keys()) - new_names)
+    if stale and stale_policy == "error":
+        raise ValueError(f"Leftover stale shard file(s) from prior run: {stale}")
+    for old_name in stale:
+        (root / old_name).unlink()
+
+    records = []
+    changed_bytes = 0
+    for fname, group, blob, manifest, arrays_sha in planned:
+        digest = sha256_bytes(blob)
+        if existing.get(fname) != digest:
+            (root / fname).write_bytes(blob)
+            changed_bytes += len(blob)
+        records.append({
+            "file": fname,
+            "group": group,
+            "sha256": digest,
+            "arrays_sha256": arrays_sha,
+            "bytes": len(blob),
+            "meshes": [m["name"] for m in manifest],
+            "verts": sum(m["verts"] for m in manifest),
+            "tris": sum(m["tris"] for m in manifest),
+        })
+
+    return build_contract(
+        records,
+        target_bytes=target_bytes,
+        max_bytes=max_bytes,
+        mesh_order=mesh_order,
+        arrays_sha256=full_arrays_sha,
+        prefix=prefix,
+        hull_budget_bytes=budget,
+        changed_bytes=changed_bytes,
+        budget_override_reason=override or None,
+    )
+
+
+def _load_shard_internal(path):
+    _need_np()
+    with np.load(Path(path), allow_pickle=False) as z:
+        manifest = json.loads(bytes(z["__meta__"].tobytes()).decode("utf-8"))
+        out = []
+        for i, m in enumerate(manifest):
+            p = f"m{i:04d}__"
+            rec = {
+                "name": m["name"],
+                "shard": m["shard"],
+                "part_id": m["part_id"],
+                "parent_id": m["parent_id"],
+                "transform": z[f"{p}transform"].astype(np.float32, copy=False),
+                "material_slots": list(m["material_slots"]),
+                "material_index": z[f"{p}material_index"].astype(np.int32, copy=False),
+                "smooth": z[f"{p}smooth"].astype(np.bool_, copy=False),
+                "sharp_edges": z[f"{p}sharp_edges"].astype(np.int32, copy=False),
+                "V": z[f"{p}V"].astype(np.float32, copy=False),
+                "F": z[f"{p}F"],
+                "attrs": {k: z[f"{p}attr__{k}"] for k in m["attrs"]},
+                "attr_specs": dict(m["attr_specs"]),
+                "meta": dict(m.get("meta") or {}),
+            }
+            if m.get("has_orig_v"):
+                rec["orig_v"] = z[f"{p}orig_v"].astype(np.int32, copy=False)
+            if m.get("split") is not None:
+                rec["split"] = dict(m["split"])
+            if m.get("has_uv"):
+                uv = z[f"{p}UV"]
+                if uv.dtype != np.float32:
+                    raise ValueError(f"Shard mesh {m['name']!r}: UV dtype must be float32, got {uv.dtype}")
+                rec["UV"] = uv.astype(np.float32, copy=False)
+                rec["uv_spec"] = dict(m["uv_spec"])
+            if m.get("has_n"):
+                rec["N"] = z[f"{p}N"].astype(np.int16, copy=False)
+                rec["n_spec"] = dict(m["n_spec"])
+            out.append(rec)
+    return out
+
+
+def _to_public_mesh(rec, *, dequantize=True):
+    out = {
+        "name": rec["name"],
+        "shard": rec["shard"],
+        "part_id": rec["part_id"],
+        "parent_id": rec["parent_id"],
+        "transform": rec["transform"].copy(),
+        "material_slots": list(rec["material_slots"]),
+        "material_index": rec["material_index"].copy(),
+        "smooth": rec["smooth"].copy(),
+        "sharp_edges": rec["sharp_edges"].copy(),
+        "V": rec["V"].copy(),
+        "F": rec["F"].copy(),
+        "attrs": {
+            k: {
+                "data": rec["attrs"][k].copy(),
+                "domain": rec["attr_specs"][k]["domain"],
+                "dtype": rec["attr_specs"][k]["dtype"],
+            }
+            for k in sorted(rec["attrs"].keys())
+        },
+        "meta": dict(rec["meta"]),
+    }
+    if "UV" in rec:
+        out["UV"] = {"data": rec["UV"].copy(), "domain": rec["uv_spec"]["domain"], "dtype": "float32"}
+    if "N" in rec:
+        n_data = dequantize_normals(rec["N"]) if dequantize else rec["N"].copy()
+        n_dt = "float32" if dequantize else "int16"
+        out["N"] = {"data": n_data, "domain": rec["n_spec"]["domain"], "dtype": n_dt}
+    return out
+
+
+def _reassemble_split_group(parent_name, pieces):
+    pieces = sorted(pieces, key=lambda r: int(r["split"]["part_index"]))
+    part_count = int(pieces[0]["split"]["part_count"])
+    if len(pieces) != part_count:
+        raise ValueError(f"Split solid {parent_name!r}: expected {part_count} parts, got {len(pieces)}")
+    expected_indices = list(range(part_count))
+    got_indices = [int(p["split"]["part_index"]) for p in pieces]
+    if got_indices != expected_indices:
+        raise ValueError(f"Split solid {parent_name!r}: part indices {got_indices} != {expected_indices}")
+
+    total_verts = int(pieces[0]["split"]["total_verts"])
+    total_faces = int(pieces[0]["split"]["total_faces"])
+    idx_dtype = np.uint16 if total_verts <= UINT16_MAX_VERTS else np.int32
+
+    V = np.empty((total_verts, 3), dtype=np.float32)
+    F = np.empty((total_faces, 3), dtype=idx_dtype)
+    mat_idx = np.empty(total_faces, dtype=np.int32)
+    smooth = np.empty(total_faces, dtype=np.bool_)
+    seen_v = np.zeros(total_verts, dtype=np.bool_)
+
+    p0 = pieces[0]
+    has_uv = "UV" in p0
+    has_n = "N" in p0
+    uv_spec = dict(p0["uv_spec"]) if has_uv else None
+    n_spec = dict(p0["n_spec"]) if has_n else None
+
+    def _alloc_for_domain(spec, sample_arr):
+        dom = spec["domain"]
+        n_el = _expected_domain_count(dom, total_verts, total_faces)
+        return np.empty((n_el,) + sample_arr.shape[1:], dtype=sample_arr.dtype)
+
+    uv_full = _alloc_for_domain(uv_spec, p0["UV"]) if has_uv else None
+    n_full = _alloc_for_domain(n_spec, p0["N"]) if has_n else None
+    attr_keys = sorted(p0["attrs"].keys())
+    attrs_full = {k: _alloc_for_domain(p0["attr_specs"][k], p0["attrs"][k]) for k in attr_keys}
+    attr_specs_full = {}
+    edge_chunks = []
+
+    cursor = 0
+    for pc in pieces:
+        sp_meta = pc["split"]
+        f0, f1 = int(sp_meta["face_start"]), int(sp_meta["face_end"])
+        if f0 != cursor or f1 < f0 or f1 > total_faces:
+            raise ValueError(f"Split solid {parent_name!r}: non-contiguous face range [{f0}, {f1}) at cursor {cursor}")
+        cursor = f1
+        orig_v = pc["orig_v"].astype(np.int64, copy=False)
+        if len(orig_v) != len(pc["V"]):
+            raise ValueError(f"Split solid {parent_name!r}: orig_v length mismatch")
+        if len(orig_v):
+            already = seen_v[orig_v]
+            if np.any(already):
+                dup_global = orig_v[already]
+                if not np.array_equal(V[dup_global], pc["V"][already]):
+                    raise ValueError(f"Split solid {parent_name!r}: conflicting shared vertex coordinates")
+            V[orig_v] = pc["V"]
+        else:
+            already = np.empty(0, dtype=np.bool_)
+        if f1 > f0:
+            F[f0:f1] = orig_v[pc["F"].astype(np.int64, copy=False)].astype(idx_dtype)
+            mat_idx[f0:f1] = pc["material_index"]
+            smooth[f0:f1] = pc["smooth"]
+        if len(pc["sharp_edges"]):
+            edge_chunks.append(pc["sharp_edges"])
+
+        def _place_field(target, piece_arr, dom, label):
+            if dom == "POINT":
+                if len(orig_v):
+                    if np.any(already):
+                        if not np.array_equal(target[orig_v[already]], piece_arr[already]):
+                            raise ValueError(f"Split solid {parent_name!r}: conflicting shared POINT {label}")
+                    target[orig_v] = piece_arr
+            elif dom == "FACE":
+                if f1 > f0:
+                    target[f0:f1] = piece_arr
+            elif dom == "CORNER":
+                if f1 > f0:
+                    target[3 * f0:3 * f1] = piece_arr
+
+        if has_uv:
+            _place_field(uv_full, pc["UV"], uv_spec["domain"], "UV")
+        if has_n:
+            _place_field(n_full, pc["N"], n_spec["domain"], "N")
+        for k in attr_keys:
+            _place_field(attrs_full[k], pc["attrs"][k], p0["attr_specs"][k]["domain"], f"attr {k!r}")
+        if len(orig_v):
+            seen_v[orig_v] = True
+
+    if cursor != total_faces:
+        raise ValueError(f"Split solid {parent_name!r}: face coverage ended at {cursor} != {total_faces}")
+    if not np.all(seen_v):
+        raise ValueError(f"Split solid {parent_name!r}: missing vertices during reassembly")
+
+    if edge_chunks:
+        sharp_edges = np.unique(np.sort(np.vstack(edge_chunks).astype(np.int32), axis=1), axis=0)
+    else:
+        sharp_edges = np.empty((0, 2), dtype=np.int32)
+
+    rec = {
+        "name": parent_name,
+        "shard": p0["shard"],
+        "part_id": p0["part_id"],
+        "parent_id": p0["parent_id"],
+        "transform": p0["transform"],
+        "material_slots": list(p0["material_slots"]),
+        "material_index": mat_idx,
+        "smooth": smooth,
+        "sharp_edges": sharp_edges,
+        "V": V,
+        "F": F,
+        "attrs": attrs_full,
+        "attr_specs": {},
+        "meta": dict(p0["meta"]),
+    }
+    if has_uv:
+        rec["UV"] = uv_full
+        rec["uv_spec"] = dict(uv_spec, shape=list(uv_full.shape), count=int(uv_full.shape[0]))
+    if has_n:
+        rec["N"] = n_full
+        rec["n_spec"] = dict(n_spec, shape=list(n_full.shape), count=int(n_full.shape[0]))
+    for k in attr_keys:
+        rec["attr_specs"][k] = dict(p0["attr_specs"][k], shape=list(attrs_full[k].shape), count=int(attrs_full[k].shape[0]))
+    return rec
+
+
+def _reassemble_and_order(raw_records, mesh_order=None):
+    split_groups = {}
+    whole = []
+    for rec in raw_records:
+        if rec.get("split") is not None:
+            parent_name = rec["split"]["parent_mesh"]
+            split_groups.setdefault(parent_name, []).append(rec)
+        else:
+            whole.append(rec)
+    by_name = {}
+    for rec in whole:
+        if rec["name"] in by_name:
+            raise ValueError(f"Duplicate mesh name on load: {rec['name']!r}")
+        by_name[rec["name"]] = rec
+    for parent_name, pieces in split_groups.items():
+        if parent_name in by_name:
+            raise ValueError(f"Split mesh name collides with whole mesh: {parent_name!r}")
+        by_name[parent_name] = _reassemble_split_group(parent_name, pieces)
+    if mesh_order is not None:
+        if set(by_name.keys()) != set(mesh_order) or len(by_name) != len(mesh_order):
+            raise ValueError("Loaded mesh names do not match contract mesh_order")
+        return [by_name[n] for n in mesh_order]
+    return list(by_name.values())
+
+
+def verify_contract(out_dir, contract, *, max_bytes=MAX_BYTES, check_file_hash=True, reject_stale=True):
+    """Verify shards exist, fit hard cap, match file and decoded-array SHA-256, order, and no stale files."""
+    root = Path(out_dir)
+    cap = min(int(max_bytes), int(contract.get("max_bytes", max_bytes)))
+    shards = contract.get("shards") or []
+    if not shards:
+        raise ValueError("Contract contains no shards")
+    prefix = str(contract.get("prefix", ""))
+    expected_files = [r["file"] for r in shards]
+    if len(set(expected_files)) != len(expected_files):
+        raise ValueError("Duplicate shard filename in contract")
+    if contract.get("shard_order") is not None and expected_files != list(contract["shard_order"]):
+        raise ValueError(f"Reordered shards detected: {expected_files} != contract shard_order {contract['shard_order']}")
+    if reject_stale:
+        on_disk = sorted(fp.name for fp in root.glob(f"{prefix}*.npz") if fp.is_file())
+        stale = sorted(set(on_disk) - set(expected_files))
+        if stale:
+            raise ValueError(f"Stale leftover shard file(s) present in {root}: {stale}")
+
+    total = 0
+    raw_all = []
+    for rec in shards:
+        fpath = root / rec["file"]
+        if not fpath.is_file():
+            raise FileNotFoundError(f"Missing shard file: {fpath}")
+        data = fpath.read_bytes()
+        size = len(data)
+        if size > cap:
+            raise ValueError(f"Oversize shard {rec['file']}: {size} > {cap} bytes")
+        if check_file_hash:
+            if size != int(rec["bytes"]):
+                raise ValueError(f"Byte length mismatch for {rec['file']}: {size} != {rec['bytes']}")
+            digest = sha256_bytes(data)
+            if digest != rec["sha256"]:
+                raise ValueError(f"SHA-256 tamper detected for {rec['file']}: {digest} != {rec['sha256']}")
+        loaded_shard = _load_shard_internal(fpath)
+        got_arrays_sha = _mesh_arrays_digest(loaded_shard)
+        if rec.get("arrays_sha256") and got_arrays_sha != rec["arrays_sha256"]:
+            raise ValueError(
+                f"Decoded arrays SHA-256 mismatch for {rec['file']}: {got_arrays_sha} != {rec['arrays_sha256']}"
+            )
+        if [m["name"] for m in loaded_shard] != list(rec["meshes"]):
+            raise ValueError(f"Shard {rec['file']} mesh list does not match contract")
+        raw_all.extend(loaded_shard)
+        total += size
+
+    if check_file_hash and total != int(contract.get("total_bytes", total)):
+        raise ValueError(f"Contract total_bytes mismatch: {total} != {contract.get('total_bytes')}")
+
+    # Verify shard ordering matches split piece sequence and contract mesh_order + full arrays digest.
+    seen_split_order = {}
+    for m in raw_all:
+        if m.get("split") is not None:
+            pn = m["split"]["parent_mesh"]
+            pi = int(m["split"]["part_index"])
+            prev = seen_split_order.get(pn, -1)
+            if pi != prev + 1:
+                raise ValueError(f"Reordered shard pieces for split solid {pn!r}: got part {pi} after {prev}")
+            seen_split_order[pn] = pi
+    # Verify non-split shard group ordering has not been permuted relative to contract mesh_order.
+    mesh_order = contract.get("mesh_order")
+    if mesh_order is not None:
+        first_seen_groups = []
+        for r in shards:
+            if not first_seen_groups or first_seen_groups[-1] != r["group"]:
+                if r["group"] in first_seen_groups:
+                    raise ValueError(f"Reordered shards detected: group {r['group']!r} is non-contiguous")
+                first_seen_groups.append(r["group"])
+    reassembled = _reassemble_and_order(raw_all, mesh_order=mesh_order)
+    if mesh_order is not None:
+        expected_group_order = []
+        for m in reassembled:
+            if m["shard"] not in expected_group_order:
+                expected_group_order.append(m["shard"])
+        if first_seen_groups != expected_group_order:
+            raise ValueError(f"Reordered shards detected: group order {first_seen_groups} != {expected_group_order}")
+    full_sha = _mesh_arrays_digest(reassembled)
+    if contract.get("arrays_sha256") and full_sha != contract["arrays_sha256"]:
+        raise ValueError(f"Full decoded arrays SHA-256 mismatch: {full_sha} != {contract['arrays_sha256']}")
+    return {
+        "ok": True,
+        "shards_verified": len(shards),
+        "total_bytes": total,
+        "arrays_sha256": full_sha,
+    }
+
+
+def load_shard(path, *, dequantize=True):
+    """Load one .npz shard with allow_pickle=False and optional int16 normal dequantization."""
+    return [_to_public_mesh(r, dequantize=dequantize) for r in _load_shard_internal(path)]
+
+
+def load_shards(out_dir, contract, *, verify=True, dequantize=True, max_bytes=MAX_BYTES, check_file_hash=True, reject_stale=True):
+    """Verify contract, reassemble split solids, and restore meshes in exact input order."""
+    if verify:
+        verify_contract(out_dir, contract, max_bytes=max_bytes, check_file_hash=check_file_hash, reject_stale=reject_stale)
+    root = Path(out_dir)
+    raw_all = []
+    for rec in contract["shards"]:
+        raw_all.extend(_load_shard_internal(root / rec["file"]))
+    reassembled = _reassemble_and_order(raw_all, mesh_order=contract.get("mesh_order"))
+    return [_to_public_mesh(r, dequantize=dequantize) for r in reassembled]
+
+
+def mirror_mesh(mesh, *, axis=1, matrix=None, new_name=None, new_part_id=None):
+    """Mirror or affine-transform a mesh: flip winding, permute every CORNER field (0, 2, 1), and apply inverse-transpose normals."""
+    _need_np()
+    norm = _normalize_mesh(mesh)
+    if matrix is None:
+        if axis not in (0, 1, 2):
+            raise ValueError(f"Invalid mirror axis {axis!r}; expected 0, 1, or 2")
+        M = np.eye(4, dtype=np.float64)
+        M[axis, axis] = -1.0
+    else:
+        M = np.asarray(matrix, dtype=np.float64)
+        if M.shape != (4, 4) or not np.all(np.isfinite(M)):
+            raise ValueError(f"Expected finite (4, 4) transform matrix, got shape {M.shape}")
+    L = M[:3, :3]
+    det = float(np.linalg.det(L))
+    if abs(det) <= 1e-12:
+        raise ValueError("Transform matrix linear 3x3 part is singular")
+    is_reflection = det < 0.0
+    inv_t = np.linalg.inv(L).T
+
+    V_new = (norm["V"].astype(np.float64) @ L.T + M[:3, 3]).astype(np.float32)
+    if not np.all(np.isfinite(V_new)):
+        raise ValueError("Transformed vertices contain non-finite values")
+    n_faces = len(norm["F"])
+    F_new = norm["F"][:, [0, 2, 1]].copy() if is_reflection else norm["F"].copy()
+
+    def _permute_corner(arr):
+        if not is_reflection or n_faces == 0:
+            return arr.copy()
+        reshaped = arr.reshape((n_faces, 3) + arr.shape[1:])
+        return np.ascontiguousarray(reshaped[:, [0, 2, 1], ...].reshape(arr.shape))
+
+    out = {
+        "name": str(new_name) if new_name is not None else norm["name"],
+        "shard": norm["shard"],
+        "part_id": str(new_part_id) if new_part_id is not None else (str(new_name) if new_name is not None else norm["part_id"]),
+        "parent_id": norm["parent_id"],
+        "transform": norm["transform"].copy(),
+        "material_slots": list(norm["material_slots"]),
+        "material_index": norm["material_index"].copy(),
+        "smooth": norm["smooth"].copy(),
+        "sharp_edges": norm["sharp_edges"].copy(),
+        "V": V_new,
+        "F": F_new,
+        "attrs": {},
+        "meta": dict(norm["meta"]),
+    }
+
+    if "UV" in norm:
+        uv_dom = norm["uv_spec"]["domain"]
+        uv_data = _permute_corner(norm["UV"]) if uv_dom == "CORNER" else norm["UV"].copy()
+        out["UV"] = {"data": uv_data, "domain": uv_dom, "dtype": "float32"}
+
+    if "N" in norm:
+        n_dom = norm["n_spec"]["domain"]
+        # Use raw float32 input normals when available to avoid double quantization loss during mirror.
+        raw_n = np.asarray(mesh["N"]["data"])
+        n_f64 = dequantize_normals(raw_n).astype(np.float64) if raw_n.dtype == np.int16 else raw_n.astype(np.float64)
+        if n_dom == "CORNER":
+            n_f64 = _permute_corner(n_f64)
+        n_t = n_f64 @ inv_t.T
+        lens = np.linalg.norm(n_t, axis=1)
+        if len(n_t) and np.any(lens <= 1e-12):
+            raise ValueError("Normal became zero-length under inverse-transpose transform")
+        n_unit = (n_t / lens[:, None]).astype(np.float32) if len(n_t) else np.empty((0, 3), dtype=np.float32)
+        out["N"] = {"data": n_unit, "domain": n_dom, "dtype": "float32"}
+
+    for k, arr in norm["attrs"].items():
+        spec = norm["attr_specs"][k]
+        data = _permute_corner(arr) if spec["domain"] == "CORNER" else arr.copy()
+        out["attrs"][k] = {"data": data, "domain": spec["domain"], "dtype": spec["dtype"]}
+    return out
