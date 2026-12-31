@@ -606,5 +606,65 @@ class Wave4PrebakeParityTests(unittest.TestCase):
             self.assertEqual(prof.BASE_COLOR_FACTOR, {'hull': (0.25, 0.25, 0.25), 'parts': (0.31, 0.31, 0.31)})
             self.assertTrue(_W4_SUN(prof))
 
+    def test_i14_hybrid_build_sheet_and_finish_parity(self):
+        import hashlib
+        ships_dir = ROOT / 'tools' / 'recipe' / 'ships'
+        recipe_path = ships_dir / 'ithar_GS1.json'
+        recipe = json.loads(recipe_path.read_text(encoding='utf-8'))
+        self.assertEqual((recipe['ship'], recipe['game_ship'], recipe['game_code'], recipe['sheet'],
+                          recipe['cell'], recipe['atlas'], recipe['diet'], recipe['bake']),
+                         ('ithar_GS1', 'i_wisp', 'I14_23', 'ithar_GS1', 'GS1', 2, 0, 'stack'))
+        # Plain-Python (numpy-free) import check and pinned payload SHA-256 verification.
+        sheet_dir = str(ROOT / 'tools' / 'blender' / 'build_sheets' / 'ships')
+        sys.modules.pop('ithar_GS1', None)
+        with patch.dict(sys.modules, {'numpy': None}), patch.object(sys, 'path', [sheet_dir, *sys.path]):
+            gs1 = importlib.import_module('ithar_GS1')
+            self.assertIsNone(gs1.np)
+            self.assertEqual(gs1.HYBRID_FILES, (
+                'i14_hybrid/glass.npz', 'i14_hybrid/ribbons.npz',
+                'i14_hybrid/fittings.npz', 'i14_hybrid/rooms.npz',
+            ))
+            with self.assertRaises(RuntimeError):
+                gs1.payload('i14_hybrid/glass.npz')
+        sys.modules.pop('ithar_GS1', None)
+        expected_sha = {
+            'i14_hybrid/glass.npz': '451ed48266cfbc072313792f605e78ba10d51d4d802cf24e9fb09acdbc72f480',
+            'i14_hybrid/ribbons.npz': '8ea405695299d2c11b0359bd4c08b3dfcffafa50600baa7a278423249f8a0ad5',
+            'i14_hybrid/fittings.npz': 'a10d555c841816efe7362a00710671637cab423d8a55505c325126facd089318',
+            'i14_hybrid/rooms.npz': '67aabea10c07a2b745eab1df8424515b4227c462a2f9130896026858e3a93cb4',
+        }
+        light_zone, light_tris, light_objs = 3, 0, []
+        for rel, want_sha in expected_sha.items():
+            p = ROOT / 'tools' / 'blender' / 'build_sheets' / 'ships' / rel
+            raw = p.read_bytes()
+            self.assertLessEqual(len(raw), 2_000_000)
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), want_sha)
+            with np.load(p, allow_pickle=False) as d:
+                for i, name in enumerate(d['names']):
+                    z = d[f'z{i}']
+                    if str(name).endswith('_light'):
+                        self.assertTrue(np.all(z == light_zone), name)
+                        light_tris += len(z)
+                        light_objs.append(str(name))
+                    else:
+                        self.assertFalse(np.any(z == light_zone), name)
+        self.assertEqual((len(light_objs), light_tris), (24, 22656))
+        # Wave 4 Glasswrights finish parity with GP1 (I15_11) and anchor CD5 (I8_37) isolation.
+        st = STACKS['ithar']
+        clean = dict(R209_LOOK_VARIANT='', R209_PAINT_VARIANT='', R209_STAGE1='')
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(ships_dir / 'ithar_GP1.json')}):
+            gp1_prof = st.for_ship('I15_11')
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(recipe_path)}):
+            gs1_prof = st.for_ship('I14_23')
+        self.assertIsNotNone(gs1_prof)
+        self.assertEqual((gs1_prof.PEARL_METAL, gs1_prof.EMISSIVE_STRENGTH, gs1_prof.PARTS_EMISSIVE_ATLAS,
+                          gs1_prof.AO_FLOOR, gs1_prof.AUTHORED_EXTRAS),
+                         (gp1_prof.PEARL_METAL, gp1_prof.EMISSIVE_STRENGTH, gp1_prof.PARTS_EMISSIVE_ATLAS,
+                          gp1_prof.AO_FLOOR, gp1_prof.AUTHORED_EXTRAS))
+        for v in VARIANTS:
+            with patch.dict(os.environ, {**clean, 'R209_SHIP': str(recipe_path), **v}):
+                self.assertIsNone(st.for_ship('I14_23'))
+        with patch.dict(os.environ, {**clean, 'R209_SHIP': str(ships_dir / 'ithar_CD5.json')}):
+            self.assertIsNone(st.for_ship('I8_37'))
 
 if __name__ == '__main__': unittest.main()

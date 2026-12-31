@@ -11,11 +11,12 @@
  "tune": "",
  "bake": "stack",
  "atlas": 2,
+ "diet": 0,
  "cell": "GS1",
  "outline_gate": 0.9,
  "outline_third_slack": 5,
  "lights": {},
  "light_min_px": 2,
- "notes": "Issue 1415 (R368): built from Ryan's Nov 16 pick R2a on the shared Glasswright kit (tools/blender/kits/ithar, hull.py) in the R337 finish: pearl ribbons, silver edges, glowing mosaic (the hull's emission atlas), cut glowing stones; nothing see-through; no wear. Replaces the Nov 1 hull I14_23.",
+ "notes": "Wave 4B I14-HYBRID (Ryan's pick 2C + 3A steering optics, Dec 31 2026): authored mesh payloads in tools/blender/build_sheets/ships/i14_hybrid/ (glass, ribbons, fittings, rooms) with eight paired silver arches, twelve triple clasps, four almond steering optics, three bow shard needles, and ten fitted rooms split at B1. Every lit face is a standalone gw_light object. No diet: the triangles are final.",
  "parts": []
 }
