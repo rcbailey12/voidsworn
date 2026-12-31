@@ -449,12 +449,12 @@ func _on_battle() -> void:
 	_play_battle.call_deferred()
 
 
-# A sector flagship, the finale or a Hunter battle (issue 1448): the fights that open on the boss chord.
+# A sector flagship, the finale, a boss-grade vault fight, or a Hunter battle (issue 1448): the fights that open on the boss chord.
 static func is_boss_fight(cfg) -> bool:
 	if not (cfg is Dictionary):
 		return false
 	var nm = cfg.get("hunter")
-	return str(cfg.get("kind", "")) == "boss" or (nm is Dictionary and not nm.is_empty())
+	return API.RulesScript.is_boss_battle(cfg) or (nm is Dictionary and not nm.is_empty())
 
 
 func _play_battle() -> void:

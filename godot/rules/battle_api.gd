@@ -68,6 +68,12 @@ func battle_result() -> String:
 	_mutex.unlock()
 	return outcome
 
+func is_boss_battle() -> bool:
+	_mutex.lock()
+	var boss_battle: bool = R != null and R.B is Dictionary and R.B.get("cfg") is Dictionary and RulesScript.is_boss_battle(R.B["cfg"])
+	_mutex.unlock()
+	return boss_battle
+
 class RulesErrors extends Logger:
 	var n := 0
 	var first := ""
@@ -191,7 +197,7 @@ func _i_new_battle_scenario(sc, seed_override: int = -1) -> void:
 	if S.get("hunter") != null: cfg["hunter"] = S.hunter.duplicate(true)
 	if R.jt(S.get("verb")): cfg["verb"] = S.verb
 	if R.jt(S.get("noStar")): cfg["noStar"] = true   # R1: campaign sector 1 never fields the dead star
-	for key in ["teachingGate", "teachingBattle", "edgeFeature", "arena", "storyMods", "finale"]:
+	for key in ["teachingGate", "teachingBattle", "edgeFeature", "arena", "storyMods", "finale", "fightGrade"]:
 		if S.has(key): cfg[key] = S[key]
 	if S.get("treeChoices") != null: cfg["treeChoices"] = S.treeChoices.duplicate(true)   # issue #305: H1 answers for a fixture
 	if S.get("cmdRound") != null: cfg["cmdRound"] = S.cmdRound   # issue #305: pin the round the fixture uses the Command
@@ -282,7 +288,7 @@ func _finish_setup(start: Dictionary) -> void:
 		var cfg: Dictionary = R.B["cfg"]
 		var force = start["force"]
 		R.B["campaign"] = true
-		if start["war"]: force = ("reinf_enemy" if R.rnd() < 0.6 else "reinf_ally") if cfg.get("kind") != "boss" else null   # a sector at war: drawn after setup, as the browser does
+		if start["war"]: force = ("reinf_enemy" if R.rnd() < 0.6 else "reinf_ally") if not RulesScript.is_boss_battle(cfg) else null   # a sector at war: drawn after setup, as the browser does
 		R.B["event"] = R.rollBattleEvent(cfg, force)
 	R.hook("start")
 	_prep()
@@ -1429,7 +1435,7 @@ func _player_handoff(restored := false) -> void:
 	R.checkEnd()
 	if not R.jt(B.get("over")) and B.get("emptyRounds", 0) >= MAX_EMPTY_ROUNDS and not R.isFinalHoldRound():
 		# Boss battles cannot settle as a retreat.
-		if B["cfg"].get("kind") == "boss":
+		if B.get("cfg") is Dictionary and RulesScript.is_boss_battle(B["cfg"]):
 			R.logm("No ships can return to the field. The battle is lost.", "e")
 		else:
 			B["withdraw"] = true

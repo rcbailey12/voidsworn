@@ -64,7 +64,7 @@ static func choose(R, enc: String, cfg: Dictionary) -> Dictionary:
 		for arena in arenas:
 			if place == "planet" and (arena == "round" or id == "11"): continue
 			if place == "station" and id in ["11", "12"]: continue
-			if cfg.get("kind") == "boss" and arena == "strip": continue
+			if R.is_boss_battle(cfg) and arena == "strip": continue
 			if enc == "break" and arena == "round": continue
 			var axis = a.axis
 			if enc == "break" and id == "01": axis = "line"
