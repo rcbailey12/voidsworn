@@ -424,6 +424,11 @@ class Wave4PrebakeParityTests(unittest.TestCase):
         finally:
             PS.GLOW_ZONES = prev_glow
         glow_tris = sum(len(o.data.polygons) for o in G)
+        expected_glow_names = {
+            *(f'A19_E{i}_throat_{z}_{z}' for i in (1, 2, 3) for z in ('glow', 'ember')),
+            *(f'A19_L{i}_lens_light' for i in range(7)),
+        }
+        self.assertEqual({o.name for o in G}, expected_glow_names)
         self.assertEqual((len(G), glow_tris, len(I), len(H) + len(P) + len(G)), (13, 2596, 21, 127))
         self.assertTrue(all(len(o.data.polygons) > 0 for o in G))
 

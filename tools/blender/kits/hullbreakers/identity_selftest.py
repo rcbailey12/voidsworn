@@ -531,6 +531,15 @@ def _check_ship(number, baseline):
     return len(current['projected']), n_rays_tested
 
 
+def _is_c14_hybrid_baseline(expected, c14_points):
+    """True once origin/main already carries the C14-HYBRID hardpoint layout."""
+    pts = {p['name']: tuple(p['pos']) for p in expected.get('points', ())}
+    return set(c14_points) <= set(pts) and all(
+        all(abs(a - b) < 1e-6 for a, b in zip(pts[name], want))
+        for name, want in c14_points.items()
+    )
+
+
 def _check_c14_hybrid(ship, K, ship_json, stack, baseline):
     """Validate frozen Wave 4B C14-HYBRID corsair_A19 (C14s_23) without expecting deleted hull_fs_* meshes."""
     import contract
@@ -593,6 +602,13 @@ def _check_c14_hybrid(ship, K, ship_json, stack, baseline):
     finally:
         PS.GLOW_ZONES = prev_glow
     glow_tris = sum(len(o.data.loop_triangles) for o in glow_objs)
+    expected_glow_names = {
+        *(f'A19_E{i}_throat_{z}_{z}' for i in (1, 2, 3) for z in ('glow', 'ember')),
+        *(f'A19_L{i}_lens_light' for i in range(lamp_count)),
+    }
+    assert {o.name for o in glow_objs} == expected_glow_names, (
+        f'{code}: glow object names drifted: {sorted(o.name for o in glow_objs)}'
+    )
     assert len(glow_objs) == 13 and glow_tris == 2596, f'{code}: expected 13 glow objs / 2596 tris, got {len(glow_objs)} / {glow_tris}'
     assert all(len(o.data.loop_triangles) > 0 for o in glow_objs), f'{code}: dropped empty glow object'
     assert len(split_in) == len(in_objs), f'{code}: interior split mismatch'
@@ -633,6 +649,15 @@ def _check_c14_hybrid(ship, K, ship_json, stack, baseline):
     l1_clear = l1_bvh.find_nearest(Vector(c14_install.POINTS['hp_breach_0']))[3] / span_x
     assert l1_clear >= 0.035, f'{code}: hp_breach_0 to L1 clearance {l1_clear:.6f} G < 0.035'
 
+    # Run full clash.py check (CLASH, MOUNT, STRUT, DRESS, CROSS, ARC, SWEEP, EXHAUST, EXIT, LANE)
+    fit = _fit(K, ship)
+    counts = fit['counts']
+    print('[SELFTEST] clash counts:', json.dumps(counts), flush=True)
+    for chk in ('CLASH', 'MOUNT', 'STRUT', 'DRESS', 'CROSS', 'ARC', 'SWEEP', 'EXHAUST', 'EXIT', 'LANE'):
+        if counts.get(chk, 0) != 0:
+            bad = [c for c in fit['clashes'] if c['check'] == chk][:6]
+            raise AssertionError(f'{chk} failed ({counts[chk]}): {bad}')
+
     wm, probs = weapon_match.run(K, K.game_ship)
     assert wm['result'] == 'PASS' and not probs, f'{code}: weapon_match failed: {wm} {probs}'
 
@@ -649,15 +674,27 @@ def _check_c14_hybrid(ship, K, ship_json, stack, baseline):
     assert not au['problems'] and not au['crossing_break_lines'], f'{code}: stage 4 audit failed: {au}'
 
     expected = baseline[ship.CODE]
-    assert rec['slots'] == expected['slots'], f'{code}: slots drift vs origin/main: {rec["slots"]} != {expected["slots"]}'
+    current = _snapshot(19, K, rec, fit)
+    assert current['slots'] == expected['slots'], f'{code}: slots drift vs origin/main: {current["slots"]} != {expected["slots"]}'
     assert len(sc['r209_t_lines']) == 2, f'{code}: expected 2 transverse break lines'
-    projected = _export_frames(19)
-    assert projected.keys() == expected['projected'].keys(), f'{code}: exported hardpoint set changed'
+    assert current['projected'].keys() == expected['projected'].keys(), f'{code}: exported hardpoint set changed'
+    hybrid_base = _is_c14_hybrid_baseline(expected, c14_install.POINTS)
+    if hybrid_base:
+        for name, frame in current['projected'].items():
+            original = expected['projected'][name]
+            assert frame == original, f'{code}: {name} drift vs origin/main: {frame} != {original}'
+        for key, value in current.items():
+            if key == 'projected':
+                continue
+            assert value == expected[key], f'{code}: {key} drift vs origin/main: {value} != {expected[key]}'
+    parity_tag = 'EXACT' if hybrid_base else 'KEYS_PRE_HYBRID_BASE'
+    seam_hash = hashlib.sha256(json.dumps(current['seams']).encode()).hexdigest()
     print(f'PASS {code} {ship.CODE} (C14-HYBRID): tris={ext_tris + int_tris} ({ext_tris}/{int_tris}) '
           f'glow_objs={len(glow_objs)} glow_tris={glow_tris} positive_islands={total_islands} '
-          f'lamps={lamp_count} light_rays_clear={n_rays}/{n_rays} weapon_match=PASS '
-          f'projected_hardpoints={len(projected)} contract=PASS audit=PASS', flush=True)
-    return len(projected), n_rays
+          f'lamps={lamp_count} light_rays_clear={n_rays}/{n_rays} clash=0 ARC=0 SWEEP=0 weapon_match=PASS '
+          f'projected_hardpoints={len(current["projected"])} hardpoint_parity={parity_tag} '
+          f'seam_sha256={seam_hash} contract=PASS audit=PASS', flush=True)
+    return len(current['projected']), n_rays
 
 
 def main():
