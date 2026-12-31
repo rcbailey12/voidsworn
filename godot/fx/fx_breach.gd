@@ -5981,15 +5981,6 @@ static func _beam(pt: Part, a: Vector3, b: Vector3, w: float, h: float, up: Vect
 		_tri(pt, a + cs[0], a + cs[k], a + cs[k + 1], -ax, -ax, -ax, -ax, col)
 
 
-# A thin shard: a flat blade from base (width w) to tip.
-static func _shard(pt: Part, base: Vector3, tip: Vector3, side: Vector3, w: float, col: Color) -> void:
-	var a := base + side * w * 0.5
-	var b := base - side * w * 0.5
-	var nm := (tip - base).cross(side).normalized()
-	_tri(pt, a, b, tip, nm, nm, nm, nm, col)
-	_tri(pt, a, b, tip, -nm, -nm, -nm, -nm, col)
-
-
 # Issue 4048: sample the actual curved hull surface above v along E.n (never above the contact plane).
 static func _skin_top(hull, E: Ent, v: Vector3, missing := 0.0) -> float:
 	if is_same(hull, null):

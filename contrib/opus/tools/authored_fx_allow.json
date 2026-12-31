@@ -46,7 +46,6 @@
   {"file":"godot/fx/fx_ship.gd","function":"_build_engines","issue":"6.9a-sweep","shapes":{"fx.mat (SPRITE)":1,"fx.mat (RIBBON)":1}},
   {"file":"godot/fx/fx_ship.gd","function":"_emit_acid_mist","issue":"6.9a-sweep","shapes":{"fx.mat (SPRITE)":1}},
   {"file":"godot/fx/fx_ship.gd","function":"_translated_shield_skin","issue":"6.9a-sweep","shapes":{"ArrayMesh":1,"add_surface_from_arrays":1}},
-  {"file":"godot/fx/fx_ship.gd","function":"legacy_pulse","issue":"4225","shapes":{"fx.ring":1}},
   {"file":"godot/fx/fx_ship.gd","function":"trail_instance","issue":"6.9a-sweep","shapes":{"fx.mat (TRAIL)":1}},
   {"file":"godot/fx/fx_special.gd","function":"_ghost","issue":"6.9a-sweep","shapes":{"fx.mat (GHOST)":1}},
   {"file":"godot/fx/fx_special.gd","function":"bay","issue":"4225","shapes":{"fx.ring":1}},

@@ -4095,17 +4095,6 @@ func _place_mark(fx, e) -> void:
 		_marks.pop_front()
 
 
-# Explicit scar clearing for callers; normal repair keeps the marks.
-func _repair_marks(fx, i: int) -> void:
-	var keep: Array = []
-	for o in _marks:
-		if o.sec != i:
-			keep.append(o)
-	if keep.size() != _marks.size():
-		_marks = keep
-		_dmg_request(fx)
-
-
 # Read a hull surface once per battle. Fragments keep sampling these original
 # UVs even when the damage rebuild and death cut need the changed surface.
 var _arr_cache := {}
@@ -5217,18 +5206,6 @@ func clear_rift_pose() -> void:
 		return
 	_apply_rift_pose(1.0, true)
 	_rift_start = -1.0
-
-
-# The live Nova stays on its current charge cue until Ryan selects an option.
-func legacy_pulse(fx) -> void:
-	var c: Color = fac["weapon"]
-	var cp: Dictionary = hull.core_point()   # issue 370: the ship's own pulse starts at its core
-	if cp.is_empty():
-		return
-	var p = to_world(cp["p"])
-	fx.ring(p, dir_world(Vector3.UP), fx.now, 0.9, c, 1.2, hull.L * 0.3, hull.L * 0.9, 2)
-	fx.spr(p, fx.now, 0.8, c, 1.0, hull.L * 0.4, hull.L * 0.8, 18)
-	fx.light(p, fx.now, 0.7, 3.0, c, 1)
 
 
 func tick_flare(fx, kind: String) -> void:

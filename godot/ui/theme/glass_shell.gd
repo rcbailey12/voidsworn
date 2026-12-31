@@ -62,7 +62,6 @@ const STRIP_A := 0.88                  # a text strip on the board (nameplates, 
 const SHELL := Color(0.039, 0.051, 0.039, 0.80)   # the matte panel: near-solid black-olive, the scene only hints through
 const SHIELD_TRACK := Color("#1b2a2e") # the empty part of a shield bar
 const CUT := 14.0                      # the panel chamfer (top left and bottom right), at 1080
-const BTN_CUT := 10.0                  # the finish button's chamfer
 const BRACKET := 18.0                  # corner brackets (top right and bottom left), 2 px lines
 
 # Orders sheet (R176, R191, R210).
@@ -144,16 +143,6 @@ static func ledger_card(k: float, picked: bool) -> StyleBoxFlat:
 	if picked:
 		s.border_color = SHEET_HAIR; s.set_border_width_all(maxi(1, px(1, k)))
 	return s
-
-static func ledger_card_boxes(k: float, picked: bool) -> Dictionary:
-	var boxes := row_boxes(k, picked, 0, 0, false)
-	var normal := ledger_card(k, picked)
-	boxes["normal"] = normal
-	boxes["disabled"] = normal
-	for state in ["hover", "pressed"]:
-		boxes[state].border_color = normal.border_color
-		boxes[state].set_border_width_all(normal.border_width_left)
-	return boxes
 
 static func ledger_focus(k: float) -> StyleBoxFlat:
 	var s := flat(Color.TRANSPARENT, 0, 0, k)
@@ -431,20 +420,6 @@ static func bind_sheet_label(b: Button, label: Label, idle: Color, filled_on_foc
 	b.draw.connect(paint)
 
 
-# The finish button's highlight: skipped on authored UI-F2 9-patch textures which already carry bevel highlights.
-static func finish_sheen(b: Button, k: float) -> void:
-	b.draw.connect(func() -> void:
-		if b.disabled or b.get_theme_stylebox("normal") is StyleBoxTexture:
-			return
-		var c := float(px(BTN_CUT, k))
-		var y := 1.5
-		if b.size.x <= c * 2.0:
-			return
-		b.draw_line(Vector2(c, y), Vector2(b.size.x - 1.0, y), Color(1, 1, 1, 0.35), maxf(1.0, float(px(1, k)))))
-	b.mouse_entered.connect(b.queue_redraw)
-	b.mouse_exited.connect(b.queue_redraw)
-
-
 # A key cap on the ember button: dark text on a light wash with a dark edge.
 static func keycap_on_ember(k: float) -> StyleBoxFlat:
 	var s := keycap(k)
@@ -510,11 +485,6 @@ static func frame_marks(p: Control, k: float, brackets := true, bevel := true, c
 			var bl := Vector2(w * 0.5, r.end.y - w * 0.5)
 			p.draw_line(bl + Vector2(0, -arm), bl, col, w)
 			p.draw_line(bl, bl + Vector2(arm, 0), col, w))
-
-
-# the old name (Glass Shell's corner ticks): the full panel marks
-static func ticks_on(p: Control, k: float, col := SHEET_HAIR) -> void:
-	frame_marks(p, k, true, true, col)
 
 
 # a segmented bar (hull, the heat gauge): n cells, the first `fill` of them lit; ghost cells (expected loss) hatched
