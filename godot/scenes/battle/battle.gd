@@ -13440,6 +13440,9 @@ class BoardMark:
 	var drawn: MeshInstance3D
 	var shift: Vector3
 	var picked: bool
+	var crit_disp: Dictionary
+	var crit_max: float
+	var crit_hp := -1.0
 
 
 var _mark_inputs: Array[BoardMark] = []
@@ -14039,7 +14042,8 @@ func _board_marks(show_up: bool) -> void:
 					cells = sv.mark_cells()
 			elif cells.size() != 1 or cells[0] != Vector2(stern.x, stern.z):
 				cells = sv.mark_cells()
-		if mark.view != sv or mark.id != sid or mark.rank != rank or mark.highlight != highlight \
+		var fresh := mark.view != sv or mark.id != sid
+		if fresh or mark.rank != rank or mark.highlight != highlight \
 				or mark.footprint != footprint or mark.cells != cells:
 			dirty = true
 			mark.view = sv
@@ -14048,6 +14052,15 @@ func _board_marks(show_up: bool) -> void:
 			mark.highlight = highlight
 			mark.footprint = footprint
 			mark.cells = cells
+			if fresh:
+				var u: Dictionary = VU.get(sid, {})
+				var d_var: Variant = disp.get(sid)
+				var eligible := not u.is_empty() and str(u.get("side", "")) == "player" \
+					and not bool(u.get("squadron", false)) and str(u.get("cls", "")) != "Squadron" \
+					and d_var is Dictionary and (d_var as Dictionary).has("hp")
+				mark.crit_max = float(u.get("maxHp", 0.0)) if eligible else 0.0
+				mark.crit_disp = d_var as Dictionary if eligible else _EMPTY_PLATE_DICT
+				mark.crit_hp = -1.0
 		if mark.radius != radius:
 			if pulse != null:
 				dirty = true
@@ -14084,7 +14097,11 @@ func _board_marks(show_up: bool) -> void:
 	# Reapply even on a cache hit: zero alpha hides both meshes, and selection can reset the ring.
 	var rings_on: bool = _ov.ov_ship_rings and not _cinematic_mode   # issue 4407
 	for mark in _mark_inputs:
-		_sync_critical_hull(mark.id)
+		if mark.crit_max > 0.0:
+			var hp := float(mark.crit_disp["hp"])
+			if hp != mark.crit_hp:
+				mark.crit_hp = hp
+				mark.view.set_critical_hull(hp > 0.0 and 4.0 * hp <= mark.crit_max)
 		mark.view.set_mark_visibility(rings_on and mark.footprint and not mark.blocked, rings_on and mark.highlight and not mark.blocked)
 
 

@@ -1784,6 +1784,8 @@ func has_critical_hull() -> bool:
 
 
 func set_critical_hull(on: bool) -> void:
+	if not on and not _critical_hull:
+		return
 	var want := on and marker_friend != 0 and squad_kind.is_empty() and not campaign_map and not dead and not wreck and fleeing <= 0.0
 	if _critical_hull == want:
 		if not want and critical_mark != null:
@@ -2216,14 +2218,14 @@ func has_highlight() -> bool:
 # a suppressed mark comes back as soon as the ships move clear of one another.
 func set_mark_visibility(footprint: bool, highlight: bool) -> void:
 	var vis_alpha := _board_mark_alpha > 0.0
-	var show_foot := footprint and vis_alpha
-	var show_ring := highlight and vis_alpha
-	marker.visible = show_foot
-	ring.visible = show_ring
+	marker.visible = footprint and vis_alpha
+	ring.visible = highlight and vis_alpha
 	if critical_mark != null:
-		critical_mark.visible = _critical_hull and not dead and not wreck and fleeing <= 0.0 and (show_foot or show_ring)
-		if critical_mark.visible:
-			_sync_critical_mark_pose()
+		var show_crit := _critical_hull and not dead and not wreck and fleeing <= 0.0 and (marker.visible or ring.visible)
+		if critical_mark.visible != show_crit:
+			critical_mark.visible = show_crit
+			if show_crit:
+				_sync_critical_mark_pose()
 
 
 func mark_radius(highlight: bool) -> float:
@@ -5344,5 +5346,5 @@ func _step_motion(dt: float) -> void:
 		_sync_silhouette_state()
 	if is_instance_valid(ring) and ring.visible:
 		ring.rotation.y = 0.0 if foot_shift.x > 0.0 else -rotation.y
-	if is_instance_valid(critical_mark) and critical_mark.visible:
+	if critical_mark != null and critical_mark.visible:
 		_sync_critical_mark_pose()
