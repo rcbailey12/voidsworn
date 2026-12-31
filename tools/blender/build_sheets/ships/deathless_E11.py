@@ -27,6 +27,10 @@ SHEET = dict(version=3, round='third sheet (R221 weapons, pass 2)', date='2026-1
                     'heat panels covered by the stern feathers (moved forward of the band collar), the aft flak twin sweeping through deck hatches (moved to the deck edge), '
                     'and, after the crescent was raised over the nose, the fore twin\'s barrels striking the tier when trained aft (the tier now starts behind its sweep).' + ' ' + 'R221 weapon rebuild (this sheet): the new null cannons, shredders and corona arc emitter checked at zero on their first full run, with the new LANE test and the emitter\'s own firing lane.')
 
+# D22-HYBRID: the approved mesh packets, one plain list of names so stale_bakes.feeds() traces every one of them
+HYBRID_FILES = ('d22_hybrid/install.py', 'd22_hybrid/surface.py', 'd22_hybrid/D22_23.json', 'd22_hybrid/hull.npz',
+                'd22_hybrid/crescent.npz', 'd22_hybrid/machines.npz', 'd22_hybrid/interior.npz')
+
 PEXP = (2.8, 2.3)   # the oval section: flatter over the deck, round in the flanks and belly
 # (x, half-beam port, half-beam starboard, bottom, top, -, -): the body, nose first (the nose sits inside the crescent's root)
 HULL = [
@@ -643,3 +647,16 @@ def build(K):
     K.fix('Thrusters Q1 and Q2 sat at 45 degrees to every hull line (the playtest\'s "diagonal pieces stuck on")', 'kit.py thruster: the quad\'s long axis now runs along the ship on every hull (was an arbitrary roll)')
     K.fix('F1 (aft flak twin) intersecting HB1 (the deck housing), and sweeping through it from bearing -30 to 30', 'the housing made shorter (0.5) and moved forward to 4.6 aft of amidships; the twin moved aft to 6.4, so its barrels clear the housing at every bearing')
     K.fix('T1 (fore twin) firing aft blocked by T2\'s plinth at bearings 175 and -175', 'T2 moved aft (to 57 percent) and T1 raised on a low round drum, so T1\'s highest line passes over T2\'s muzzles; both twins carry 2.0 barrels')
+
+    # D22-HYBRID: every record above stays (guns, pivots, engines, seams, rooms, hard points). The approved meshes replace the
+    # construction meshes last. numpy loads only inside that step, so plain Python can still read this sheet's records.
+    import importlib.util
+    from pathlib import Path
+    root = Path(__file__).resolve().parent
+    for dependency in HYBRID_FILES:
+        if not (root / dependency).is_file():
+            raise FileNotFoundError(root / dependency)
+    spec = importlib.util.spec_from_file_location('d22_install', root / HYBRID_FILES[0])
+    hybrid = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hybrid)
+    hybrid.install(K, kk)

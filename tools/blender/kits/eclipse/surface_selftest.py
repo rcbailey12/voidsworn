@@ -15,7 +15,7 @@ sys.path[:0] = [str(KITS), str(KITS / 'shared'), str(KITS.parent / 'build_sheets
 from eclipse import stack
 from eclipse.machining import CUT_MASK, CUT_RELIEF, FRAME, machine
 from paint_stack import Ctx, _emit_switch, _target, bake, new_image, node, np_image, zone_material
-from ships import deathless_E12, deathless_E13, deathless_E15
+from ships import deathless_E11, deathless_E12, deathless_E13, deathless_E15
 import variants
 
 
@@ -303,6 +303,86 @@ def check_d21_hybrid(ship, game):
     return [o for o in ext_meshes if o.name.startswith('E12_arc_') and o.data.materials[0].name not in glow_zones]
 
 
+def check_d22_hybrid(ship):
+    """Validate the approved frozen D22-HYBRID build sheet for D22_23 (deathless_E11)."""
+    from interior_trim import role_of
+
+    assert len(deathless_E11.HYBRID_FILES) == 7, deathless_E11.HYBRID_FILES
+    assert ship.interior_kit_off is True
+
+    ext_meshes = [o for o in ship.coll.objects if o.type == 'MESH']
+    in_meshes = [o for o in ship.cin.objects if o.type == 'MESH']
+    by_name = {o.name: o for o in ext_meshes}
+
+    hull = by_name.get('E11_lid_upper_shade')
+    assert hull is not None, 'd_boss: missing closed upper lid E11_lid_upper_shade'
+    assert [m.name for m in hull.data.materials] == ['shade'], 'd_boss: unexpected upper lid materials'
+    skin = hull.modifiers.get('skin')
+    assert skin is not None and skin.type == 'SOLIDIFY', 'd_boss: missing SOLIDIFY skin modifier on E11_lid_upper_shade'
+    assert abs(skin.thickness - 0.22) < 1e-6 and skin.offset == -1.0, 'd_boss: unexpected skin thickness/offset'
+    assert skin.use_rim is True and skin.use_rim_only is True, 'd_boss: lid skin must be rim-only'
+
+    for legacy in ('deathless_E11_hull', 'E11_crescent_blade', 'E11_crescent_upper', 'E11_crescent_root',
+                   'E11_tier1', 'E11_barb1', 'E11_barb2', 'E11_band', 'E11_belt', 'E11_skirt'):
+        assert legacy not in by_name, f'd_boss: deleted pre-hybrid procedural mesh returned: {legacy}'
+
+    glow_zones = set(stack.GLOW)
+    covered = set(stack.ZONES) | glow_zones
+    for ob in ext_meshes:
+        mats = [m.name for m in ob.data.materials if m]
+        assert len(mats) == 1 and mats[0] in covered, f'd_boss: {ob.name} has uncovered materials {mats}'
+        assert 'UVMap' in ob.data.uv_layers, f'd_boss: {ob.name} missing UVMap'
+        if mats[0] in ('etrim', 'eobs'):
+            pf = ob.data.attributes.get('ps_frame')
+            assert pf is not None and pf.domain == 'CORNER', f'd_boss: {ob.name} missing CORNER ps_frame'
+
+    assert len(in_meshes) == 44, f'd_boss: expected 44 interior meshes, got {len(in_meshes)}'
+    for ob in in_meshes:
+        assert ob.get('role') == 'interior' and ob.get('inside') is True, f'd_boss: bad interior role on {ob.name}'
+        assert ob.get('interior_kit') == 3, f'd_boss: bad interior_kit on {ob.name}'
+        assert abs(float(ob.get('wreck_skin_ratio', 0.0)) - 0.22 / ship.length) < 1e-6, (
+            f'd_boss: bad wreck_skin_ratio on {ob.name}'
+        )
+        assert 'UVMap' in ob.data.uv_layers, f'd_boss: interior {ob.name} missing UVMap'
+        mat = ob.data.materials[0]
+        assert mat.get('interior_zone') == ob.get('zone'), f'd_boss: bad interior_zone on {ob.name}'
+        assert mat.get('interior_role') == role_of(ob.get('zone')), f'd_boss: bad interior_role on {ob.name}'
+
+    ext_tris = sum(_mesh_tris(o.data) for o in ext_meshes)
+    in_tris = sum(_mesh_tris(o.data) for o in in_meshes)
+    total_tris = ext_tris + in_tris
+    assert ext_tris == 165716, f'd_boss: expected 165716 ext tris, got {ext_tris}'
+    assert in_tris == 31946, f'd_boss: expected 31946 interior tris, got {in_tris}'
+    assert total_tris == 197662, f'd_boss: expected 197662 total tris, got {total_tris}'
+
+    glow_objs = [o for o in ext_meshes if o.data.materials and o.data.materials[0].name in glow_zones]
+    assert len(glow_objs) == 39, f'd_boss: expected 39 standalone glow objects, got {len(glow_objs)}'
+    glow_tris = sum(_mesh_tris(o.data) for o in glow_objs)
+    assert glow_tris == 10800, f'd_boss: expected 10800 glow tris, got {glow_tris}'
+    assert all(_mesh_tris(o.data) > 0 for o in glow_objs), 'd_boss: dropped empty glow object'
+
+    for drive in ('E1_body_corona', 'E2_body_corona', 'E3_body_corona'):
+        ob = by_name.get(drive)
+        assert ob is not None and ob.get('part_kind') == 'engine' and ob.get('machine') == 1, f'd_boss: missing {drive}'
+    assert 'C1_body_ecore' in by_name and by_name['C1_body_ecore'].get('machine') == 0
+    for nm in ('A1_body_lens', 'A1_body_corona'):
+        ob = by_name.get(nm)
+        assert ob is not None and ob.get('part_kind') == 'spinal' and ob.get('gun_fixed') == 1 and ob.get('turret') == 0
+    for turret in ('T1', 'T2', 'F1'):
+        turns = [o for o in ext_meshes if o.get('grp') == turret and o.get('role') == 'turn']
+        assert turns, f'd_boss: missing turning meshes for {turret}'
+        for ob in turns:
+            assert ob.get('part_kind') == 'gun' and ob.get('turret') == 1
+            assert ob.parent is not None and ob.parent.name == f'{turret}_turret', f'd_boss: {ob.name} missing pivot parent'
+    assert len(ship.masses) == 13, f'd_boss: expected 13 registered masses, got {len(ship.masses)}'
+
+    print(
+        f'PASS Eclipse: D22-HYBRID (d_boss) verified '
+        f'(tris={total_tris}, glow_objs={len(glow_objs)}, glow_tris={glow_tris}, rim_only_skin=SOLIDIFY)'
+    )
+    return [o for o in ext_meshes if o.name.startswith('E11_shade_blade_')]
+
+
 def check_ring():
     ship = variants.build(deathless_E12)
     arcs = check_d21_hybrid(ship, 'd_harvester')
@@ -315,6 +395,9 @@ def check_ring():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     reference = variants.build(deathless_E15)
     report_floor_density('E15 r20 guard hoop', [reference.coll.objects['Guard hoop']])
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    ship_e11 = variants.build(deathless_E11)
+    check_d22_hybrid(ship_e11)
 
 
 def check_d9_hybrid(ship, game):

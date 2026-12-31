@@ -94,6 +94,31 @@ I11_MACHINES = {
                    'ithar_GL1_S1_quill2', 'ithar_GL1_S1_quill2_light')),
     'T1': ('gun', ('ithar_GL1_T1', 'ithar_GL1_T1_arch', 'ithar_GL1_T1_light')),
 }
+# Approved D22-HYBRID (deathless_E11) manifest digest, interior counts, and machine classification
+# (matches tools/blender/kits/eclipse/parts.py MACHINES: gun, spinal, bow_launcher, engine, thruster).
+# Reactor eye (C1) and core port (CW1) stay machine=0.
+D22_JSON_SHA256 = 'dc35947038efedcf971d5e04c4828390ba88ea120fa8be9d3c54887b5db243e7'
+D22_INTERIOR_COUNT = 44
+D22_INTERIOR_TRIS = 31946
+D22_VIOLET_BUS_OBJS = 7
+D22_TRANSVERSE_SEAMS = 2
+D22_MACHINES = {
+    'A1': ('spinal', ('A1_body_corona', 'A1_body_etrim', 'A1_body_gunv', 'A1_body_lens', 'A1_body_mauve', 'A1_body_shade2')),
+    'E1': ('engine', ('E1_body_corona', 'E1_body_gunv')),
+    'E2': ('engine', ('E2_body_corona', 'E2_body_gunv')),
+    'E3': ('engine', ('E3_body_corona', 'E3_body_gunv')),
+    'F1': ('gun', ('F1_mount_etrim', 'F1_mount_gunv', 'F1_turn_corona', 'F1_turn_esmoke', 'F1_turn_etrim', 'F1_turn_gunv',
+                   'F1_turn_shade', 'F1_turn_shade2', 'F1_turn_violet')),
+    'Q1p': ('thruster', ('Q1p_body_corona', 'Q1p_body_dark', 'Q1p_body_gunv')),
+    'Q1s': ('thruster', ('Q1s_body_corona', 'Q1s_body_dark', 'Q1s_body_gunv')),
+    'Q2p': ('thruster', ('Q2p_body_corona', 'Q2p_body_dark', 'Q2p_body_gunv')),
+    'Q2s': ('thruster', ('Q2s_body_corona', 'Q2s_body_dark', 'Q2s_body_gunv')),
+    'T1': ('gun', ('T1_mount_etrim', 'T1_mount_gunv', 'T1_turn_corona', 'T1_turn_esmoke', 'T1_turn_etrim', 'T1_turn_gunv',
+                   'T1_turn_shade', 'T1_turn_shade2')),
+    'T2': ('gun', ('T2_mount_etrim', 'T2_mount_gunv', 'T2_turn_corona', 'T2_turn_esmoke', 'T2_turn_etrim', 'T2_turn_gunv',
+                   'T2_turn_shade', 'T2_turn_shade2')),
+}
+D22_NON_MACHINE_KINDS = frozenset(('core', 'corewin'))
 
 
 def snapshot(scene):
@@ -885,6 +910,94 @@ def check_i11_machines_and_sockets(root, scene):
     return got, socket_summary, has_sockets
 
 
+def _d22_socket_payload(scene):
+    """Full socket, seam, and machine-group payload for D22-HYBRID base parity."""
+    return dict(
+        r209_hp=json.loads(scene['r209_hp']),
+        r209_guns=json.loads(scene['r209_guns']),
+        r209_points=json.loads(scene['r209_points']),
+        r209_t_paths=json.loads(scene['r209_t_paths']),
+        r209_l_lines=json.loads(scene['r209_l_lines']),
+        stations=list(scene['r209_t_lines']),
+        machines=sorted({str(ob.get('grp') or ob.name) for ob in scene.objects
+                         if ob.type == 'MESH' and ob.get('machine')}),
+    )
+
+
+def check_d22_interior_and_machines(root, scene, inside, ribs):
+    """Validate frozen D22-HYBRID interior packet, UV/role metadata, seams, and machine ownership."""
+    import numpy as np
+    sys.path.insert(0, str(root / 'tools/blender/kits/shared'))
+    from interior_trim import role_of
+
+    hybrid_dir = root / 'tools/blender/build_sheets/ships/d22_hybrid'
+    manifest_bytes = (hybrid_dir / 'D22_23.json').read_bytes()
+    assert hashlib.sha256(manifest_bytes).hexdigest() == D22_JSON_SHA256, 'D22_23.json SHA-256 mismatch'
+    meta = json.loads(manifest_bytes.decode('ascii'))
+    expected_in = {row['name']: row for row in meta['objects']['interior']}
+    assert len(inside) == D22_INTERIOR_COUNT and {ob.name for ob in inside} == set(expected_in), (
+        f'deathless_E11 interior set mismatch: got {len(inside)}, expected {D22_INTERIOR_COUNT}'
+    )
+
+    violet_buses = []
+    frame_objs = []
+    for ob in inside:
+        row = expected_in[ob.name]
+        mesh = ob.data
+        assert mesh.uv_layers.get('UVMap') is not None and len(mesh.polygons) > 0, ob.name
+        uv = mesh.uv_layers['UVMap'].data
+        uvs = np.array([tuple(uv[i].uv) for poly in mesh.polygons for i in poly.loop_indices], dtype=np.float64)
+        assert np.isfinite(uvs).all() and (uvs.max(axis=0) - uvs.min(axis=0)).max() > 0, ob.name
+        mat = mesh.materials[0]
+        assert mat.name == row['zone'], (ob.name, mat.name, row['zone'])
+        assert mat.get('interior_zone') == row['zone'], (ob.name, mat.get('interior_zone'))
+        assert mat.get('interior_role') == row['room'] == role_of(row['zone']), (ob.name, mat.get('interior_role'))
+        if ob.name.endswith('_violet_bus'):
+            violet_buses.append(ob.name)
+        if row['zone'] == 'frame':
+            frame_objs.append(ob.name)
+    assert len(violet_buses) == D22_VIOLET_BUS_OBJS, (len(violet_buses), violet_buses)
+    assert len(frame_objs) >= 14, (len(frame_objs), frame_objs)
+
+    machines = {}
+    for ob in scene.objects:
+        if ob.type != 'MESH' or ob.get('role') == 'interior':
+            continue
+        grp = str(ob.get('grp') or ob.name)
+        if grp == 'hull' or ob.get('role') == 'hull':
+            assert not ob.get('machine'), f'deathless_E11: hull mesh {ob.name} must not have machine=1'
+            continue
+        kind = ob.get('part_kind')
+        if ob.get('machine'):
+            assert kind in ('gun', 'engine', 'thruster', 'spinal'), (ob.name, kind)
+            prev = machines.setdefault(grp, [kind, []])
+            assert prev[0] == kind, (grp, prev[0], kind)
+            prev[1].append(ob.name)
+        else:
+            assert ob.get('machine') == 0 and kind in D22_NON_MACHINE_KINDS, (ob.name, ob.get('machine'), kind)
+
+    got = {g: [k, sorted(names)] for g, (k, names) in sorted(machines.items())}
+    expected = {g: [k, list(names)] for g, (k, names) in sorted(D22_MACHINES.items())}
+    assert got == expected, f'deathless_E11 machine groups mismatch: got {sorted(got)}, expected {sorted(expected)}'
+
+    seam_count, missed, mach_count, split = check_seams(scene, ribs)
+    assert seam_count == 4 and mach_count == len(D22_MACHINES), (seam_count, mach_count)
+    missed_transverse = [i for i in missed if i < D22_TRANSVERSE_SEAMS]
+    assert not missed_transverse, f'deathless_E11: transverse seams missed by structural ribs: {missed_transverse}'
+    assert not split, f'deathless_E11: split machines across seams: {split}'
+    socket_payload = _d22_socket_payload(scene) if _scene_has(scene, 'r209_hp') else None
+    return dict(
+        open_bays=len(violet_buses),
+        missed=missed_transverse,
+        missed_longitudinal=[i for i in missed if i >= D22_TRANSVERSE_SEAMS],
+        seams=seam_count,
+        machines=mach_count,
+        machines_split=len(split),
+        d22_machines=got,
+        d22_socket_payload=socket_payload,
+    )
+
+
 def check(root, scene, ship, banks=0):
     import bmesh
     import numpy as np
@@ -967,6 +1080,12 @@ def check(root, scene, ship, banks=0):
     v18_check = check_v18_machines_and_sockets(root, scene) if ship['ship'] == 'voidsworn_V18' else None
     i16_check = check_i16_machines_and_sockets(root, scene) if ship['ship'] == 'ithar_GA1' else None
     i11_check = check_i11_machines_and_sockets(root, scene) if ship['ship'] == 'ithar_GL1' else None
+    if ship['ship'] == 'deathless_E11':
+        assert triangles == D22_INTERIOR_TRIS, f'deathless_E11: expected {D22_INTERIOR_TRIS} interior tris, got {triangles}'
+        d22_info = check_d22_interior_and_machines(root, scene, inside, ribs)
+        result = dict(triangles=triangles, outside_hull=outside, degenerate=degenerate, volume=volume,
+                      ratio=ratio, palette=zones, **d22_info)
+        return result
     faction = ship['faction']
     if faction in LAMPS:
         print('Recessed lenses', check_lenses(inside, faction, ship['ship']), flush=True)
@@ -1118,6 +1237,8 @@ def worker(args):
         data['i16_legacy_base'] = _v16_socket_summary(scene)
     if mode == 'base' and recipe == 'ithar_GL1' and 'ithar_GL1_weave_crystal' not in scene.objects:
         data['i11_legacy_base'] = _v16_socket_summary(scene)
+    if mode == 'base' and recipe == 'deathless_E11' and 'E11_lid_upper_shade' not in scene.objects:
+        data['d22_legacy_base'] = _d22_socket_payload(scene)
     if mode != 'base':
         data.update(check(root, scene, ship, banks))
         if mode == 'save':
@@ -1205,6 +1326,25 @@ def _i11_machines_ok(row):
                for g, (kind, names) in I11_MACHINES.items())
 
 
+def _d22_machines_ok(row):
+    got = row.get('d22_machines')
+    if not isinstance(got, dict) or set(got) != set(D22_MACHINES):
+        return False
+    return all(isinstance(got[g], (list, tuple)) and len(got[g]) == 2
+               and got[g][0] == kind and tuple(got[g][1]) == names
+               for g, (kind, names) in D22_MACHINES.items())
+
+
+def _d22_legacy_parity(ref_payload, row_payload):
+    if not isinstance(ref_payload, dict) or not isinstance(row_payload, dict):
+        return False
+    try:
+        _assert_contract_close(row_payload, ref_payload, 'd22_socket_payload', tol=1e-5)
+    except AssertionError:
+        return False
+    return True
+
+
 def row_ok(name, ref, row):
     if name == 'voidsworn_S10' and isinstance(ref.get('v16_legacy_base'), dict):
         # Pre-merge origin/main still builds the superseded procedural Vigil whose
@@ -1230,6 +1370,13 @@ def row_ok(name, ref, row):
         # the pinned I11-HYBRID machine classification, bounds, and sockets on HEAD.
         parity = (ref['i11_legacy_base'] == row.get('i11_socket_summary')
                   and bool(row.get('i11_sockets_ok')) and _i11_machines_ok(row))
+    elif name == 'deathless_E11' and isinstance(ref.get('d22_legacy_base'), dict):
+        # Pre-merge origin/main still builds the superseded procedural E11 whose
+        # machine mesh names and boxes differ from the approved frozen D22-HYBRID.
+        # Enforce exact socket/seam/machine-group parity against origin/main plus
+        # pinned D22-HYBRID machine ownership on HEAD.
+        parity = (_d22_legacy_parity(ref['d22_legacy_base'], row.get('d22_socket_payload'))
+                  and _d22_machines_ok(row))
     else:
         parity = ref['hardpoints'] == row['hardpoints']
     embrasure_ok = (row.get('watch_embrasure') == V16_WATCH_EMBRASURE
@@ -1237,7 +1384,9 @@ def row_ok(name, ref, row):
     machines_ok = (_v16_machines_ok(row) if name == 'voidsworn_S10'
                    else _v18_machines_ok(row) if name == 'voidsworn_V18'
                    else _i16_machines_ok(row) if name == 'ithar_GA1'
-                   else _i11_machines_ok(row) if name == 'ithar_GL1' else True)
+                   else _i11_machines_ok(row) if name == 'ithar_GL1'
+                   else _d22_machines_ok(row) if name == 'deathless_E11'
+                   else True)
     ok = (parity and embrasure_ok and machines_ok and row['open_bays'] and row['volume'] > 0
           and not row['outside_hull'] and not row['degenerate'] and not row['missed'])
     return parity, ok
