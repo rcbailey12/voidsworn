@@ -165,15 +165,6 @@ def _check_armored_viewports_and_sockets(kit, strakes, details):
             f'{kit.code}: glow_vertex mutated authored ps_glow on {pane.name}')
         assert all(abs(me.attributes['ps_kind'].data[i].value - 3.0) < 1e-4 for i in range(n_v))
 
-    # Verify Hearth continuous gallery track rails and approach lamp row diversity.
-    if kit.code == 'voidsworn_V18':
-        assert len(flight_seeds) == 22 and max(flight_seeds) - min(flight_seeds) >= 0.55, (
-            f'{kit.code}: Hearth approach lamp seeds lack diversity ({flight_seeds[:6]})')
-        for side_ch in ('P', 'S'):
-            rn = f'sun_flight_{side_ch}_gallery_rail'
-            assert rn in objs, f'{kit.code}: missing {rn}'
-            assert uses(objs[rn], 'siron2') and _is_manifold(objs[rn]), f'{kit.code}: {rn} invalid'
-
     # Verify every strake-to-viewport socket collar is closed manifold, clear of glass/fittings, and engages BOTH a strake and its viewport frame.
     strake_set_bvhs = [_bvh(o) for o in objs
                        if (warm_shell.is_strake_object(o)
@@ -469,11 +460,101 @@ def _check_frozen_vigil(kit):
     return 0, 0, 0, 0, 0
 
 
+def _check_frozen_hearth(kit):
+    """Validate the approved frozen V18-HYBRID Hearth build sheet without recreating legacy procedural geometry."""
+    objs = kit.coll.objects
+    ext_meshes = [o for o in objs if o.type == 'MESH']
+    in_meshes = [o for o in kit.cin.objects if o.type == 'MESH']
+    assert len(ext_meshes) == 612, f'{kit.code}: expected 612 exterior meshes, got {len(ext_meshes)}'
+    assert len(in_meshes) == 54, f'{kit.code}: expected 54 interior meshes, got {len(in_meshes)}'
+    want_ratio = voidsworn_V18.SHELL / voidsworn_V18.LENGTH
+    assert all(o.get('interior_kit') == 3 and abs(o.get('wreck_skin_ratio', 0.0) - want_ratio) < 1e-6 for o in in_meshes), (
+        f'{kit.code}: interior_kit or wreck_skin_ratio mismatch')
+
+    # Stage 4 closed pressure-hull rim-only skin modifier on voidsworn_V18_hull only.
+    assert 'voidsworn_V18_hull' in objs, f'{kit.code}: missing voidsworn_V18_hull'
+    hull_ob = objs['voidsworn_V18_hull']
+    assert hull_ob.get('role') == 'hull' and len(hull_ob.data.polygons) == 1900, (
+        f'{kit.code}: voidsworn_V18_hull expected 1900 hull tris, got {len(hull_ob.data.polygons)}')
+    solidify_mods = [(o.name, m) for o in ext_meshes + in_meshes for m in o.modifiers if m.type == 'SOLIDIFY']
+    assert len(solidify_mods) == 1 and solidify_mods[0][0] == 'voidsworn_V18_hull', (
+        f'{kit.code}: unexpected SOLIDIFY modifiers: {[n for n, _ in solidify_mods]}')
+    skin = solidify_mods[0][1]
+    assert skin.name == 'skin' and abs(skin.thickness - voidsworn_V18.SHELL) < 1e-6, (
+        f'{kit.code}: skin modifier mismatch ({skin.name}, {skin.thickness})')
+    assert skin.offset == -1.0 and skin.use_rim and skin.use_rim_only, f'{kit.code}: skin modifier offset/rim mismatch'
+
+    # Approved V18-HYBRID bow armour, forged hangar lamps, sun emblem, radiator core, and zero legacy warm_shell duplicates.
+    for need, zone in (
+        ('voidsworn_V18_hull', 'siron'),
+        ('helm_brow', 'siron'),
+        ('helm_jaw', 'siron'),
+        ('prow_rollT_p', 'sun_bronze'),
+        ('prow_rollT_s', 'sun_bronze'),
+        ('half_sun', 'sun_gold'),
+        ('rose_ring', 'sun_gold'),
+        ('rose_ray', 'sun_gold'),
+        ('rose_boss', 'ember'),
+        ('fin_core', 'embar'),
+        ('furnace_bed', 'ember'),
+        ('bay_lamp_p', 'sun_window'),
+        ('bay_lamp_s', 'sun_window'),
+        ('clerestory_glass_p', 'sun_window'),
+        ('clerestory_glass_s', 'sun_window'),
+        ('bridge_glass', 'sun_window'),
+    ):
+        assert need in objs and len(objs[need].data.polygons) > 0, f'{kit.code}: missing frozen hybrid part {need}'
+        assert uses(objs[need], zone), f'{kit.code}: {need} expected {zone}, got {_mat_name(objs[need])}'
+    assert not [o.name for o in ext_meshes if o.name.startswith(('sun_crest_', 'sun_flank_', 'sun_flight_', 'sun_lintel_', 'sun_jamb_'))], (
+        f'{kit.code}: frozen hybrid unexpectedly contains legacy procedural warm_shell objects')
+
+    # Single-material standalone glow objects (zero glow faces falling back to hull or parts).
+    glow_objs = []
+    for o in ext_meshes:
+        mats = [m for m in o.data.materials if m is not None]
+        assert len(mats) == 1, f'{kit.code}: {o.name} must be single-material, got {[m.name for m in mats]}'
+        if mats[0].name in stack.GLOW:
+            glow_objs.append(o)
+    glow_tris = sum(len(o.data.polygons) for o in glow_objs)
+    assert len(glow_objs) == 26 and glow_tris == 4868, (
+        f'{kit.code}: expected 26 standalone glow objects / 4868 tris, got {len(glow_objs)} / {glow_tris}')
+    glow_by_zone = {}
+    for o in glow_objs:
+        z = _mat_name(o)
+        glow_by_zone[z] = glow_by_zone.get(z, 0) + 1
+    assert glow_by_zone == {'sun_window': 11, 'glow': 10, 'ember': 4, 'embar': 1}, (
+        f'{kit.code}: unexpected glow zone breakdown: {glow_by_zone}')
+    sun_wins = [o for o in glow_objs if _mat_name(o) == 'sun_window']
+    assert all(o.get('role') == 'hull' for o in sun_wins), f'{kit.code}: sun_window meshes must carry role hull'
+    assert sorted(o.name for o in sun_wins if o.get('sun_window_lamp') == 1) == [
+        'bay_lamp_p', 'bay_lamp_s', 'cap_lens_p', 'cap_lens_s', 'lintel_lamp_p', 'lintel_lamp_s',
+    ], f'{kit.code}: sun_window_lamp set mismatch'
+
+    # Turret pivots and turning children (including turning optic glass).
+    for fid in ('DTP', 'DTS', 'FLP', 'FLS'):
+        pv = objs.get(fid + '_turret')
+        assert pv is not None and pv.type == 'EMPTY' and pv.get('turret') == 1, f'{kit.code}: missing pivot {fid}_turret'
+    turning = [o for o in ext_meshes if o.get('role') == 'turn']
+    assert len(turning) == 90 and all(o.parent is objs[o.get('grp') + '_turret'] and o.get('turret') == 1 for o in turning), (
+        f'{kit.code}: turret turning parent mismatch ({len(turning)})')
+
+    ext_tris = sum(len(o.data.polygons) for o in ext_meshes)
+    in_tris = sum(len(o.data.polygons) for o in in_meshes)
+    assert ext_tris == 170844 and in_tris == 36732 and ext_tris + in_tris == 207576, (
+        f'{kit.code}: triangle count mismatch ({ext_tris} ext, {in_tris} int)')
+    print(f'PASS {kit.code}: frozen V18-HYBRID verified (rim-only skin SOLIDIFY on voidsworn_V18_hull, '
+          f'{len(glow_objs)} standalone glow objs / {glow_tris} tris, {ext_tris} ext + {in_tris} int = 207576 tris, '
+          f'{len(in_meshes)} interior objs)', flush=True)
+    return 0, 0, 0, 0, 0
+
+
 def check(design):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     kit = variants.build(design)
     if design is voidsworn_S10:
         return _check_frozen_vigil(kit)
+    if design is voidsworn_V18:
+        return _check_frozen_hearth(kit)
     objs = kit.coll.objects
 
     # Detailed forged bronze Sunburst medallion checks (all 10 layers manifold, fluted rays, faceted boss, seam-safe).
@@ -517,9 +598,9 @@ def check(design):
     flight = [o for o in objs if o.name.startswith('sun_flight_') and uses(o, 'sun_window')]
     lintels = [o for o in objs if o.name.startswith('sun_lintel_')]
     jambs = [o for o in objs if o.name.startswith('sun_jamb_')]
-    assert len(flight) == (22 if design is voidsworn_V18 else 0)
-    assert len(lintels) == (4 if design is voidsworn_V18 else 0)
-    assert len(jambs) == (4 if design is voidsworn_V18 else 0)
+    assert len(flight) == 0
+    assert len(lintels) == 0
+    assert len(jambs) == 0
 
     n_strakes, n_details, portbezels, fin_lights, n_recessed, n_sock_vp, n_sock_isl = _check_zero_strake_overlaps(kit)
     if design is not voidsworn_SB4:
@@ -569,7 +650,7 @@ for design in (voidsworn_S8, voidsworn_S9, voidsworn_S9O, voidsworn_S10, voidswo
     total_recessed += n_rec
     total_sockets += n_sk
 assert total_portbezels == 0, f'expected 0 legacy procedural Vigil portbezels across fleet (V16-HYBRID consolidated), got {total_portbezels}'
-assert total_bay_lamps == 22, f'expected 22 checked Hearth sun_flight_ bay lamps across fleet, got {total_bay_lamps}'
+assert total_bay_lamps == 0, f'expected 0 legacy procedural Hearth sun_flight_ bay lamps across fleet (V18-HYBRID consolidated), got {total_bay_lamps}'
 assert total_fin_lights > 0, f'expected non-zero sun_tip fin lights checked across fleet, got {total_fin_lights}'
 assert total_sockets >= 12, f'expected >= 12 flush strake-to-viewport sockets across fleet, got {total_sockets}'
 print(f'PASS warm_shell_selftest: all 9 Sunward hulls, centred forged crest, recessed armored viewports ({total_recessed}), '
