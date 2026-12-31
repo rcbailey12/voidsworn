@@ -10094,7 +10094,8 @@ func _end_ship(how: String) -> void:
 		return
 	var active := _active_id()
 	var id := sel
-	if active == "" and not _usable(_sel_unit()):
+	var classic := api != null and api.get("_alt") == false   # Cut 1C: retain Classic turn-end fallback until scenarios.json and battle_api.gd drop Classic
+	if not classic and active == "" and not _usable(_sel_unit()):
 		# issue 3141: the card can show a ship that is done (a fleet list pick) or nothing at all. End still ends the ship
 		# that is up, and with no ship up it does nothing: it never passes with no ship ended (a free enemy step, a second turn).
 		id = _up_ship()
@@ -10110,7 +10111,9 @@ func _end_ship(how: String) -> void:
 	wing_sel = ""
 	cmd_armed_t = -9.0
 	_plan_clear()
-	if active == "" and id != "":
+	if classic:
+		_cmd(func(): api.end_turn(); return true)
+	elif active == "" and id != "":
 		plog.close(how if plog.has_acted() else how + "_pass")
 		_cmd(func(): api.end_activation(id); return true)
 	else:

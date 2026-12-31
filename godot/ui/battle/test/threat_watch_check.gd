@@ -247,7 +247,7 @@ func c_battles() -> void:
 		var foe: String = K.FACTIONS[seed_n % 6]; var mine: String = K.FACTIONS[(seed_n / 6 + seed_n) % 6]
 		deal(foe, mine, seed_n + 100, {"alt": true, "fleet": K.hulls(mine, 2, dice), "enemies": [boss_of(foe)] + K.hulls(foe, 1, dice)})
 		toughen(1.0 if seed_n % 5 == 0 else 20.0)
-		if seed_n % 6 == 0: K.E[0]["hp"] = 30   # this boss falls early, some of them between the warning and the strike
+		if seed_n % 7 == 0: K.E[0]["hp"] = 30   # this boss falls early, some of them between the warning and the strike
 		play("seed %d" % seed_n, 4, dice)   # both are settled by then
 		if R.jt(R.B.get("over")): K.count("battles that ended")
 		if strike > 0 and fired.is_empty() and K.boss() == null: K.count("bosses that fell before the strike")
