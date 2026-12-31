@@ -386,7 +386,7 @@ static func volley(fx, aid: String, kind: String, tid: String, opts: Dictionary)
 		if skipped == 0:
 			var faction: String = A.faction if A != null else String(opts.get("faction", "sunward"))
 			skipped = default_shots(look_of(kind, String(opts.get("weapon_id", "")), faction))
-		return {"impacts": [], "fires": [], "done": 0.0, "skipped": skipped}
+		return {"impacts": [], "surface_impacts": [], "fires": [], "done": 0.0, "skipped": skipped}
 	var from_c: Vector3 = A.to_world(A.hull.c)
 	return _volley(fx, A, from_c, kind, Tg, Tg.to_world(Tg.hull.c), opts)
 
@@ -537,6 +537,7 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 		for i in maxi(shots.size(), 1):
 			mounts.append({"p": from_c, "n": (to_c - from_c).normalized()})
 	var impacts: Array = []
+	var surface_impacts: Array = []
 	var fires: Array = []
 	var done = 0.0
 	var hj = 0
@@ -642,6 +643,7 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 			origin["seat"] = m["seat"]
 		froms.append(origin)
 		impacts.append(float(r[0]) - T0)
+		surface_impacts.append((float(fx.dstate["_shot_surface_at"]) if fx.dstate.has("_shot_surface_at") else float(r[0])) - T0)
 		fires.append(float(r[2]) - T0)
 		done = maxf(done, float(r[1]) - T0)
 		if Tg != null and hit:
@@ -657,7 +659,7 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 			var target = focus_ref.get_ref() if focus_ref != null else null
 			return target.to_world(target.hull.core) if target != null and not target.gone else to_c,
 			T0 + maxf(0.70, float(fires.max())))
-	return {"impacts": impacts, "fires": fires, "done": done, "muzzles": froms, "hit_pts": hit_pts, "points": shot_pts}
+	return {"impacts": impacts, "surface_impacts": surface_impacts, "fires": fires, "done": done, "muzzles": froms, "hit_pts": hit_pts, "points": shot_pts}
 
 
 # Issue 1239: where a shot met the target's shield, in the shield's frame (INF when it never touched it).
@@ -1656,11 +1658,13 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 		fx.round_log = null
 	if tend < ti:
 		tend = ti
+	var surface_at: float = float(ti) - hull_delay
 	if not bool(hd.get("pd", false)):
 		if not bool(tg.get("miss", false)):
-			_impact(fx, lk, w, Tg, tg, ti - hull_delay, col, dir, hd, kt, tend - ti, hero_torp, beam)
+			surface_at = _impact(fx, lk, w, Tg, tg, ti - hull_delay, col, dir, hd, kt, tend - ti, hero_torp, beam)
 		else:
 			tend = maxf(tend, _miss_fade(fx, lk, Tg, tg, from, tf, ti, col, dir, kt))
+	fx.dstate["_shot_surface_at"] = surface_at
 	return [ti - hull_delay, tend + 0.3, tf, ti, beam_end]
 
 
@@ -5713,7 +5717,7 @@ static func aoe_blast(fx, origin_p: Vector3, target_pts: Array, kind: String, fa
 		log.append({"what": "aoe_blast", "fam": norm, "faction": fac_id, "origin": origin_p, "targets": pts.size(), "t": t0})
 
 
-static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, hd: Dictionary, k: float, sustain: float, hero_torp := false, pose := {}) -> void:
+static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, hd: Dictionary, k: float, sustain: float, hero_torp := false, pose := {}) -> float:
 	var booked := tg.has("surface_frame")
 	_capture_world_contact(Tg, tg)
 	var impact_layer = LAYERS.mod("impact")
@@ -5751,7 +5755,7 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 	if arrival <= fx.now or not tg.has("surface_frame"):
 		_refresh_surface_contact(Tg, tg)
 		_impact_at(fx, lk, w, Tg, tg, arrival, col, dir, hd, k, sustain, hero_torp, impact_layer, pose)
-		return
+		return T
 	fx.later(arrival, func l_surface_impact() -> void:
 		var refresh_us: int = Time.get_ticks_usec() if fx.time_impacts else 0
 		_refresh_surface_contact(Tg, tg)
@@ -5763,6 +5767,7 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 		_impact_at(fx, lk, w, Tg, tg, arrival, col, dir, hd, k, sustain, hero_torp, impact_layer, pose)
 		fx.dstate["lw_force"] = previous
 		fx.dstate["impact_layer_ctx"] = previous_impact)
+	return arrival
 
 
 # Keep a hull-local point and normal. Shield points also keep "local", relative to the shield centre,

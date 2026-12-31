@@ -61,7 +61,7 @@ class QuietBattle extends "res://scenes/battle/battle.gd":
 	func _float_hit(_id, _sh: float, _hull: float, _crit) -> void:
 		pass
 	func _play_fire(e: Dictionary, grp: Array) -> void:
-		if gfx != null:
+		if gfx != null or fx != null:
 			await super._play_fire(e, grp)
 
 class RestartBattle extends QuietBattle:
@@ -98,6 +98,11 @@ class PolishGfxStub extends Node:
 	var now := 0.0
 	func volley(..._a: Array) -> Dictionary:
 		return {"done": 0.0, "fires": [], "impacts": []}
+
+class ShieldFX extends "res://fx/fx.gd":
+	var last_volley: Dictionary = {}
+	func volley(a: String, kind: String, t: String, opts := {}) -> Dictionary:
+		last_volley = super.volley(a, kind, t, opts); return last_volley
 
 class PolishBattle extends QuietBattle:
 	var floats_seen: Array = []
@@ -536,6 +541,84 @@ func _acid_thorns(s: Sfx) -> void:
 	s.stop_all()
 	heard.clear()
 	b.free()
+
+
+# Issue 5263 (P5-01A): shield-break timing, duplicate ping suppression, Acid Thorn bite, and surface_impacts sync.
+func _p5_01a_shield_break_timing_check(s: Sfx) -> void:
+	var b := PolishBattle.new(); b.bot = true; b.cine = "off"; b.sfx = s; b.PACE = {"volley": 1.0}; root.add_child(b)
+	var effects := ShieldFX.new(); b.add_child(effects); b.gfx = effects; effects.manual = true; effects.setup({"quality": "low"})
+	var meshes := {}; var ev_log: Array = []; var accents: Array = []; var beat: float = FX.WEAP.BREAK_HULL_BEAT; var sd: Dictionary = {"t": "shield_down", "unit": "e", "quad": 0}
+	for id: String in ["p", "e"]:
+		var sv := ShipView.new(); sv.set_process(false); sv.position.z = -9.0 if id == "p" else 9.0
+		var mesh := MeshInstance3D.new(); var box := BoxMesh.new(); box.size = Vector3(14.0, 2.5, 4.2); mesh.mesh = box
+		sv.add_child(mesh); sv.hull = Node3D.new(); sv.add_child(sv.hull); sv.ring = MeshInstance3D.new(); sv.add_child(sv.ring); b.add_child(sv); b.views[id] = sv; meshes[id] = mesh
+	var watch := func(n: String, o: Dictionary) -> void: ev_log.append({"cue": n, "variant": str(o.get("variant", "")), "t": effects.now, "rate": float(o.get("rate", 1.0)), "gain": float(o.get("gain", 1.0))})
+	var on_accent := func(kind: String) -> void: accents.append(kind)
+	s.cue_started.connect(watch); s.battle_accent.connect(on_accent)
+	var set_ships := func(afac: String, tfac: String, sh_max := 20) -> void:
+		b.VU = {"p": {"id": "p", "fac": afac, "cls": "Cruiser", "side": "player", "name": "A", "shMax": 20}, "e": {"id": "e", "fac": tfac, "cls": "Cruiser", "side": "enemy", "name": "T", "shMax": sh_max}}
+		b.disp["e"] = {"hp": 40.0, "sh": [sh_max, sh_max, sh_max, sh_max], "shp": float(sh_max)}
+		for id: String in ["p", "e"]:
+			var sv: ShipView = b.views[id]; sv.u = b.VU[id]; effects.add_ship(id, sv, {"faction": b.VU[id]["fac"], "cls": "Cruiser", "size": 1.0, "meshes": [meshes[id]]})
+	var fire := func(kind: String, wid: String, shots: Array, grp: Array) -> Dictionary:
+		b._gen += 1; b._audio_gen += 1; b.fired_in_act.clear(); effects._later.clear(); s.stop_all(); ev_log.clear(); accents.clear(); var t0: float = effects.now
+		b._play_fire({"unit": "p", "target": "e", "kind": kind, "weapon_id": wid, "name": wid, "shots": shots, "quad": 0}, grp)
+		var r: Dictionary = effects.last_volley; return {"t0": t0, "imp": r.get("impacts", []), "surf": r.get("surface_impacts", [])}
+	var step_to := func(at: float) -> void: effects.now = at; effects.step(0.0)
+	var cn := func(n: String) -> Array: return _cues_named(ev_log, n)
+	var row0 := func(a: Array) -> Dictionary: return a[0] if not a.is_empty() else {}
+	var mk_hit := func(sh: float, hull: float, frac := 0.0, extra := {}) -> Dictionary: return ({"t": "hit", "target": "e", "quad": 0, "shield": sh, "hull": hull, "shieldFraction": frac, "section": "mid", "crit": false}).merged(extra, true)
+	for fac: String in ["sunward", "hullbreakers", "meridian", "glasswrights"]:
+		set_ships.call("sunward", fac, 20); var h1: Dictionary = fire.call("battery", "battery", [true], [mk_hit.call(3, 0, 0.5)])
+		var imp1: Array = h1["imp"]; var surf1: Array = h1["surf"]; var t1: float = float(h1["t0"]) + float(imp1[0]); step_to.call(t1)
+		var sh1: Array = cn.call("shield"); var d1: Dictionary = row0.call(sh1)
+		_ok(sh1.size() == 1 and cn.call("shield_break").is_empty() and is_equal_approx(float(surf1[0]), float(imp1[0])) and is_equal_approx(float(d1.get("rate", 0.0)), Sfx.strain_rate(0.5)) and is_equal_approx(float(d1.get("t", -1.0)), t1), "5263 held shield on %s" % fac)
+		var h2: Dictionary = fire.call("battery", "battery", [true], [mk_hit.call(3, 0, 0.0), sd])
+		var imp2: Array = h2["imp"]; var t2: float = float(h2["t0"]) + float(imp2[0]); step_to.call(t2)
+		var sb2: Array = cn.call("shield_break"); var d2: Dictionary = row0.call(sb2); var pat: Array = s._pend.get("patter_shield", [])
+		var ithar_ok: bool = fac != "glasswrights" or s._layers("shield_break", s.cues["shield_break"], "ithar").any(func(l: Dictionary) -> bool: return (s.clips["imp_glass_armor"] as Array).has(l["st"]))
+		_ok(sb2.size() == 1 and cn.call("shield").is_empty() and accents.count("shield_break") == 1 and str(d2.get("variant", "")) == FactionIds.stem(fac) and is_equal_approx(float(d2.get("rate", 0.0)), float(Sfx.BREAK_RATE["cruiser"])) and is_equal_approx(float(d2.get("t", -1.0)), t2) and (pat.size() == 1 if fac != "glasswrights" else pat.is_empty()) and ithar_ok, "5263 clean break on %s" % fac)
+	set_ships.call("chorus", "meridian", 20); var h3: Dictionary = fire.call("bio", "tendril", [true], [mk_hit.call(3, 0, 0.0), sd])
+	var t3: float = float(h3["t0"]) + float((h3["imp"] as Array)[0]); step_to.call(t3); var ac3: Array = cn.call("hit_acid"); var d3: Dictionary = row0.call(ac3)
+	_ok(cn.call("shield_break").size() == 1 and cn.call("shield").is_empty() and ac3.size() == 1 and str(d3.get("variant", "")) == "chorus.tendril" and is_equal_approx(float(d3.get("gain", 0.0)), 0.5) and is_equal_approx(float(d3.get("t", -1.0)), t3), "5263 Acid Thorn clean break bite")
+	for spec: Array in [["battery", "battery", "meridian", "hit"], ["lance", "lance", "glasswrights", "hit_glass"], ["lance", "ion", "meridian", "hit_ion"]]:
+		set_ships.call("sunward", str(spec[2]), 20); var h4: Dictionary = fire.call(str(spec[0]), str(spec[1]), [true], [mk_hit.call(1, 2, 0.0), sd])
+		var imp4: Array = h4["imp"]; var surf4: Array = h4["surf"]; var t4a: float = float(h4["t0"]) + float(imp4[0]); step_to.call(t4a)
+		var pre4: bool = cn.call("shield_break").size() == 1 and cn.call(str(spec[3])).is_empty()
+		step_to.call(float(h4["t0"]) + float(surf4[0])); var hc4: Array = cn.call(str(spec[3])); var d4: Dictionary = row0.call(hc4)
+		_ok(pre4 and is_equal_approx(float(surf4[0]) - float(imp4[0]), beat) and hc4.size() == 1 and is_equal_approx(float(d4.get("t", -1.0)), t4a + beat), "5263 through-hit %s/%s" % [str(spec[0]), str(spec[1])])
+	set_ships.call("sunward", "meridian", 20); var shots5: Array = [false, true, false, true]
+	var h5: Dictionary = fire.call("battery", "battery", shots5, [mk_hit.call(2, 0, 0.5), mk_hit.call(1, 2, 0.0), sd]); var imp5: Array = h5["imp"]; var surf5: Array = h5["surf"]; var t5: float = float(h5["t0"])
+	var arr5: Array = PolishBattle.hit_arrivals(shots5, imp5, 2); var sarr5: Array = PolishBattle.hit_arrivals(shots5, surf5, 2)
+	step_to.call(t5 + float(imp5[1])); var m5_0: bool = cn.call("shield").size() == 1 and cn.call("shield_break").is_empty()
+	step_to.call(t5 + float(imp5[3])); var m5_1: bool = cn.call("shield_break").size() == 1 and cn.call("hit").is_empty()
+	step_to.call(t5 + float(surf5[3])); var hc5: Array = cn.call("hit"); var d5: Dictionary = row0.call(hc5)
+	_ok(m5_0 and m5_1 and is_equal_approx(float(arr5[0]), float(imp5[1])) and is_equal_approx(float(sarr5[0]), float(imp5[1])) and is_equal_approx(float(arr5[1]), float(imp5[3])) and is_equal_approx(float(sarr5[1]), float(imp5[3]) + beat) and hc5.size() == 1 and is_equal_approx(float(d5.get("t", -1.0)), t5 + float(imp5[3]) + beat), "5263 miss-before-break ordinal alignment")
+	var h6: Dictionary = fire.call("battery", "battery", [true], [mk_hit.call(0, 5, 0.5), {"t": "section_down", "unit": "e", "section": "mid"}, sd]); var imp6: Array = h6["imp"]; var surf6: Array = h6["surf"]; step_to.call(float(h6["t0"]) + float(imp6[0]))
+	_ok(is_equal_approx(float(surf6[0]), float(imp6[0])) and cn.call("shield_break").size() == 1 and cn.call("hit").size() == 1, "5263 generator-only break has zero +0.08")
+	var stub_fx = load("res://scenes/battle/fx_stub.gd").new(); b.add_child(stub_fx); b.gfx = null; b.fx = stub_fx; b.speed = 0.15
+	for spec7: Array in [["sunward", "battery", "battery", 0, 0, {}], ["chorus", "bio", "tendril", 1, 0, {}], ["sunward", "battery", "battery", 0, 1, {"armorFraction": 0.5, "crit": true}]]:
+		b.VU["p"]["fac"] = str(spec7[0]); b._gen += 1; b._audio_gen += 1; b.fired_in_act.clear(); s.stop_all(); ev_log.clear()
+		await b._play_fire({"unit": "p", "target": "e", "kind": str(spec7[1]), "weapon_id": str(spec7[2]), "name": "fb", "shots": [true], "quad": 0}, [mk_hit.call(1 if int(spec7[4]) > 0 else 3, 0, 0.0, spec7[5] as Dictionary), sd])
+		_ok(cn.call("shield_break").size() == 1 and cn.call("shield").is_empty() and cn.call("hit_acid").size() == int(spec7[3]) and cn.call("hit_heavy").size() == int(spec7[4]), "5263 gfx==null fallback %s" % str(spec7[2]))
+	b.fx = null; stub_fx.clear(); stub_fx.free(); b.gfx = effects; b.speed = 1.0; set_ships.call("sunward", "meridian", 20)
+	for spec8: Array in [["kill", {"killed": true}, 10.0], ["crit_glance", {"armorFraction": 0.5, "crit": true}, 0.0]]:
+		var h8: Dictionary = fire.call("battery", "battery", [true], [mk_hit.call(1, float(spec8[2]), 0.0, spec8[1] as Dictionary), sd]); var t8: float = float(h8["t0"]) + float((h8["imp"] as Array)[0]); step_to.call(t8)
+		var pre8: bool = cn.call("shield_break").size() == 1 and cn.call("shield").is_empty() and cn.call("hit_heavy").is_empty(); step_to.call(float(h8["t0"]) + float((h8["surf"] as Array)[0])); var d8: Dictionary = row0.call(cn.call("hit_heavy"))
+		_ok(pre8 and cn.call("hit_heavy").size() == 1 and is_equal_approx(float(d8.get("t", -1.0)), t8 + beat), "5263 %s defers surface cue" % str(spec8[0]))
+	var h9a: Dictionary = fire.call("battery", "battery", [true], [mk_hit.call(3, 0, 0.25)]); step_to.call(float(h9a["t0"]) + float((h9a["imp"] as Array)[0]))
+	var ref_ok: bool = cn.call("shield").size() == 1 and cn.call("shield_break").is_empty(); b.speed = 0.01
+	var h9b: Dictionary = fire.call("battery", "battery", [true], [mk_hit.call(3, 0, 0.0), sd, mk_hit.call(0, 4, 0.0, {"unit": "p", "shield_short": true})]); var t9b: float = float(h9b["t0"]) + float((h9b["imp"] as Array)[0]); step_to.call(t9b + 0.04); await _frames(2)
+	var pre9: bool = cn.call("shield_break").size() == 1 and cn.call("hit").is_empty(); step_to.call(t9b + beat + 0.0001); await _frames(2); b.speed = 1.0
+	_ok(ref_ok and pre9 and cn.call("hit").size() == 1, "5263 refill and shield_short")
+	var h10: Dictionary = fire.call("battery", "battery", [true], [mk_hit.call(1, 2, 0.0), sd]); step_to.call(float(h10["t0"]) + float((h10["imp"] as Array)[0]))
+	var pre10: bool = cn.call("shield_break").size() == 1 and cn.call("hit").is_empty(); b._audio_gen += 1; step_to.call(float(h10["t0"]) + float((h10["surf"] as Array)[0]))
+	_ok(pre10 and cn.call("hit").is_empty(), "5263 stale _audio_gen suppresses hull cue")
+	for spec11: Array in [["chorus", "hit_wet"], ["eclipse", "hit_obsidian"]]:
+		set_ships.call("sunward", str(spec11[0]), 0); var h11: Dictionary = fire.call("battery", "battery", [true], [mk_hit.call(0, 5, 0.0)])
+		var imp11: Array = h11["imp"]; var surf11: Array = h11["surf"]; step_to.call(float(h11["t0"]) + float(imp11[0]))
+		_ok(is_equal_approx(float(surf11[0]), float(imp11[0])) and cn.call("shield").is_empty() and cn.call("shield_break").is_empty() and cn.call(str(spec11[1])).size() == 1, "5263 bare-hull %s" % str(spec11[0]))
+	b._gen += 1; effects._later.clear(); await process_frame; s.cue_started.disconnect(watch); s.battle_accent.disconnect(on_accent); s.stop_all(); heard.clear(); b.free()
 
 
 func _move_audio_2465(s: Sfx, api: API) -> void:
@@ -1393,6 +1476,7 @@ func _run() -> void:
 	_ok(is_zero_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("music_duck"))), "beat restores music")
 
 	await _acid_thorns(s)
+	await _p5_01a_shield_break_timing_check(s)
 
 	# Exercise the real observer with controlled FX results, including a late split.
 	var fx := FakeFX.new()

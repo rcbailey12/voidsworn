@@ -5623,21 +5623,30 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 		# issue 1211: the fx gives one arrival per SHOT (misses too); each hit lands on its own shot's arrival, on the
 		# effect clock (hit pause slows it), with its sound, its HP drop, its number and any shield break it causes
 		var arr := hit_arrivals(shots, imp, hits.size())
+		var surf_arr := hit_arrivals(shots, r.get("surface_impacts", imp) as Array, hits.size())
+		var break_hit_k := int(land["break_k"]) if (land["downs"] as Array).any(func(g: Dictionary) -> bool: return str(g.get("unit", "")) == str(t_id)) else -1
 		if not shield_short.is_empty():
 			short_at = (0.3 if arr.is_empty() else float(arr.max())) + WEAPON_FX.BREAK_HULL_BEAT
 		for k in hits.size():
 			var at: float = float(arr[k])
+			var surf_at: float = maxf(at, float(surf_arr[k]))
 			var h: Dictionary = hits[k]
 			var tier := _sound_hit_tier(h)
 			var kk := k
-			_at_fx(at, func() -> void:
-				_land_hit(t_id, h, kk, land)
-				if tier == WeaponWeight.Severity.GRAZE:
-					sfx.armor_glance(fam, tfac, _pos(t_id), _at_fx, fac, wid)
-				else:
-					var shield_only := float(h["shield"]) > 0 and float(h["hull"]) <= 0 and tier != WeaponWeight.Severity.KILL
-					var left := float(h["shieldFraction"]) if h.get("shieldFraction") != null else -1.0   # the pool after this hit
-					sfx.impact(fam, tfac, _pos(t_id), tier, _at_fx, fac, wid, shield_only, left))
+			var shield_only := float(h["shield"]) > 0.0 and float(h["hull"]) <= 0.0 and tier != WeaponWeight.Severity.KILL and not _armor_glance_hit(h)
+			var clean_break := kk == break_hit_k and shield_only
+			var left := float(h["shieldFraction"]) if h.get("shieldFraction") != null else -1.0   # the pool after this hit
+			var play_hit_sfx := func() -> void:
+				if tier == WeaponWeight.Severity.GRAZE: sfx.armor_glance(fam, tfac, _pos(t_id), _at_fx, fac, wid)
+				elif clean_break: _acid_break_bite(fac, tfac, wid, tier, _pos(t_id))
+				else: sfx.impact(fam, tfac, _pos(t_id), tier, _at_fx, fac, wid, shield_only, left)
+			if not clean_break and surf_at > at + 0.0001:
+				_at_fx(at, func() -> void: _land_hit(t_id, h, kk, land))
+				_at_fx(surf_at, play_hit_sfx)
+			else:
+				_at_fx(at, func() -> void:
+					_land_hit(t_id, h, kk, land)
+					play_hit_sfx.call())
 		total = _fx_wait(float(r.get("done", 0.6)), imp, sp, dying.has(str(t_id)), btot)
 	elif fam in ["lance", "ion"]:
 		var fires: Array = []
@@ -6069,6 +6078,11 @@ func _aim_off(land: Dictionary) -> void:
 
 
 
+func _armor_glance_hit(h: Dictionary) -> bool: return WEAPON_FX.armor_glance({"hull": float(h["hull"]) if h.get("hull") != null else 0.0, "armorFraction": float(h["armorFraction"]) if h.get("armorFraction") != null else 0.0, "killed": _jt(h.get("killed"))})
+func _acid_break_bite(afac: String, tfac: String, wid: String, tier: WeaponWeight.Severity, p: Vector3) -> void:
+	var bite: String = str(sfx.weapon_variant("hit_acid", afac, wid)) if sfx != null and sfx.has_method("weapon_variant") else ""
+	if not bite.is_empty(): sfx.play("hit_acid", {"pos": p, "variant": bite, "gain": 0.5, "weight": WeaponWeight.hit(WeaponWeight.fire(wid), tier), "body_fac": tfac, "impact_volley": sfx._impact_volley("hit_acid", p), "impact_kill": false})
+
 func _schedule_impact(t_id, h: Dictionary, delay: float, L: float, shield_col: Color, fam: String, k := -1, land := {}, afac := "", wid := "") -> void:
 	var tfac := str(VU.get(t_id, {}).get("fac", ""))
 	var tier := _sound_hit_tier(h)
@@ -6084,12 +6098,14 @@ func _schedule_impact(t_id, h: Dictionary, delay: float, L: float, shield_col: C
 		if sv == null:
 			return
 		var p: Vector3 = sv.visual_position() + Vector3(randf_range(-0.3, 0.3) * L, 1.0, randf_range(-0.12, 0.12) * L)
+		var clean_break := not land.is_empty() and k == int(land.get("break_k", -1)) and (land.get("downs", []) as Array).any(func(g: Dictionary) -> bool: return str(g.get("unit", "")) == str(t_id))
 		if tier == WeaponWeight.Severity.GRAZE:
 			sfx.armor_glance(fam, tfac, p, _at_fx, afac, wid)
-		elif float(h["shield"]) > 0 and float(h["hull"]) <= 0 and tier != WeaponWeight.Severity.KILL:
+		elif float(h["shield"]) > 0 and float(h["hull"]) <= 0 and tier != WeaponWeight.Severity.KILL and not _armor_glance_hit(h):
 			fx.shield(sv, L, int(h["quad"]), shield_col)
 			_flash(p, 4.0 + L * 0.25, shield_col, 0.25, 0.0, false)
-			sfx.impact(fam, tfac, p, tier, _at_fx, afac, wid, true)
+			if clean_break: _acid_break_bite(afac, tfac, wid, tier, p)
+			else: sfx.impact(fam, tfac, p, tier, _at_fx, afac, wid, true)
 		else:
 			_flash(p, 5.0 + L * 0.3 + (8.0 if fam == "torp" else 0.0), Color(1.0, 0.62, 0.3), 0.3)
 			sfx.impact(fam, tfac, p, tier, _at_fx, afac, wid))
