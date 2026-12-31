@@ -4651,14 +4651,20 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				var empty_dodge: bool = marked_shot and _nova_empty
 				_nova_empty = false
 				var audio_gen := _audio_gen
-				if sfx != null:
-					sfx.play("charge", {"pos": _pos(id)})
 				var p: Vector3 = _nova_point(int(e["hex"]["q"]), int(e["hex"]["r"]))
 				speed = _action_speed(VU.get(id, {}), "nova", speed, skip)
+				var fx_now0: float = float(gfx.now) if gfx != null else -1.0
 				var at: float = gfx.nova(id, p, speed) if gfx != null else -1.0
+				var nova_pace: float = maxf(speed, 0.01)
+				var fire_at: float = at - SPECIAL_FX.NOVA_FLIGHT * nova_pace
+				if sfx != null:
+					var charge_opts: Dictionary = {"pos": _pos(id)}
+					if marked_shot and at >= 0.0 and not skip and fire_at - fx_now0 >= 0.06:
+						charge_opts["duration"] = fire_at - fx_now0
+					sfx.play("charge", charge_opts)
 				if at >= 0.0:
 					if marked_shot:
-						_at_fx(maxf(at - SPECIAL_FX.NOVA_FLIGHT * maxf(speed, 0.01) - float(gfx.now), 0.0), _play_daybreak_recoil.bind(id))
+						_at_fx(maxf(fire_at - float(gfx.now), 0.0), _play_daybreak_recoil.bind(id))
 					if not await _await_fx(at):
 						return
 				else:
