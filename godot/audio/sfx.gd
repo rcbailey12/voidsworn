@@ -34,6 +34,8 @@ const IMPACT_VOLLEY_RADIUS := 12.0   # world units: stays strictly under one hex
 const SENDS := {"explosions": 0.16}
 const ENGINE_RATES := {"voidsworn": 0.90, "corsair": 0.96, "ithar": 1.12, "deathless": 0.83, "chorus": 0.93, "hegemony": 1.05}
 const TAKE_REPRISE_RATES := [1.0, 0.96, 1.035, 0.91]
+# P5-07 comparator knob (1.0 = stock default; listening trials test 0.30, 0.25, 0.20 on named surviving holds only).
+var shield_strain_var_scale: float = 1.0
 const BATTLE_HPF_HZ := 24.0
 const DEATH_HPF_HZ := 22.0
 const EXPLOSION_CUES := ["boom_s", "boom_m", "boom_l", "bass_drop"]
@@ -1181,8 +1183,15 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 	var sting_owner: Node = o.get("sting_owner")
 	# A bed sets the whole voice length (issue 771), so a short looped clip can last the death picture.
 	var limit := float(o.get("duration", cue.get("duration", 0.0)))
+	var req_rate: float = float(o.get("rate", 1.0))
+	var scale_strain: bool = name == "shield" and bool(o.get("strain_hold", false)) \
+		and shield_strain_var_scale >= 0.0 and shield_strain_var_scale < 1.0 \
+		and lay.size() == 2 and lay.filter(func(x: Dictionary) -> bool: return not x.has("span")).size() == 1 \
+		and lay.filter(func(x: Dictionary) -> bool: return x.has("span")).size() == 1
 	for L in lay:
-		var rate := maxf(0.25, float(o.get("rate", 1.0)) * float(L.r) * (1.0 + u * float(L.pj)))
+		var rate: float = maxf(0.25, req_rate * float(L.r) * (1.0 + u * float(L.pj)))
+		if scale_strain and not L.has("span"):
+			rate = maxf(0.25, lerpf(req_rate, rate, shield_strain_var_scale))
 		var st: AudioStream = L.st
 		if bool(cue.get("loop", false)) and st is AudioStreamOggVorbis:
 			# Issue 1237 (Neon F7.5): one looping copy per clip, made once, not a new copy on every death bed.
@@ -1785,8 +1794,11 @@ func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: 
 func shield(pos = null, big := false, fac := "", force := 0.0, left := -1.0, band := "") -> void:
 	var canon_fac := FactionIds.canon(fac)
 	var cue_name := "shield_break" if big else "shield"
-	play(cue_name, {"pos": pos, "rate": BREAK_RATE.get(band, 1.0) if big else strain_rate(left), "variant": fac, "weight": force,
-		"impact_volley": _impact_volley(cue_name, pos)})
+	var opts: Dictionary = {"pos": pos, "rate": BREAK_RATE.get(band, 1.0) if big else strain_rate(left), "variant": fac,
+		"weight": force, "impact_volley": _impact_volley(cue_name, pos)}
+	if not legacy and not big and left > 0.0 and cues.get("shield", {}).get("variants", {}).has(FactionIds.stem(fac)):
+		opts["strain_hold"] = true
+	play(cue_name, opts)
 	if big and not HIT_BY_TARGET.has(canon_fac):
 		play("patter_shield", {"pos": pos, "delay": CRIT_BEAT, "gain": 0.35, "weight": force})
 
