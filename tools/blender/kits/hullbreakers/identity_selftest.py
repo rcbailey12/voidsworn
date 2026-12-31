@@ -141,6 +141,8 @@ def _snapshot(number, K, rec, fit):
                                            'antenna', 'hatch', 'vent')],
                 exported=[json.loads(sc[key]) for key in ('r209_hp', 'r209_guns', 'r209_points')],
                 clearance={key: fit['counts'][key] for key in ('ARC', 'SWEEP', 'SENSOR')})
+    if number == 19 and getattr(K, 'interior_kit_off', False):
+        data['sheet_variant'] = 'c14_hybrid'
     snapshot = json.loads(json.dumps(data, default=list, allow_nan=False))
     snapshot['projected'] = _export_frames(number)
     return snapshot
@@ -531,12 +533,30 @@ def _check_ship(number, baseline):
     return len(current['projected']), n_rays_tested
 
 
-def _is_c14_hybrid_baseline(expected, c14_points):
-    """True once origin/main already carries the C14-HYBRID hardpoint layout."""
+# Frozen landmark coordinates of the approved Wave 4B C14-HYBRID baseline, kept
+# independent of candidate c14_hybrid/install.py so candidate drift can never
+# flip the baseline classifier out of exact parity mode.
+_C14_HYBRID_FROZEN_POINTS = {
+    'hp_breach_0': (2.062207, 1.137227, 0.046653),
+    'hp_breach_1': (-0.061, -1.1732, -0.25),
+    'hp_breach_2': (-1.15, 1.4833, -0.12),
+    'hp_breach_3': (-3.0823, -1.2241, -0.0933),
+    'hp_board_0': (0.0, 1.4936, -0.3),
+    'hp_board_1': (-1.75, -1.1637, -0.36),
+    'hp_core': (-0.6, 0.1, -0.36),
+}
+
+
+def _is_c14_hybrid_baseline(expected):
+    """Inspect expected (archived origin/main snapshot) alone, never candidate geometry."""
+    if expected.get('sheet_variant') == 'c14_hybrid':
+        return True
+    if expected.get('sheet_variant') is not None:
+        return False
     pts = {p['name']: tuple(p['pos']) for p in expected.get('points', ())}
-    return set(c14_points) <= set(pts) and all(
+    return set(_C14_HYBRID_FROZEN_POINTS) <= set(pts) and all(
         all(abs(a - b) < 1e-6 for a, b in zip(pts[name], want))
-        for name, want in c14_points.items()
+        for name, want in _C14_HYBRID_FROZEN_POINTS.items()
     )
 
 
@@ -678,7 +698,7 @@ def _check_c14_hybrid(ship, K, ship_json, stack, baseline):
     assert current['slots'] == expected['slots'], f'{code}: slots drift vs origin/main: {current["slots"]} != {expected["slots"]}'
     assert len(sc['r209_t_lines']) == 2, f'{code}: expected 2 transverse break lines'
     assert current['projected'].keys() == expected['projected'].keys(), f'{code}: exported hardpoint set changed'
-    hybrid_base = _is_c14_hybrid_baseline(expected, c14_install.POINTS)
+    hybrid_base = _is_c14_hybrid_baseline(expected)
     if hybrid_base:
         for name, frame in current['projected'].items():
             original = expected['projected'][name]
