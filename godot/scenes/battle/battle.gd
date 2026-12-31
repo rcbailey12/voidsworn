@@ -285,6 +285,7 @@ var title_backdrop := false
 var showcase := false     # the title screen's decorative battle (campaign3d.js setupShowcase): no HUD, no turns, no input, slow orbit
 var music_hits := 0        # issue 1448: hits landed this round by either side, fed to the music as `shots`
 var boss_fight := false    # a sector flagship fight, finale, or boss-grade vault fight: boss music and the champion fanfare
+var _vault_boss_fight := false   # boss-grade non-boss stop (e.g. chain_vault_3): boss rules/audio, retreat allowed
 var finale_fight := false  # R78 Q18: the run's final battle lights the new sun over the board, sector by sector
 var external := false      # run by godot/main (campaign or quick battle): no own restart, the end card says Continue
 var last_progress := 0.0   # real time of the last event batch or intentional wait for player input
@@ -1066,6 +1067,7 @@ func _begin(a) -> void:
 		_api_set_ai(ai_level)
 	PACE = TBL.get("PACE", {})
 	boss_fight = _api_is_boss_battle()
+	_vault_boss_fight = boss_fight and _api_battle_kind() != "boss"
 	finale_fight = _api_battle_finale()
 	ended = false
 	if replacing:
@@ -12791,7 +12793,7 @@ func _objective() -> String:
 
 func _objective_rule() -> String:
 	if boss_fight:
-		return "Win: destroy the enemy command ship." if can_retreat else "Win: destroy the enemy command ship. You cannot retreat."
+		return "Win: destroy the enemy command ship." if (_vault_boss_fight and can_retreat) else "Win: destroy the enemy command ship. You cannot retreat."
 	var o = V.get("obj")
 	var otype := str(o.get("type")) if o is Dictionary else "rout"
 	var rout_rule := "cut enemy fleet strength to 35% CP or less"
