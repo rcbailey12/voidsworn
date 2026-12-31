@@ -548,6 +548,85 @@ def _check_frozen_hearth(kit):
     return 0, 0, 0, 0, 0
 
 
+def _check_frozen_daybreak(kit):
+    """Validate the approved frozen V1b_r_23 Daybreak hybrid build sheet invariants."""
+    objs = kit.coll.objects
+    ext_meshes = [o for o in objs if o.type == 'MESH']
+    in_meshes = [o for o in kit.cin.objects if o.type == 'MESH']
+    assert len(ext_meshes) == 437, f'{kit.code}: expected 437 exterior meshes, got {len(ext_meshes)}'
+    assert len(in_meshes) == 57, f'{kit.code}: expected 57 interior meshes, got {len(in_meshes)}'
+    want_ratio = voidsworn_S8.SHELL / voidsworn_S8.LENGTH
+    assert all(o.get('interior_kit') == 3 and abs(o.get('wreck_skin_ratio', 0.0) - want_ratio) < 1e-6 for o in in_meshes), (
+        f'{kit.code}: interior_kit or wreck_skin_ratio mismatch')
+
+    # Stage 4 closed pressure-hull rim-only skin modifier on voidsworn_S8_hull only.
+    assert 'voidsworn_S8_hull' in objs, f'{kit.code}: missing voidsworn_S8_hull'
+    hull_ob = objs['voidsworn_S8_hull']
+    assert hull_ob.get('role') == 'hull' and len(hull_ob.data.polygons) == 434, (
+        f'{kit.code}: voidsworn_S8_hull expected 434 hull tris, got {len(hull_ob.data.polygons)}')
+    solidify_mods = [(o.name, m) for o in ext_meshes + in_meshes for m in o.modifiers if m.type == 'SOLIDIFY']
+    assert len(solidify_mods) == 1 and solidify_mods[0][0] == 'voidsworn_S8_hull', (
+        f'{kit.code}: unexpected SOLIDIFY modifiers: {[n for n, _ in solidify_mods]}')
+    skin = solidify_mods[0][1]
+    assert skin.name == 'skin' and abs(skin.thickness - voidsworn_S8.SHELL) < 1e-6, (
+        f'{kit.code}: skin modifier mismatch ({skin.name}, {skin.thickness})')
+    assert skin.offset == -1.0 and skin.use_rim and skin.use_rim_only, f'{kit.code}: skin modifier offset/rim mismatch'
+
+    # Approved V1b_r_23 Daybreak sculpt parts and exact material zones.
+    for need, zone in (
+        ('voidsworn_S8_hull', 'siron'),
+        ('S8_nova_plates_sun_gold', 'sun_gold'),
+        ('nova_linear_accelerator', 'siron'),
+        ('nova_breech_plug', 'glow'),
+        ('nave_bridge_slit', 'ember'),
+        ('drive0_throat', 'glow'),
+        ('drive1_throat', 'glow'),
+        ('sun_crest_rays', 'sun_bronze'),
+        ('sun_crest_domed_disc', 'sun_bronze'),
+        ('sun_flank_P0_amber_panes', 'sun_window'),
+        ('sun_flank_S0_amber_panes', 'sun_window'),
+        ('fin0_heat_marker', 'sun_tip'),
+        ('fin6_heat_marker', 'sun_tip'),
+    ):
+        assert need in objs and len(objs[need].data.polygons) > 0, f'{kit.code}: missing frozen hybrid part {need}'
+        assert uses(objs[need], zone), f'{kit.code}: {need} expected {zone}, got {_mat_name(objs[need])}'
+
+    # Single-material standalone glow objects (zero glow faces falling back to hull or parts).
+    glow_objs = []
+    for o in ext_meshes:
+        mats = [m for m in o.data.materials if m is not None]
+        assert len(mats) == 1, f'{kit.code}: {o.name} must be single-material, got {[m.name for m in mats]}'
+        if mats[0].name in stack.GLOW:
+            glow_objs.append(o)
+    glow_tris = sum(len(o.data.polygons) for o in glow_objs)
+    assert len(glow_objs) == 30 and glow_tris == 6392, (
+        f'{kit.code}: expected 30 standalone glow objects / 6392 tris, got {len(glow_objs)} / {glow_tris}')
+    glow_by_zone = {}
+    for o in glow_objs:
+        z = _mat_name(o)
+        glow_by_zone[z] = glow_by_zone.get(z, 0) + 1
+    assert glow_by_zone == {'ember': 12, 'glow': 7, 'sun_tip': 7, 'sun_window': 4}, (
+        f'{kit.code}: unexpected glow zone breakdown: {glow_by_zone}')
+
+    # Turret pivots and turning children, plus fixed broadside casemates.
+    for fid in ('F1', 'F2', 'T1', 'T2'):
+        pv = objs.get(fid + '_turret')
+        assert pv is not None and pv.type == 'EMPTY' and pv.get('turret') == 1, f'{kit.code}: missing pivot {fid}_turret'
+    turning = [o for o in ext_meshes if o.get('role') == 'turn']
+    assert len(turning) == 84 and all(o.parent is objs[o.get('grp') + '_turret'] and o.get('turret') == 1 for o in turning), (
+        f'{kit.code}: turret turning parent mismatch ({len(turning)})')
+    fixed_guns = [o for o in ext_meshes if o.get('gun_fixed') == 1 and o.get('turret') == 0]
+    assert len(fixed_guns) == 80, f'{kit.code}: expected 80 fixed broadside gun parts, got {len(fixed_guns)}'
+
+    ext_tris = sum(len(p.vertices) - 2 for o in ext_meshes for p in o.data.polygons)
+    in_tris = sum(len(p.vertices) - 2 for o in in_meshes for p in o.data.polygons)
+    assert ext_tris == 416086 and in_tris == 40856 and ext_tris + in_tris == 456942, (
+        f'{kit.code}: triangle count mismatch ({ext_tris} ext, {in_tris} int)')
+    print(f'PASS {kit.code}: frozen V1b_r_23 Daybreak verified (rim-only skin SOLIDIFY on voidsworn_S8_hull, '
+          f'{len(glow_objs)} standalone glow objs / {glow_tris} tris, {ext_tris} ext + {in_tris} int = 456942 tris, '
+          f'{len(in_meshes)} interior objs)', flush=True)
+
+
 def check(design):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     kit = variants.build(design)
@@ -606,6 +685,8 @@ def check(design):
     if design is not voidsworn_SB4:
         assert len(fin_lights) > 0 and len(fin_lights) == len(tips), (
             f'{kit.code}: sun_tip fin lights checked ({len(fin_lights)}) != lit caps ({len(tips)})')
+    if design is voidsworn_S8:
+        _check_frozen_daybreak(kit)
     print(f'PASS {kit.code}: forged crest (10 parts, centred at x {crest_x:.2f}, radius {crest_r:.3f}), {len(rows["P"])} window pairs, '
           f'{n_recessed} recessed armored viewports/lamps, {n_sock_isl} flush strake sockets ({n_sock_vp} vps), '
           f'0 strake/detail overlaps ({n_strakes} strakes x {n_details} details; '
@@ -629,7 +710,7 @@ assert audit_flat['pass'], f'stack.emissive_audit failed on flat lights: {audit_
 for zone in ('sun_window', 'sun_tip'):
     col = stack.GLOW_FLAT[zone][1]()
     assert stack.THRESHOLD > col[0] > col[1] > col[2]
-for code in ('V16_37', 'vs_penitent_g', 'vs_penitent_l', 'V17_37', 'V18_51'):
+for code in ('V16_37', 'vs_penitent_g', 'vs_penitent_l', 'V17_37', 'V18_51', 'V1b_r_23'):
     ship_stack = stack.for_ship(code)
     assert ship_stack is not None
     assert 'sun_bronze' in ship_stack.ZONES and 'sun_gold' in ship_stack.ZONES

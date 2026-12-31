@@ -89,7 +89,7 @@ def check_sunward_pilot_tiling():
     import bpy
     import kit as sheet_kit
     import variants
-    from ships import voidsworn_S10, voidsworn_V17, voidsworn_V18
+    from ships import voidsworn_S8, voidsworn_S10, voidsworn_V17, voidsworn_V18
 
     # Issue 3155: forged scale is the Sunward kit default. The Hammer (V17_37) now lays the Vigil's language from its own rings
     # through the kit (forged_scale: chevron lames and lapped courses, R551-tiled), never the old straight strakes.
@@ -125,6 +125,7 @@ def check_sunward_pilot_tiling():
 
     check_vigil_forged_scale(voidsworn_S10)
     check_hearth_forged_scale(voidsworn_V18)
+    check_daybreak_forged_scale(voidsworn_S8)
 
 
 def check_vigil_forged_scale(sheet):
@@ -296,6 +297,88 @@ def check_hearth_forged_scale(sheet):
     assert any(f.get('kind') == 'gun' for f in K.features), 'Hearth gun features missing'
     print(f'PASS V18_51 frozen hybrid sculpt: {len(outer)} ext / {len(inner)} int meshes, '
           f'rim-only skin on voidsworn_V18_hull, {len(glow_objs)} standalone glow objs ({glow_tris} tris), '
+          f'bronze/gold {share:.2%} of outer area, {ext_tris + in_tris} tris')
+
+
+def check_daybreak_forged_scale(sheet):
+    """Wave 4B V1b_r_23 Daybreak: validate the approved spire-free frozen sculpt, rim-only skin,
+    standalone glow isolation, restrained bronze/gold share, and exact triangle count."""
+    from unittest.mock import patch
+    import bpy
+    import kit as sheet_kit
+    import variants
+    from voidsworn import stack as sunward_stack
+
+    calls = defaultdict(int)
+    straight = sunward.forged_plates
+
+    def no_strakes(*args, **kw):
+        calls['strakes'] += 1
+        return straight(*args, **kw)
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    with (patch.object(sheet_kit, '_load_kit', return_value=sunward),
+          patch.object(sunward, 'forged_plates', side_effect=no_strakes)):
+        K = variants.build(sheet)
+    assert not calls['strakes'], 'Daybreak must never fall back to straight strakes (forged_plates)'
+    assert len(sheet.HYBRID_FILES) == 8, f'Expected 8 traced v1br_hybrid payload files, got {len(sheet.HYBRID_FILES)}'
+    assert sheet.TRIANGLES == 456942, f'Unexpected Daybreak triangle count: {sheet.TRIANGLES}'
+
+    objs = K.coll.objects
+    outer = [o for o in objs if o.type == 'MESH' and not o.get('inside')]
+    inner = [o for o in K.cin.objects if o.type == 'MESH']
+    assert len(outer) == 437 and len(inner) == 57, f'Daybreak object counts changed: {len(outer)} ext, {len(inner)} int'
+
+    hull = objs['voidsworn_S8_hull']
+    assert hull.get('role') == 'hull' and len(hull.data.polygons) == 434, (
+        f'Daybreak voidsworn_S8_hull expected 434 tris, got {len(hull.data.polygons)}')
+    solidify = [(o.name, m) for o in outer + inner for m in o.modifiers if m.type == 'SOLIDIFY']
+    assert len(solidify) == 1 and solidify[0][0] == 'voidsworn_S8_hull', f'Daybreak SOLIDIFY mismatch: {solidify}'
+    skin = solidify[0][1]
+    assert skin.name == 'skin' and abs(skin.thickness - sheet.SHELL) < 1e-6 and skin.offset == -1.0 and skin.use_rim and skin.use_rim_only
+
+    for need, zone in (
+        ('voidsworn_S8_hull', 'siron'),
+        ('S8_nova_plates_sun_gold', 'sun_gold'),
+        ('nova_linear_accelerator', 'siron'),
+        ('nova_breech_plug', 'glow'),
+        ('nave_bridge_slit', 'ember'),
+        ('sun_crest_rays', 'sun_bronze'),
+        ('sun_crest_domed_disc', 'sun_bronze'),
+        ('sun_flank_P0_amber_panes', 'sun_window'),
+        ('sun_flank_S0_amber_panes', 'sun_window'),
+        ('drive0_throat', 'glow'),
+        ('drive1_throat', 'glow'),
+        ('fin0_heat_marker', 'sun_tip'),
+        ('fin6_heat_marker', 'sun_tip'),
+    ):
+        assert need in objs and len(objs[need].data.polygons) > 0, f'Daybreak is missing {need}'
+        assert [m.name for m in objs[need].data.materials if m is not None] == [zone], f'Daybreak {need} zone mismatch'
+
+    hull_xs = [v.co.x for o in outer if o.get('role') == 'hull' for v in o.data.vertices]
+    assert min(hull_xs) <= -11.9 and max(hull_xs) >= 13.4, f'Daybreak hull x-span truncated: {min(hull_xs):.2f}..{max(hull_xs):.2f}'
+    for o in outer:
+        mats = [m for m in o.data.materials if m is not None]
+        assert len(mats) == 1 and o.data.uv_layers.get('UVMap') is not None, f'Daybreak {o.name}: invalid material or UVMap'
+        assert all(p.area > 0.0 for p in o.data.polygons), f'Daybreak {o.name}: collapsed exterior triangle'
+
+    glow_objs = [o for o in outer if o.data.materials[0].name in sunward_stack.GLOW]
+    glow_tris = sum(len(o.data.polygons) for o in glow_objs)
+    assert len(glow_objs) == 30 and glow_tris == 6392, f'Daybreak glow count mismatch: {len(glow_objs)} / {glow_tris}'
+
+    def area(o):
+        return sum(p.area for p in o.data.polygons)
+    bronze = [o for o in outer if any(m is not None and m.name in ('sbronze', 'sun_bronze', 'sun_gold') for m in o.data.materials)]
+    share = sum(map(area, bronze)) / sum(map(area, outer))
+    assert bronze and share < .08, f'Daybreak bronze/gold share {share:.1%}'
+
+    ext_tris = sum(len(p.vertices) - 2 for o in outer for p in o.data.polygons)
+    in_tris = sum(len(p.vertices) - 2 for o in inner for p in o.data.polygons)
+    assert ext_tris == 416086 and in_tris == 40856 and ext_tris + in_tris == 456942, (ext_tris, in_tris)
+    assert any(p.get('kind') == 'board' for p in K.points), 'Daybreak boarding points missing'
+    assert any(f.get('kind') == 'gun' for f in K.features), 'Daybreak gun features missing'
+    print(f'PASS V1b_r_23 frozen hybrid sculpt: {len(outer)} ext / {len(inner)} int meshes, '
+          f'rim-only skin on voidsworn_S8_hull, {len(glow_objs)} standalone glow objs ({glow_tris} tris), '
           f'bronze/gold {share:.2%} of outer area, {ext_tris + in_tris} tris')
 
 
