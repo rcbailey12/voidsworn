@@ -160,6 +160,21 @@ I14_FWD_ROOMS = frozenset((
     'gw_machineryp_10', 'gw_machinerys_10', 'gw_crew_10',
     'gw_crew_11', 'gw_magazine_11', 'gw_crew_12',
 ))
+# Approved C16-HYBRID canonical contract digest and machine groups (matches
+# tools/blender/kits/hullbreakers/parts.py MACHINES) on corsair_A20.
+C16_CONTRACT_CANON_SHA256 = '6b8c80e75fb06eca56ab7c0a15a0226faea60d4d6ebd56ab4f6014eb65710db6'
+C16_MACHINES = {
+    'AN1': ('antenna', 3),
+    'D1': ('dish', 5), 'D2': ('dish', 5),
+    'E1': ('engine', 6), 'E2': ('engine', 6), 'E3': ('engine', 6), 'E4': ('engine', 6), 'E5': ('engine', 6),
+    'I1': ('tube', 3), 'I2': ('tube', 3), 'I3': ('tube', 1),
+    'J1': ('claw_arm', 3), 'J2': ('claw_arm', 3), 'J3': ('claw_arm', 3), 'J4': ('claw_arm', 3),
+    'Q1': ('thruster', 3), 'Q2': ('thruster', 3), 'Q3': ('thruster', 3), 'Q4': ('thruster', 3),
+    'SB1': ('engine', 3),
+    'T1': ('gun', 7), 'T2': ('gun', 7),
+}
+C16_MACHINE_KINDS = frozenset(('gun', 'tube', 'engine', 'thruster', 'claw_arm', 'antenna', 'dish'))
+C16_NON_MACHINE_KINDS = frozenset(('bay', 'bolt', 'craft', 'gear', 'glass', 'hatch', 'lamp', 'louvre', 'pipe', 'truss'))
 
 
 def snapshot(scene):
@@ -1265,6 +1280,86 @@ def _i14_open_bays(inside, x_axis):
         open_bays += 1
     assert open_bays == 4, f'ithar_GS1: expected 4 open structural frame rings, got {open_bays}'
     return open_bays
+
+
+def check_c16_machines_and_sockets(root, scene):
+    """Validate frozen C16-HYBRID contract digest, machine ownership, bounds, and socket parity."""
+    import importlib.util
+    import numpy as np
+    from mathutils import Vector
+
+    hybrid_dir = root / 'tools/blender/build_sheets/ships/c16_hybrid'
+    meta = json.loads((hybrid_dir / 'c16_contract.json').read_text(encoding='utf-8'))
+    canon_sha = hashlib.sha256(json.dumps(meta, sort_keys=True).encode('utf-8')).hexdigest()
+    assert canon_sha == C16_CONTRACT_CANON_SHA256, (canon_sha, C16_CONTRACT_CANON_SHA256)
+
+    sp = importlib.util.spec_from_file_location('c16_hybrid_install_3156', hybrid_dir / 'install.py')
+    inst = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(inst)
+    scale_factor = float(scene['r209_scale']) if _scene_has(scene, 'r209_scale') else 1.0
+    exp_machines = {}
+    exp_bounds = {}
+    for (group, role, kind, zone), V, _F, _N, _U in inst.streams(('hull.npz', 'fittings.npz', 'interior.npz')):
+        if role in ('interior', 'hull') or kind not in C16_MACHINE_KINDS:
+            continue
+        ob_name = f'A20_{group}_{role}_{kind}_{zone}'
+        exp_machines.setdefault(group, [kind, []])[1].append(ob_name)
+        pts = V.astype(np.float64) * scale_factor
+        exp_bounds[ob_name] = (pts.min(axis=0), pts.max(axis=0))
+
+    machines = {}
+    for ob in scene.objects:
+        if ob.type != 'MESH' or ob.get('role') == 'interior':
+            continue
+        grp = str(ob.get('grp') or ob.name)
+        if grp == 'hull' or ob.get('role') == 'hull':
+            assert not ob.get('machine'), f'corsair_A20: hull mesh {ob.name} must not have machine=1'
+            continue
+        kind = ob.get('part_kind')
+        if ob.get('machine'):
+            assert kind in C16_MACHINE_KINDS, (ob.name, kind)
+            assert ob.name in exp_bounds, (ob.name, grp)
+            corners = np.array([tuple(ob.matrix_world @ Vector(p)) for p in ob.bound_box], dtype=np.float64)
+            lo, hi = corners.min(axis=0), corners.max(axis=0)
+            exp_lo, exp_hi = exp_bounds[ob.name]
+            assert (np.allclose(lo, exp_lo, atol=1e-4) and np.allclose(hi, exp_hi, atol=1e-4)), (
+                ob.name, lo, hi, exp_lo, exp_hi)
+            prev = machines.setdefault(grp, [kind, []])
+            assert prev[0] == kind, (grp, prev[0], kind)
+            prev[1].append(ob.name)
+        else:
+            assert ob.get('machine') == 0 and kind in C16_NON_MACHINE_KINDS, (ob.name, ob.get('machine'), kind)
+
+    got = {g: [k, sorted(names)] for g, (k, names) in sorted(machines.items())}
+    expected = {g: [k, sorted(names)] for g, (k, names) in sorted(exp_machines.items())}
+    assert got == expected, f'corsair_A20 machine groups mismatch: got {sorted(got)}, expected {sorted(expected)}'
+    assert {g: (k, len(names)) for g, (k, names) in got.items()} == C16_MACHINES, got
+
+    has_sockets = _scene_has(scene, 'r209_hp')
+    socket_summary = None
+    if has_sockets:
+        extras = meta['scene_extras']
+        for key in ('r209_hp', 'r209_guns', 'r209_t_paths', 'r209_l_lines'):
+            assert _scene_has(scene, key), f'corsair_A20: missing scene key {key}'
+            exp_val = json.loads(extras[key]) if isinstance(extras[key], str) else extras[key]
+            _assert_contract_close(json.loads(scene[key]), exp_val, key)
+        assert _scene_has(scene, 'r209_t_lines'), 'corsair_A20: missing scene key r209_t_lines'
+        _assert_contract_close(list(scene['r209_t_lines']), extras['r209_t_lines'], 'r209_t_lines')
+        assert _scene_has(scene, 'r209_points'), 'corsair_A20: missing scene key r209_points'
+        units = meta['sheet_units_per_ship_length']
+        nodes = {n['name']: [r[3] / units for r in n['matrix'][:3]] for n in meta['nodes']}
+        exp_pts = json.loads(extras['r209_points'])
+        got_pts = json.loads(scene['r209_points'])
+        assert len(got_pts) == len(exp_pts), (len(got_pts), len(exp_pts))
+        for p_got, p_exp in zip(got_pts, exp_pts):
+            exp_row = dict(p_exp)
+            if p_exp['name'] in nodes:
+                exp_row['pos'] = nodes[p_exp['name']]
+            _assert_contract_close(p_got, exp_row, 'r209_points.' + p_exp['name'])
+        socket_summary = _v16_socket_summary(scene)
+    return {g: [k, len(names)] for g, (k, names) in got.items()}, socket_summary, has_sockets
+
+
 def check(root, scene, ship, banks=0):
     import bmesh
     import numpy as np
@@ -1349,6 +1444,7 @@ def check(root, scene, ship, banks=0):
     i11_check = check_i11_machines_and_sockets(root, scene) if ship['ship'] == 'ithar_GL1' else None
     v1br_check = check_v1br_machines_and_sockets(root, scene) if ship['ship'] == 'voidsworn_S8' else None
     i14_check = check_i14_machines_and_sockets(root, scene) if ship['ship'] == 'ithar_GS1' else None
+    c16_check = check_c16_machines_and_sockets(root, scene) if ship['ship'] == 'corsair_A20' else None
     if ship['ship'] == 'deathless_E11':
         assert triangles == D22_INTERIOR_TRIS, f'deathless_E11: expected {D22_INTERIOR_TRIS} interior tris, got {triangles}'
         d22_info = check_d22_interior_and_machines(root, scene, inside, ribs)
@@ -1479,6 +1575,12 @@ def check(root, scene, ship, banks=0):
         result['i11_sockets_ok'] = i11_sockets_ok
         if i11_socket_summary is not None:
             result['i11_socket_summary'] = i11_socket_summary
+    if c16_check is not None:
+        c16_machines, c16_socket_summary, c16_sockets_ok = c16_check
+        result['c16_machines'] = c16_machines
+        result['c16_sockets_ok'] = c16_sockets_ok
+        if c16_socket_summary is not None:
+            result['c16_socket_summary'] = c16_socket_summary
     return result
 
 
@@ -1546,6 +1648,8 @@ def worker(args):
         data['v1br_legacy_base'] = _v1br_socket_summary(scene)
     if mode == 'base' and recipe == 'ithar_GS1' and 'ithar_GS1_ribbon_pairs' not in scene.objects:
         data['i14_legacy_base'] = _v16_socket_summary(scene)
+    if mode == 'base' and recipe == 'corsair_A20' and 'A20_hull_core_hull__soot' not in scene.objects:
+        data['c16_legacy_base'] = _v16_socket_summary(scene)
     if mode != 'base':
         data.update(check(root, scene, ship, banks))
         if mode == 'save':
@@ -1670,6 +1774,15 @@ def _i14_machines_ok(row):
                for g, (kind, names) in I14_MACHINES.items())
 
 
+def _c16_machines_ok(row):
+    got = row.get('c16_machines')
+    if not isinstance(got, dict) or set(got) != set(C16_MACHINES):
+        return False
+    return all(isinstance(got[g], (list, tuple)) and len(got[g]) == 2
+               and got[g][0] == kind and got[g][1] == count
+               for g, (kind, count) in C16_MACHINES.items())
+
+
 def row_ok(name, ref, row):
     if name == 'voidsworn_S10' and isinstance(ref.get('v16_legacy_base'), dict):
         # Pre-merge origin/main still builds the superseded procedural Vigil whose
@@ -1712,6 +1825,9 @@ def row_ok(name, ref, row):
         # the pinned I14-HYBRID payload hashes, machine bounds, and sockets on HEAD.
         parity = (ref['i14_legacy_base'] == row.get('i14_socket_summary')
                   and bool(row.get('i14_sockets_ok')) and _i14_machines_ok(row))
+    elif name == 'corsair_A20' and isinstance(ref.get('c16_legacy_base'), dict):
+        parity = (ref['c16_legacy_base'] == row.get('c16_socket_summary')
+                  and bool(row.get('c16_sockets_ok')) and _c16_machines_ok(row))
     else:
         parity = ref['hardpoints'] == row['hardpoints']
     embrasure_ok = (row.get('watch_embrasure') == V16_WATCH_EMBRASURE
@@ -1723,6 +1839,7 @@ def row_ok(name, ref, row):
                    else _d22_machines_ok(row) if name == 'deathless_E11'
                    else _v1br_machines_ok(row) if name == 'voidsworn_S8'
                    else _i14_machines_ok(row) if name == 'ithar_GS1'
+                   else _c16_machines_ok(row) if name == 'corsair_A20'
                    else True)
     ok = (parity and embrasure_ok and machines_ok and row['open_bays'] and row['volume'] > 0
           and not row['outside_hull'] and not row['degenerate'] and not row['missed'])
