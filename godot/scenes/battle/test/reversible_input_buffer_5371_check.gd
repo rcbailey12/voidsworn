@@ -26,6 +26,11 @@ class Bare extends Battle:
 	var cmd_calls := 0
 	var pause_all_batches := false
 	var forced_ask = null
+	var hold_worker_on_reopen := false
+	var held_gate: Semaphore = null
+
+	static func _wait_at_gate(gate: Semaphore) -> void:
+		gate.wait()
 
 	func _ready() -> void:
 		set_process(false)
@@ -46,7 +51,13 @@ class Bare extends Battle:
 		pass
 
 	func _frame_planning() -> void:
-		pass
+		if hold_worker_on_reopen:
+			hold_worker_on_reopen = false
+			held_gate = Semaphore.new()
+			_threat_tid = WorkerThreadPool.add_task(_wait_at_gate.bind(held_gate))
+			_threat_busy = true
+			_threat_gen = _gen
+			_threat_pending_version = int(api.version)
 
 	func _on_hover(_p: Vector2) -> void:
 		pass
@@ -845,16 +856,16 @@ func _test_threat_worker_pending_buffer_races() -> void:
 	b_hex.now_ms = 8000
 	b_hex._on_click()
 	_check(str(b_hex._rev_buffer.get("rev_kind", "")) == "move_preview", "E3(a): Hex A buffered during playback")
-	var gate_a := _hold_threat_worker(b_hex)
+	b_hex.hold_worker_on_reopen = true
 	b_hex.now_ms = 8100
 	await _finish_playback(b_hex)
-	_check(not b_hex.busy and b_hex._threat_busy and not b_hex._rev_buffer.is_empty(),
+	_check(not b_hex.busy and b_hex._threat_busy and b_hex.held_gate != null and not b_hex._rev_buffer.is_empty(),
 		"E3(a): Hex A remains pending while threat worker runs after reopen")
 	b_hex.hover = hex_b
 	b_hex._on_click()
 	_check(b_hex._rev_buffer.is_empty() and b_hex._threat_inputs.size() == 1,
 		"E3(a): newer Hex B click clears _rev_buffer and queues behind threat worker")
-	await _release_threat_worker(b_hex, gate_a)
+	await _release_threat_worker(b_hex, b_hex.held_gate)
 	_check(b_hex._threat_inputs.is_empty() and b_hex.plan != null and b_hex.plan_k == kb and b_hex.cmd_calls == cmds_a,
 		"E3(a): Hex B wins on drain and is not overwritten by older Hex A (plan_k=%s, want=%s)" % [b_hex.plan_k, kb])
 	_free_bare(b_hex)
@@ -868,15 +879,15 @@ func _test_threat_worker_pending_buffer_races() -> void:
 	b_rot.now_ms = 8200
 	b_rot._on_key(KEY_E)
 	_check(str(b_rot._rev_buffer.get("rev_kind", "")) == "rotate", "E3(b): E buffered during playback")
-	var gate_b := _hold_threat_worker(b_rot)
+	b_rot.hold_worker_on_reopen = true
 	b_rot.now_ms = 8300
 	await _finish_playback(b_rot)
-	_check(not b_rot.busy and b_rot._threat_busy and not b_rot._rev_buffer.is_empty(),
+	_check(not b_rot.busy and b_rot._threat_busy and b_rot.held_gate != null and not b_rot._rev_buffer.is_empty(),
 		"E3(b): buffered E remains pending while threat worker runs after reopen")
 	b_rot._on_key(KEY_E)
 	_check(b_rot._rev_buffer.is_empty() and b_rot._threat_inputs.size() == 1,
 		"E3(b): newer E clears _rev_buffer and queues once behind threat worker")
-	await _release_threat_worker(b_rot, gate_b)
+	await _release_threat_worker(b_rot, b_rot.held_gate)
 	_check(b_rot._threat_inputs.is_empty() and b_rot.plan != null and int(b_rot.plan.get("rot", 0)) == 1 and b_rot.cmd_calls == cmds_b,
 		"E3(b): only 1 facing step applies on drain (plan=%s)" % str(b_rot.plan))
 	_free_bare(b_rot)
@@ -895,10 +906,10 @@ func _test_threat_worker_pending_buffer_races() -> void:
 		b_irr.hover = Vector2i(99999, 99999)
 		b_irr.now_ms = 8400
 		b_irr._on_key(KEY_E)
-		var gate_c := _hold_threat_worker(b_irr)
+		b_irr.hold_worker_on_reopen = true
 		b_irr.now_ms = 8500
 		await _finish_playback(b_irr)
-		_check(not b_irr.busy and b_irr._threat_busy and not b_irr._rev_buffer.is_empty(),
+		_check(not b_irr.busy and b_irr._threat_busy and b_irr.held_gate != null and not b_irr._rev_buffer.is_empty(),
 			"E3(c) " + case_name + ": buffered E pending behind threat worker after reopen")
 		match case_name:
 			"enter": b_irr._on_key(KEY_ENTER)
@@ -910,7 +921,7 @@ func _test_threat_worker_pending_buffer_races() -> void:
 				b_irr._on_key(KEY_SPACE)
 			"weapon_1": b_irr._on_key(KEY_1)
 		_check(b_irr._rev_buffer.is_empty(), "E3(c) " + case_name + ": clears _rev_buffer immediately while busy==false & _threat_busy==true")
-		await _release_threat_worker(b_irr, gate_c)
+		await _release_threat_worker(b_irr, b_irr.held_gate)
 		if case_name == "space_unguarded":
 			await _finish_playback(b_irr)
 			_check(b_irr.plan == null and b_irr._rev_buffer.is_empty(),
