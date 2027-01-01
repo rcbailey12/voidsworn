@@ -69,11 +69,29 @@ func _rm_tree(dir_path: String) -> void:
 func _run() -> void:
 	_check(Battle.MAX_PLAY_LOGS == 50, "MAX_PLAY_LOGS is 50 (got %d)" % Battle.MAX_PLAY_LOGS)
 
-	# 1. Strict timestamped play-log filename validation.
+	# 1. Strict timestamped play-log filename validation (including Gregorian leap-year & clock bounds).
 	_check(Battle._play_log_stamp("battle_2027-01-01T12-34-56.json") == "2027-01-01T12-34-56",
 		"valid ISO battle play-log timestamp accepted")
 	_check(Battle._play_log_stamp("battle_2027-01-01T12-34-56_2.json") == "2027-01-01T12-34-56",
 		"valid same-second suffixed battle play-log accepted")
+	_check(Battle._play_log_stamp("battle_2024-02-29T12-00-00.json") == "2024-02-29T12-00-00",
+		"valid 4-year leap-day play-log timestamp accepted")
+	_check(Battle._play_log_stamp("battle_2000-02-29T23-59-59.json") == "2000-02-29T23-59-59",
+		"valid 400-year century leap-day play-log timestamp accepted")
+	var impossible_stamps := [
+		"battle_2026-02-30T12-00-00.json",
+		"battle_2025-02-29T12-00-00.json",
+		"battle_2100-02-29T12-00-00.json",
+		"battle_2026-04-31T12-00-00.json",
+		"battle_2026-00-10T12-00-00.json",
+		"battle_2026-13-01T00-00-00.json",
+		"battle_2026-01-00T00-00-00.json",
+		"battle_2026-01-32T00-00-00.json",
+		"battle_2026-01-01T24-00-00.json",
+		"battle_2026-01-01T12-60-00.json",
+		"battle_2026-01-01T12-00-60.json",
+		"battle_0000-01-01T00-00-00.json",
+	]
 	for bad in [
 		"tel_battle.json",
 		"tel_battle_2027-01-01T12-34-56.json",
@@ -82,8 +100,8 @@ func _run() -> void:
 		"battle_2027-01-01T12-34-56_abc.json",
 		"battle_2027-01-01_12-34-56.json",
 		"other.json",
-	]:
-		_check(Battle._play_log_stamp(bad) == "", "non-play-log filename rejected: %s" % bad)
+	] + impossible_stamps:
+		_check(Battle._play_log_stamp(bad) == "", "non-play-log or impossible timestamp rejected: %s" % bad)
 
 	var base_dir := OS.get_temp_dir().path_join("vs_play_logs_5369_%d" % OS.get_process_id())
 	_rm_tree(base_dir)
@@ -143,6 +161,26 @@ func _run() -> void:
 	# 4. At or below cap -> zero deletions.
 	var rem3 := Battle._prune_play_logs(d1, Battle.MAX_PLAY_LOGS, newest)
 	_check(rem3 == 0, "second prune at cap removes 0 files (got %d)" % rem3)
+
+	# 5. Impossible dates/times are strictly preserved while older valid leap-day logs prune normally.
+	var d3 := base_dir.path_join("calendar_bounds")
+	DirAccess.make_dir_recursive_absolute(d3)
+	for i in 50:
+		_touch(d3, "battle_2027-01-01T00-%02d-00.json" % i)
+	var valid_leaps := [
+		"battle_2024-02-29T12-00-00.json",
+		"battle_2000-02-29T23-59-59.json",
+	]
+	for lf in valid_leaps:
+		_touch(d3, lf)
+	for bad_f in impossible_stamps:
+		_touch(d3, bad_f)
+	var rem4 := Battle._prune_play_logs(d3, Battle.MAX_PLAY_LOGS, "battle_2027-01-01T00-49-00.json")
+	_check(rem4 == 2, "pruned exactly the 2 older valid leap-day logs (removed=%d)" % rem4)
+	for lf in valid_leaps:
+		_check(not FileAccess.file_exists(d3.path_join(lf)), "older valid leap-day log pruned: %s" % lf)
+	for bad_f in impossible_stamps:
+		_check(FileAccess.file_exists(d3.path_join(bad_f)), "impossible date/time file strictly preserved: %s" % bad_f)
 
 	_rm_tree(base_dir)
 	print("play_logs_cap_5369_check: %s (%d checks, %d failures)" % ["PASS" if failures == 0 else "FAIL", checks, failures])

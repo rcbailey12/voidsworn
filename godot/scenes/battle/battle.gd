@@ -12720,11 +12720,12 @@ static func plan_cue(_keeps_move: bool) -> String:
 
 
 const MAX_PLAY_LOGS := 50
+const _PLAY_LOG_MONTH_DAYS := [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 
 
-# Issue 5369: validate a timestamped battle play-log filename ("battle_YYYY-MM-DDTHH-MM-SS.json" or
+# Issue 5369: validate a real Gregorian timestamped battle play-log filename ("battle_YYYY-MM-DDTHH-MM-SS.json" or
 # same-second "battle_YYYY-MM-DDTHH-MM-SS_<n>.json") and return its 19-char second stamp, or "" for any other file
-# (strictly excluding tel_battle*, custom files, and directories).
+# (strictly excluding impossible calendar dates/times, tel_battle*, custom files, and directories).
 static func _play_log_stamp(fname: String) -> String:
 	if not fname.begins_with("battle_") or not fname.ends_with(".json"):
 		return ""
@@ -12749,6 +12750,20 @@ static func _play_log_stamp(fname: String) -> String:
 			var ch := stem.unicode_at(i)
 			if ch < 48 or ch > 57:
 				return ""
+	var year := stamp.substr(0, 4).to_int()
+	var month := stamp.substr(5, 2).to_int()
+	var day := stamp.substr(8, 2).to_int()
+	var hour := stamp.substr(11, 2).to_int()
+	var minute := stamp.substr(14, 2).to_int()
+	var second := stamp.substr(17, 2).to_int()
+	if year < 1970 or month < 1 or month > 12:
+		return ""
+	var is_leap := (year % 4 == 0 and year % 100 != 0) or (year % 400 == 0)
+	var max_day: int = 29 if (month == 2 and is_leap) else int(_PLAY_LOG_MONTH_DAYS[month - 1])
+	if day < 1 or day > max_day:
+		return ""
+	if hour < 0 or hour > 23 or minute < 0 or minute > 59 or second < 0 or second > 59:
+		return ""
 	return stamp
 
 
