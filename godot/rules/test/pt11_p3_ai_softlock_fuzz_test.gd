@@ -1266,7 +1266,7 @@ func _run_crucible_spare_cap3_and_wing_launch() -> void:
 	while inst.phase != "over" and int(R.B["round"]) < 2 and guard < 60:
 		guard += 1
 		if inst.phase == "player":
-			var next_u: Variant = _pick_player_unit(inst, {})
+			var next_u: Variant = _pick_player_unit(inst)
 			if next_u is Dictionary:
 				inst.end_activation(str((next_u as Dictionary)["id"]))
 			else:
@@ -1467,7 +1467,7 @@ func _run_crucible_storm_ram_brace_reload() -> void:
 						storm_tick_hit = true
 			_tally_events(evs, wing_ids)
 		else:
-			var next_u: Variant = _pick_player_unit(inst, {})
+			var next_u: Variant = _pick_player_unit(inst)
 			if next_u is Dictionary:
 				inst.end_activation(str((next_u as Dictionary)["id"]))
 			else:
@@ -1485,7 +1485,7 @@ func _run_crucible_storm_ram_brace_reload() -> void:
 	while inst.phase != "over" and finish_steps < MAX_ACTIONS_PER_BATTLE:
 		finish_steps += 1
 		if inst.phase == "player":
-			var u_next: Variant = _pick_player_unit(inst, {})
+			var u_next: Variant = _pick_player_unit(inst)
 			if u_next is Dictionary:
 				var uid: String = str((u_next as Dictionary)["id"])
 				var r0: int = int(inst.R.B["round"])
