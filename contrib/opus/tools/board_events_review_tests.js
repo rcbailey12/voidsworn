@@ -30,6 +30,7 @@ function nightlyGate() {
       if (route.includes('main_checks.yml')) { asked = route; return JSON.stringify({ workflow_runs }); }
       if (route.endsWith('/commits/main')) return JSON.stringify({ sha: tip });
       if (route.endsWith('/reviews')) return '[[]]';
+      if (route.endsWith('/comments')) return '[[]]';
       if (/\/pulls\/1$/.test(route)) return JSON.stringify({ state: 'open', draft: false, merged: false, base: { ref: 'main' }, head: { sha, ref: 'opus/issue-4462', repo: { full_name } } });
       return JSON.stringify({ workflow_runs: [] });
     };

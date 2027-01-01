@@ -533,13 +533,56 @@ function requiredVerdictsMet({ pr, sha, info, api, authorFamily = [], carried = 
   }
 }
 
+const VERDICT_TAGS = new Map([
+  ['CODE PASS', 'CODE_PASS'],
+  ['PASS', 'PASS'],
+  ['FIX FIRST', 'FIX_FIRST'],
+  ['HOLD', 'HOLD'],
+  ['BLOCKING', 'BLOCKING'],
+  ['WITHDRAWN', 'WITHDRAWN'],
+  ['DO NOT MERGE', 'HOLD'],
+  ['COMBINE FIRST', 'HOLD'],
+  ['APPROVE WITH CHANGES', 'HOLD'],
+  ['REQUEST CHANGES', 'HOLD'],
+  ['CHANGES REQUESTED', 'HOLD'],
+]);
+
+function verdictMachineTag({ reviewer, verdict, sha, round = 1, notes = '' }) {
+  if (['MERGE', 'APPROVE', CARRY].includes(verdict)) return '';
+  const signer = VOICES.get(reviewer);
+  if (!signer) return '';
+  const tagWord = VERDICT_TAGS.get(verdict);
+  if (tagWord) {
+    const existing = splitTag(normalizeBody(notes).split('\n')).tag;
+    if (existing && existing.signer === signer && existing.sha === sha && existing.verdict === tagWord.replace('_', ' ')) {
+      return '';
+    }
+    const r = /^[1-9]\d*$/.test(String(round)) ? Number(round) : 1;
+    return `<!-- vs-verdict reviewer=${reviewer} round=${r} verdict=${tagWord} at=${sha} -->`;
+  }
+  const existingHold = opening(notes).said.some(item => item.signer === signer && item.verdict === 'HOLD');
+  return existingHold ? '' : `<!-- vs-hold reviewer=${reviewer} at=${sha} -->`;
+}
+
+function chairHoldCheck({ pr, sha, api }) {
+  try {
+    const all = route => api(`repos/${REPO}/${route}`, ['--paginate', '--slurp']).flat();
+    const comments = all(`issues/${pr}/comments`), reviews = all(`pulls/${pr}/reviews`);
+    if (approvalHeld(reviews)) return { ok: false, why: 'Board has requested changes' };
+    if (round4ChairGate(comments, reviews, sha).held) return { ok: false, why: 'Board Chair holds this PR' };
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, why: error.message };
+  }
+}
+
 const isSelfApprove422 = (error, author, viewer) => /HTTP 422|422 Unprocessable/i.test(String(error?.message || '')) &&
   (/approve your own|own pull request/i.test(String(error?.message || '')) ||
     (isLogin(author) && isLogin(viewer) && author.toLowerCase() === viewer.toLowerCase()));
 
 const postVerdict = (args, run = gh, compare = equiv.compare) => decide(args, run, compare);
 
-function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMain = false, authorFamily = [], dryRun = false }, run, compare, batch) {
+function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMain = false, authorFamily = [], dryRun = false, round = 1 }, run, compare, batch) {
   if (!/^[1-9]\d*$/.test(pr) || !/^[a-f0-9]{40}$/i.test(sha) || !REVIEWERS.has(reviewer) ||
       !verdict?.trim() || /[\r\n]/.test(verdict) || !['no-ryan-signoff', 'hold-for-ryan'].includes(signoff)) {
     throw new Error('Expected a PR number, full reviewed SHA, reviewer, verdict and explicit sign-off status.');
@@ -556,7 +599,8 @@ function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMai
   if (authorFamily.length && !carries) throw new Error('--author-family only goes with a carry-forward receipt.');
   if (carries) checkReceipt(receipt, sha);
   if (repairMain && !approves) throw new Error('--repair-main only goes with MERGE or APPROVE.');
-  let body = `${REVIEWERS.get(reviewer)} (review): ${verdict} at ${sha}${notes.trim() ? `\n\n${notes.trimEnd()}` : ''}`;
+  const machineTag = verdictMachineTag({ reviewer, verdict, sha, round, notes });
+  let body = [`${REVIEWERS.get(reviewer)} (review): ${verdict} at ${sha}`, notes.trim() ? notes.trimEnd() : '', machineTag].filter(Boolean).join('\n\n');
   const api = (route, flags = []) => JSON.parse(run(['api', '--hostname', 'github.com', route, ...flags]));
   const send = (method, route, data) => JSON.parse(run(['api', '--hostname', 'github.com', '-X', method, route, '--input', '-'], JSON.stringify(data)));
   const post = (route, data) => send('POST', route, data);
@@ -634,15 +678,21 @@ function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMai
   const author = before.user?.login;
   let viewer = batch ? batch.viewer : undefined;
   const getViewer = () => (viewer ??= viewerLogin(api));
-  let own = isLogin(author) && author === getViewer();
+  let own = isLogin(author) && author.toLowerCase() === getViewer().toLowerCase();
   let [event, state, what, What] = own ? ['COMMENT', 'COMMENTED', 'receipt', 'Receipt'] : ['APPROVE', 'APPROVED', 'approval', 'Approval'];
-  if (dryRun) {
-    if (!batch && own && green && before.mergeable === true) {
-      const ready = requiredVerdictsMet({ pr, sha, info: before, api, authorFamily, carried: carries });
-      if (!ready.ok) throw new Error(`Dry run: would refuse to merge (${ready.why}). Nothing was posted.`);
-      return `Dry run: would post ${what} at ${sha} and REST squash merge. Nothing was posted.`;
+  if (!batch) {
+    const preGate = own
+      ? requiredVerdictsMet({ pr, sha, info: before, api, authorFamily, carried: carries })
+      : chairHoldCheck({ pr, sha, api });
+    if (!preGate.ok) {
+      throw new Error(dryRun
+        ? `Dry run: would refuse to merge (${preGate.why}). Nothing was posted.`
+        : `Not merging: ${preGate.why}. Nothing was posted.`);
     }
-    return `Dry run: would post ${what} at ${sha} and request squash auto-merge. Nothing was posted.`;
+  }
+  if (dryRun) {
+    const direct = !batch && own && green && before.mergeable === true;
+    return `Dry run: would post ${what} at ${sha} and ${direct ? 'REST squash merge' : 'request squash auto-merge'}. Nothing was posted.`;
   }
 
   const tag = `<!-- review_verdict run ${randomUUID()} -->`;
@@ -687,20 +737,23 @@ function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMai
     const after = api(pull);
     if (after.merged && after.head?.sha === sha) return `${own ? 'Receipt posted' : 'Approved'} and already merged at the reviewed commit.`;
     last = recheck();
-    // Bundle A3b (issue 5353): on an own PR eligible for direct REST squash merge, verify required verdicts and re-verify
-    // fresh hosted checks right after posting the receipt and right before PUT /merge. Any missing verdict, hold, verdict
-    // read failure, or newly started rerun stops BOTH PUT /merge and gh pr merge --auto --squash.
-    if (!batch && own && green && last.mergeable === true) {
-      const ready = requiredVerdictsMet({ pr, sha, info: last, api, authorFamily, carried: carries });
-      if (!ready.ok) throw new Error(ready.why);
-      const checksNow = hostedChecks(api, sha, last.head.ref);
-      if (checksNow !== 'green') throw new Error(`All checks is ${checksNow} at ${sha}.`);
-      const issueNum = /issue-(\d+)/.exec(last.head.ref)?.[1];
-      directMerge = {
-        sha,
-        merge_method: 'squash',
-        ...(issueNum ? { commit_message: `Refs #${issueNum}` } : {}),
-      };
+    // Bundle A3b (issue 5353): enforce verdict/hold gate before BOTH PUT /merge and gh pr merge --auto --squash,
+    // regardless of hosted check state or mergeable value (also covers HTTP 422 self-approve fallback where `own` flipped).
+    if (!batch) {
+      const postGate = own
+        ? requiredVerdictsMet({ pr, sha, info: last, api, authorFamily, carried: carries })
+        : chairHoldCheck({ pr, sha, api });
+      if (!postGate.ok) throw new Error(postGate.why);
+      if (own && green && last.mergeable === true) {
+        const checksNow = hostedChecks(api, sha, last.head.ref);
+        if (checksNow !== 'green') throw new Error(`All checks is ${checksNow} at ${sha}.`);
+        const issueNum = /issue-(\d+)/.exec(last.head.ref)?.[1];
+        directMerge = {
+          sha,
+          merge_method: 'squash',
+          ...(issueNum ? { commit_message: `Refs #${issueNum}` } : {}),
+        };
+      }
     }
   } catch (error) { stop(error.message); }
   const done = `${own ? 'Receipt posted on an own PR' : 'Approved'} at ${sha}. ${green ? 'All checks green.' : 'All checks not green; GitHub enforces the required check.'}`;
@@ -837,7 +890,7 @@ function postBatch({ prs, signoff, notes, tier0 = [], tier1 = [], tier2 = [], ma
     if (problem) throw new Error(problem);
   }
   const approvedHere = (pr, tag) => Boolean(tag) && api(`repos/${REPO}/pulls/${pr}/reviews`, ['--paginate', '--slurp']).flat()
-    .some(review => review.user?.login === OWNER && String(review.body || '').includes(tag));
+    .some(review => isOwner(review.user?.login) && String(review.body || '').includes(tag));
 
   function confirmSquash(pr) {
     let tip = mainTip(api);
@@ -909,6 +962,7 @@ if (require.main === module) {
   try {
     const { values, positionals } = parseArgs({ allowPositionals: true, options: {
       'carry-forward': { type: 'string' }, 'repair-main': { type: 'boolean' }, 'dry-run': { type: 'boolean' },
+      round: { type: 'string' },
       'author-family': { type: 'string', multiple: true }, 'check-only': { type: 'boolean' }, tier0: { type: 'string', multiple: true },
       tier1: { type: 'string', multiple: true }, tier2: { type: 'string', multiple: true }, 'max-tier': { type: 'string' },
     } });
@@ -933,7 +987,7 @@ if (require.main === module) {
     }
     const receipt = values['carry-forward'] === undefined ? undefined : JSON.parse(readFileSync(values['carry-forward'], 'utf8').replace(/^\uFEFF/, ''));
     console.log(postVerdict({ pr, sha, reviewer, verdict, signoff, notes: readFileSync(notesFile, 'utf8'), receipt, repairMain: values['repair-main'],
-      authorFamily: values['author-family'], dryRun: values['dry-run'] }));
+      authorFamily: values['author-family'], dryRun: values['dry-run'], round: values.round }));
   } catch (error) {
     console.error(error.message);
     const [type, cause, fix] = frictionOf(error.message) ?? [];

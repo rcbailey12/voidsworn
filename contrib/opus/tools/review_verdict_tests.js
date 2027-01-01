@@ -179,11 +179,15 @@ for (const c of CASES) run(c);
     try { said = postVerdict(args, shim); } catch (error) { said = 'threw ' + error.message; }
     return { shim, said, events: shim.approved.map(({ event, state }) => event + ' ' + state), merge: shim.mergeInvoked(), restMerge: shim.restMergeInvoked() };
   };
+  const astraPass = { user: { login: 'rcbailey12' }, created_at: '2026-12-30T01:00:00Z', body: `Astra blind review R1: CODE PASS at ${SHA}\n\n${tagLine('astra', 1, 'CODE_PASS', SHA)}` };
+  const botNoise = { user: { login: 'gemini-code-assist[bot]' }, created_at: '2026-12-30T02:00:00Z', body: 'FIX FIRST: inline style nit.' };
   for (const verdict of ['MERGE', 'APPROVE']) {
-    const own = post({ author: 'rcbailey12' }, { ...order, verdict });
-    same(verdict + ' on an own PR without mergeable/verdicts posts COMMENT and asks auto-merge', [own.events, own.merge, own.restMerge, own.said.split('.')[0]], [['COMMENT COMMENTED'], true, false, 'Receipt posted on an own PR at ' + SHA]);
-    same(verdict + ' on an own PR starts with the plain order', own.shim.approved[0].body.split('\n')[0], `Board (review): ${verdict} at ${SHA}`);
-    for (const author of ['someone', 'Rcbailey12', undefined, '']) {
+    for (const author of ['rcbailey12', 'Rcbailey12']) {
+      const own = post({ author, comments: [astraPass] }, { ...order, verdict });
+      same(`${verdict} on an own PR (${author}) with verdicts & unknown mergeable posts COMMENT and asks auto-merge`, [own.events, own.merge, own.restMerge, own.said.split('.')[0]], [['COMMENT COMMENTED'], true, false, 'Receipt posted on an own PR at ' + SHA]);
+      same(`${verdict} on an own PR (${author}) starts with the plain order`, own.shim.approved[0].body.split('\n')[0], `Board (review): ${verdict} at ${SHA}`);
+    }
+    for (const author of ['someone', undefined, '']) {
       const other = post({ author }, { ...order, verdict });
       same(verdict + ' on a PR by ' + JSON.stringify(author) + ' is an approval', [other.events, other.merge, /^Approved at/.test(other.said)], [['APPROVE APPROVED'], true, true]);
     }
@@ -192,20 +196,21 @@ for (const c of CASES) run(c);
     const unknown = post({ author: 'rcbailey12', viewer });
     same('an account named ' + JSON.stringify(viewer) + ' posts nothing', [unknown.events, unknown.merge, /^threw GitHub did not say which account is signed in/.test(unknown.said)], [[], false, true]);
   }
-  for (const [name, options, why] of [['an answer in another state', { approvalState: 'PENDING' }, /did not confirm it at the reviewed commit/], ['a refused merge', { mergeOk: false }, /^threw Receipt posted at a{40}, but squash auto-merge failed: merge refused/]]) {
+  for (const [name, options, why] of [['an answer in another state', { approvalState: 'PENDING', comments: [astraPass] }, /did not confirm it at the reviewed commit/], ['a refused merge', { mergeOk: false, comments: [astraPass] }, /^threw Receipt posted at a{40}, but squash auto-merge failed: merge refused/]]) {
     const { shim, said, merge } = post({ author: 'rcbailey12', ...options });
     same('an own PR with ' + name + ' dismisses nothing', [why.test(said) && /The receipt is only a comment, so it approves nothing/.test(said), shim.calls.some(({ args }) => args.some(arg => /dismissals$/.test(arg))), merge], [true, false, name === 'a refused merge']);
   }
 
   // Own PR with green checks + clean mergeability + required machine-tagged verdicts -> direct REST PUT /merge with Refs #4227.
-  const astraPass = { user: { login: 'rcbailey12' }, created_at: '2026-12-30T01:00:00Z', body: `Astra blind review R1: CODE PASS at ${SHA}\n\n${tagLine('astra', 1, 'CODE_PASS', SHA)}` };
-  const botNoise = { user: { login: 'gemini-code-assist[bot]' }, created_at: '2026-12-30T02:00:00Z', body: 'FIX FIRST: inline style nit.' };
   const ownRest = post({ author: 'rcbailey12', mergeable: true, comments: [astraPass, botNoise] });
   const mergeCall = ownRest.shim.calls.find(c => c.args.includes('PUT') && c.args.some(a => /\/pulls\/1\/merge$/.test(a)));
   same('own PR with green checks + verdicts executes REST squash merge directly', [ownRest.events, ownRest.restMerge, ownRest.merge, JSON.parse(mergeCall.input)], [['COMMENT COMMENTED'], true, false, { sha: SHA, merge_method: 'squash', commit_message: 'Refs #4227' }]);
   // HTTP 422 self-approve fallback on APPROVE -> posts COMMENT receipt and executes REST squash merge cleanly.
-  const fallback422 = post({ author: 'Rcbailey12', reviewError: 'gh: Can not approve your own pull request (HTTP 422)', mergeable: true, comments: [astraPass, botNoise] });
+  const fallback422 = post({ author: 'rcbailey-alias', reviewError: 'gh: Can not approve your own pull request (HTTP 422)', mergeable: true, comments: [astraPass, botNoise] });
   same('HTTP 422 self-approve falls back to COMMENT receipt + REST squash merge', [fallback422.events, fallback422.restMerge, fallback422.merge], [['COMMENT COMMENTED'], true, false]);
+  // HTTP 422 self-approve fallback with missing verdicts stops BOTH PUT /merge and gh pr merge --auto!
+  const fallback422Unmet = post({ author: 'rcbailey-alias', reviewError: 'gh: Can not approve your own pull request (HTTP 422)', mergeable: true, comments: [] });
+  same('HTTP 422 self-approve with missing verdict stops BOTH merge paths', [fallback422Unmet.restMerge, fallback422Unmet.merge, /needs 1 non-author CODE PASS/.test(fallback422Unmet.said)], [false, false, true]);
   // Non-self-approve HTTP 422 on someone else's PR still refuses.
   const other422 = post({ author: 'someone', reviewError: 'gh: Unprocessable Entity (HTTP 422)', mergeable: true, comments: [astraPass] });
   same('non-self-approve HTTP 422 still refuses', [other422.restMerge, /HTTP 422/.test(other422.said)], [false, true]);
@@ -216,21 +221,37 @@ for (const c of CASES) run(c);
   const neonPass = { user: { login: 'rcbailey12' }, created_at: '2026-12-30T01:30:00Z', body: `Neon blind review R1: CODE PASS at ${SHA}\n\n${tagLine('neon', 1, 'CODE_PASS', SHA)}` };
   const tier2Two = post({ author: 'rcbailey12', mergeable: true, files: rulesFiles, comments: [astraPass, neonPass] });
   same('own Tier 2 PR with two non-author passes executes REST merge', [tier2Two.restMerge, tier2Two.merge], [true, false]);
-  // Missing verdict, explicit Chair hold, verdict read failure, or newly started rerun stops BOTH PUT /merge AND gh pr merge --auto.
+  // Verdict/Chair-hold gate enforced before BOTH PUT /merge AND gh pr merge --auto across ALL check states, mergeable values, and non-own PRs.
+  const chairHold = { user: { login: 'Rcbailey12' }, created_at: '2026-12-30T03:00:00Z', body: chairTag('hold', 1, SHA) };
+  const fixHold = { user: { login: 'rcbailey12' }, created_at: '2026-12-30T03:00:00Z', body: tagLine('neon', 1, 'FIX_FIRST', SHA) };
   for (const [label, opts, re] of [
     ['missing verdict', { mergeable: true, comments: [] }, /needs 1 non-author CODE PASS/],
-    ['explicit Chair hold', { mergeable: true, comments: [astraPass, { user: { login: 'Rcbailey12' }, created_at: '2026-12-30T03:00:00Z', body: chairTag('hold', 1, SHA) }] }, /Board Chair holds this PR/],
+    ['explicit Chair hold', { mergeable: true, comments: [astraPass, chairHold] }, /Board Chair holds this PR/],
     ['verdict read failure', { mergeable: true, live: { commentsUnreadable: true } }, /HTTP 502/],
     ['newly started rerun right before PUT', { mergeable: true, comments: [astraPass], greens: [true, 'in_progress'] }, /All checks is pending/],
+    ['pending checks + Chair hold', { green: 'in_progress', mergeable: true, comments: [astraPass, chairHold] }, /Board Chair holds this PR/],
+    ['pending checks + standing FIX_FIRST', { green: 'in_progress', mergeable: true, comments: [astraPass, fixHold] }, /standing hold: neon FIX FIRST/],
+    ['pending checks + missing verdict', { green: 'in_progress', mergeable: true, comments: [] }, /needs 1 non-author CODE PASS/],
+    ['pending checks + HTTP 502 read failure', { green: 'in_progress', mergeable: true, live: { commentsUnreadable: true } }, /HTTP 502/],
+    ['mergeable=null + Chair hold', { mergeable: null, comments: [astraPass, chairHold] }, /Board Chair holds this PR/],
+    ['mergeable=null + missing verdict', { mergeable: null, comments: [] }, /needs 1 non-author CODE PASS/],
+    ['non-own PR held by Chair', { author: 'someone', mergeable: true, comments: [chairHold] }, /Board Chair holds this PR/],
+    ['non-own PR held by Chair (pending checks)', { author: 'someone', green: 'in_progress', mergeable: null, comments: [chairHold] }, /Board Chair holds this PR/],
   ]) {
     const stopped = post({ author: 'rcbailey12', ...opts });
-    same('own PR stops BOTH merge paths on ' + label, [stopped.restMerge, stopped.merge, re.test(stopped.said)], [false, false, true]);
+    same('stops BOTH merge paths on ' + label, [stopped.restMerge, stopped.merge, re.test(stopped.said)], [false, false, true]);
   }
-  // dryRun writes nothing at all (and refuses when unmet).
+  // dryRun writes nothing at all (and refuses when held or unmet regardless of check state/mergeable).
   const dry = post({ author: 'rcbailey12', mergeable: true, comments: [astraPass] }, { ...order, dryRun: true });
   same('dryRun writes nothing to GitHub', [dry.events, dry.restMerge, dry.merge, /^Dry run: .*REST squash merge\. Nothing was posted\.$/.test(dry.said)], [[], false, false, true]);
-  const dryBlocked = post({ author: 'rcbailey12', mergeable: true, comments: [] }, { ...order, dryRun: true });
-  same('dryRun refuses cleanly when verdicts unmet', [dryBlocked.events, dryBlocked.restMerge, dryBlocked.merge, /^threw Dry run: would refuse to merge/.test(dryBlocked.said)], [[], false, false, true]);
+  for (const [label, opts] of [
+    ['unmet verdicts', { author: 'rcbailey12', mergeable: true, comments: [] }],
+    ['pending + mergeable=null + Chair hold', { author: 'rcbailey12', green: 'in_progress', mergeable: null, comments: [astraPass, chairHold] }],
+    ['non-own Chair hold', { author: 'someone', green: 'in_progress', mergeable: null, comments: [chairHold] }],
+  ]) {
+    const dryBlocked = post(opts, { ...order, dryRun: true });
+    same('dryRun refuses cleanly on ' + label, [dryBlocked.events, dryBlocked.restMerge, dryBlocked.merge, /^threw Dry run: would refuse to merge/.test(dryBlocked.said)], [[], false, false, true]);
+  }
 }
 
 // Argument validation & FIX FIRST with auto-merge enabled.
@@ -704,6 +725,18 @@ for (const args of [carry, { ...merge, receipt }, { ...merge, receipt, signoff: 
   batch('red nightly blocks batch', w => { w.runs = [green, nightly('failure')]; }, [1, 2], /- main: main is red in its newest full sweep/);
   batch('untested main blocks batch', w => { w.tip = 'f'.repeat(40); }, [1, 2], /- main: main at f{40} is untested/);
   batch('failed merge mid-batch dismisses approval and stops cleanly', (w, pr) => { pr.refuse = 'HTTP 405'; }, [1, 2, 3], stopped('HTTP 405.*approval was dismissed'), { writes: [...lands([1, 2]), 'dismissals 2'] });
+  // Ambiguous-merge recovery (approvedHere) matches mixed-case owner login 'Rcbailey12' cleanly.
+  batch('approvedHere recovers ambiguous merge with mixed-case owner login Rcbailey12', (w, pr) => {
+    const origOn = w.on;
+    w.on = (ev, worldRef) => {
+      origOn(ev, worldRef);
+      if (ev === 'merge 2') {
+        pr.reviews.at(-1).user.login = 'Rcbailey12';
+        w.land('2');
+        pr.refuse = 'HTTP 502 after landing';
+      }
+    };
+  }, [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) });
 
   // CLI argument checks & friction logging.
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'review-verdict-home-'));

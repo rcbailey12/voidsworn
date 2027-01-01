@@ -8,7 +8,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { verdictsAt, looseAt, timeline, round4ChairGate } = require('../../../tools/pc/review_verdict.js');
+const { verdictsAt, looseAt, timeline, round4ChairGate, postVerdict } = require('../../../tools/pc/review_verdict.js');
 const { headReviewed } = require('./waiting_work.js');
 
 const ROOT = path.resolve(__dirname, '../../..');
@@ -164,6 +164,19 @@ const cleared = (round, at = HEAD, notes = '') => ['Chair Gate: cleared', notes,
 const LOUD = 'It returns `[]` (never passing `{}`).\n\nStop. DO NOT MERGE unless R._end_hold is off.\n\nWithdrawn.\n\nVerdict: FIX FIRST';
 const ARTOO_NOTE = '**Artoo review:** Small live sweep note (not a new merge gate). Please check rerun status at ' + HEAD + '.';
 
+// Round-trip helper: capture exact bodies emitted by review_verdict.js postVerdict() so BOTH JS and Python parsers test them.
+function emittedByHelper(reviewer, verdict, notes = 'Reviewed diff.', round = 1) {
+  let body = '';
+  const run = (args, input) => {
+    const route = args.find(a => typeof a === 'string' && a.startsWith('repos/')) || '';
+    if (args.includes('-X') && route.endsWith('/comments')) { body = JSON.parse(input).body; return '{}'; }
+    if (route.endsWith('/pulls/7')) return JSON.stringify({ state: 'open', draft: false, base: { ref: 'main' }, head: { sha: HEAD, ref: 'opus/issue-1', repo: { full_name: 'rcbailey12/voidsworn' } } });
+    return '{}';
+  };
+  postVerdict({ pr: '7', sha: HEAD, reviewer, verdict, signoff: 'no-ryan-signoff', notes, round }, run);
+  return body;
+}
+
 const SHARED = (() => {
   const row = (name, want, posts, { held = false, blocked = held, lookOnly = false } = {}) => ({
     name,
@@ -258,6 +271,12 @@ const SHARED = (() => {
     row('Malformed short SHA tag is ignored', {}, [verdictTag('neon', 'CODE_PASS', HEAD.slice(1))]),
     row('Malformed round=0 tag is ignored', {}, [verdictTag('neon', 'CODE_PASS', HEAD, 0)]),
     row('Unknown reviewer tag is ignored', {}, [verdictTag('unknownbot', 'CODE_PASS', HEAD, 1)]),
+
+    // Round-trip: bodies emitted directly by postVerdict() parse identically in JS and Python!
+    row('postVerdict emitted CODE PASS round-trips in JS and Python', { codex: 'pass' }, [emittedByHelper('codex', 'CODE PASS', 'Clean diff.', 2)]),
+    row('postVerdict emitted FIX FIRST round-trips in JS and Python', { neon: 'hold' }, [emittedByHelper('neon', 'FIX FIRST', 'Row 4 fails.', 2)]),
+    row('postVerdict emitted FIX FIRST blocks earlier CODE PASS in JS and Python', { codex: 'pass', neon: 'hold' }, [emittedByHelper('codex', 'CODE PASS', 'Clean.', 2), emittedByHelper('neon', 'FIX FIRST', 'Blocking bug.', 2)]),
+    row('postVerdict emitted HOLD round-trips in JS and Python', { board: 'hold', codex: 'pass' }, [emittedByHelper('codex', 'CODE PASS', 'Clean.', 2), emittedByHelper('board', 'HOLD', 'Hold.', 1)]),
 
     // Edit timestamps and review state semantics.
     row('Older comment edited into vs-hold beats earlier pass', { neon: 'hold' }, [{ body: holdTag('neon'), minute: 5, edited: 30 }, tagged('Neon')]),
