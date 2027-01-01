@@ -25,6 +25,7 @@ class Bare extends Battle:
 	var now_ms := 1000
 	var cmd_calls := 0
 	var pause_all_batches := false
+	var forced_ask = null
 
 	func _ready() -> void:
 		set_process(false)
@@ -52,6 +53,8 @@ class Bare extends Battle:
 
 	func _sync(view: Dictionary) -> void:
 		V = view
+		if forced_ask != null:
+			V["ask"] = forced_ask
 		_index_view()
 
 	func _play_batch(bt: Dictionary) -> void:
@@ -111,6 +114,7 @@ func _bare(scenario := "s1") -> Bare:
 		b.add_child(part)
 	root.add_child(b)
 	b.opening = false
+	b.roles_opened = true
 	b._sync(b.api.view())
 	b.plog = PlayLog.new()
 	b.sel = ""
@@ -425,7 +429,9 @@ func _test_invalidated_drops() -> void:
 		var temp_panel: PanelContainer = null
 		match modal_kind:
 			"menu": b_m.hud.show_menu("Menu", [["Resume", "menu_close"]], 0)
-			"ask": b_m.hud.show_ask({"kind": "may", "opts": [{"id": "yes"}]})
+			"ask":
+				b_m.forced_ask = {"kind": "may", "opts": [{"id": "yes"}]}
+				b_m.hud.show_ask(b_m.forced_ask)
 			"endcard":
 				temp_panel = PanelContainer.new()
 				b_m.hud.add_child(temp_panel)
@@ -448,7 +454,10 @@ func _test_invalidated_drops() -> void:
 				modal_kind + ": modal/blocker drops and clears buffer on reopen")
 		match modal_kind:
 			"menu": b_m.hud.hide_menu()
-			"ask": b_m.hud.hide_ask()
+			"ask":
+				b_m.forced_ask = null
+				b_m.V["ask"] = null
+				b_m.hud.hide_ask()
 			"endcard": b_m.hud.endcard = null
 			"pinned": b_m._pinned_uid = ""
 			"paused": paused = false
@@ -491,7 +500,8 @@ func _test_invalidated_drops() -> void:
 	_check(_start_one_hex_move(b_noturn), "no-turn fixture")
 	var fired_u = b_noturn.api.unit(b_noturn.sel)
 	if fired_u != null:
-		fired_u["fired"] = true
+		fired_u["postFire"] = true
+	_check(not b_noturn._turns_ok(1), "no-turn fixture cannot rotate in place after postFire")
 	b_noturn.hover = Vector2i(99999, 99999)
 	b_noturn.now_ms = 1000
 	b_noturn._on_key(KEY_E)

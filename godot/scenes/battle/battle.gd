@@ -12219,6 +12219,7 @@ func _sync_ask() -> void:
 	var a = V.get("ask")
 	# Issue 4530: while an answer plays, the view still holds the prompt it answered. The refresh after playback opens a real one.
 	if a is Dictionary and not ended and not busy:
+		_clear_rev_buffer()
 		_set_cinematic(false)   # issue 4407: a question to answer brings the deck back
 		hud.show_ask(a)
 	elif hud.ask_panel != null:
