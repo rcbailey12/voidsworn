@@ -14,12 +14,12 @@ const fix = { ...look, verdict: 'FIX FIRST', notes: look.notes + '\n- 4. FAIL: s
 const greenRun = { id: 7, head_sha: sha, run_attempt: 2, status: 'completed', conclusion: 'success' };
 const greenJob = { name: 'All checks', head_sha: sha, status: 'completed', conclusion: 'success' };
 
-function fixture({ runs = [greenRun], jobs = [greenJob], heads = [sha], reviews = [], comments = [], files = [{ filename: 'godot/ui/hud.gd', status: 'modified', additions: 10, deletions: 2, patch: '@@ -1 +1 @@\n-a\n+b' }],
+function fixture({ runs = [greenRun], runsSeq, jobs = [greenJob], heads = [sha], reviews = [], comments = [], commentsError, files = [{ filename: 'godot/ui/hud.gd', status: 'modified', additions: 10, deletions: 2, patch: '@@ -1 +1 @@\n-a\n+b' }],
   approval = { state: 'APPROVED', commit_id: sha }, reviewError, mergeError, mergeResult = { merged: true, sha: 'e'.repeat(40) },
   draft = false, base = 'main', source = repo, state = 'open', auto_merge = null, mergeable = undefined,
   author = 'someone-else', viewer = 'rcbailey12', ref = 'codex/issue-42' } = {}) {
   const calls = [], main = 'd'.repeat(40);
-  let read = 0;
+  let read = 0, runRead = 0;
   return {
     calls,
     run(args, payload) {
@@ -47,10 +47,16 @@ function fixture({ runs = [greenRun], jobs = [greenJob], heads = [sha], reviews 
       }
       if (route === `${prefix}/pulls/42/merge`) return JSON.stringify(mergeResult);
       if (route === `${prefix}/pulls/42/files?per_page=100`) return JSON.stringify([files]);
-      if (route === `${prefix}/issues/42/comments` || route === `${prefix}/issues/42/comments?per_page=100`) return payload ? '{}' : JSON.stringify([comments]);
+      if (route === `${prefix}/issues/42/comments` || route === `${prefix}/issues/42/comments?per_page=100`) {
+        if (!payload && commentsError) throw new Error(commentsError);
+        return payload ? '{}' : JSON.stringify([comments]);
+      }
       if (route === `${prefix}/commits/main`) return JSON.stringify({ sha: main });
       if (route.startsWith(`${prefix}/actions/workflows/main_checks.yml/runs?`)) return JSON.stringify({ workflow_runs: [{ id: 9, event: 'push', head_branch: 'main', head_sha: main, status: 'completed', conclusion: 'success' }] });
-      if (route === `${prefix}/actions/workflows/checks.yml/runs?head_sha=${sha}&branch=${encodeURIComponent(ref)}&per_page=1`) return JSON.stringify({ workflow_runs: runs });
+      if (route === `${prefix}/actions/workflows/checks.yml/runs?head_sha=${sha}&branch=${encodeURIComponent(ref)}&per_page=1`) {
+        const curRuns = runsSeq ? runsSeq[Math.min(runRead++, runsSeq.length - 1)] : runs;
+        return JSON.stringify({ workflow_runs: curRuns });
+      }
       if (route === `${prefix}/actions/runs/7/attempts/2/jobs?per_page=100`) return JSON.stringify([{ jobs }]);
       throw new Error(`Unexpected gh call ${args.join(' ')}`);
     },
@@ -256,22 +262,58 @@ for (const heads of [[next], [sha, next], [sha, sha, next], [sha, sha, sha, next
   assert.deepEqual(reviewWrites.map(w => w.payload.event), ['APPROVE', 'COMMENT']);
   assert.ok(self422.calls.some(c => c.args[4] === 'PUT' && c.args[5] === `${prefix}/pulls/42/merge`));
 
-  // Own PR without required verdicts, or with mergeable=false, or with standing FIX_FIRST never invokes PUT /merge.
-  for (const [label, opts] of [
-    ['missing verdict', { mergeable: true, comments: [] }],
-    ['merge conflict', { mergeable: false, comments: [opusPass] }],
-    ['standing FIX_FIRST', { mergeable: true, comments: [opusPass, ownerPost(`<!-- vs-verdict reviewer=neon round=1 verdict=FIX_FIRST at=${sha} -->`, '2026-12-27T07:00:00Z')] }],
-    ['chair hold', { mergeable: true, comments: [opusPass, ownerPost(`<!-- vs-chair action=hold round=1 at=${sha} -->`, '2026-12-27T07:00:00Z')] }],
+  // Own PR when held, missing a verdict, on verdict read failure, or when a rerun starts right before PUT /merge:
+  // stops BOTH direct PUT /merge AND gh pr merge --auto --squash (never falls through to --auto).
+  for (const [label, opts, errRe] of [
+    ['missing verdict', { mergeable: true, comments: [] }, /needs 1 non-author CODE PASS/],
+    ['standing FIX_FIRST', { mergeable: true, comments: [opusPass, ownerPost(`<!-- vs-verdict reviewer=neon round=1 verdict=FIX_FIRST at=${sha} -->`, '2026-12-27T07:00:00Z')] }, /standing hold: neon FIX FIRST/],
+    ['chair hold', { mergeable: true, comments: [opusPass, ownerPost(`<!-- vs-chair action=hold round=1 at=${sha} -->`, '2026-12-27T07:00:00Z')] }, /Board Chair holds this PR/],
+    ['verdict read failure', { mergeable: true, commentsError: 'HTTP 502 Bad Gateway' }, /HTTP 502 Bad Gateway/],
+    ['newly started rerun before PUT', { mergeable: true, comments: [opusPass], runsSeq: [[greenRun], [{ ...greenRun, status: 'in_progress', conclusion: null }]] }, /All checks is pending/],
   ]) {
     const blocked = fixture({ author: 'rcbailey12', approval: { state: 'COMMENTED', commit_id: sha }, ...opts });
-    postVerdict(input, blocked.run);
+    assert.throws(() => postVerdict(input, blocked.run), errRe, `must refuse on ${label}`);
     assert.ok(!blocked.calls.some(c => c.args[5] === `${prefix}/pulls/42/merge`), `PUT /merge must not fire on ${label}`);
+    assert.ok(!blocked.calls.some(c => c.args[0] === 'pr'), `gh pr merge --auto must not fire on ${label}`);
+  }
+  // Merge conflict (mergeable=false) never calls PUT /merge.
+  {
+    const conflict = fixture({ author: 'rcbailey12', approval: { state: 'COMMENTED', commit_id: sha }, mergeable: false, comments: [opusPass] });
+    postVerdict(input, conflict.run);
+    assert.ok(!conflict.calls.some(c => c.args[5] === `${prefix}/pulls/42/merge`), 'PUT /merge must not fire on merge conflict');
   }
 
-  // --dry-run writes nothing at all.
+  // Case-insensitive owner login matching ('Rcbailey12') for verdicts, holds, chair tags, allow_size, and CHANGES_REQUESTED.
+  {
+    const mixedPost = (body, at = '2026-12-27T08:00:00Z') => ({ user: { login: 'Rcbailey12' }, created_at: at, body });
+    const mixedChairHold = mixedPost(`Wait.\n\n<!-- vs-chair action=hold round=1 at=${sha} -->`);
+    assert.equal(round4ChairGate([mixedChairHold], [], sha).held, true, 'mixed-case Rcbailey12 vs-chair hold sets held=true');
+    assert.deepEqual([...verdictsAt([mixedPost(`<!-- vs-verdict reviewer=opus round=1 verdict=CODE_PASS at=${sha} -->`)], sha)], [['claude', 'CODE PASS']]);
+    assert.deepEqual([...looseAt([mixedPost(`<!-- vs-hold reviewer=codex at=${sha} -->`)], [sha])], [['codex', 'HOLD']]);
+    assert.equal(chairAllowsSize([mixedPost('<!-- vs-chair action=allow_size -->')], sha, 42), true, 'mixed-case Rcbailey12 allow_size works');
+    const mixedVeto = fixture({ reviews: [{ user: { login: 'Rcbailey12' }, state: 'CHANGES_REQUESTED' }] });
+    assert.match(postVerdict(input, mixedVeto.run), /Board has requested changes/);
+  }
+
+  // Strict exact reviewer seat/alias matching + fence-safe HTML comment tracking.
+  {
+    assert.deepEqual([...verdictsAt([ownerPost(`<!-- vs-verdict reviewer=unknown-codex round=1 verdict=CODE_PASS at=${sha} -->`)], sha)], [], 'unknown-codex rejected in vs-verdict');
+    assert.deepEqual([...looseAt([ownerPost(`<!-- vs-hold reviewer=unknown-codex at=${sha} -->`)], [sha])], [], 'unknown-codex rejected in vs-hold');
+    for (const fence of ['```html\n<!-- example opener\n```', '~~~html\n<!-- example opener\n~~~']) {
+      const body = `${fence}\n\n<!-- vs-verdict reviewer=opus round=1 verdict=CODE_PASS at=${sha} -->`;
+      assert.deepEqual([...verdictsAt([ownerPost(body)], sha)], [['claude', 'CODE PASS']], 'lone <!-- inside closed fence does not drop valid tag');
+    }
+    const openAfterFence = `\`\`\`html\n<!-- inside\n\`\`\`\n<!-- still open\n<!-- vs-verdict reviewer=opus round=1 verdict=CODE_PASS at=${sha} -->`;
+    assert.deepEqual([...verdictsAt([ownerPost(openAfterFence)], sha)], [], 'open <!-- outside fence still drops tag');
+  }
+
+  // --dry-run writes nothing at all (and refuses cleanly when required verdicts are unmet).
   const dry = fixture({ author: 'rcbailey12', mergeable: true, comments: [opusPass] });
   assert.match(postVerdict({ ...input, dryRun: true }, dry.run), /^Dry run: .*REST squash merge\. Nothing was posted\.$/);
   assert.ok(!dry.calls.some(c => c.payload || c.args[0] === 'pr'), 'dry-run never writes to GitHub');
+  const dryUnmet = fixture({ author: 'rcbailey12', mergeable: true, comments: [] });
+  assert.throws(() => postVerdict({ ...input, dryRun: true }, dryUnmet.run), /Dry run: would refuse to merge/);
+  assert.ok(!dryUnmet.calls.some(c => c.payload || c.args[0] === 'pr'), 'dry-run refusal never writes to GitHub');
 }
 
 console.log('PASS review verdict smoke (Neon PASS and FIX FIRST, approvals, pending checks, holds, stale head, PR-wide allow_size, round4ChairGate, A3b machine tags & own-PR REST merge, API errors)');

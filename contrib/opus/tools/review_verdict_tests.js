@@ -73,6 +73,7 @@ function makeShim({ headSha = SHA, state = 'open', draft = false, baseRef = 'mai
     }
     if (args[0] === 'api' && /\/reviews$/.test(route || '') && live.reviewsUnreadable) throw new Error('HTTP 502');
     if (args[0] === 'api' && /\/reviews$/.test(route || '')) return JSON.stringify([[...reviews, ...live.reviews ?? []], approved, live.later ?? []]);
+    if (args[0] === 'api' && /\/comments$/.test(route || '') && live.commentsUnreadable) throw new Error('HTTP 502');
     if (args[0] === 'api' && /\/comments$/.test(route || '')) return JSON.stringify([comments.slice(0, 1), [...comments.slice(1), ...live.comments ?? []]]);
     if (args[0] === 'api' && /\/files\?per_page=100$/.test(route || '')) return JSON.stringify([files]);
     if (args[0] === 'api' && /\/compare\/[a-f0-9]{40}\.\.\.main$/.test(route || '')) return JSON.stringify({ status: baseStatus });
@@ -81,7 +82,8 @@ function makeShim({ headSha = SHA, state = 'open', draft = false, baseRef = 'mai
     if (args[0] === 'api' && /\/compare\/[a-f0-9]{40}\.\.\.[a-f0-9]{40}$/.test(route || '')) return JSON.stringify(sinceGreen);
     if (args[0] === 'api' && /\/workflows\/checks\.yml\/runs/.test(route || '')) {
       const now = live.green ?? next(greens);
-      return JSON.stringify({ workflow_runs: now ? [{ id: 1, run_attempt: 1, head_sha: headSha, status: 'completed', conclusion: now === true ? 'success' : now }] : [] });
+      const pending = ['in_progress', 'queued'].includes(now);
+      return JSON.stringify({ workflow_runs: now ? [{ id: 1, run_attempt: 1, head_sha: headSha, status: pending ? now : 'completed', conclusion: pending ? null : now === true ? 'success' : now }] : [] });
     }
     if (args[0] === 'api' && /\/actions\/runs\/\d+\/attempts\//.test(route || '')) {
       return JSON.stringify([{ jobs: [{ name: 'All checks', head_sha: headSha, status: 'completed', conclusion: 'success' }] }]);
@@ -207,16 +209,28 @@ for (const c of CASES) run(c);
   // Non-self-approve HTTP 422 on someone else's PR still refuses.
   const other422 = post({ author: 'someone', reviewError: 'gh: Unprocessable Entity (HTTP 422)', mergeable: true, comments: [astraPass] });
   same('non-self-approve HTTP 422 still refuses', [other422.restMerge, /HTTP 422/.test(other422.said)], [false, true]);
-  // Own PR with Tier 2 rules file needs TWO non-author families; one pass does NOT invoke REST PUT /merge.
+  // Own PR with Tier 2 rules file needs TWO non-author families; one pass stops BOTH REST PUT /merge and gh pr merge --auto.
   const rulesFiles = [{ filename: 'godot/rules/rules.gd', status: 'modified', additions: 5, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' }];
   const tier2One = post({ author: 'rcbailey12', mergeable: true, files: rulesFiles, comments: [astraPass] });
-  same('own Tier 2 PR with only one pass does not REST merge', [tier2One.restMerge, tier2One.merge], [false, true]);
+  same('own Tier 2 PR with only one pass stops BOTH REST merge and auto-merge', [tier2One.restMerge, tier2One.merge, /needs 2 non-author CODE PASS/.test(tier2One.said)], [false, false, true]);
   const neonPass = { user: { login: 'rcbailey12' }, created_at: '2026-12-30T01:30:00Z', body: `Neon blind review R1: CODE PASS at ${SHA}\n\n${tagLine('neon', 1, 'CODE_PASS', SHA)}` };
   const tier2Two = post({ author: 'rcbailey12', mergeable: true, files: rulesFiles, comments: [astraPass, neonPass] });
   same('own Tier 2 PR with two non-author passes executes REST merge', [tier2Two.restMerge, tier2Two.merge], [true, false]);
-  // dryRun writes nothing at all.
+  // Missing verdict, explicit Chair hold, verdict read failure, or newly started rerun stops BOTH PUT /merge AND gh pr merge --auto.
+  for (const [label, opts, re] of [
+    ['missing verdict', { mergeable: true, comments: [] }, /needs 1 non-author CODE PASS/],
+    ['explicit Chair hold', { mergeable: true, comments: [astraPass, { user: { login: 'Rcbailey12' }, created_at: '2026-12-30T03:00:00Z', body: chairTag('hold', 1, SHA) }] }, /Board Chair holds this PR/],
+    ['verdict read failure', { mergeable: true, live: { commentsUnreadable: true } }, /HTTP 502/],
+    ['newly started rerun right before PUT', { mergeable: true, comments: [astraPass], greens: [true, 'in_progress'] }, /All checks is pending/],
+  ]) {
+    const stopped = post({ author: 'rcbailey12', ...opts });
+    same('own PR stops BOTH merge paths on ' + label, [stopped.restMerge, stopped.merge, re.test(stopped.said)], [false, false, true]);
+  }
+  // dryRun writes nothing at all (and refuses when unmet).
   const dry = post({ author: 'rcbailey12', mergeable: true, comments: [astraPass] }, { ...order, dryRun: true });
   same('dryRun writes nothing to GitHub', [dry.events, dry.restMerge, dry.merge, /^Dry run: .*REST squash merge\. Nothing was posted\.$/.test(dry.said)], [[], false, false, true]);
+  const dryBlocked = post({ author: 'rcbailey12', mergeable: true, comments: [] }, { ...order, dryRun: true });
+  same('dryRun refuses cleanly when verdicts unmet', [dryBlocked.events, dryBlocked.restMerge, dryBlocked.merge, /^threw Dry run: would refuse to merge/.test(dryBlocked.said)], [[], false, false, true]);
 }
 
 // Argument validation & FIX FIRST with auto-merge enabled.
@@ -411,13 +425,20 @@ for (const args of [carry, { ...merge, receipt }, { ...merge, receipt, signoff: 
   const good = tagLine('astra', 2, 'CODE_PASS', OLD);
   const fix = tagLine('astra', 2, 'FIX_FIRST', OLD);
   for (const bad of [
-    good.replace('astra', 'muse'), good.replace('astra', 'artoo'), good.replace(OLD, OLD.slice(1)),
+    good.replace('astra', 'muse'), good.replace('astra', 'artoo'), good.replace('astra', 'unknown-codex'),
+    good.replace(OLD, OLD.slice(1)),
     good.replace(OLD, OLD.toUpperCase()), good.replace('=2', '=0'), good.replace('CODE_PASS', 'CODE PASS'),
     good.replace('CODE_PASS', 'code_pass'), '> ' + good, '`' + good + '`', good + ' x', '    ' + good,
     '```\n' + good + '\n```', '```\n' + fix + '\n```', '<!-- open\n' + good, '<!-- open\n' + fix,
   ]) {
     same('malformed/fenced tag rejected: ' + bad.slice(0, 70), [splitTag(bad.split('\n')).tag, at(bad)], [null, []]);
   }
+  same('vs-hold rejects substring seat name unknown-codex', [...looseAt([said(holdTag('unknown-codex', OLD))], [OLD])], []);
+  same('vs-hold rejects hyphenated alias gemini-neon', [...looseAt([said(holdTag('gemini-neon', OLD))], [OLD])], []);
+  // Mixed-case owner login ('Rcbailey12') matches identically to 'rcbailey12'.
+  same('mixed-case owner login Rcbailey12 verdict parsed', [...verdictsAt([said(good, 'Rcbailey12')], OLD)], [['codex', 'CODE PASS']]);
+  same('mixed-case owner login Rcbailey12 vs-hold parsed', [...looseAt([said(holdTag('codex', OLD), 'Rcbailey12')], [OLD])], [['codex', 'HOLD']]);
+  same('mixed-case owner login Rcbailey12 vs-chair hold sets held=true', round4ChairGate([said(chairTag('hold', 1, OLD), 'Rcbailey12')], [], OLD).held, true);
   same('tag not on last non-empty line rejected', splitTag([good, 'More.']).tag, null);
 
   // Code fences (open vs closed) & open HTML comments.
@@ -427,6 +448,9 @@ for (const args of [carry, { ...merge, receipt }, { ...merge, receipt, signoff: 
     ['an open fence in a quote', '> ~~~\n> x', true], ['a fence that opens after a hidden one', '<!--\n```\n-->\n```', true],
     ['an open HTML comment', '<!-- notes\nmore', true],
     ['a closed fence', '```\nx\n```', false], ['a closed fence in a quote', '> ```\n> x\n> ```', false],
+    ['a closed backtick fence containing lone <!--', '```html\n<!-- example opener\n```', false],
+    ['a closed tilde fence containing lone <!--', '~~~html\n<!-- example opener\n~~~', false],
+    ['an open <!-- after a closed fence', '```\nx\n```\n<!-- still open', true],
     ['a closed HTML comment', '<!-- note -->', false], ['code span with comment opener', 'Checked `<!--` handling.', false],
   ]) {
     const lines = above.split('\n');
@@ -601,28 +625,39 @@ for (const args of [carry, { ...merge, receipt }, { ...merge, receipt, signoff: 
   }
 
   // Bundle A3b (issue 5353): disjoint bookkeeping/docs main advance tolerance in postBatch!
-  for (const okPath of ['HANDOFF.md', 'contrib/opus/LOOP.md', 'contrib/opus/FINDINGS.md', 'contrib/opus/loop/2027-01-01.md', 'contrib/opus/findings/R605.md', 'docs/REVIEW_PROTOCOL.md', 'contrib/astra/pods/PITCH_LEDGER.md']) {
+  for (const okPath of ['HANDOFF.md', 'contrib/opus/LOOP.md', 'contrib/opus/FINDINGS.md', 'contrib/opus/loop/2027-01-01.md', 'contrib/opus/findings/R605.md', 'docs/REVIEW_PROTOCOL.md', 'docs/notes.txt', 'contrib/astra/pods/PITCH_LEDGER.md']) {
     same('isDisjointBookkeeping accepts ' + okPath, isDisjointBookkeeping(okPath), true);
   }
-  for (const codePath of ['godot/rules/rules.gd', 'tools/pc/review_verdict.js', 'contrib/opus/tools/waiting_work.js', '.github/workflows/checks.yml', 'HANDOFF.md.js']) {
+  for (const codePath of ['godot/rules/rules.gd', 'tools/pc/review_verdict.js', 'contrib/opus/tools/waiting_work.js', '.github/workflows/checks.yml', 'HANDOFF.md.js', 'docs/script.js', 'docs/archive/browser_probes/probe.py', 'docs/run.sh', 'docs/tool.bat', 'docs/check.gd', 'docs/../tools/x.md']) {
     same('isDisjointBookkeeping rejects ' + codePath, isDisjointBookkeeping(codePath), false);
   }
   // 1) Preflight ran on an older main B1, and main advanced to TIP with ONLY disjoint bookkeeping/docs -> batch SUCCEEDS!
   const OLD_MAIN = 'f'.repeat(40);
   batch('tolerates preflight base behind main by disjoint bookkeeping commit', w => {
     w.preflight = ({ pr }) => ({ ok: true, rows: [], base: pr === '2' ? OLD_MAIN : TIP });
-    w.compares[`${OLD_MAIN}...${TIP}`] = { status: 'ahead', files: [{ filename: 'HANDOFF.md' }, { filename: 'contrib/opus/LOOP.md' }, { filename: 'docs/notes.md' }] };
+    w.compares[`${OLD_MAIN}...${TIP}`] = { status: 'ahead', files: [{ filename: 'HANDOFF.md' }, { filename: 'contrib/opus/LOOP.md' }, { filename: 'docs/notes.md' }, { filename: 'docs/new.md', previous_filename: 'docs/old.md', status: 'renamed' }] };
   }, [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) });
   // 2) Preflight base behind main by an OVERLAPPING docs file -> STILL REFUSED!
   batch('refuses preflight base behind main by overlapping docs file', both(all('0A'), w => {
     w.preflight = ({ pr }) => ({ ok: true, rows: [], base: pr === '2' ? OLD_MAIN : TIP });
     w.compares[`${OLD_MAIN}...${TIP}`] = { status: 'ahead', files: [{ filename: 'docs/f1.md' }] };
   }), [1, 2], /PR 2 preflight: it ran on main at f{40}, and main is at d{40}/);
-  // 3) Preflight base behind main by a code file or renamed code->doc file -> STILL REFUSED!
+  // 3) Preflight base behind main by executable under docs/ or renamed code->doc file -> STILL REFUSED!
+  batch('refuses preflight base behind main by docs/script.js', w => {
+    w.preflight = ({ pr }) => ({ ok: true, rows: [], base: OLD_MAIN });
+    w.compares[`${OLD_MAIN}...${TIP}`] = { status: 'ahead', files: [{ filename: 'docs/script.js' }] };
+  }, [1, 2], /PR 1 preflight: it ran on main at f{40}/);
+  batch('refuses preflight base behind main by docs/script.js renamed to docs/new.md', w => {
+    w.preflight = ({ pr }) => ({ ok: true, rows: [], base: OLD_MAIN });
+    w.compares[`${OLD_MAIN}...${TIP}`] = { status: 'ahead', files: [{ filename: 'docs/new.md', previous_filename: 'docs/script.js', status: 'renamed' }] };
+  }, [1, 2], /PR 1 preflight: it ran on main at f{40}/);
   batch('refuses preflight base behind main by code renamed to doc', w => {
     w.preflight = ({ pr }) => ({ ok: true, rows: [], base: OLD_MAIN });
     w.compares[`${OLD_MAIN}...${TIP}`] = { status: 'ahead', files: [{ filename: 'docs/x.md', previous_filename: 'tools/x.js' }] };
   }, [1, 2], /PR 1 preflight: it ran on main at f{40}/);
+  same('isBookkeepingAdvance refuses docs/script.js', isBookkeepingAdvance(() => ({ status: 'ahead', files: [{ filename: 'docs/script.js' }] }), OLD_MAIN, TIP), false);
+  same('isBookkeepingAdvance refuses rename docs/script.js -> docs/new.md', isBookkeepingAdvance(() => ({ status: 'ahead', files: [{ filename: 'docs/new.md', previous_filename: 'docs/script.js', status: 'renamed' }] }), OLD_MAIN, TIP), false);
+  same('isBookkeepingAdvance refuses renamed file without previous_filename', isBookkeepingAdvance(() => ({ status: 'ahead', files: [{ filename: 'docs/new.md', status: 'renamed' }] }), OLD_MAIN, TIP), false);
   // 4) Disjoint bookkeeping commit lands on main BETWEEN PR 1 and PR 2 -> batch TOLERATES and merges all 3!
   batch('tolerates disjoint HANDOFF/LOOP bookkeeping commit landing mid-batch', once('wait', (pr, w) => {
     if (w.prs[1].info.merged && !w.prs[2].info.merged) w.land('e', { bookkeepingFiles: ['HANDOFF.md', 'contrib/opus/LOOP.md'] });

@@ -210,7 +210,15 @@ const SHARED = (() => {
     row('Two vs-holds in one comment both hold', { neon: 'hold', codex: 'hold' }, [holdTag('neon') + '\n' + holdTag('astra')]),
     row('vs-hold above CODE_PASS in same comment still holds', { neon: 'hold' }, [holdTag('neon') + '\n\n' + verdictTag('neon', 'CODE_PASS')]),
     row('vs-hold in COMMENTED review of PAST still holds HEAD', { neon: 'hold' }, [{ body: 'Hold.\n\n' + holdTag('neon', PAST), state: 'COMMENTED', on: PAST }]),
-    row('vs-hold with hyphenated alias resolves family', { neon: 'hold' }, [holdTag('gemini-neon', PAST)]),
+    row('vs-hold rejects substring seat name unknown-codex', {}, [holdTag('unknown-codex', PAST)]),
+    row('vs-hold rejects hyphenated alias gemini-neon', {}, [holdTag('gemini-neon', PAST)]),
+    row('vs-verdict rejects substring seat name unknown-codex', {}, [verdictTag('unknown-codex', 'CODE_PASS', HEAD, 1)]),
+
+    // Case-insensitive owner login matching ('Rcbailey12') for verdicts, holds, and chair tags.
+    row('Mixed-case owner login Rcbailey12 CODE_PASS passes', { neon: 'pass' }, [{ body: tagged('Neon'), who: 'Rcbailey12' }]),
+    row('Mixed-case owner login Rcbailey12 vs-hold holds', { codex: 'hold' }, [{ body: holdTag('codex', PAST), who: 'Rcbailey12' }]),
+    row('Mixed-case owner login Rcbailey12 vs-chair hold sets held=true', { chair: 'hold', neon: 'pass' }, [tagged('Neon'), { body: chairTag('hold', 1, HEAD), who: 'Rcbailey12' }], { held: true, blocked: true }),
+    row('Mixed-case owner login Rcbailey12 vs-chair clear lifts hold', { neon: 'pass' }, [tagged('Neon'), chairTag('hold', 2, PAST), { body: cleared(2, HEAD), who: 'Rcbailey12' }], { held: false, blocked: false }),
 
     // Round 3+ FIX_FIRST telemetry (blocked=true, held=false) vs explicit Chair hold (held=true).
     row('Round 3 FIX_FIRST on PAST is telemetry only when fresh passes land', { neon: 'pass', codex: 'pass' }, [tagged('Astra', 'FIX_FIRST', PAST, 3), tagged('Neon', 'CODE_PASS', HEAD, 4), tagged('Astra', 'CODE_PASS', HEAD, 4)], { held: false, blocked: true }),
@@ -239,6 +247,9 @@ const SHARED = (() => {
     row('Tag after unclosed tilde fence is ignored', {}, ['~~~\ncode\n' + holdTag('neon')]),
     row('Tag inside open HTML comment is ignored', {}, ['<!-- note\n' + holdTag('neon')]),
     row('Tag after closed HTML comment works', { neon: 'pass' }, ['<!-- note -->\n' + verdictTag('neon', 'CODE_PASS')]),
+    row('Lone <!-- inside closed triple-backtick fence does not drop valid tag', { neon: 'pass' }, ['```html\n<!-- example opener\n```\n\n' + verdictTag('neon', 'CODE_PASS')]),
+    row('Lone <!-- inside closed triple-tilde fence does not drop valid tag', { neon: 'pass' }, ['~~~html\n<!-- example opener\n~~~\n\n' + verdictTag('neon', 'CODE_PASS')]),
+    row('Open <!-- after closed fence still drops tag', {}, ['```html\n<!-- ok\n```\n<!-- open\n' + verdictTag('neon', 'CODE_PASS')]),
     row('Tag in blockquote is ignored', {}, ['> ' + holdTag('neon')]),
     row('Tag in inline code span is ignored', {}, ['`' + holdTag('neon') + '`']),
     row('Tag with trailing text on same line is ignored', {}, [verdictTag('neon', 'CODE_PASS') + ' trailing']),
@@ -488,6 +499,9 @@ for above, still_open in (
     (FENCE + '\nx\n    ' + FENCE, True), (FENCE + '\nx\n' + FENCE + 'js', True),
     ('<!--\n' + FENCE + '\n-->\n' + FENCE, True),
     ('<!-- open comment', True),
+    (FENCE + 'html\n<!-- example\n' + FENCE, False),
+    ('~~~html\n<!-- example\n~~~', False),
+    (FENCE + 'html\n<!-- inside\n' + FENCE + '\n<!-- still open', True),
     (FENCE + '\nx\n' + FENCE, False), ('<!-- closed -->', False),
     ('1. ' + FENCE + 'js\n   x\n\n   ' + FENCE, False),
     ('> ' + FENCE + '\n>\n> x\n> ' + FENCE, False),
@@ -507,8 +521,15 @@ for bad in (
     vtag('neon', 'CODE_PASS', SHA[1:]),
     vtag('neon', 'CODE_PASS', SHA, 0),
     '<!-- vs-verdict reviewer=unknown round=1 verdict=CODE_PASS at=' + SHA + ' -->',
+    '<!-- vs-verdict reviewer=unknown-codex round=1 verdict=CODE_PASS at=' + SHA + ' -->',
+    '<!-- vs-hold reviewer=unknown-codex at=' + SHA + ' -->',
 ):
     assert w.split_tag('Notes.\n\n' + bad)[1] is None and w.read_verdict('Notes.\n\n' + bad) is None, bad
+
+# Mixed-case owner login ('Rcbailey12') matches identically to 'rcbailey12' in chair_gate and standing_verdicts.
+assert w.chair_gate(SHA, [note(ctag('hold', 1, SHA), 'Rcbailey12')], []) == (0, True, True)
+assert github([note(passed, 'Rcbailey12')])()['passed_by'] == ['Neon']
+refused(github([note(passed), note(ctag('hold', 1, SHA), 'Rcbailey12')]), 'held at', 'Chair (code')
 
 # Randomized timestamp/edit/review threads: holds use updated_at, passes use created_at; JS checks parity below.
 WORDS = {

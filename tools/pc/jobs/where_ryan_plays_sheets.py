@@ -93,14 +93,16 @@ VOICES = {
 family = lambda seat: VOICES.get(str(seat or '').lower(), seat)
 
 
+OWNER_LOWER = OWNER.lower()
+
+
+def is_owner(login):
+    return isinstance(login, str) and login.lower() == OWNER_LOWER
+
+
 def resolve_voice(raw):
-    low = str(raw or '').lower()
-    if low in VOICES:
-        return VOICES[low]
-    for part in re.split(r'[^a-z]+', low):
-        if part in VOICES:
-            return VOICES[part]
-    return None
+    # Strict exact full authorized seat/alias match only (rejects substring/malformed names like unknown-codex).
+    return VOICES.get(str(raw or '').lower())
 
 
 def one_end(body):
@@ -109,12 +111,7 @@ def one_end(body):
 
 MARK = re.compile(r'((?:[ \t>*+-]|\d+[.)](?=[ \t]))*)(`{3,}(?=[^`]*$)|~{3,})(.*)')
 INLINE_CODE = re.compile(r'(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)')
-COMMENTED = re.compile(
-    r'((?:^[ \t>*+-]*)(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*(?:\n[\s\S]*?)??(?:^[ \t>]*\2[`~]*[ \t]*$|\Z)'
-    r'|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\3(?!`))'
-    r'|^ {0,3}<!--(?:-?>|[\s\S]*?--!?>)|<!--(?:-?>|(?:(?!<!--)[^\n])*?--!?>)',
-    re.M,
-)
+HTML_CLOSE = re.compile(r'--!?>')
 
 VERDICT_TAG = re.compile(
     r'<!-- vs-verdict reviewer=(\w+) round=([1-9]\d*) verdict=(CODE_PASS|PASS|FIX_FIRST|HOLD|BLOCKING|WITHDRAWN) at=([0-9a-f]{40}) -->\s*',
@@ -134,36 +131,55 @@ CHAIR_CLEAR_TAG = re.compile(
 )
 
 
-def uncommented(text, mark=''):
-    end = max(text.rfind('-->') + 3, text.rfind('--!>') + 4)
-    if end <= 0:
-        return text
-    return COMMENTED.sub(lambda m: m[1] or mark, text[:end]) + text[end:]
+def is_blocked_above(above):
+    """True if an unclosed code fence or unclosed HTML comment outside fences/inline code hides what follows.
 
-
-def unclosed(text):
-    """True when a code fence may still be open after this text, so what follows is inside an example."""
+    Closed fenced code blocks (``` and ~~~) ignore any lone `<!--` inside them.
+    """
     fence = lead = ''
-    for line in text.split('\n'):
-        mark = MARK.match(line)
-        if not fence:
+    in_comment = False
+    for line in str(above or '').split('\n'):
+        if fence:
+            mark = MARK.match(line)
+            ends = mark and mark[2].startswith(fence) and not mark[3].strip(' \t')
+            if ends and mark[1] == lead:
+                fence = lead = ''
+                continue
+            if ends or line.strip() and not (line + ' ').startswith(lead):
+                return True
+            continue
+        if not in_comment:
+            mark = MARK.match(line)
             if mark:
                 fence, lead = mark[2], re.sub(r'[^\s>]', ' ', mark[1])
-            continue
-        ends = mark and mark[2].startswith(fence) and not mark[3].strip(' \t')
-        if ends and mark[1] == lead:
-            fence = ''
-        elif ends or line.strip() and not (line + ' ').startswith(lead):
-            return True
-    return bool(fence)
-
-
-def open_html_comment(above):
-    return '<!--' in INLINE_CODE.sub('', uncommented(above, ''))
-
-
-def is_blocked_above(above):
-    return unclosed(above) or unclosed(uncommented(above, '')) or open_html_comment(above)
+                continue
+        pos = 0
+        while pos < len(line):
+            if in_comment:
+                close = HTML_CLOSE.search(line[pos:])
+                if not close:
+                    break
+                pos += close.end()
+                in_comment = False
+            else:
+                rest = line[pos:]
+                open_idx = rest.find('<!--')
+                if open_idx < 0:
+                    break
+                code_m = INLINE_CODE.search(rest)
+                if code_m and code_m.start() < open_idx:
+                    pos += code_m.end()
+                    continue
+                after = rest[open_idx + 4:]
+                if after.startswith('>'):
+                    pos += open_idx + 5
+                    continue
+                if after.startswith('->'):
+                    pos += open_idx + 6
+                    continue
+                pos += open_idx + 4
+                in_comment = True
+    return bool(fence) or in_comment
 
 
 def split_tag(body):
@@ -244,7 +260,7 @@ def chair_gate(sha, comments, reviews):
     """(last_failed_round, blocked, held), mirroring round4ChairGate in review_verdict.js."""
     said, last = [], 0
     notes = [*comments, *(note for note in reviews if note.get('state') not in ('PENDING', 'DISMISSED'))]
-    for note in sorted((note for note in notes if (note.get('user') or {}).get('login') == OWNER), key=on_time):
+    for note in sorted((note for note in notes if is_owner((note.get('user') or {}).get('login'))), key=on_time):
         _, tag, _, tags, _, _ = opened(note.get('body'))
         at = lambda stops: max(on_time(note), note.get('updated_at') or '') if stops else on_time(note)
         for (seat, _, word, commits), turn, commit in tags:
@@ -274,7 +290,7 @@ def standing_verdicts(sha, comments, reviews, own=()):
     said = [(c.get('created_at') or '', c, None) for c in comments] + [(v.get('submitted_at') or '', v, v.get('state')) for v in reviews]
     rows = []
     for at, note, state in said:
-        if (note.get('user') or {}).get('login') == OWNER and state not in ('PENDING', 'DISMISSED'):
+        if is_owner((note.get('user') or {}).get('login')) and state not in ('PENDING', 'DISMISSED'):
             verdicts = read_verdicts(note.get('body'), own)
             if verdicts:
                 for verdict in verdicts:

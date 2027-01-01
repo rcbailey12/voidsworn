@@ -37,10 +37,12 @@ function gh(args, input) {
 // How every approval this helper posts begins.
 const HELPER = new RegExp(`^(?:${[...REVIEWERS.values()].join('|')}) \\(review\\): (?:MERGE|APPROVE) at [a-f0-9]{40}`);
 
+const isOwner = login => typeof login === 'string' && login.toLowerCase() === OWNER;
+
 function approvalHeld(reviews) {
   // The Board and Neon can both post as rcbailey12. Do not overwrite the Board's request for changes. Dismissing that request
   // turns it into DISMISSED, and approving by hand after it lifts it too. An approval from this helper does not.
-  const latest = reviews.findLast(review => review.user?.login === OWNER &&
+  const latest = reviews.findLast(review => isOwner(review.user?.login) &&
     ['APPROVED', 'CHANGES_REQUESTED'].includes(review.state) && !(review.state === 'APPROVED' && HELPER.test(String(review.body || '').trimStart())));
   return latest?.state === 'CHANGES_REQUESTED';
 }
@@ -56,49 +58,62 @@ function approvalHeld(reviews) {
 // are ignored by default and never emit false holds. tools/pc/jobs/where_ryan_plays_sheets.py mirrors these exact rules.
 
 const MARK = /^((?:[ \t>*+-]|\d+[.)](?=[ \t]))*)(`{3,}(?=[^`]*$)|~{3,})([^]*)$/;
-const INLINE_CODE = /(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g;
-const COMMENTED = /((?:^[ \t>*+-]*)(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*(?:\n[^]*?)??(?:^[ \t>]*\2[`~]*[ \t]*$|(?![^]))|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\3(?!`))|^ {0,3}<!--(?:-?>|[^]*?--!?>)|<!--(?:-?>|(?:(?!<!--)[^\n])*?--!?>)/gm;
+const INLINE_CODE_ONE = /(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/;
 
 function normalizeBody(body) {
   return String(body || '').replace(/^\ufeff+/, '').replace(/\r\n?/g, '\n');
 }
 
-function uncommented(text, mark = '') {
-  const end = Math.max(text.lastIndexOf('-->') + 3, text.lastIndexOf('--!>') + 4);
-  if (end <= 0) return text;
-  return text.slice(0, end).replace(COMMENTED, (all, code) => code ?? mark) + text.slice(end);
-}
-
-// True when a code fence may still be open after this text, so that what follows is inside an example.
-function unclosed(text) {
-  let fence;
-  for (const line of text.split('\n')) {
-    const [, lead, mark, more] = MARK.exec(line) ?? [];
-    if (!fence) {
-      if (mark) fence = { mark, lead: lead.replace(/[^\s>]/g, ' ') };
+// Single-pass fence- and comment-aware scanner: returns true if an unclosed code fence (``` or ~~~) or an unclosed
+// HTML comment outside fenced code blocks and inline code spans leaves what follows inside an example or hidden comment.
+// Closed fenced code blocks ignore any lone `<!--` inside them.
+function isBlockedAbove(above) {
+  let fence = null;
+  let inComment = false;
+  for (const line of String(above || '').split('\n')) {
+    if (fence) {
+      const [, lead, mark, more] = MARK.exec(line) ?? [];
+      const ends = mark?.startsWith(fence.mark) && !/[^ \t]/.test(more);
+      if (ends && lead === fence.lead) { fence = null; continue; }
+      if (ends || (line.trim() && !`${line} `.startsWith(fence.lead))) return true;
       continue;
     }
-    const ends = mark?.startsWith(fence.mark) && !/[^ \t]/.test(more);
-    if (ends && lead === fence.lead) fence = undefined;
-    else if (ends || (line.trim() && !`${line} `.startsWith(fence.lead))) return true;
+    if (!inComment) {
+      const [, lead, mark] = MARK.exec(line) ?? [];
+      if (mark) {
+        fence = { mark, lead: lead.replace(/[^\s>]/g, ' ') };
+        continue;
+      }
+    }
+    let pos = 0;
+    while (pos < line.length) {
+      if (inComment) {
+        const close = /--!?>/.exec(line.slice(pos));
+        if (!close) break;
+        pos += close.index + close[0].length;
+        inComment = false;
+      } else {
+        const rest = line.slice(pos);
+        const openIdx = rest.indexOf('<!--');
+        if (openIdx < 0) break;
+        const codeM = INLINE_CODE_ONE.exec(rest);
+        if (codeM && codeM.index < openIdx) {
+          pos += codeM.index + codeM[0].length;
+          continue;
+        }
+        const after = rest.slice(openIdx + 4);
+        if (after.startsWith('>')) { pos += openIdx + 5; continue; }
+        if (after.startsWith('->')) { pos += openIdx + 6; continue; }
+        pos += openIdx + 4;
+        inComment = true;
+      }
+    }
   }
-  return Boolean(fence);
+  return Boolean(fence) || inComment;
 }
 
-function openHtmlComment(above) {
-  return uncommented(above, '').replace(INLINE_CODE, '').includes('<!--');
-}
-
-function isBlockedAbove(above) {
-  return unclosed(above) || unclosed(uncommented(above, '')) || openHtmlComment(above);
-}
-
-function resolveVoice(raw) {
-  const lower = String(raw || '').toLowerCase();
-  if (VOICES.has(lower)) return VOICES.get(lower);
-  const part = lower.split(/[^a-z]+/).find(word => VOICES.has(word));
-  return part ? VOICES.get(part) : null;
-}
+// Strict exact full authorized seat/alias match only (rejects substring/malformed names like unknown-codex).
+const resolveVoice = raw => VOICES.get(String(raw || '').toLowerCase()) ?? null;
 
 const VERDICT_TAG = /^<!-- vs-verdict reviewer=(\w+) round=([1-9]\d*) verdict=(CODE_PASS|PASS|FIX_FIRST|HOLD|BLOCKING|WITHDRAWN) at=([a-f0-9]{40}) -->\s*$/;
 const HOLD_TAG = /^<!-- vs-hold reviewer=([a-zA-Z][\w-]*)(?: round=([1-9]\d*))?(?: at=([a-f0-9]{40}))? -->\s*$/;
@@ -189,7 +204,7 @@ function authorFamilies(branch, named) {
 // What the owner's account said on a PR, in posting order: comments and submitted (non-PENDING, non-DISMISSED) reviews.
 const when = post => post.created_at ?? post.submitted_at ?? '';
 const timeline = (comments, reviews = []) => [...comments, ...reviews.filter(({ state }) => !['PENDING', 'DISMISSED'].includes(state))]
-  .filter(post => post.user?.login === OWNER)
+  .filter(post => isOwner(post.user?.login))
   .sort((a, b) => when(a) < when(b) ? -1 : Number(when(a) > when(b)));
 
 // Stops count from their last edit; passes/clears count from posting time. On a tie, stops come last.
@@ -249,7 +264,7 @@ function round4ChairGate(comments, reviews = [], heads = []) {
 function newest(comments, passCounts, holdCounts, heads) {
   const heard = [], chairs = [];
   for (const post of comments) {
-    if (post.user?.login !== OWNER) continue;
+    if (!isOwner(post.user?.login)) continue;
     const { commit_id: on } = post;
     const { said } = opening(post.body);
     for (const item of said) {
@@ -351,18 +366,20 @@ function checkPasses({ receipt, sha, pr, ref, authors, api, need = 2, what = 'Ca
 const ignoredOnMain = file => typeof file === 'string' &&
   MAIN_IGNORES.some(rule => rule.endsWith('/**') ? file.startsWith(rule.slice(0, -2)) : file === rule);
 
-const BOOKKEEPING_DOC = /^(?:docs\/|contrib\/.+\.md$)/i;
-const isDisjointBookkeeping = file => typeof file === 'string' && (ignoredOnMain(file) || BOOKKEEPING_DOC.test(file));
+const BOOKKEEPING_DOC = /^(?:docs\/.+\.(?:md|txt)|contrib\/.+\.md)$/i;
+const isDisjointBookkeeping = file => typeof file === 'string' && !file.split('/').includes('..') &&
+  (ignoredOnMain(file) || BOOKKEEPING_DOC.test(file));
 
-// True only when `toSha` is strictly ahead of `fromSha`, GitHub lists all changed files (< 300), every changed/renamed file is a
-// bookkeeping/docs path, and none of them overlap with any path in `touched`. Fails closed on any error or code path.
+// True only when `toSha` is strictly ahead of `fromSha`, GitHub lists all changed files (< 300), every changed/renamed file
+// (both previous_filename and filename) is a non-executable bookkeeping/docs path, and none overlap with `touched`.
 function isBookkeepingAdvance(api, fromSha, toSha, touched = new Set()) {
   if (!/^[a-f0-9]{40}$/.test(fromSha || '') || !/^[a-f0-9]{40}$/.test(toSha || '')) return false;
   if (fromSha === toSha) return true;
   try {
     const { status, files } = api(`repos/${REPO}/compare/${fromSha}...${toSha}`);
     if (status !== 'ahead' || !Array.isArray(files) || !files.length || files.length >= 300) return false;
-    const paths = files.flatMap(f => [f.filename, ...f.previous_filename === undefined ? [] : [f.previous_filename]]);
+    if (files.some(f => f.status === 'renamed' && !f.previous_filename)) return false;
+    const paths = files.flatMap(f => f.previous_filename === undefined ? [f.filename] : [f.filename, f.previous_filename]);
     return paths.length > 0 && paths.every(file => isDisjointBookkeeping(file) && !touched.has(file));
   } catch {
     return false;
@@ -620,8 +637,12 @@ function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMai
   let own = isLogin(author) && author === getViewer();
   let [event, state, what, What] = own ? ['COMMENT', 'COMMENTED', 'receipt', 'Receipt'] : ['APPROVE', 'APPROVED', 'approval', 'Approval'];
   if (dryRun) {
-    const direct = !batch && own && green && before.mergeable === true && requiredVerdictsMet({ pr, sha, info: before, api, authorFamily, carried: carries }).ok;
-    return `Dry run: would post ${what} at ${sha} and ${direct ? 'REST squash merge' : 'request squash auto-merge'}. Nothing was posted.`;
+    if (!batch && own && green && before.mergeable === true) {
+      const ready = requiredVerdictsMet({ pr, sha, info: before, api, authorFamily, carried: carries });
+      if (!ready.ok) throw new Error(`Dry run: would refuse to merge (${ready.why}). Nothing was posted.`);
+      return `Dry run: would post ${what} at ${sha} and REST squash merge. Nothing was posted.`;
+    }
+    return `Dry run: would post ${what} at ${sha} and request squash auto-merge. Nothing was posted.`;
   }
 
   const tag = `<!-- review_verdict run ${randomUUID()} -->`;
@@ -631,7 +652,7 @@ function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMai
     if (own) return 'The receipt is only a comment, so it approves nothing.';
     try {
       const ids = approval?.id ? [approval.id] : api(`${pull}/reviews`, ['--paginate', '--slurp']).flat()
-        .filter(review => review.user?.login === OWNER && review.state === 'APPROVED' && String(review.body || '').includes(tag)).map(review => review.id);
+        .filter(review => isOwner(review.user?.login) && review.state === 'APPROVED' && String(review.body || '').includes(tag)).map(review => review.id);
       for (const id of ids) {
         const gone = send('PUT', `${pull}/reviews/${id}/dismissals`, { message: 'review_verdict.js stopped before auto-merge.', event: 'DISMISS' });
         if (gone.state !== 'DISMISSED') throw new Error('GitHub did not confirm it');
@@ -661,10 +682,26 @@ function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMai
   if (approval?.state !== state || approval.commit_id !== sha) stop('GitHub did not confirm it at the reviewed commit.');
 
   let last;
+  let directMerge = null;
   try {
     const after = api(pull);
     if (after.merged && after.head?.sha === sha) return `${own ? 'Receipt posted' : 'Approved'} and already merged at the reviewed commit.`;
     last = recheck();
+    // Bundle A3b (issue 5353): on an own PR eligible for direct REST squash merge, verify required verdicts and re-verify
+    // fresh hosted checks right after posting the receipt and right before PUT /merge. Any missing verdict, hold, verdict
+    // read failure, or newly started rerun stops BOTH PUT /merge and gh pr merge --auto --squash.
+    if (!batch && own && green && last.mergeable === true) {
+      const ready = requiredVerdictsMet({ pr, sha, info: last, api, authorFamily, carried: carries });
+      if (!ready.ok) throw new Error(ready.why);
+      const checksNow = hostedChecks(api, sha, last.head.ref);
+      if (checksNow !== 'green') throw new Error(`All checks is ${checksNow} at ${sha}.`);
+      const issueNum = /issue-(\d+)/.exec(last.head.ref)?.[1];
+      directMerge = {
+        sha,
+        merge_method: 'squash',
+        ...(issueNum ? { commit_message: `Refs #${issueNum}` } : {}),
+      };
+    }
   } catch (error) { stop(error.message); }
   const done = `${own ? 'Receipt posted on an own PR' : 'Approved'} at ${sha}. ${green ? 'All checks green.' : 'All checks not green; GitHub enforces the required check.'}`;
 
@@ -674,20 +711,10 @@ function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMai
       if (landed.merged !== true) throw new Error(landed.message || 'GitHub did not confirm the merge');
       return done;
     }
-    // Bundle A3b (issue 5353): on an own PR with green checks, clean mergeability, and verified required verdicts at head, execute
-    // REST squash merge directly so single-owner PRs never stall in mergeable_state=blocked behind bot review comments.
-    if (own && green && last.mergeable === true) {
-      const ready = requiredVerdictsMet({ pr, sha, info: last, api, authorFamily, carried: carries });
-      if (ready.ok) {
-        const issueNum = /issue-(\d+)/.exec(last.head.ref)?.[1];
-        const landed = send('PUT', `${pull}/merge`, {
-          sha,
-          merge_method: 'squash',
-          ...(issueNum ? { commit_message: `Refs #${issueNum}` } : {}),
-        });
-        if (landed.merged !== true) throw new Error(landed.message || 'GitHub did not confirm the merge');
-        return `${done}\nMerged via REST squash at ${sha}${landed.sha ? ` (squash ${landed.sha})` : ''}.`;
-      }
+    if (directMerge) {
+      const landed = send('PUT', `${pull}/merge`, directMerge);
+      if (landed.merged !== true) throw new Error(landed.message || 'GitHub did not confirm the merge');
+      return `${done}\nMerged via REST squash at ${sha}${landed.sha ? ` (squash ${landed.sha})` : ''}.`;
     }
     const result = run(['pr', 'merge', pr, '--repo', `github.com/${REPO}`, '--auto', '--squash', '--match-head-commit', sha]);
     return `${done}${result ? `\n${result}` : ''}`;
