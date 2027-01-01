@@ -469,10 +469,10 @@ function headStatus(sha, reviews, comments, look, own = []) {
     }
   }
 
-  // The Chair gate can outlast the head that failed. Look across commits only to date that stop.
-  if (round4ChairGate(posts, [], sha).blocked) {
+  // Explicit Chair holds outlast the head that was held. Look across commits only to date that stop.
+  if (round4ChairGate(posts, [], sha).held) {
     const last = newestEdits(code).find(post => [...verdictsAt([post], undefined, own).values()].some(word => word !== 'CODE PASS'));
-    return { reviewed: false, fix: { reason: 'Chair Gate', at: last && changed(last) } };
+    return { reviewed: false, fix: { reason: 'Chair Hold', at: last && changed(last) } };
   }
   const status = codeStatus(code, sha, own);
   fix ??= status.fix ?? lookFix;

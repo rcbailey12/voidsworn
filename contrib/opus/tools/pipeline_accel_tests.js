@@ -141,8 +141,8 @@ function probeLaws(probe) {
     'one pass': { comments: two.slice(1) }, 'one family twice': { comments: [two[0], verdict(95, 'Astra', 1, 'CODE PASS')] },
     'its own family': { comments: [two[0], verdict(95, 'Claude', 1, 'CODE PASS')] }, 'a pass on an older commit': { comments: [two[0], verdict(95, 'Neon', 1, 'CODE PASS', OLD)] },
     'a stranger': { comments: two.map(post => ({ ...post, user: { login: 'someone' } })) }, 'a finding': { comments: [...two, verdict(80, 'Neon', 1, 'FIX FIRST')] },
-    'a Board hold': { comments: [...two, said(80, `Board (review): HOLD at ${HEAD}`)] },
-    'a hold on the whole PR': { comments: [...two, said(80, 'Board (review): HOLD until the picture check is done')] },
+    'a Board hold': { comments: [...two, said(80, `Board (review): HOLD at ${HEAD}\n\n<!-- vs-verdict reviewer=board round=1 verdict=HOLD at=${HEAD} -->`)] },
+    'a hold on the whole PR': { comments: [...two, said(80, 'Board (review): HOLD until the picture check is done\n\n<!-- vs-hold reviewer=board -->')] },
     'an older finding nobody took back': { comments: [verdict(300, 'DeepSeek', 1, 'FIX FIRST', OLD), ...two] }, 'a request for changes': { reviews: [said(80, '', { state: 'CHANGES_REQUESTED', commit_id: HEAD })] },
   };
   only('READY_STALL', { pulls: [late] }, 'the same PR without any of them');
@@ -256,7 +256,7 @@ function probeLaws(probe) {
     assert.ok(text({ pulls }).includes(`, review_debt=${debt}${holds ? ' (per-family queue warning until 10)' : ''}, runner wait`), text({ pulls }));
   }
   // What waits for something else owes nobody a review. A PR whose checks still run, or have not begun, does.
-  assert.deepEqual([debtOf(waits(1)), debtOf(waits(1, { checks: [] })), debtOf(waits(1, { checks: [checks(5)] })), debtOf(waits(1, { mergeable: null })), debtOf(waits(1, { comments: [said(5, 'Board (review): CODE PASS at ' + HEAD)] }))], [2, 2, 2, 2, 2]);
+  assert.deepEqual([debtOf(waits(1)), debtOf(waits(1, { checks: [] })), debtOf(waits(1, { checks: [checks(5)] })), debtOf(waits(1, { mergeable: null })), debtOf(waits(1, { comments: [said(5, `Board (review): CODE PASS at ${HEAD}\n\n<!-- vs-verdict reviewer=board round=1 verdict=CODE_PASS at=${HEAD} -->`)] }))], [2, 2, 2, 2, 2]);
   for (const [why, change] of Object.entries({
     'a draft': { draft: true }, 'red checks': { checks: [checks(5, 'failure')] }, 'cancelled checks': { checks: [checks(5, 'cancelled')] }, 'a conflict': { mergeable: false }, 'not into main': { base: { ref: 'opus/issue-1' } },
     'parked for Ryan': { labels: ['ryan'] }, 'blocked': { labels: ['blocked'] }, 'a finding': { comments: [verdict(9, 'Neon', 1, 'FIX FIRST')] }, 'a finding on the last commit': { comments: [verdict(9, 'Neon', 1, 'FIX FIRST', OLD)] },

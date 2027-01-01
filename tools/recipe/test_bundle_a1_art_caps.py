@@ -187,6 +187,52 @@ class TestLegacyHardCapsRemoved(unittest.TestCase):
         self.assertEqual(len(t), n_tris)
         self.assertIn(str(n_tris), buf.getvalue())
 
+    def test_d22_hybrid_install_no_hard_199999_cap_preserves_ship_and_triangle_integrity(self):
+        d22_path = SHIPS / "d22_hybrid" / "install.py"
+        text = d22_path.read_text(encoding="utf-8")
+        self.assertNotIn("> 199999", text)
+        self.assertIn("rows['game_ship'] != 'd_boss'", text)
+        self.assertIn("lost triangles in the split", text)
+
+        d22 = _load_module("_test_d22_install", d22_path)
+        n_tris = 240_000
+        per_packet = n_tris // len(d22.PACKETS)
+        manifest = {
+            "game_ship": "d_boss",
+            "triangles": n_tris,
+            "objects": {
+                pkt: [{"name": f"obj_{pkt}", "count": [3, per_packet, 0]}]
+                for pkt in d22.PACKETS
+            },
+        }
+        v = np.zeros((3, 3), dtype=np.float32)
+        f = np.zeros((per_packet, 4), dtype=np.int32)
+        f[:, 3] = -1
+        uv = np.zeros((per_packet, 4, 2), dtype=np.float32)
+        e = np.empty((0, 2), dtype=np.int32)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            for pkt in d22.PACKETS:
+                np.savez(tmp_dir / f"{pkt}.npz", V=v, F=f, UV=uv, E=e)
+            (tmp_dir / "D22_23.json").write_text(json.dumps(manifest), encoding="ascii")
+            with patch.object(d22, "HERE", tmp_dir):
+                objs = d22.objects()
+                self.assertEqual(len(objs), len(d22.PACKETS))
+                self.assertEqual(sum(len(o["F"]) for o in objs), n_tris)
+
+                # Wrong game_ship still rejected.
+                bad_ship = dict(manifest, game_ship="h_vanguard")
+                (tmp_dir / "D22_23.json").write_text(json.dumps(bad_ship), encoding="ascii")
+                with self.assertRaisesRegex(ValueError, "not the D22 packet"):
+                    d22.objects()
+
+                # Triangle count integrity mismatch still rejected.
+                bad_tris = dict(manifest, triangles=n_tris + 1)
+                (tmp_dir / "D22_23.json").write_text(json.dumps(bad_tris), encoding="ascii")
+                with self.assertRaisesRegex(ValueError, "lost triangles in the split"):
+                    d22.objects()
+
     def test_debris_scraps_no_max_tris_or_max_bytes_throws(self):
         src_path = VFX / "build_debris_scraps_1362.py"
         text = src_path.read_text(encoding="utf-8")
