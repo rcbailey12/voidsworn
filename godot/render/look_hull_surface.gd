@@ -319,9 +319,10 @@ static func sss_mask_path(mat: Material) -> String:
 	if tex_path.is_empty() or tex_path.contains("::") or tex_path.begins_with("user://"):
 		return ""
 	var cache_key: String = "%s|%s|%s" % [fac, tex_path, m.resource_name]
-	var cached: Variant = m.get_meta(META_SSS_CACHE, null)
-	if cached is Array and (cached as Array).size() == 2 and str((cached as Array)[0]) == cache_key:
-		return str((cached as Array)[1])
+	if m.has_meta(META_SSS_CACHE):
+		var cached: Variant = m.get_meta(META_SSS_CACHE)
+		if cached is Array and (cached as Array).size() == 2 and str((cached as Array)[0]) == cache_key:
+			return str((cached as Array)[1])
 	var resolved: String = ""
 	for cand: String in sss_mask_candidates(m):
 		if _sss_path_exists(cand):
