@@ -14,7 +14,7 @@ const { EventEmitter } = require('events');
 const { killTestChild, killTestPid, onTestChildError, testPidExists } = require('./test_teardown');
 const pc = path.resolve(__dirname, '../../../tools/pc');
 const helper = path.join(pc, 'gpu_slots.js');
-const { Slots: RealSlots, modeFor, weightFor, claimLabel, codeOnlyLane, laneForBuild, admit, transaction, reserveSetupDisk, releaseSetupDisk,
+const { Slots: RealSlots, modeFor, weightFor, claimLabel, codeOnlyLane, laneForBuild, admit, needsFor, transaction, reserveSetupDisk, releaseSetupDisk,
   JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, PEAK_HISTORY_FILE, PEAK_HISTORY_LIMIT, MIN_PEAK_SAMPLES, normalizeBatKey, parsePeakHistory,
   readPeakHistory, recordPeakHistory, lastPeakForBat, checkStagedRamAsk, timingClaimPresent } = require(helper);
 const { fixtureEnv, readings } = require('./gpu_test_fixture');
@@ -317,6 +317,14 @@ async function main() {
   assert.equal(claimLabel('', '', 'blender.exe', '-P "C:\\Ship Tools\\render.py" -- out'), 'render.py');
   assert.equal(claimLabel('', '', 'godot.exe', '--script res://fx/check.gd'), 'check.gd');
   assert.equal(claimLabel('', '', 'job.cmd', ''), 'job.cmd');
+  const pcFacts = require(path.join(pc, 'facts.json'));
+  assert.equal(Object.hasOwn(pcFacts.gpu, 'trellisRamGiB'), false, 'retired trellisRamGiB stays removed from facts.json');
+  assert.equal(pcFacts.ramFloorGb, 8, 'ramFloorGb stays 8 GiB');
+  assert.equal(pcFacts.gpu.defaultRamGiB, 1, 'defaultRamGiB stays 1 GiB');
+  assert.deepEqual(needsFor('Trellis', 1), { ram: 1, vram: 4 }, 'Trellis label uses defaultRamGiB with no legacy special case');
+  assert.deepEqual(needsFor('trellis_job', 1, '0', '0'), { ram: 1, vram: 4 }, 'zero asks on Trellis label take normal defaults');
+  assert.deepEqual(needsFor('Trellis', 2, '6', '8'), { ram: 6, vram: 8 }, 'explicit RAM and VRAM needs still apply');
+  assert.deepEqual(needsFor('blender', 2), { ram: 1, vram: 8 }, 'weighted defaults stay intact');
   await assert.rejects(recovering.step({ ...holder(2), issue: ' ' }), /requires a label/);
   const anonymous = await client(['acquire', recoveryRoot, '', String(process.pid), 'shared'], { JOB_DIR: '' }).result;
   assert.notEqual(anonymous.code, 0); assert.match(anonymous.error, /requires a label/);
