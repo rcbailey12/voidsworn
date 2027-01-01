@@ -6,8 +6,10 @@ changed tile, so it does not count: the rule named on each row has to catch the 
 import importlib.util
 import json
 import shutil
+import struct
 import sys
 import tempfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -164,6 +166,17 @@ def planted(pool, tmp):
     expect('control: measured values are read by name, in any order', lib.faults(measured=True), only=True)
     saved['measured'].update(tilt=saved['measured']['contrast'], contrast=saved['measured']['tilt'])
     expect('8 measured values under the wrong names are caught', lib.faults(measured=True), 'micro_libs.json (contrast, tilt)', only=True)
+
+    # Bundle A1: no 2 MiB file size failure for micro tiles inside godot/.
+    big_lib = Planted(tmp).put(iron, (a, n))
+    big_png = big_lib.dir / f'{iron}_a.png'
+    raw_png = big_png.read_bytes()
+    pad_data = b'telemetry\x00' + (b'X' * (2 * 1024 * 1024 + 4096))
+    pad_chunk = struct.pack('>I', len(pad_data)) + b'tEXt' + pad_data + struct.pack('>I', zlib.crc32(b'tEXt' + pad_data) & 0xffffffff)
+    big_png.write_bytes(raw_png[:-12] + pad_chunk + raw_png[-12:])
+    assert big_png.stat().st_size > 2 * 1024 * 1024
+    entry(big_lib.doc, iron)['files']['a']['sha256'] = M.digest(big_png)
+    expect('9 a valid tile PNG over 2 MiB passes without a size cap fault', big_lib.faults(), only=True)
 
     kits = Path(tempfile.mkdtemp(dir=tmp))
     (kits / 'chorus').mkdir()

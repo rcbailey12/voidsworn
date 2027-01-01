@@ -39,40 +39,44 @@ BANDS = {
 # At 1024 the accepted cloud controls pack entire seams into adjacent pixels.
 # Keep the larger native bake and export limits independent of this calibration.
 SMALL_GRAIN = dict(meridian=.035, sunward=.065, chorus=.080)
+SMALL_GRAIN_SIZE = 1024
 KEYS = ('normal', 'albedo', 'rough')
 FLOORS = {fac: {k: pair[0] for k, pair in zip(KEYS, bands)} for fac, bands in BANDS.items()}
 FLOORS.update({stem: FLOORS[fac] for stem, fac in FACTIONS.items()})
 DEFAULT = dict(FLOORS['meridian'], albedo=.035)
-# Every atlas is measured at this size, whatever the bake's own (a box downsample), so the numbers and the floors mean the
-# same detail at any bake resolution. Nov 20: the same round 10 paint measured 0.063 albedo contrast at the cloud's 1024
-# bake and 0.021 at the PC's 4096, because a few texels of a 4096 atlas are a quarter of the skin a 1024 one covers.
-REF = 1024
+# Reference resolution for direct callers that request a fixed grid (never downsample 4K maps to 1024).
+# Stage 5 measure() evaluates each atlas at its native resolution so 4K warship maps keep their fine detail
+# and small maps stay untouched.
+REF = 2048
 FLOOR_MISS = 'MEASURED FLOOR MISS:'   # its own line, only for a measured ship under a floor (5_paint_bake.bat RECIPE_DETAIL_PILOT)
 VERDICT = re.compile(r'^(PASS detail check|detail check FAIL|OPT-OUT detail check)\b', re.M)
 
 
-def _to_ref(im):
+def _to_ref(im, target=None):
     from PIL import Image
     import numpy as np
     im = im.convert('RGB')
-    if im.size != (REF, REF):
-        im = im.resize((REF, REF), Image.BOX)
+    if target is not None:
+        size = (int(target), int(target)) if isinstance(target, int) else (int(target[0]), int(target[1]))
+        if im.size != size:
+            im = im.resize(size, Image.BOX)
     return np.asarray(im).astype(np.float32) / 255.0
 
 
-def _load(path, native=None):
+def _load(path, native=None, target=None):
     from PIL import Image
     with Image.open(path) as im:
         if native is not None:
             native.append(_native_roughness(im))
-        return _to_ref(im)
+        return _to_ref(im, target=target)
 
 
-def _blend_atlas(name, native=None):
-    """the baked atlas the open blend's materials sample (image `name`), at REF size, or None when the blend has no such
-    image or it holds no pixels. Issue 1517 (Artoo on PR 1521): stage 5 measures the bake it just made, inside the blend
-    stage 7 exports, never a file looked up on disk (the PC's Glasswright and KF1 runs had no atlas files in the job root,
-    and an older export's atlas must never stand in)."""
+def _blend_atlas(name, native=None, target=REF):
+    """the baked atlas the open blend's materials sample (image `name`), at `target` size (default REF for direct
+    callers, or None for native resolution), or None when the blend has no such image or it holds no pixels. Issue 1517
+    (Artoo on PR 1521): stage 5 measures the bake it just made, inside the blend stage 7 exports, never a file looked up
+    on disk (the PC's Glasswright and KF1 runs had no atlas files in the job root, and an older export's atlas must never
+    stand in)."""
     import numpy as np
     import bpy
     from PIL import Image
@@ -88,7 +92,7 @@ def _blend_atlas(name, native=None):
     image = Image.fromarray(np.clip(np.round(a * 255.0), 0, 255).astype(np.uint8))
     if native is not None:
         native.append(_native_roughness(image))
-    return _to_ref(image)
+    return _to_ref(image, target=target)
 
 
 def raster(delta, uv):
@@ -270,6 +274,12 @@ def skin_texels(cell, res, info=None, visible_uvs=None):
     for atlas, t, area in tris:
         if visible_uvs is not None:
             visible_uvs.setdefault(atlas, []).append(t)
+        if isinstance(res, dict):
+            w_res, h_res = res.get(atlas, (REF, REF))
+        elif isinstance(res, (tuple, list)):
+            w_res, h_res = int(res[0]), int(res[1])
+        else:
+            w_res = h_res = int(res)
         n = np.maximum(1, np.round(area * per)).astype(np.int64)
         which = np.repeat(np.arange(len(t)), n)
         r1, r2 = rng.random(len(which)), rng.random(len(which))
@@ -277,9 +287,9 @@ def skin_texels(cell, res, info=None, visible_uvs=None):
         r1[flip], r2[flip] = 1 - r1[flip], 1 - r2[flip]
         tt = t[which]
         p = tt[:, 0] + (tt[:, 1] - tt[:, 0]) * r1[:, None] + (tt[:, 2] - tt[:, 0]) * r2[:, None]
-        col = np.clip((p[:, 0] * res).astype(np.int64), 0, res - 1)
-        row = np.clip(((1.0 - p[:, 1]) * res).astype(np.int64), 0, res - 1)
-        w = np.bincount(row * res + col, weights=(area / n)[which], minlength=res * res).reshape(res, res)
+        col = np.clip((p[:, 0] * w_res).astype(np.int64), 0, w_res - 1)
+        row = np.clip(((1.0 - p[:, 1]) * h_res).astype(np.int64), 0, h_res - 1)
+        w = np.bincount(row * w_res + col, weights=(area / n)[which], minlength=w_res * h_res).reshape(h_res, w_res)
         out[atlas] = out.get(atlas, 0) + w
     return out
 
@@ -298,17 +308,24 @@ def measure(job, cell, r=3, masks=None):
     visible_uvs = {}
     if masks is None:
         try:
-            import bpy  # noqa: F401
+            import bpy
             inside = True
         except ImportError:
             inside = False
         cover = {}
-        texel_idx = skin_texels(cell, REF, cover, visible_uvs) if inside else None
+        atlas_res = {}
+        if inside:
+            for atlas in ('hull', 'parts'):
+                im = bpy.data.images.get('%s_%s_normal' % (cell, atlas)) or bpy.data.images.get('%s_%s_albedo' % (cell, atlas))
+                if im is not None and im.size[0] >= 1 and im.size[1] >= 1:
+                    atlas_res[atlas] = (int(im.size[0]), int(im.size[1]))
+        texel_idx = skin_texels(cell, atlas_res or REF, cover, visible_uvs) if inside else None
     else:
-        inside, texel_idx, cover = 'mask', None, {}
+        inside, texel_idx, cover, atlas_res = 'mask', None, {}, {}
     sums = dict(normal=[], albedo=[], lum=[], rough=[], w=[])
     texels = 0
     grain_by_atlas = {}
+    measured_sizes = {}
     names = ('normal', 'albedo', 'orm')
     for atlas in ('hull', 'parts'):
         if masks is not None:   # the visible skin first: an atlas none of it lands on is skipped, maps or not
@@ -317,8 +334,9 @@ def measure(job, cell, r=3, masks=None):
         elif texel_idx is not None and atlas not in texel_idx:
             continue
         native = []
-        if inside is True:      # inside Blender: the open blend's own baked images, the ones stage 7 exports
-            maps = [_blend_atlas('%s_%s_%s' % (cell, atlas, k), native if k == 'orm' else None) for k in names]
+        if inside is True:      # inside Blender: the open blend's own baked images, at native resolution
+            target = atlas_res.get(atlas)
+            maps = [_blend_atlas('%s_%s_%s' % (cell, atlas, k), native if k == 'orm' else None, target=target) for k in names]
             missing = ['%s_%s_%s' % (cell, atlas, k) for k, m in zip(names, maps) if m is None]
             if missing:
                 raise MissingMap('the visible %s skin has no baked %s in the blend' % (atlas, ', '.join(missing)))
@@ -330,7 +348,12 @@ def measure(job, cell, r=3, masks=None):
                 continue        # no mask and no files: this cell has no such atlas
             if missing:
                 raise MissingMap('the visible %s skin has no %s' % (atlas, ', '.join(missing)))
-            nrm, alb, orm = _load(base + 'normal.png'), _load(base + 'albedo.png'), _load(base + 'orm.png', native)
+            mask_target = (int(masks[atlas].shape[1]), int(masks[atlas].shape[0])) if masks is not None else None
+            nrm = _load(base + 'normal.png', target=mask_target)
+            map_target = mask_target if mask_target is not None else (int(nrm.shape[1]), int(nrm.shape[0]))
+            alb = _load(base + 'albedo.png', target=map_target)
+            orm = _load(base + 'orm.png', native, target=map_target)
+        measured_sizes[atlas] = [int(nrm.shape[1]), int(nrm.shape[0])]
         if masks is not None:
             wt = np.asarray(masks[atlas], dtype=np.float64)
         elif texel_idx is not None:
@@ -340,13 +363,16 @@ def measure(job, cell, r=3, masks=None):
         grain_by_atlas[atlas] = dict(rms=_grain(native[0], wt, visible_uvs.get(atlas)),
                                      size=max(native[0].size))
         sel = np.nonzero(wt > 0)
+        # Scale box radius proportionally to atlas resolution (1024 baseline) so the physical UV window
+        # stays invariant at 2K/4K without downsampling the maps (r=3 at 1024, 6 at 2048, 12 at 4096).
+        r_atlas = max(r, int(round(r * min(nrm.shape[0], nrm.shape[1]) / float(SMALL_GRAIN_SIZE))))
         n = nrm * 2.0 - 1.0
         nl = n / np.maximum(np.linalg.norm(n, axis=2, keepdims=True), 1e-6)
-        avg = _box(nl, r)
+        avg = _box(nl, r_atlas)
         avg /= np.maximum(np.linalg.norm(avg, axis=2, keepdims=True), 1e-6)
         ang = np.degrees(np.arccos(np.clip((nl * avg).sum(2), -1, 1)))
         lum = alb[..., 0] * 0.2126 + alb[..., 1] * 0.7152 + alb[..., 2] * 0.0722
-        la = _box(lum, r)
+        la = _box(lum, r_atlas)
         sums['normal'].append(ang[sel]); sums['albedo'].append(np.abs(lum - la)[sel]); sums['lum'].append(lum[sel])
         sums['rough'].append(orm[..., 1][sel]); sums['w'].append(wt[sel])
         texels += len(sel[0])
@@ -357,6 +383,7 @@ def measure(job, cell, r=3, masks=None):
     mean = lambda x: float((w * x).sum())  # noqa: E731
     rough_mean = mean(cat['rough'])
     return dict(grain_by_atlas=grain_by_atlas, grain=max(a["rms"] for a in grain_by_atlas.values()),
+                measured_sizes=measured_sizes,
                 normal=mean(cat['normal']), albedo=mean(cat['albedo']) / max(1e-4, mean(cat['lum'])),
                 rough=float(np.sqrt(max(0.0, mean((cat['rough'] - rough_mean) ** 2)))), texels=int(texels), from_uvs=inside,
                 covered_share=round(cover['covered'] / max(1, cover['triangles']), 3) if cover else None)
@@ -429,7 +456,7 @@ def main(job, cell, ship_json, masks=None):
     if m:
         # Compare each atlas at its own resolution. Report the worst ratio.
         for a in m['grain_by_atlas'].values():
-            a['limit'] = SMALL_GRAIN.get(faction, bands[-1]) if a['size'] <= REF else bands[-1]
+            a['limit'] = SMALL_GRAIN.get(faction, bands[-1]) if a['size'] <= SMALL_GRAIN_SIZE else bands[-1]
         worst = max(m['grain_by_atlas'].values(), key=lambda a: a['rms'] / a['limit'])
         m['grain'], ceilings['grain'] = worst['rms'], worst['limit']
         if faction == 'meridian':
@@ -437,6 +464,7 @@ def main(job, cell, ship_json, masks=None):
             floors['albedo'] = max(floors['albedo'], min(.10, .60 * m['rough']))
     rec = dict(faction=fac, floors=floors, ceilings=ceilings, opt_out=opt, problem=problem, measured=m)
     high = []
+    warnings = []
     if problem and m is None:
         line, low = 'not measured', list(KEYS)
     elif m is None:
@@ -445,33 +473,36 @@ def main(job, cell, ship_json, masks=None):
     else:
         low = [k for k in KEYS if m[k] < floors[k]]
         high = [k for k in ceilings if m[k] > ceilings[k]]
+        for k in high:
+            warnings.append('WARNING: detail check ceiling (%s %.4f above %.3f guide, R555 warning only)' % (k, m[k], ceilings[k]))
         line = ', '.join('%s %.4f [%.3f to %.3f]' % (label, m[k], floors.get(k, 0), ceilings[k])
                          for k, label in zip(ceilings, ('normal relief deg', 'albedo contrast', 'roughness spread',
                                                        'roughness grain'))) + ', %d texels' % m['texels']
-    misses = low + high
+    # R555: upper ceilings are warnings only and never fail stage 5; only lower floors (or missing maps/skin/setup) fail.
     if problem:
         verdict, msg = 'FAIL', 'detail check FAIL: %s; %s' % (problem, line)
-    elif m and misses and opt and all(('rough' if k == 'grain' else k) in opt.get('channels', KEYS) for k in misses):
+    elif m is None:
+        verdict, msg = 'FAIL', 'detail check FAIL: %s' % line
+    elif low and opt and all(k in opt.get('channels', KEYS) for k in low):
         verdict, msg = 'OPT-OUT', 'OPT-OUT detail check: %s outside band, Ryan %s: "%s"; %s' % (
-            ', '.join(misses), opt['date'], opt['ryan'], line)
-    elif low and not high and m:
+            ', '.join(low), opt['date'], opt['ryan'], line)
+    elif low:
         # The pilot batch file requires this prefix as well as the marker below.
         verdict, msg = 'FAIL', 'detail check FAIL: a flat clay surface (%s under the %s floor): %s' % (
             ', '.join(low), fac or 'default', line)
-    elif misses:
-        reason = ', '.join([k + ' below floor' for k in low] + [k + ' above ceiling' for k in high])
-        verdict, msg = 'FAIL', 'detail check FAIL: %s: %s' % (reason, line)
     else:
         verdict, msg = 'PASS', 'PASS detail check: ' + line
     # Issue 3124 run 2 (Artoo on PR 3143): a pilot may go on past a true floor miss only, never past a check that could not
     # measure (unreadable json, a missing map, no skin, a bad opt-out), which uses the same FAIL prefix. So a measured miss
     # also prints its own marker line, which is not a verdict line (VERDICT does not match it).
-    floor_miss = verdict == 'FAIL' and not problem and m is not None and bool(low) and not high
-    rec.update(low=low, high=high, verdict=verdict, line=msg, floor_miss=floor_miss)
+    floor_miss = verdict == 'FAIL' and not problem and m is not None and bool(low)
+    rec.update(low=low, high=high, warnings=warnings, verdict=verdict, line=msg, floor_miss=floor_miss)
     with open(os.path.join(job, 'detail_check.json'), 'w', encoding='utf-8') as f:
         json.dump(rec, f, indent=1)
     if floor_miss:
         print(FLOOR_MISS + ' ' + ', '.join(low))
+    for w in warnings:
+        print(w)
     print(msg)
     return 1 if verdict == 'FAIL' else 0
 

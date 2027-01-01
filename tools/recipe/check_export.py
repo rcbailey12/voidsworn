@@ -37,8 +37,8 @@
 #   - an Interior Kit V2 export (issue 1743: voidsworn_destruct.interior_kit 2) has a room surface without interior UVs, a painted
 #     room material without the shared trim maps (base colour, ORM, normal, occlusion), or a room off the faction's interior
 #     table in godot/fx/faction_looks.json (R420); interior triangles over INTERIOR_SHARE_MAX of the ship are reported only (rule 3.9).
-#     Look numbers never fail (R555, R556, Ryan Dec 6 2026): a wall over the WALL_MAX value or trim light over the emission area
-#     guide is a WARNING line (judged by eye on the sheet), exit 0.
+#     Look numbers never fail (R555, R556, Ryan Dec 6 2026): a wall over the WALL_MAX value, albedo tint deviation off the
+#     faction table, or trim light over the emission area guide is a WARNING line (judged by eye on the sheet), exit 0.
 #   - a hull or parts map is smaller than its R411 band (hardpoints.map_size, the floor; RULEBOOK 5.18). A map LARGER than the
 #     band passes (R555: bands are minimums, never ceilings). A trim+mask pilot ship (issue 3065: the ship json sets trim_mask,
 #     R554, on V16_37 or I15_11 only: TRIM_MASK_PILOTS; the mark on any other hull fails) is checked for its trim sheet and mask
@@ -473,8 +473,9 @@ def interior_palette(g, out, contract, fac, mats, notes):
     """R420 (Ryan, Nov 22; contrib/opus/plans/global_cohesion_standard.md 6.1): every painted V2 room material names its role
     (interior_role, from the faction's role table, never a kit.py zone colour); no surface but the core carries a constant light;
     the faction guards hold (Chorus: no metal, no glowing bone, no magenta or neon lime; Glasswrights: no metal; Eclipse: no green).
-    R555 (Ryan Dec 6 2026): a wall over the value guide (WALL_MAX) or trim light over the area guide (EMISSION_AREA_MAX) is a
-    look number, so it goes to notes as a WARNING line for the sheet and never fails the export."""
+    R555 (Ryan Dec 6 2026): a wall over the value guide (WALL_MAX), albedo tint deviation off the faction table, or trim light
+    over the area guide (EMISSION_AREA_MAX) is a look number, so it goes to notes as a WARNING line for the sheet and never
+    fails the export."""
     import interior_trim as IT
     probs = []; rows = []
     chorus = fac in ('chorus',); glass = fac in ('ithar', 'glasswright', 'glasswrights'); eclipse = fac in ('deathless', 'eclipse')
@@ -518,8 +519,8 @@ def interior_palette(g, out, contract, fac, mats, notes):
         else:      # the albedo is the table's colour for that role and zone, within the zone shift (and the map's rounding)
             ref = np.array(table['roles'][role], float) * np.array(table.get('zone_tint', {}).get(zone, (1, 1, 1)), float)
             off = np.abs(alb / np.maximum(ref, 1e-6) - 1)
-            if off.max() > IT.TINT_MAX / 2 + .08:
-                probs.append(f'interior palette: {name} ({role}) albedo {np.round(alb, 3).tolist()} is off the faction table {np.round(ref, 3).tolist()}')
+            if off.max() > IT.TINT_MAX / 2 + .08:      # R555: a warning, never a fail
+                notes.append(f'WARNING: interior palette: {name} ({role}) albedo {np.round(alb, 3).tolist()} is off the faction table {np.round(ref, 3).tolist()} (judge by eye)')
         if role != 'core':
             if ef.max() > 0 and emt is None:
                 probs.append(f'interior palette: {name} ({role}) has a constant light; only the core may')

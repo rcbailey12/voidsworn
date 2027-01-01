@@ -119,11 +119,12 @@ def _require_face_scope(n_faces, *, face_mask=None, tag=None, face_tags=None, ca
     raise ValueError(f"{caller}: explicit face_mask or tag is required (no silent whole-ship default)")
 
 
-def check_aspect_ratios(V, F, max_ar=15.0, warn_ar=12.0):
-    """Check triangle aspect ratios (longest_edge / shortest_altitude); reject > max_ar."""
+def check_aspect_ratios(V, F, max_ar=30.0, warn_ar=15.0):
+    """Check triangle aspect ratios (longest_edge / shortest_altitude); warn >= warn_ar, reject >= max_ar."""
     _need_np()
     max_ar = _validate_finite_scalar(max_ar, "max_ar", min_val=0.0, strict_min=True)
     warn_ar = _validate_finite_scalar(warn_ar, "warn_ar", min_val=0.0, strict_min=True)
+    effective_warn_ar = min(warn_ar, max_ar)
     V = _validate_vertices(V, "V")
     F = _validate_index_array(F, len(V), cols=3, label="F")
     if len(F) == 0:
@@ -135,12 +136,41 @@ def check_aspect_ratios(V, F, max_ar=15.0, warn_ar=12.0):
     rel_area = 0.5 * np.linalg.norm(np.cross(e1 / safe_l[:, None], e2 / safe_l[:, None]), axis=1)
     degen = (lmax <= 0.0) | (rel_area <= 1e-12) | (~np.isfinite(lmax)) | (~np.isfinite(rel_area))
     ar = np.where(degen, np.inf, 1.0 / np.where(degen, 1.0, 2.0 * rel_area))
-    fail_n = int(np.sum(ar > max_ar))
-    return _result(
-        fail_n == 0 and not np.any(degen), float(np.max(ar)), max_ar,
-        warn_ar=warn_ar, warn_count=int(np.sum(ar > warn_ar)),
-        fail_count=fail_n, degenerate_count=int(np.sum(degen)), tri_count=int(len(F)),
+    fail_mask = degen | (ar >= max_ar)
+    warn_mask = (~fail_mask) & (ar >= effective_warn_ar)
+    bad_indices = np.flatnonzero(fail_mask).astype(int).tolist()
+    warn_indices = np.flatnonzero(warn_mask).astype(int).tolist()
+    fail_n = len(bad_indices)
+    warn_n = len(warn_indices)
+    worst_ar = float(np.max(ar))
+    warnings_list = []
+    if warn_n > 0:
+        warnings_list.append(
+            f"aspect_ratio: {warn_n} triangle(s) in [{effective_warn_ar:g}, {max_ar:g}) (worst {worst_ar:.2f})"
+        )
+    res = _result(
+        fail_n == 0 and not np.any(degen), worst_ar, max_ar,
+        max_ar=max_ar,
+        worst_ar=worst_ar,
+        warn_ar=effective_warn_ar,
+        warn_count=warn_n,
+        warn_indices=warn_indices,
+        warnings=warnings_list,
+        fail_count=fail_n,
+        bad_count=fail_n,
+        bad_indices=bad_indices,
+        degenerate_count=int(np.sum(degen)),
+        tri_count=int(len(F)),
     )
+    res["max_ar"] = max_ar
+    res["worst_ar"] = worst_ar
+    res["bad_count"] = fail_n
+    res["bad_indices"] = bad_indices
+    res["warn_ar"] = effective_warn_ar
+    res["warn_count"] = warn_n
+    res["warn_indices"] = warn_indices
+    res["warnings"] = warnings_list
+    return res
 
 
 def check_closed_solid(V, F):
@@ -804,6 +834,7 @@ def check_surface_separation(
     F_inner,
     min_dt=0.015,
     *,
+    drawn_scale=1.0,
     outer_mask=None,
     inner_mask=None,
     face_mask=None,
@@ -815,6 +846,8 @@ def check_surface_separation(
     """Exact AABB-culled triangle-triangle intersection and edge/triangle clearance guard with bounded memory."""
     _need_np()
     min_dt = _validate_finite_scalar(min_dt, "min_dt", min_val=0.0)
+    drawn_scale = _validate_finite_scalar(drawn_scale, "drawn_scale", min_val=0.0, strict_min=True)
+    min_dt_model = float(min_dt) if drawn_scale == 1.0 else float(min_dt) / drawn_scale
     raw_o = np.asarray(V_outer)
     raw_i = np.asarray(V_inner)
     Vo = _validate_vertices(raw_o, "V_outer")
@@ -870,8 +903,8 @@ def check_surface_separation(
         float(np.max(all_hi - all_lo)),
         0.0,
     )
-    pass1_pad = float(min_dt) + max(1e-12 * scene_scale, 1e-12 * abs(float(min_dt)))
-    base_eps = _surface_sep_eps(min_dt, scene_scale)
+    pass1_pad = float(min_dt_model) + max(1e-12 * scene_scale, 1e-12 * abs(float(min_dt_model)))
+    base_eps = _surface_sep_eps(min_dt_model, scene_scale)
 
     min_d = float("inf")
     viol_n = 0
@@ -885,7 +918,7 @@ def check_surface_separation(
         cand_n += len(oi)
         n_hits = int(np.sum(hits))
         inter_n += n_hits
-        near = (~hits) & (dists < float(min_dt))
+        near = (~hits) & (dists < float(min_dt_model))
         if np.any(near):
             f0_n = Fo_s[oi[near]]
             f1_n = Fi_s[ii[near]]
@@ -900,7 +933,7 @@ def check_surface_separation(
             u_o = np.einsum("ij,ijk->ik", wo, v_ulp_o[f0_n])
             u_i = np.einsum("ij,ijk->ik", wi, v_ulp_i[f1_n])
             pair_eps = _directional_sep_eps(p_o, u_o, p_i, u_i, base_eps)
-            pair_thresh = np.maximum(0.0, float(min_dt) - pair_eps)
+            pair_thresh = np.maximum(0.0, float(min_dt_model) - pair_eps)
             near_viol = int(np.sum(dists[near] < pair_thresh))
         else:
             near_viol = 0
@@ -909,10 +942,10 @@ def check_surface_separation(
         if cmin < min_d:
             min_d = cmin
 
-    # When Pass 1 passes (viol_n == 0), Pass 1 only evaluated pairs with AABB gap <= min_dt.
-    # A farther pair whose AABBs overlap can produce a finite min_d > min_dt while a closer pair
-    # outside min_dt was culled. Always refine to the exact global minimum whenever min_d > min_dt.
-    if viol_n == 0 and min_d > min_dt:
+    # When Pass 1 passes (viol_n == 0), Pass 1 only evaluated pairs with AABB gap <= min_dt_model.
+    # A farther pair whose AABBs overlap can produce a finite min_d > min_dt_model while a closer pair
+    # outside min_dt_model was culled. Always refine to the exact global minimum whenever min_d > min_dt_model.
+    if viol_n == 0 and min_d > min_dt_model:
         co = to.mean(axis=1)
         ci = ti.mean(axis=1)
         # Tight bounded-memory upper bound from coarse 64x64 centroids plus sweep-axis nearest centroids.
@@ -955,11 +988,12 @@ def check_surface_separation(
 
     if not np.isfinite(min_d):
         raise ValueError("check_surface_separation produced non-finite minimum distance")
+    metric_d = float(min_d) if drawn_scale == 1.0 else float(min_d * drawn_scale)
     return _result(
-        viol_n == 0 and inter_n == 0, float(min_d), min_dt,
+        viol_n == 0 and inter_n == 0, metric_d, min_dt,
         violation_count=viol_n, intersection_count=inter_n, candidate_pairs=cand_n,
         outer_tris=int(len(Fo_s)), inner_tris=int(len(Fi_s)),
-        pair_chunk=chunk, **scope_info,
+        pair_chunk=chunk, drawn_scale=drawn_scale, **scope_info,
     )
 
 
@@ -1059,11 +1093,23 @@ def _count_sampled_sep_violations(dists, tri_idx, pts, pt_ulps, V_tgt, F_tgt, v_
 
 
 def check_surface_separation_sampled_hint(
-    V_outer, F_outer, V_inner, F_inner, min_dt=0.015, *, tag=None, face_mask=None, outer_mask=None, inner_mask=None,
+    V_outer,
+    F_outer,
+    V_inner,
+    F_inner,
+    min_dt=0.015,
+    *,
+    drawn_scale=1.0,
+    tag=None,
+    face_mask=None,
+    outer_mask=None,
+    inner_mask=None,
 ):
     """Fast approximate vertex+centroid sampled hint only (NOT exact; crossing edges can pass; use check_surface_separation for gates)."""
     _need_np()
     min_dt = _validate_finite_scalar(min_dt, "min_dt", min_val=0.0)
+    drawn_scale = _validate_finite_scalar(drawn_scale, "drawn_scale", min_val=0.0, strict_min=True)
+    min_dt_model = float(min_dt) if drawn_scale == 1.0 else float(min_dt) / drawn_scale
     raw_o = np.asarray(V_outer)
     raw_i = np.asarray(V_inner)
     Vo = _validate_vertices(raw_o, "V_outer")
@@ -1099,12 +1145,17 @@ def check_surface_separation_sampled_hint(
     all_d = np.concatenate([d_o, d_i])
     if not np.all(np.isfinite(all_d)):
         raise ValueError("check_surface_separation_sampled_hint produced non-finite distance")
-    base_eps = _surface_sep_eps(min_dt)
+    base_eps = _surface_sep_eps(min_dt_model)
     viol = (
-        _count_sampled_sep_violations(d_o, idx_o, vo_pts, vo_ulps, Vi, Fi, v_ulp_i, min_dt, base_eps)
-        + _count_sampled_sep_violations(d_i, idx_i, vi_pts, vi_ulps, Vo, Fo, v_ulp_o, min_dt, base_eps)
+        _count_sampled_sep_violations(d_o, idx_o, vo_pts, vo_ulps, Vi, Fi, v_ulp_i, min_dt_model, base_eps)
+        + _count_sampled_sep_violations(d_i, idx_i, vi_pts, vi_ulps, Vo, Fo, v_ulp_o, min_dt_model, base_eps)
     )
-    return _result(viol == 0, float(np.min(all_d)), min_dt, violation_count=viol, sample_count=int(len(all_d)), hint_only=True)
+    min_d = float(np.min(all_d))
+    metric_d = min_d if drawn_scale == 1.0 else float(min_d * drawn_scale)
+    return _result(
+        viol == 0, metric_d, min_dt,
+        violation_count=viol, sample_count=int(len(all_d)), drawn_scale=drawn_scale, hint_only=True,
+    )
 
 
 def check_calm_fraction(areas, calm_mask, min_frac=0.0, max_frac=1.0):

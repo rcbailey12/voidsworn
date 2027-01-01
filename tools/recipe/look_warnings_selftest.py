@@ -7,6 +7,7 @@
 #     map_over         maps 4x over the band floor                                        must PASS, "over the ... floor (allowed" line
 #     map_under        maps half the band floor                                           must FAIL "maps under the"
 #     wall_02          the faction's wall colour 0.2 (table and room agree)               must PASS with a WARNING (wall value guide)
+#     tint_off         one room's wall albedo off the faction table (under WALL_MAX)      must PASS with a WARNING (off the faction table)
 #     emission_04      one room's trim light 0.4                                          must PASS with a WARNING (emission guide)
 #     trim_mask        a trim+mask pilot ship (V16_37, ship json trim_mask), maps far     must PASS with its pilot notes
 #                      under the floor, the report naming a sheet and a mask
@@ -134,6 +135,7 @@ try:
     case('map_over', export(os.path.join(base, 'map_over'), size=1024, floor=256), 0, 'over the 256 floor (allowed, R555')
     case('map_under', export(os.path.join(base, 'map_under'), size=128, floor=256), 1, 'maps under the 256 floor')
     case('wall_02', export(os.path.join(base, 'wall_02'), wall=0.2), 0, 'WARNING: interior palette', wall_table=0.2)
+    case('tint_off', export(os.path.join(base, 'tint_off'), wall=0.09), 0, 'is off the faction table')
     case('emission_04', export(os.path.join(base, 'emission_04'), lit=0.4), 0, 'over the faction\'s 0.25 emission guide')
     # R554: the pilot runs on V16_37 and I15_11 only. The fixture is carried under V16_37's name for the pilot cases; the same
     # mark on the fixture's own hull (C19_51) is refused (Artoo on PR 3074)

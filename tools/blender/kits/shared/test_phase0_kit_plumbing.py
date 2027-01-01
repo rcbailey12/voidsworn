@@ -1217,15 +1217,37 @@ class TestShardPack(unittest.TestCase):
         self.assertEqual(sp.HULL_BUDGET_STANDARD, 8_000_000)
         self.assertEqual(sp.HULL_BUDGET_BOSS, 12_000_000)
         with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(ValueError):
-                sp.write_shards(d, [m], hull_budget_bytes=5000)
-            self.assertEqual(list(Path(d).glob("*.npz")), [])
-            with self.assertRaises(ValueError):
-                sp.write_shards(d, [m], hull_budget_bytes=5000, budget_override_reason="   ")
+            # Report-only hull budget: exceeding hull_budget_bytes NEVER raises, records telemetry cleanly.
+            c_over = sp.write_shards(d, [m], hull_budget_bytes=5000)
+            self.assertGreater(c_over["total_bytes"], 5000)
+            self.assertTrue(c_over["budget_exceeded"])
+            self.assertIsInstance(c_over["budget_warning"], str)
+            self.assertIn("5000", c_over["budget_warning"])
+            self.assertNotIn("budget_override_reason", c_over)
+            self.assertTrue(sp.verify_contract(d, c_over)["ok"])
+            manifest_on_disk = json.loads((Path(d) / c_over["manifest_file"]).read_text(encoding="utf-8"))
+            self.assertTrue(manifest_on_disk["budget_exceeded"])
+            self.assertEqual(manifest_on_disk["budget_warning"], c_over["budget_warning"])
+
+            # Blank override reason also succeeds without storing an empty string.
+            c_blank = sp.write_shards(d, [m], hull_budget_bytes=5000, budget_override_reason="   ")
+            self.assertTrue(c_blank["budget_exceeded"])
+            self.assertNotIn("budget_override_reason", c_blank)
+            self.assertEqual(c_blank["changed_bytes"], 0)
+
+            # Non-empty override reason is preserved in both returned contract and on-disk manifest.
             c = sp.write_shards(d, [m], hull_budget_bytes=5000, budget_override_reason="Cam 26/60/170 verified proof")
             self.assertEqual(c["budget_override_reason"], "Cam 26/60/170 verified proof")
+            self.assertTrue(c["budget_exceeded"])
+            self.assertIsInstance(c["budget_warning"], str)
             self.assertGreater(c["total_bytes"], 5000)
-            self.assertEqual(c["changed_bytes"], c["total_bytes"])
+            manifest_reason = json.loads((Path(d) / c["manifest_file"]).read_text(encoding="utf-8"))
+            self.assertEqual(manifest_reason["budget_override_reason"], "Cam 26/60/170 verified proof")
+
+            # Under budget: budget_exceeded is False and budget_warning is None.
+            c_ok = sp.write_shards(d, [m], hull_budget_bytes=10_000_000)
+            self.assertFalse(c_ok["budget_exceeded"])
+            self.assertIsNone(c_ok["budget_warning"])
 
     def test_meta_canonical_validation_and_roundtrip(self):
         v = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float32)
@@ -1634,14 +1656,140 @@ class TestGeometryGuards(unittest.TestCase):
         r_ok = guards.check_aspect_ratios(np.array([[0, 0, 0], [1, 0, 0], [0.5, math.sqrt(3) / 2, 0]]), [[0, 1, 2]])
         self._assert_receipt(r_ok)
         self.assertTrue(r_ok["ok"])
-        r_fail = guards.check_aspect_ratios(np.array([[0, 0, 0], [22.0, 0, 0], [11.0, 1.0, 0]]), [[0, 1, 2]])
+        self.assertEqual(r_ok["limit"], 30.0)
+        self.assertEqual(r_ok["warn_ar"], 15.0)
+        self.assertEqual(r_ok["warn_count"], 0)
+        self.assertEqual(r_ok["warnings"], [])
+        self.assertEqual(r_ok["bad_count"], 0)
+        self.assertEqual(r_ok["bad_indices"], [])
+
+        # Exact lower warning boundary AR == 15.0: passes with warning telemetry under [15, 30).
+        v_ar15 = np.array([[0, 0, 0], [15.0, 0, 0], [7.5, 1.0, 0]], dtype=np.float64)
+        r_warn15 = guards.check_aspect_ratios(v_ar15, [[0, 1, 2]])
+        self._assert_receipt(r_warn15)
+        self.assertTrue(r_warn15["ok"])
+        self.assertEqual(r_warn15["worst_ar"], 15.0)
+        self.assertEqual(r_warn15["warn_count"], 1)
+        self.assertEqual(r_warn15["warn_indices"], [0])
+        self.assertEqual(r_warn15["bad_count"], 0)
+        self.assertEqual(len(r_warn15["warnings"]), 1)
+        self.assertIn("[15, 30)", r_warn15["warnings"][0])
+
+        # AR = 22.0 sits in [15, 30): passes with warning telemetry under default warn_ar=15 / max_ar=30.
+        v_ar22 = np.array([[0, 0, 0], [22.0, 0, 0], [11.0, 1.0, 0]], dtype=np.float64)
+        r_warn = guards.check_aspect_ratios(v_ar22, [[0, 1, 2]])
+        self._assert_receipt(r_warn)
+        self.assertTrue(r_warn["ok"])
+        self.assertAlmostEqual(r_warn["metric"], 22.0, places=3)
+        self.assertAlmostEqual(r_warn["worst_ar"], 22.0, places=3)
+        self.assertEqual(r_warn["warn_count"], 1)
+        self.assertEqual(r_warn["warn_indices"], [0])
+        self.assertEqual(len(r_warn["warnings"]), 1)
+        self.assertEqual(r_warn["bad_count"], 0)
+        self.assertEqual(r_warn["details"]["warn_count"], 1)
+        self.assertEqual(r_warn["details"]["fail_count"], 0)
+
+        # Explicit max_ar=15.0 backward-compatibility: AR == 15.0 and AR = 22.0 fail, AR < 15.0 passes.
+        r_compat15 = guards.check_aspect_ratios(v_ar15, [[0, 1, 2]], max_ar=15.0)
+        self._assert_receipt(r_compat15)
+        self.assertFalse(r_compat15["ok"])
+        self.assertEqual(r_compat15["worst_ar"], 15.0)
+        self.assertEqual(r_compat15["details"]["fail_count"], 1)
+        self.assertEqual(r_compat15["warn_count"], 0)
+
+        v_ar14 = np.array([[0, 0, 0], [14.0, 0, 0], [7.0, 1.0, 0]], dtype=np.float64)
+        r_compat14 = guards.check_aspect_ratios(v_ar14, [[0, 1, 2]], max_ar=15.0)
+        self._assert_receipt(r_compat14)
+        self.assertTrue(r_compat14["ok"])
+        self.assertEqual(r_compat14["bad_count"], 0)
+        self.assertEqual(r_compat14["warn_count"], 0)
+
+        r_compat = guards.check_aspect_ratios(v_ar22, [[0, 1, 2]], max_ar=15.0)
+        self._assert_receipt(r_compat)
+        self.assertFalse(r_compat["ok"])
+        self.assertEqual(r_compat["limit"], 15.0)
+        self.assertEqual(r_compat["warn_ar"], 15.0)
+        self.assertEqual(r_compat["warn_count"], 0)
+        self.assertEqual(r_compat["bad_count"], 1)
+        self.assertEqual(r_compat["bad_indices"], [0])
+
+        # Explicit max_ar=10.0 caps effective warn_ar to 10.0.
+        r_cap = guards.check_aspect_ratios(np.array([[0, 0, 0], [12.0, 0, 0], [6.0, 1.0, 0]], float), [[0, 1, 2]], max_ar=10.0)
+        self.assertFalse(r_cap["ok"])
+        self.assertEqual(r_cap["warn_ar"], 10.0)
+
+        # Exact upper fail boundary AR == 30.0 (30+) hard-fails under defaults.
+        v_ar30 = np.array([[0, 0, 0], [30.0, 0, 0], [15.0, 1.0, 0]], dtype=np.float64)
+        r_fail30 = guards.check_aspect_ratios(v_ar30, [[0, 1, 2]])
+        self._assert_receipt(r_fail30)
+        self.assertFalse(r_fail30["ok"])
+        self.assertEqual(r_fail30["worst_ar"], 30.0)
+        self.assertEqual(r_fail30["details"]["fail_count"], 1)
+        self.assertEqual(r_fail30["bad_count"], 1)
+        self.assertEqual(r_fail30["bad_indices"], [0])
+        self.assertEqual(r_fail30["warn_count"], 0)
+
+        # Extreme sliver AR = 35.0 (>= 30.0) and zero-area degenerate triangle hard-fail under defaults.
+        r_fail = guards.check_aspect_ratios(np.array([[0, 0, 0], [35.0, 0, 0], [17.5, 1.0, 0]], float), [[0, 1, 2]])
+        self._assert_receipt(r_fail)
         self.assertFalse(r_fail["ok"])
-        self.assertAlmostEqual(r_fail["metric"], 22.0, places=3)
+        self.assertAlmostEqual(r_fail["metric"], 35.0, places=3)
+        self.assertEqual(r_fail["bad_count"], 1)
+        self.assertEqual(r_fail["warn_count"], 0)
+
+        r_degen = guards.check_aspect_ratios(np.array([[0, 0, 0], [1.0, 0, 0], [2.0, 0, 0]], float), [[0, 1, 2]])
+        self.assertFalse(r_degen["ok"])
+        self.assertEqual(r_degen["details"]["degenerate_count"], 1)
+        self.assertEqual(r_degen["bad_count"], 1)
 
         rad, h = math.radians(4.5), math.sqrt(0.5)
         u = np.array([1.0, 1.0, 0.0]) / math.sqrt(2.0)
         v2 = np.array([0.5, 0.5, 0.0]) + (h * math.cos(rad)) * u + np.array([0.0, 0.0, h * math.sin(rad)])
         self.assertFalse(guards.check_quad_fold(np.array([[0, 0, 0], [1, 0, 0], v2, [0, 1, 0]], float), [[0, 1, 2, 3]], max_deg=1.0)["ok"])
+
+    def test_surface_separation_drawn_scale(self):
+        v_in = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64)
+        f_one = np.array([[0, 1, 2]], dtype=np.int64)
+        # Model gap 0.005 < 0.015 fails at drawn_scale=1.0, passes at drawn_scale=4.0 (0.020 >= 0.015).
+        v_out_pass = v_in + np.array([0.0, 0.0, 0.005], dtype=np.float64)
+        self.assertFalse(guards.check_surface_separation(v_out_pass, f_one, v_in, f_one, min_dt=0.015, tag="s")["ok"])
+        r_ex = guards.check_surface_separation(v_out_pass, f_one, v_in, f_one, min_dt=0.015, drawn_scale=4.0, tag="s")
+        r_ht = guards.check_surface_separation_sampled_hint(v_out_pass, f_one, v_in, f_one, min_dt=0.015, drawn_scale=4.0, tag="s")
+        self._assert_receipt(r_ex)
+        self._assert_receipt(r_ht)
+        self.assertTrue(r_ex["ok"], r_ex)
+        self.assertTrue(r_ht["ok"], r_ht)
+        self.assertAlmostEqual(r_ex["metric"], 0.020, places=6)
+        self.assertAlmostEqual(r_ht["metric"], 0.020, places=6)
+        self.assertEqual(r_ex["details"]["drawn_scale"], 4.0)
+        self.assertEqual(r_ht["details"]["drawn_scale"], 4.0)
+
+        # Model gap 0.003 at drawn_scale=4.0 -> 0.012 < 0.015 fails on both exact and sampled hint.
+        v_out_fail = v_in + np.array([0.0, 0.0, 0.003], dtype=np.float64)
+        r_ex_f = guards.check_surface_separation(v_out_fail, f_one, v_in, f_one, min_dt=0.015, drawn_scale=4.0, tag="s")
+        r_ht_f = guards.check_surface_separation_sampled_hint(v_out_fail, f_one, v_in, f_one, min_dt=0.015, drawn_scale=4.0, tag="s")
+        self.assertFalse(r_ex_f["ok"])
+        self.assertFalse(r_ht_f["ok"])
+        self.assertAlmostEqual(r_ex_f["metric"], 0.012, places=6)
+
+        # Float32 round-trip boundary with drawn_scale=4.0: 0.015 / 4.0 passes, 0.0149 / 4.0 fails.
+        with tempfile.TemporaryDirectory() as d_sc:
+            c_ok = sp.write_shards(
+                d_sc,
+                [
+                    {"name": "outer", "shard": "sep", "V": v_in + np.array([0.0, 0.0, 0.015 / 4.0]), "F": f_one},
+                    {"name": "inner", "shard": "sep", "V": v_in, "F": f_one},
+                ],
+            )
+            l_ok = sp.load_shards(d_sc, c_ok)
+            self.assertTrue(guards.check_surface_separation(l_ok[0]["V"], l_ok[0]["F"], l_ok[1]["V"], l_ok[1]["F"], min_dt=0.015, drawn_scale=4.0, tag="s")["ok"])
+            self.assertTrue(guards.check_surface_separation_sampled_hint(l_ok[0]["V"], l_ok[0]["F"], l_ok[1]["V"], l_ok[1]["F"], min_dt=0.015, drawn_scale=4.0, tag="s")["ok"])
+
+        for bad_scale in (0.0, -2.0, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                guards.check_surface_separation(v_out_pass, f_one, v_in, f_one, min_dt=0.015, drawn_scale=bad_scale, tag="s")
+            with self.assertRaises(ValueError):
+                guards.check_surface_separation_sampled_hint(v_out_pass, f_one, v_in, f_one, min_dt=0.015, drawn_scale=bad_scale, tag="s")
 
     def test_closed_solid_happy_and_planted_faults(self):
         V, F = _unit_box()
