@@ -326,6 +326,7 @@ function buildChecks(files = fs.readdirSync(__dirname), { noGodot = false } = {}
   add('tools/ci/export_campaign_target_test.js', [], 'normal', 300, false, true); // #4621, #4991: export_campaign refuses live table overwrites and seals scratch/pilot outputs
   add('tools/ci/recipe_batch_exit_code_test.js', [], 'normal', 300, false, true); // #4633, #4991: recipe bats pass --python-exit-code 1 before Blender Python and guard stale audit.json
   add('tools/ci/vfx_manual_bake_safety_test.js'); // #4636, #4991: manual VFX launchers and packers write isolated scratch outputs only
+  add('tools/ci/phase0_kit_plumbing_tests.js', [], 'normal', 300, false, true); // #5325: Stage 3 Phase 0 pure-NumPy shard_pack, geometry_guards, and pbr_layer0 tests
   add(OPUS + 'music_loudness.js', ['--selftest'], 'normal', 300, false, true);
   add(OPUS + 'vfx_bake_quality_lint.js', [], 'normal', 300, true, true); // #3563: anti-stub VFX atlas and manifest lint with SHA-256 burn-down allowlist
   add(OPUS + 'fast_selection_test.js', [], 'normal', 300, false, true); // #946: --fast selects exactly the marked rows plus the gate; a plain run still runs every row
