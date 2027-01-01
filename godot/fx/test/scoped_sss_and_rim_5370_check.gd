@@ -104,6 +104,7 @@ var failures := 0
 var checks := 0
 var logger := ErrorCapture.new()
 var temp_dir := ""
+var _path_tex: Dictionary = {}
 
 
 func _init() -> void:
@@ -120,11 +121,14 @@ func _check(ok: bool, msg: String) -> void:
 
 
 func _tex(col: Color, res_path := "") -> ImageTexture:
+	if not res_path.is_empty() and _path_tex.has(res_path):
+		return _path_tex[res_path] as ImageTexture
 	var img := Image.create(4, 4, false, Image.FORMAT_RGBA8)
 	img.fill(col)
 	var t := ImageTexture.create_from_image(img)
 	if not res_path.is_empty():
 		t.resource_path = res_path
+		_path_tex[res_path] = t
 	return t
 
 
@@ -528,6 +532,10 @@ func _run() -> void:
 	_check_masked_sss()
 	_check_rim_floor()
 	_rm_tree(temp_dir)
+	for tex_item in _path_tex.values():
+		if tex_item is Resource:
+			(tex_item as Resource).resource_path = ""
+	_path_tex.clear()
 	OS.unset_environment(SURF.ENV_STAGE1)
 	OS.unset_environment(SURF.ENV_TOGGLE)
 	OS.unset_environment(SURF.ENV_RIM_FLOOR)

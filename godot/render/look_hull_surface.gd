@@ -268,15 +268,13 @@ static func sss_mask_candidates(mat: Material) -> Array[String]:
 		var role: String = BENT.classify_material_role(m.resource_name, code)
 		if code.is_empty() or not (role in ["hull", "parts"]):
 			return out
-		var tails: Array[String] = []
-		if fac == "chorus":
-			tails = ["_parts_thin.png"] if role == "parts" else ["_hull_thin.png", "_thin.png"]
-		else:
-			tails = ["_parts_sss.png", "_parts_thin.png"] if role == "parts" else ["_hull_sss.png", "_hull_thin.png"]
-		var roots: Array[String] = ["res://assets/ships/%s" % code, "res://gen/ships/%s" % code]
-		for root_dir: String in roots:
-			for tail: String in tails:
-				var cand: String = root_dir.path_join(code + tail)
+		var raw_tails: Array = (["_parts_thin.png"] if role == "parts" else ["_hull_thin.png", "_thin.png"]) if fac == "chorus" \
+			else (["_parts_sss.png", "_parts_thin.png"] if role == "parts" else ["_hull_sss.png", "_hull_thin.png"])
+		var raw_roots: Array = ["res://assets/ships/%s" % code, "res://gen/ships/%s" % code]
+		for root_item in raw_roots:
+			var root_dir: String = str(root_item)
+			for tail_item in raw_tails:
+				var cand: String = root_dir.path_join(code + str(tail_item))
 				if not out.has(cand):
 					out.append(cand)
 		return out
