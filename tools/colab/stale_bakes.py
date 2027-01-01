@@ -19,6 +19,7 @@ Status per ship, most work first:
   PICTURES  only review pictures are stale (render, framing, concept camera, contact sheet): GLB and maps unchanged
   CHECKS    only a check step's file changed: the saved bake is the same model; re-run the checks if wanted
   CURRENT   nothing that feeds it changed
+  DO_NOT_BAKE locked anchor in tools/colab/anchor_pins.json (frozen_do_not_bake or graft_do_not_bake): never rebake
 --prove rebuilds a REBAKE ship at both pins (bake_sheet, then export7) and compares the exports. A difference proves
 the rebake. A match flips it to CURRENT only at the production bake size and samples (--prove-res, --prove-samples);
 the default 512 px / 4 sample proxy can hide map changes, so a proxy match only narrows the follow-up. Needs BLENDER
@@ -130,7 +131,62 @@ REVIEW_SCRIPT = re.compile(KITS + r"/\w+/(render|review)_\w+\.py")
 LOOK = "godot/render/look.gd"
 PAINT_COLORS = SHARED + "/paint_colors.py"
 LIFT_ROW = r'"%s":\s*\{[^}]*"lift":\s*([0-9.]+)'  # as battle_lift in PAINT_COLORS spells it
-RANK = ("CURRENT", "CHECKS", "PICTURES", "REBAKE")
+ANCHOR_PINS = "tools/colab/anchor_pins.json"
+DO_NOT_BAKE_POLICIES = frozenset(("frozen_do_not_bake", "graft_do_not_bake"))
+RANK = ("DO_NOT_BAKE", "CURRENT", "CHECKS", "PICTURES", "REBAKE")
+
+
+def load_anchor_pins(rev=None):
+    """Read tools/colab/anchor_pins.json at rev (when present in git) or from ROOT."""
+    try:
+        text = show(rev, ANCHOR_PINS) if rev is not None else None
+    except subprocess.CalledProcessError:
+        text = None
+    if text is None:
+        path = ROOT / ANCHOR_PINS
+        if not path.is_file():
+            return {}
+        text = path.read_text(encoding="utf-8")
+    data = json.loads(text)
+    pols = data.get("do_not_bake_policies", []) if isinstance(data, dict) else None
+    runner.require(isinstance(data, dict) and isinstance(data.get("anchors"), dict)
+                   and isinstance(pols, list) and all(isinstance(p, str) for p in pols), f"Invalid {ANCHOR_PINS}")
+    return data
+
+
+def do_not_bake_reason(name, rev=None):
+    """Return lock reason when name (runner name or ship code) has a DO_NOT_BAKE policy, else None."""
+    data = load_anchor_pins(rev) if name else {}
+    policies = set(data.get("do_not_bake_policies", ())) | DO_NOT_BAKE_POLICIES
+    for code, entry in data.get("anchors", {}).items():
+        if not isinstance(entry, dict):
+            continue
+        ship_code, runner_name = entry.get("ship_code", code), entry.get("runner_name")
+        if name in {code, ship_code, runner_name} - {None, ""}:
+            policy = entry.get("bake_policy")
+            if policy not in policies:
+                return None
+            label = f", {entry['pass_label']}" if entry.get("pass_label") else ""
+            return f"{ANCHOR_PINS}: {ship_code} ({runner_name or code}) bake_policy={policy}{label}"
+    return None
+
+
+def anchor_pin_mismatches(pins_data, manifest_data):
+    """Return drift lines between anchor_pins.json and godot/assets/ships/manifest.json."""
+    ships = manifest_data.get("ships", {}) if isinstance(manifest_data, dict) else {}
+    anchors = pins_data.get("anchors", {}) if isinstance(pins_data, dict) else {}
+    if not anchors:
+        return [f"{ANCHOR_PINS}: no anchors pinned"]
+    errors = []
+    for code, entry in sorted(anchors.items()):
+        pinned = entry.get("files") if isinstance(entry, dict) else None
+        if code not in ships or not isinstance(pinned, dict) or not pinned:
+            errors.append(f"{code}: missing from ship manifest or empty pin map")
+            continue
+        live = ships[code].get("files", {})
+        errors.extend(f"{code}/{f}: pin {pinned.get(f)} != manifest {live.get(f)}"
+                      for f in sorted(set(pinned) | set(live)) if pinned.get(f) != live.get(f))
+    return errors
 
 
 def kind_of(label):
@@ -577,8 +633,12 @@ def constants_touched(name, pin, target, path, rev_feeds):
 
 
 def judge(name, pin, target):
-    """(status, {kind: changed files}) for one saved ship; kinds are model, pictures and check."""
-    hits = {"model": [], "pictures": [], "check": []}
+    """(status, {kind: changed files}) for one saved ship; kinds are model, pictures, check and policy."""
+    hits = {"model": [], "pictures": [], "check": [], "policy": []}
+    reason = do_not_bake_reason(name, target)
+    if reason:
+        hits["policy"].append(reason)
+        return "DO_NOT_BAKE", hits
     if pin == target:
         return "CURRENT", hits
     if name != "station":
@@ -805,7 +865,7 @@ def prove(name, pin, target, scratch, blender, res, samples):
 
 
 def status_kind(status):
-    return {"REBAKE": "model", "PICTURES": "pictures", "CHECKS": "check"}.get(status, "model")
+    return {"DO_NOT_BAKE": "policy", "REBAKE": "model", "PICTURES": "pictures", "CHECKS": "check"}.get(status, "model")
 
 
 def main(argv=None):
@@ -842,6 +902,9 @@ def main(argv=None):
     for status in ("REBAKE", "PICTURES"):
         ships = sorted({r["ship"] for r in rows if r["status"] == status})
         print(f"{status} ({len(ships)}): " + (",".join(ships) if ships else "none"))
+    dnb = sorted({r["ship"] for r in rows if r["status"] == "DO_NOT_BAKE"})
+    if dnb:
+        print(f"DO_NOT_BAKE ({len(dnb)}): " + ",".join(dnb))
     if args.json:
         Path(args.json).write_text(json.dumps(dict(pin=target, rows=rows), indent=1) + "\n", encoding="utf-8")
     return 0

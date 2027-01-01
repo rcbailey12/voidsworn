@@ -4145,12 +4145,12 @@
    "turrets": 3,
    "files": {
     "E15.glb": {
-     "bytes": 34927976,
-     "sha256": "ddd02f31b4c6cfbb75585ba95a62d64d0bc85aea3a373387b09ad2fcf4a78216"
+     "bytes": 36820396,
+     "sha256": "25df54a29a8bfc791a8e10d700e7e1d6bbc6e14b6376adb54efa805427313180"
     },
     "E15_base.png": {
-     "bytes": 7090728,
-     "sha256": "2c089989e34e5d8064e465ec5aaf2ca87174090c1d5c7be131fe853c98d2d8bb"
+     "bytes": 7602641,
+     "sha256": "b9e51630b2386ef14f444574dfc47b626d04d554f4d0023e58be94497cba4859"
     },
     "E15_glow_emission.jpg": {
      "bytes": 894771,
@@ -4189,12 +4189,12 @@
      "sha256": "c1e09b67b3d4efd158047a975841919f977af4bf08c96b524f8f333cf40bdbaa"
     },
     "E15_normal.png": {
-     "bytes": 1472552,
-     "sha256": "68ee78b4cf7acc13759e9a7d4fc77fb348795c9d9faa41d611876d45e99d1b87"
+     "bytes": 1461475,
+     "sha256": "ab16faba7f5da44edeb181bf31a9fc9c79e8be0e00b60c7ea0ee927df6dac8e4"
     },
     "E15_orm.png": {
-     "bytes": 7750598,
-     "sha256": "a55995999dcb597efd2e30b31d8572229023d6366df543d1a7c2bbad1a000d7b"
+     "bytes": 8495929,
+     "sha256": "f87587310867f1bd9d96f6277cc872b765bebce9c4663746eff3e27ed79ee5c3"
     },
     "E15_parts_base.png": {
      "bytes": 2406152,

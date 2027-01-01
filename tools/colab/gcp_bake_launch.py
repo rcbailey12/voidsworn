@@ -44,6 +44,9 @@ def launch(args, cfg):
     merged = subprocess.run(["git", "merge-base", "--is-ancestor", pin, "origin/main"], cwd=runner.ROOT)
     require(merged.returncode == 0, f"{pin} is not merged into origin/main. If it should be, run git fetch origin main")
     ships = list(runner.select("all", "voidsworn_S10" if args.pilot else args.ships))
+    for ship in ships:
+        why = stale_bakes.do_not_bake_reason(ship, pin)
+        require(not why, f"{ship} is DO_NOT_BAKE ({why}). Locked anchors cannot be bulk-baked")
     for ship in () if args.pilot else ships:  # every saved bake of it must be stale. Only the one-ship pilot goes unchecked
         found = {stale_bakes.judge(ship, old, pin)[0] for _, old, done in map(stale_bakes.parse_run, args.saved) if ship in done}
         require(found == {"REBAKE"}, f"{ship} is not REBAKE in stale_bakes.py (R604). --saved gives {found or 'no bake of it'}. Only --pilot goes without")
