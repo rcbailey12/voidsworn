@@ -672,19 +672,49 @@ class TestShardPack(unittest.TestCase):
             ):
                 with self.assertRaises(ValueError, msg=f"float16 UV/bake attr {uv_attr!r} must be rejected"):
                     sp.write_shards(d, [dict(base, attrs={uv_attr: sp.field_spec(np.zeros((3, 2), dtype=np.float16), "POINT", "float16")})])
-            # Bake position/xyz/vector names and generic multi-component bake_* attributes MUST refuse float16.
+            # Bake position/xyz/vector names, joined unsplit bake*/uv* names, and generic multi-component bake_* attributes
+            # MUST refuse float16 on BOTH write AND load (including CORNER domain).
             for bake3_attr in (
                 "bake_xyz", "bakePosition", "bake_positions", "bake_pos",
                 "bake_point", "bake_points", "bake_origin", "bake_data",
+                "bakepos", "bakexyz", "bakeatlas", "bakedata",
             ):
                 with self.assertRaises(ValueError, msg=f"float16 multi-component bake attr {bake3_attr!r} must be rejected"):
                     sp.write_shards(d, [dict(base, attrs={bake3_attr: sp.field_spec(np.zeros((3, 3), dtype=np.float16), "POINT", "float16")})])
+            for joined_uv_attr in (
+                "bakeuvmap", "bakeduvmap", "bakeuv", "bakepos", "bakexyz", "bakeatlas",
+                "bakeduv", "bakedpos", "bakedxyz", "bakedatlas", "hulluvmap", "hulltexcoord",
+            ):
+                with self.assertRaises(ValueError, msg=f"float16 joined attr {joined_uv_attr!r} (CORNER 2D) must be rejected"):
+                    sp.write_shards(d, [dict(base, attrs={joined_uv_attr: sp.field_spec(np.ones((3, 2), dtype=np.float16), "CORNER", "float16")})])
+                with self.assertRaises(ValueError, msg=f"float16 joined attr {joined_uv_attr!r} (POINT 1D) must be rejected"):
+                    sp.write_shards(d, [dict(base, attrs={joined_uv_attr: sp.field_spec(np.ones(3, dtype=np.float16), "POINT", "float16")})])
+                # Planted fault on load: tamper a valid float32 shard to store float16 for joined bake/uv attr -> load_shard MUST reject.
+                with tempfile.TemporaryDirectory() as d_tamp:
+                    c_ok = sp.write_shards(
+                        d_tamp,
+                        [dict(base, attrs={joined_uv_attr: sp.field_spec(np.ones((3, 2), dtype=np.float32), "CORNER", "float32")})],
+                    )
+                    npz_p = Path(d_tamp) / c_ok["shards"][0]["file"]
+                    tamp_buf = sp.io.BytesIO()
+                    with zipfile.ZipFile(npz_p, "r") as zin, zipfile.ZipFile(tamp_buf, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                        for info in zin.infolist():
+                            raw = zin.read(info.filename)
+                            if info.filename == f"m0000__attr__{joined_uv_attr}.npy":
+                                arr_b = sp.io.BytesIO()
+                                np.lib.format.write_array(arr_b, np.ones((3, 2), dtype=np.float16), allow_pickle=False)
+                                raw = arr_b.getvalue()
+                            zout.writestr(info, raw)
+                    npz_p.write_bytes(tamp_buf.getvalue())
+                    with self.assertRaises(ValueError, msg=f"load_shard must reject float16 {joined_uv_attr!r}"):
+                        sp.load_shard(npz_p)
             # Same names declared as float32 MUST succeed.
             f32_uv_attrs = {
                 k: sp.field_spec(np.zeros((3, 2), dtype=np.float32), "POINT", "float32")
                 for k in (
                     "UVMap", "UVmap", "UVlayer", "UVchannel", "UVcoord", "UVW", "st",
                     "bake_coordinates", "bakeCoordinates", "uvs", "lightmap_uvs", "bake_u", "uv", "UV0",
+                    "bakeuvmap", "bakeduvmap", "bakeuv", "bakepos", "bakexyz", "bakeatlas",
                 )
             }
             f32_uv_attrs.update({
@@ -694,13 +724,13 @@ class TestShardPack(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d_f32:
                 c_uv32 = sp.write_shards(d_f32, [dict(base, attrs=f32_uv_attrs)])
                 self.assertTrue(sp.verify_contract(d_f32, c_uv32)["ok"])
-            # Non-UV attributes (including words containing 'uv' substring like maneuver_weight/louvre_mask and 1D bake_ao/mask/weight/roughness)
+            # Non-UV attributes (including words containing 'uv' substring like maneuver_weight/louvre_mask and 1D bake_ao/bakeao/mask/weight/roughness)
             # and an explicitly opted-out non-coord multi-component bake attr (bake_coord=False) MUST still be allowed as float16.
             non_uv_f16 = {
                 k: sp.field_spec(np.zeros(3, dtype=np.float16), "POINT", "float16")
                 for k in (
                     "gw_across", "maneuver_weight", "louvre_mask",
-                    "bake_ao", "bake_mask", "bake_weight", "bake_roughness",
+                    "bake_ao", "bakeao", "bake_mask", "bake_weight", "bake_roughness",
                     "roughness", "ao", "cavity",
                 )
             }
@@ -1427,6 +1457,60 @@ class TestGeometryGuards(unittest.TestCase):
                 self.assertFalse(
                     guards.check_surface_separation_sampled_hint(l_bad[0]["V"], l_bad[0]["F"], l_bad[1]["V"], l_bad[1]["F"], min_dt=0.015, tag="f32_below")["ok"]
                 )
+
+        # Translated float32 round-trip separation (directional per-axis ULP bound):
+        # 1) Unit triangles at z=1.0 vs z=1.015 (decoded gap 0.014999985694885254) MUST PASS exact and sampled hint,
+        #    while z=1.0 vs 1.014999 and 1.0149 MUST FAIL both.
+        # 2) Translated to x=10.0, z=1.0 vs z=1.015 MUST PASS, while z=1.014999 MUST STILL FAIL (proving large x
+        #    coordinate ULP does NOT leak into z separation tolerance!).
+        # 3) Translated to z=10.0 vs z=10.015 MUST PASS, while z=10.0149 MUST FAIL.
+        v_unit = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64)
+        for label, base_off, fail_gaps in (
+            ("z1", np.array([0.0, 0.0, 1.0]), (0.014999, 0.0149)),
+            ("x10_z1", np.array([10.0, 0.0, 1.0]), (0.014999, 0.0149)),
+            ("z10", np.array([0.0, 0.0, 10.0]), (0.0149,)),
+        ):
+            v_in_t = v_unit + base_off
+            v_out_t = v_in_t + np.array([0.0, 0.0, 0.015])
+            with tempfile.TemporaryDirectory() as d_tr:
+                c_tr = sp.write_shards(
+                    d_tr,
+                    [
+                        {"name": "outer", "shard": "sep", "V": v_out_t, "F": f_one},
+                        {"name": "inner", "shard": "sep", "V": v_in_t, "F": f_one},
+                    ],
+                )
+                l_tr = sp.load_shards(d_tr, c_tr)
+                vo_tr, fo_tr = l_tr[0]["V"], l_tr[0]["F"]
+                vi_tr, fi_tr = l_tr[1]["V"], l_tr[1]["F"]
+                r_tr_exact = guards.check_surface_separation(vo_tr, fo_tr, vi_tr, fi_tr, min_dt=0.015, tag=f"tr_{label}")
+                r_tr_hint = guards.check_surface_separation_sampled_hint(vo_tr, fo_tr, vi_tr, fi_tr, min_dt=0.015, tag=f"tr_{label}")
+                self.assertTrue(r_tr_exact["ok"], f"{label} nominal 0.015 must pass exact: {r_tr_exact}")
+                self.assertTrue(r_tr_hint["ok"], f"{label} nominal 0.015 must pass hint: {r_tr_hint}")
+                # Upcasting shard float32 vertices to float64 preserves the float32-exact tolerance too.
+                self.assertTrue(
+                    guards.check_surface_separation(vo_tr.astype(np.float64), fo_tr, vi_tr.astype(np.float64), fi_tr, min_dt=0.015, tag=f"tr64_{label}")["ok"]
+                )
+            for bad_gap in fail_gaps:
+                with tempfile.TemporaryDirectory() as d_tr_bad:
+                    c_tr_bad = sp.write_shards(
+                        d_tr_bad,
+                        [
+                            {"name": "outer", "shard": "sep", "V": v_in_t + np.array([0.0, 0.0, bad_gap]), "F": f_one},
+                            {"name": "inner", "shard": "sep", "V": v_in_t, "F": f_one},
+                        ],
+                    )
+                    l_tr_bad = sp.load_shards(d_tr_bad, c_tr_bad)
+                    r_bad_ex = guards.check_surface_separation(
+                        l_tr_bad[0]["V"], l_tr_bad[0]["F"], l_tr_bad[1]["V"], l_tr_bad[1]["F"],
+                        min_dt=0.015, tag=f"tr_bad_{label}",
+                    )
+                    r_bad_ht = guards.check_surface_separation_sampled_hint(
+                        l_tr_bad[0]["V"], l_tr_bad[0]["F"], l_tr_bad[1]["V"], l_tr_bad[1]["F"],
+                        min_dt=0.015, tag=f"tr_bad_{label}",
+                    )
+                    self.assertFalse(r_bad_ex["ok"], f"{label} gap {bad_gap} must fail exact: {r_bad_ex}")
+                    self.assertFalse(r_bad_ht["ok"], f"{label} gap {bad_gap} must fail hint: {r_bad_ht}")
 
     def test_surface_separation_and_geometry_guards_scale_invariance(self):
         # Exact crossing triangles from test_surface_separation_catches_crossing_edges_and_bounded_memory.

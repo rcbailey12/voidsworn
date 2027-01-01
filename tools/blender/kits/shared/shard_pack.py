@@ -46,6 +46,35 @@ _TEX_CONTEXT_TOKENS = frozenset({"tex", "texture", "atlas", "lm", "light"})
 _TEX_COORD_TOKENS = frozenset({
     "u", "v", "uv", "uvs", "uvw", "st", "coord", "coords", "coordinate", "coordinates",
 })
+_BAKE_JOINED_COORD_PREFIXES = (
+    "uv", "uvw", "tex", "coord", "pos", "xyz", "xy", "yz", "xz",
+    "point", "origin", "map", "atlas", "lightmap", "space",
+    "stcoord", "stmap", "stset", "stlayer", "stchannel",
+)
+_BAKE_JOINED_EXACT_TOKENS = frozenset({
+    "u", "v", "w", "x", "y", "z", "st", "pt", "pts",
+})
+_JOINED_UV_SUBSTRINGS = (
+    "uvmap", "uvcoord", "uvlayer", "uvchannel", "uvset", "texcoord", "lightmapuv",
+)
+
+
+def _strip_bake_prefix(token):
+    if token.startswith("baked") and len(token) > 5:
+        return token[5:]
+    if token.startswith("bake") and len(token) > 4:
+        return token[4:]
+    return None
+
+
+def _has_joined_bake_coord(token):
+    rest = _strip_bake_prefix(token)
+    if not rest:
+        return False
+    rest_nodigits = re.sub(r"\d+$", "", rest)
+    if rest_nodigits in _BAKE_JOINED_EXACT_TOKENS:
+        return True
+    return rest.startswith(_BAKE_JOINED_COORD_PREFIXES)
 
 
 def _need_np():
@@ -97,6 +126,11 @@ def _is_uv_or_bake_coord(name, spec=None):
         return True
     if (stems & _TEX_CONTEXT_TOKENS) and (stems & _TEX_COORD_TOKENS):
         return True
+    compact = re.sub(r"[^a-z0-9]+", "", str(name).lower())
+    if _has_joined_bake_coord(compact) or any(_has_joined_bake_coord(s) for s in stems):
+        return True
+    if any(sub in compact for sub in _JOINED_UV_SUBSTRINGS):
+        return True
     return False
 
 
@@ -104,7 +138,13 @@ def _forbids_float16_bake_vector(name, spec=None, shape=None):
     if isinstance(spec, dict) and spec.get("bake_coord") is False:
         return False
     stems = _attr_name_stems(name)
-    if not (stems & _BAKE_CONTEXT_TOKENS):
+    compact = re.sub(r"[^a-z0-9]+", "", str(name).lower())
+    has_bake = bool(
+        (stems & _BAKE_CONTEXT_TOKENS)
+        or compact.startswith(("bake", "baked"))
+        or any(s.startswith(("bake", "baked")) for s in stems)
+    )
+    if not has_bake:
         return False
     if shape is None and isinstance(spec, dict):
         if "data" in spec:

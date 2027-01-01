@@ -358,7 +358,7 @@ def check_mirror_symmetry(
     return _result(haus <= tol, haus, float(tol), port_count=int(len(vp)), stbd_count=int(len(vs)), mode="order_independent", **scope_info)
 
 
-def _point_to_seg_dist2(P, A, B):
+def _point_to_seg_dist2(P, A, B, *, return_t=False):
     """Scale-invariant squared distance from point P[k] to segment (A[k], B[k])."""
     ab = B - A
     ab_len = np.linalg.norm(ab, axis=1)
@@ -367,10 +367,13 @@ def _point_to_seg_dist2(P, A, B):
     proj = np.einsum("ij,ij->i", P - A, u)
     t = np.where(ab_len > 0.0, np.clip(proj / safe_l, 0.0, 1.0), 0.0)
     diff = (P - A) - ab * t[:, None]
-    return np.einsum("ij,ij->i", diff, diff)
+    d2 = np.einsum("ij,ij->i", diff, diff)
+    if return_t:
+        return d2, t
+    return d2
 
 
-def _point_to_tri_pair_dist2(P, A, B, C):
+def _point_to_tri_pair_dist2(P, A, B, C, *, return_weights=False):
     """Scale-invariant exact 3D squared distance from point P[k] to triangle (A[k], B[k], C[k]) (Ericson RTCD)."""
     ab = B - A
     ac = C - A
@@ -410,36 +413,93 @@ def _point_to_tri_pair_dist2(P, A, B, C):
 
     non_degen = valid_tri & (det_tri > 1e-24)
     den = np.where(non_degen, det_tri, 1.0)
-    q_rel = ab_n * (vb / den)[:, None] + ac_n * (vc / den)[:, None]
+    w_b = vb / den
+    w_c = vc / den
+    q_rel = ab_n * w_b[:, None] + ac_n * w_c[:, None]
 
     bc_bp = np.einsum("ij,ij->i", bc_n, bp_n)
     neg_bc_cp = -np.einsum("ij,ij->i", bc_n, cp_n)
     w_bc = np.clip(bc_bp / np.where(bc2 > 1e-24, bc2, 1.0), 0.0, 1.0)
-    q_rel = np.where(((va <= 0.0) & (bc_bp >= 0.0) & (neg_bc_cp >= 0.0))[:, None], ab_n + bc_n * w_bc[:, None], q_rel)
+    m_bc = (va <= 0.0) & (bc_bp >= 0.0) & (neg_bc_cp >= 0.0)
+    q_rel = np.where(m_bc[:, None], ab_n + bc_n * w_bc[:, None], q_rel)
     w_ac = np.clip(d2 / np.where(ac2 > 1e-24, ac2, 1.0), 0.0, 1.0)
-    q_rel = np.where(((vb <= 0.0) & (d2 >= 0.0) & (d6 <= 0.0))[:, None], ac_n * w_ac[:, None], q_rel)
+    m_ac = (vb <= 0.0) & (d2 >= 0.0) & (d6 <= 0.0)
+    q_rel = np.where(m_ac[:, None], ac_n * w_ac[:, None], q_rel)
     v_ab = np.clip(d1 / np.where(ab2 > 1e-24, ab2, 1.0), 0.0, 1.0)
-    q_rel = np.where(((vc <= 0.0) & (d1 >= 0.0) & (d3 <= 0.0))[:, None], ab_n * v_ab[:, None], q_rel)
-    q_rel = np.where(((d6 >= 0.0) & (d5 <= d6))[:, None], ac_n, q_rel)
-    q_rel = np.where(((d3 >= 0.0) & (d4 <= d3))[:, None], ab_n, q_rel)
-    q_rel = np.where(((d1 <= 0.0) & (d2 <= 0.0))[:, None], 0.0, q_rel)
+    m_ab = (vc <= 0.0) & (d1 >= 0.0) & (d3 <= 0.0)
+    q_rel = np.where(m_ab[:, None], ab_n * v_ab[:, None], q_rel)
+    m_c = (d6 >= 0.0) & (d5 <= d6)
+    q_rel = np.where(m_c[:, None], ac_n, q_rel)
+    m_b = (d3 >= 0.0) & (d4 <= d3)
+    q_rel = np.where(m_b[:, None], ab_n, q_rel)
+    m_a = (d1 <= 0.0) & (d2 <= 0.0)
+    q_rel = np.where(m_a[:, None], 0.0, q_rel)
 
     diff = (P - A) - q_rel * tri_scale[:, None]
     d2_out = np.einsum("ij,ij->i", diff, diff)
 
+    weights = None
+    if return_weights:
+        w1 = np.where(non_degen, w_b, 0.0)
+        w2 = np.where(non_degen, w_c, 0.0)
+        w1 = np.where(m_bc, 1.0 - w_bc, w1)
+        w2 = np.where(m_bc, w_bc, w2)
+        w1 = np.where(m_ac, 0.0, w1)
+        w2 = np.where(m_ac, w_ac, w2)
+        w1 = np.where(m_ab, v_ab, w1)
+        w2 = np.where(m_ab, 0.0, w2)
+        w1 = np.where(m_c, 0.0, w1)
+        w2 = np.where(m_c, 1.0, w2)
+        w1 = np.where(m_b, 1.0, w1)
+        w2 = np.where(m_b, 0.0, w2)
+        w1 = np.where(m_a, 0.0, w1)
+        w2 = np.where(m_a, 0.0, w2)
+        w0 = np.clip(1.0 - w1 - w2, 0.0, 1.0)
+        w1 = np.clip(w1, 0.0, 1.0)
+        w2 = np.clip(w2, 0.0, 1.0)
+        w_sum = w0 + w1 + w2
+        w_sum = np.where(w_sum > 0.0, w_sum, 1.0)
+        weights = np.column_stack([w0 / w_sum, w1 / w_sum, w2 / w_sum])
+
     degen = ~non_degen
     if np.any(degen):
         pd, ad, bd, cd = P[degen], A[degen], B[degen], C[degen]
-        d2_deg = np.minimum(
-            np.minimum(_point_to_seg_dist2(pd, ad, bd), _point_to_seg_dist2(pd, bd, cd)),
-            _point_to_seg_dist2(pd, cd, ad),
-        )
+        if return_weights:
+            d2_ab, t_ab = _point_to_seg_dist2(pd, ad, bd, return_t=True)
+            d2_bc, t_bc = _point_to_seg_dist2(pd, bd, cd, return_t=True)
+            d2_ca, t_ca = _point_to_seg_dist2(pd, cd, ad, return_t=True)
+            d2_deg = d2_ab.copy()
+            w_deg = np.column_stack([1.0 - t_ab, t_ab, np.zeros_like(t_ab)])
+            m_deg_bc = d2_bc < d2_deg
+            if np.any(m_deg_bc):
+                d2_deg = np.where(m_deg_bc, d2_bc, d2_deg)
+                w_deg = np.where(
+                    m_deg_bc[:, None],
+                    np.column_stack([np.zeros_like(t_bc), 1.0 - t_bc, t_bc]),
+                    w_deg,
+                )
+            m_deg_ca = d2_ca < d2_deg
+            if np.any(m_deg_ca):
+                d2_deg = np.where(m_deg_ca, d2_ca, d2_deg)
+                w_deg = np.where(
+                    m_deg_ca[:, None],
+                    np.column_stack([t_ca, np.zeros_like(t_ca), 1.0 - t_ca]),
+                    w_deg,
+                )
+            weights[degen] = w_deg
+        else:
+            d2_deg = np.minimum(
+                np.minimum(_point_to_seg_dist2(pd, ad, bd), _point_to_seg_dist2(pd, bd, cd)),
+                _point_to_seg_dist2(pd, cd, ad),
+            )
         d2_out = d2_out.copy()
         d2_out[degen] = d2_deg
+    if return_weights:
+        return d2_out, weights
     return d2_out
 
 
-def _segment_segment_dist2(P1, Q1, P2, Q2):
+def _segment_segment_dist2(P1, Q1, P2, Q2, *, return_st=False):
     """Scale-invariant exact 3D squared distance between paired segments (P1[k], Q1[k]) and (P2[k], Q2[k])."""
     d1 = Q1 - P1
     d2 = Q2 - P2
@@ -489,7 +549,10 @@ def _segment_segment_dist2(P1, Q1, P2, Q2):
     c1 = P1 + d1 * s[:, None]
     c2 = P2 + d2 * t[:, None]
     diff = c1 - c2
-    return np.einsum("ij,ij->i", diff, diff)
+    d2_out = np.einsum("ij,ij->i", diff, diff)
+    if return_st:
+        return d2_out, s, t
+    return d2_out
 
 
 def _segment_tri_intersect(P0, P1, A, B, C):
@@ -577,6 +640,68 @@ def _tri_pair_exact_dist(A0, B0, C0, A1, B1, C1):
     hit_all = hit | (d2_norm <= 1e-22)
     dists = np.where(hit_all, 0.0, np.sqrt(d2_norm) * scale)
     return dists, hit_all
+
+
+def _tri_pair_closest_weights(A0, B0, C0, A1, B1, C1):
+    """Affine-invariant barycentric weights (w0, w1) of the closest point pair on non-intersecting triangles."""
+    n = len(A0)
+    if n == 0:
+        return np.empty((0, 3), dtype=np.float64), np.empty((0, 3), dtype=np.float64)
+
+    origin = (A0 + B0 + C0 + A1 + B1 + C1) / 6.0
+    a0_c, b0_c, c0_c = A0 - origin, B0 - origin, C0 - origin
+    a1_c, b1_c, c1_c = A1 - origin, B1 - origin, C1 - origin
+    scale = np.maximum.reduce([
+        np.max(np.abs(a0_c), axis=1),
+        np.max(np.abs(b0_c), axis=1),
+        np.max(np.abs(c0_c), axis=1),
+        np.max(np.abs(a1_c), axis=1),
+        np.max(np.abs(b1_c), axis=1),
+        np.max(np.abs(c1_c), axis=1),
+    ])
+    inv_s = np.where(scale > 0.0, 1.0 / np.where(scale > 0.0, scale, 1.0), 0.0)[:, None]
+    na0, nb0, nc0 = a0_c * inv_s, b0_c * inv_s, c0_c * inv_s
+    na1, nb1, nc1 = a1_c * inv_s, b1_c * inv_s, c1_c * inv_s
+
+    best_d2 = np.full(n, np.inf, dtype=np.float64)
+    wo = np.zeros((n, 3), dtype=np.float64)
+    wi = np.zeros((n, 3), dtype=np.float64)
+    wo[:, 0] = 1.0
+    wi[:, 0] = 1.0
+
+    def _update(cand_d2, cand_wo, cand_wi):
+        nonlocal best_d2, wo, wi
+        better = cand_d2 < best_d2
+        if np.any(better):
+            best_d2 = np.where(better, cand_d2, best_d2)
+            wo = np.where(better[:, None], cand_wo, wo)
+            wi = np.where(better[:, None], cand_wi, wi)
+
+    eye3 = np.eye(3, dtype=np.float64)
+    for k, pt in enumerate((na0, nb0, nc0)):
+        d2, w_t = _point_to_tri_pair_dist2(pt, na1, nb1, nc1, return_weights=True)
+        _update(d2, np.broadcast_to(eye3[k], (n, 3)), w_t)
+    for k, pt in enumerate((na1, nb1, nc1)):
+        d2, w_t = _point_to_tri_pair_dist2(pt, na0, nb0, nc0, return_weights=True)
+        _update(d2, w_t, np.broadcast_to(eye3[k], (n, 3)))
+
+    edges0 = (((0, 1), na0, nb0), ((1, 2), nb0, nc0), ((2, 0), nc0, na0))
+    edges1 = (((0, 1), na1, nb1), ((1, 2), nb1, nc1), ((2, 0), nc1, na1))
+    for (i0, j0), p0, q0 in edges0:
+        for (i1, j1), p1, q1 in edges1:
+            d2, s, t = _segment_segment_dist2(p0, q0, p1, q1, return_st=True)
+            better = d2 < best_d2
+            if np.any(better):
+                c_wo = np.zeros((n, 3), dtype=np.float64)
+                c_wi = np.zeros((n, 3), dtype=np.float64)
+                c_wo[:, i0] = 1.0 - s
+                c_wo[:, j0] = s
+                c_wi[:, i1] = 1.0 - t
+                c_wi[:, j1] = t
+                best_d2 = np.where(better, d2, best_d2)
+                wo = np.where(better[:, None], c_wo, wo)
+                wi = np.where(better[:, None], c_wi, wi)
+    return wo, wi
 
 
 def _aabb_sweep_candidates(
@@ -690,10 +815,15 @@ def check_surface_separation(
     """Exact AABB-culled triangle-triangle intersection and edge/triangle clearance guard with bounded memory."""
     _need_np()
     min_dt = _validate_finite_scalar(min_dt, "min_dt", min_val=0.0)
-    Vo = _validate_vertices(V_outer, "V_outer")
+    raw_o = np.asarray(V_outer)
+    raw_i = np.asarray(V_inner)
+    Vo = _validate_vertices(raw_o, "V_outer")
     Fo = _validate_index_array(F_outer, len(Vo), cols=3, label="F_outer")
-    Vi = _validate_vertices(V_inner, "V_inner")
+    Vi = _validate_vertices(raw_i, "V_inner")
     Fi = _validate_index_array(F_inner, len(Vi), cols=3, label="F_inner")
+    use_f32_o, use_f32_i = _resolve_f32_flags(raw_o, Vo, raw_i, Vi)
+    v_ulp_o = _coord_ulp(Vo, use_f32_o)
+    v_ulp_i = _coord_ulp(Vi, use_f32_i)
 
     if outer_mask is not None or inner_mask is not None:
         if outer_mask is None or inner_mask is None:
@@ -741,8 +871,7 @@ def check_surface_separation(
         0.0,
     )
     pass1_pad = float(min_dt) + max(1e-12 * scene_scale, 1e-12 * abs(float(min_dt)))
-    dt_eps = _surface_sep_eps(min_dt, scene_scale)
-    dt_thresh = max(0.0, float(min_dt) - dt_eps)
+    base_eps = _surface_sep_eps(min_dt, scene_scale)
 
     min_d = float("inf")
     viol_n = 0
@@ -754,8 +883,28 @@ def check_surface_separation(
         if not np.all(np.isfinite(dists)):
             raise ValueError("check_surface_separation produced non-finite triangle distance")
         cand_n += len(oi)
-        inter_n += int(np.sum(hits))
-        viol_n += int(np.sum((dists < dt_thresh) | hits))
+        n_hits = int(np.sum(hits))
+        inter_n += n_hits
+        near = (~hits) & (dists < float(min_dt))
+        if np.any(near):
+            f0_n = Fo_s[oi[near]]
+            f1_n = Fi_s[ii[near]]
+            t0_n = Vo[f0_n]
+            t1_n = Vi[f1_n]
+            wo, wi = _tri_pair_closest_weights(
+                t0_n[:, 0], t0_n[:, 1], t0_n[:, 2],
+                t1_n[:, 0], t1_n[:, 1], t1_n[:, 2],
+            )
+            p_o = np.einsum("ij,ijk->ik", wo, t0_n)
+            p_i = np.einsum("ij,ijk->ik", wi, t1_n)
+            u_o = np.einsum("ij,ijk->ik", wo, v_ulp_o[f0_n])
+            u_i = np.einsum("ij,ijk->ik", wi, v_ulp_i[f1_n])
+            pair_eps = _directional_sep_eps(p_o, u_o, p_i, u_i, base_eps)
+            pair_thresh = np.maximum(0.0, float(min_dt) - pair_eps)
+            near_viol = int(np.sum(dists[near] < pair_thresh))
+        else:
+            near_viol = 0
+        viol_n += n_hits + near_viol
         cmin = float(np.min(dists))
         if cmin < min_d:
             min_d = cmin
@@ -818,14 +967,57 @@ def _surface_sep_eps(min_dt, scene_scale=0.0):
     md = abs(float(min_dt))
     if md <= 0.0:
         return 0.0
-    f32_ulp = float(np.spacing(np.float32(md))) if md >= float(np.finfo(np.float32).tiny) else 0.0
+    f32_info = np.finfo(np.float32)
+    f32_ulp = float(np.spacing(np.float32(md))) if float(f32_info.tiny) <= md <= float(f32_info.max) else 0.0
     base = max(1e-12 * md, 1e-14 * float(scene_scale), 4.0 * f32_ulp)
     return min(1e-6 * md, base)
 
 
-def _point_to_tris_min_dist_bounded(pts, V, F, *, tri_chunk=512, pt_chunk=64):
+def _is_f32_dtype(raw):
+    return bool(np.issubdtype(raw.dtype, np.floating) and np.finfo(raw.dtype).bits <= 32)
+
+
+def _is_f32_exact_values(arr64):
+    if arr64.size == 0:
+        return False
+    f32_max = float(np.finfo(np.float32).max)
+    if float(np.max(np.abs(arr64))) > f32_max:
+        return False
+    with np.errstate(over="ignore", under="ignore"):
+        return bool(np.array_equal(arr64, arr64.astype(np.float32).astype(np.float64)))
+
+
+def _resolve_f32_flags(raw_o, Vo, raw_i, Vi):
+    o_f32 = _is_f32_dtype(raw_o)
+    i_f32 = _is_f32_dtype(raw_i)
+    if not o_f32 and not i_f32 and _is_f32_exact_values(Vo) and _is_f32_exact_values(Vi):
+        return True, True
+    return o_f32, i_f32
+
+
+def _coord_ulp(pts, use_f32):
+    abs_p = np.abs(pts)
+    if use_f32:
+        f32_max = float(np.finfo(np.float32).max)
+        safe = np.minimum(abs_p, f32_max).astype(np.float32)
+        return np.spacing(safe).astype(np.float64)
+    return np.spacing(abs_p)
+
+
+def _directional_sep_eps(p_a, ulp_a, p_b, ulp_b, base_eps):
+    diff = p_b - p_a
+    dist = np.linalg.norm(diff, axis=1)
+    pos = dist > 0.0
+    safe_d = np.where(pos, dist, 1.0)
+    u = np.where(pos[:, None], diff / safe_d[:, None], 0.0)
+    coord_eps = 1.5 * np.sum(np.abs(u) * (0.5 * (ulp_a + ulp_b)), axis=1)
+    return np.maximum(float(base_eps), coord_eps)
+
+
+def _point_to_tris_min_dist_bounded(pts, V, F, *, tri_chunk=512, pt_chunk=64, return_tri_idx=False):
     """Bounded-memory point-to-triangle minimum distance helper (never allocates N x M x 3 float64)."""
     mins = np.full(len(pts), np.inf, dtype=np.float64)
+    best_tri = np.full(len(pts), -1, dtype=np.int64) if return_tri_idx else None
     for ts in range(0, len(F), tri_chunk):
         f_blk = F[ts:ts + tri_chunk]
         A, B, C = V[f_blk[:, 0]], V[f_blk[:, 1]], V[f_blk[:, 2]]
@@ -835,9 +1027,35 @@ def _point_to_tris_min_dist_bounded(pts, V, F, *, tri_chunk=512, pt_chunk=64):
             n_blk = len(p_blk)
             P = np.repeat(p_blk, m_blk, axis=0)
             d2 = _point_to_tri_pair_dist2(P, np.tile(A, (n_blk, 1)), np.tile(B, (n_blk, 1)), np.tile(C, (n_blk, 1)))
-            blk_min = np.sqrt(np.maximum(d2.reshape(n_blk, m_blk).min(axis=1), 0.0))
-            mins[ps:ps + pt_chunk] = np.minimum(mins[ps:ps + pt_chunk], blk_min)
+            d2_mat = d2.reshape(n_blk, m_blk)
+            if return_tri_idx:
+                arg = np.argmin(d2_mat, axis=1)
+                blk_min = np.sqrt(np.maximum(d2_mat[np.arange(n_blk), arg], 0.0))
+                cur = mins[ps:ps + pt_chunk]
+                better = blk_min < cur
+                if np.any(better):
+                    cur[better] = blk_min[better]
+                    best_tri[ps:ps + pt_chunk][better] = ts + arg[better]
+            else:
+                blk_min = np.sqrt(np.maximum(d2_mat.min(axis=1), 0.0))
+                mins[ps:ps + pt_chunk] = np.minimum(mins[ps:ps + pt_chunk], blk_min)
+    if return_tri_idx:
+        return mins, best_tri
     return mins
+
+
+def _count_sampled_sep_violations(dists, tri_idx, pts, pt_ulps, V_tgt, F_tgt, v_ulp_tgt, min_dt, base_eps):
+    near = dists < float(min_dt)
+    if not np.any(near):
+        return 0
+    f_n = F_tgt[tri_idx[near]]
+    t_n = V_tgt[f_n]
+    _, w = _point_to_tri_pair_dist2(pts[near], t_n[:, 0], t_n[:, 1], t_n[:, 2], return_weights=True)
+    q_n = np.einsum("ij,ijk->ik", w, t_n)
+    q_ulp = np.einsum("ij,ijk->ik", w, v_ulp_tgt[f_n])
+    s_eps = _directional_sep_eps(pts[near], pt_ulps[near], q_n, q_ulp, base_eps)
+    s_thresh = np.maximum(0.0, float(min_dt) - s_eps)
+    return int(np.sum(dists[near] < s_thresh))
 
 
 def check_surface_separation_sampled_hint(
@@ -846,10 +1064,15 @@ def check_surface_separation_sampled_hint(
     """Fast approximate vertex+centroid sampled hint only (NOT exact; crossing edges can pass; use check_surface_separation for gates)."""
     _need_np()
     min_dt = _validate_finite_scalar(min_dt, "min_dt", min_val=0.0)
-    Vo = _validate_vertices(V_outer, "V_outer")
+    raw_o = np.asarray(V_outer)
+    raw_i = np.asarray(V_inner)
+    Vo = _validate_vertices(raw_o, "V_outer")
     Fo = _validate_index_array(F_outer, len(Vo), cols=3, label="F_outer")
-    Vi = _validate_vertices(V_inner, "V_inner")
+    Vi = _validate_vertices(raw_i, "V_inner")
     Fi = _validate_index_array(F_inner, len(Vi), cols=3, label="F_inner")
+    use_f32_o, use_f32_i = _resolve_f32_flags(raw_o, Vo, raw_i, Vi)
+    v_ulp_o = _coord_ulp(Vo, use_f32_o)
+    v_ulp_i = _coord_ulp(Vi, use_f32_i)
     if outer_mask is not None or inner_mask is not None:
         if outer_mask is None or inner_mask is None:
             raise ValueError("check_surface_separation_sampled_hint: provide both outer_mask and inner_mask")
@@ -865,16 +1088,22 @@ def check_surface_separation_sampled_hint(
         raise ValueError("check_surface_separation_sampled_hint: explicit mask or tag is required")
     elif len(Fo) == 0 or len(Fi) == 0:
         raise ValueError(f"check_surface_separation_sampled_hint: tag {tag!r} has 0 faces to check (refusing vacuous pass)")
-    vo_pts = np.vstack([Vo[np.unique(Fo)], Vo[Fo].mean(axis=1)])
-    vi_pts = np.vstack([Vi[np.unique(Fi)], Vi[Fi].mean(axis=1)])
-    d_o = _point_to_tris_min_dist_bounded(vo_pts, Vi, Fi)
-    d_i = _point_to_tris_min_dist_bounded(vi_pts, Vo, Fo)
+    uo_idx = np.unique(Fo)
+    ui_idx = np.unique(Fi)
+    vo_pts = np.vstack([Vo[uo_idx], Vo[Fo].mean(axis=1)])
+    vo_ulps = np.vstack([v_ulp_o[uo_idx], v_ulp_o[Fo].mean(axis=1)])
+    vi_pts = np.vstack([Vi[ui_idx], Vi[Fi].mean(axis=1)])
+    vi_ulps = np.vstack([v_ulp_i[ui_idx], v_ulp_i[Fi].mean(axis=1)])
+    d_o, idx_o = _point_to_tris_min_dist_bounded(vo_pts, Vi, Fi, return_tri_idx=True)
+    d_i, idx_i = _point_to_tris_min_dist_bounded(vi_pts, Vo, Fo, return_tri_idx=True)
     all_d = np.concatenate([d_o, d_i])
     if not np.all(np.isfinite(all_d)):
         raise ValueError("check_surface_separation_sampled_hint produced non-finite distance")
-    dt_eps = _surface_sep_eps(min_dt)
-    dt_thresh = max(0.0, float(min_dt) - dt_eps)
-    viol = int(np.sum(all_d < dt_thresh))
+    base_eps = _surface_sep_eps(min_dt)
+    viol = (
+        _count_sampled_sep_violations(d_o, idx_o, vo_pts, vo_ulps, Vi, Fi, v_ulp_i, min_dt, base_eps)
+        + _count_sampled_sep_violations(d_i, idx_i, vi_pts, vi_ulps, Vo, Fo, v_ulp_o, min_dt, base_eps)
+    )
     return _result(viol == 0, float(np.min(all_d)), min_dt, violation_count=viol, sample_count=int(len(all_d)), hint_only=True)
 
 
