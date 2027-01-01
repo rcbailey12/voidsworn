@@ -596,16 +596,16 @@
    "turrets": 1,
    "files": {
     "C13s_23.glb": {
-     "bytes": 7848036,
-     "sha256": "3304dce6eae4e54a334cf9bb51ddede42995bae56bc190cb1ea710850c92b240"
+     "bytes": 16598548,
+     "sha256": "8b9cac22d744266a5f0c47b5a5877cd6fa44da3e0954ffabd02d9ab5ad06f980"
     },
     "C13s_23_base.png": {
-     "bytes": 16276837,
-     "sha256": "c3579a2ae10379cfedbe94896989e4d8d544c63f2015304293954692c480cbc0"
+     "bytes": 10766588,
+     "sha256": "bb1a39d1b808a674451a712d3ca543f89cf49b878290a4110d830864c3cc2234"
     },
     "C13s_23_glow_emission.jpg": {
-     "bytes": 213938,
-     "sha256": "d198da057a5a959d5afd4aa3ecc442db0f8d879fe03f679e8a09ce42c9a7e46c"
+     "bytes": 183050,
+     "sha256": "89c0cd06e8c2fc58bdb0c25d0822f0c925337a6119be1767b4c5955a7b11b9a1"
     },
     "C13s_23_inside_fixture_d43bfe1c_base.png": {
      "bytes": 20930,
@@ -640,24 +640,24 @@
      "sha256": "506890fe3ecf297e3a006212d754bb0cc3da8fb6e746c4896334463e7cd10469"
     },
     "C13s_23_normal.png": {
-     "bytes": 19170694,
-     "sha256": "584455eacb046a73e087963cda73f85f5652637d69509750426deb92c4c9d4f1"
+     "bytes": 24791215,
+     "sha256": "9300135d79a721449167f83918195c6a781959764427b8a879aad4e01a40c752"
     },
     "C13s_23_orm.png": {
-     "bytes": 13469906,
-     "sha256": "044a0fce54231596ce8d16492b1b060b40dea133dfdd686aa2fcbecdf2772c33"
+     "bytes": 12889547,
+     "sha256": "312a92979ef655ce38426b3aab3c3b7ecf38a4dcd99b51b67aa83b940b4da97d"
     },
     "C13s_23_parts_base.png": {
-     "bytes": 12464517,
-     "sha256": "fb5113393f6b1ae533dc6829b565d7e3e7110a84e9e4d3844ee6557c779ce215"
+     "bytes": 10109446,
+     "sha256": "e59ab5d9110f3f45d71a70dd0ecb9222e35cb7788f194e7231169cee6367491e"
     },
     "C13s_23_parts_normal.png": {
-     "bytes": 15685487,
-     "sha256": "2f9216650c95d28afe05b4be0ecc9cdf2e3eea90aee886f43d8d22e4489de32f"
+     "bytes": 28673820,
+     "sha256": "f1b72dce3d073b4b425f258dca1d9c2e7121a1783ac08d3e5062510d9e142ff7"
     },
     "C13s_23_parts_orm.png": {
-     "bytes": 11094120,
-     "sha256": "b1c6af2254b76d67ada7f7b665c932ed767318e232f61dc8b707c997a434fdf3"
+     "bytes": 12634208,
+     "sha256": "9efc6517ddffd1c09dce54d243c7a796426b8cebb76b034462e837f002834677"
     }
    },
    "pc_path": "godot/assets/ships/C13s_23/"
@@ -766,16 +766,16 @@
    "turrets": 6,
    "files": {
     "C15s_23.glb": {
-     "bytes": 11794552,
-     "sha256": "60c70b6017a9ac56bb83b1ae7f54f2115a1aa10d064350b9d255fe79c9412c15"
+     "bytes": 23551244,
+     "sha256": "e089565b0ec0f2b8b291e94462992d61b28036c5f90a582089a5e9ef8ad61067"
     },
     "C15s_23_base.png": {
-     "bytes": 15772359,
-     "sha256": "19bd4f3d65aa29207f8eff62542d1e572c9fda31f524c6877ff35db018c8643b"
+     "bytes": 21909679,
+     "sha256": "7ce7239ab2e28189b003e5da5655c0bd12b27917e6b1d7a228f0e2ba88ee008e"
     },
     "C15s_23_glow_emission.jpg": {
-     "bytes": 264393,
-     "sha256": "5dd722531e5e9a1aad200640e7584c141f7e8321ea2d2a9dffeaa7962ed88c9d"
+     "bytes": 328330,
+     "sha256": "7a3e901429a45ff1ab53905660ba3c352112fb5411413cbefd46aa72fdec6689"
     },
     "C15s_23_inside_fixture_d43bfe1c_base.png": {
      "bytes": 20930,
@@ -810,24 +810,24 @@
      "sha256": "506890fe3ecf297e3a006212d754bb0cc3da8fb6e746c4896334463e7cd10469"
     },
     "C15s_23_normal.png": {
-     "bytes": 19063332,
-     "sha256": "04d89d997e22188e784865037dd22076df26e5c0d9116d0699f9ea9976d23387"
+     "bytes": 32433153,
+     "sha256": "5748f8ea531b86d9cd97721ecfe2a159e1e216bb0df6cf3a417fb9676e150550"
     },
     "C15s_23_orm.png": {
-     "bytes": 12334213,
-     "sha256": "4a457d1f53ec4a5ad3a7f48bcd54086f7d878586746c8d405f294b21fb7d45f8"
+     "bytes": 17658381,
+     "sha256": "e6907d1f46f0b43cf08319b6a9babaa61a3ff1b1727810b1de9ea16bb86e7a8f"
     },
     "C15s_23_parts_base.png": {
-     "bytes": 12438871,
-     "sha256": "2776bc24aec3439a026a75308fc11c8184d1ae310e9699c92d0e1d3e4001f2bf"
+     "bytes": 22108598,
+     "sha256": "e3f4116522a8c722c2590133f5b01e67d7647c008cba7c885e025df7b133120f"
     },
     "C15s_23_parts_normal.png": {
-     "bytes": 14456017,
-     "sha256": "d2c124858c8a40897a0d88680cc9830e643c5b6c7490a51ab453a72d4a14bdb6"
+     "bytes": 35060930,
+     "sha256": "4c2bb4071b8811fca73a251f18415d0aef6176b8be5689cd5ad83b2375afb536"
     },
     "C15s_23_parts_orm.png": {
-     "bytes": 11715442,
-     "sha256": "42b6c2ffa2dd2dc9b8ec42af33335a74654e20d4b20d55b0e4becf448a61f424"
+     "bytes": 17822464,
+     "sha256": "78a00f1ab4b369a85adda8f77e167722c4e93e1f2360a1a00519ba3bd0b68a99"
     }
    },
    "pc_path": "godot/assets/ships/C15s_23/"
@@ -852,16 +852,16 @@
    "turrets": 2,
    "files": {
     "C16s_23.glb": {
-     "bytes": 11902108,
-     "sha256": "914c4e87c542ab04512a91450ef0607eebb4cdad414872e673e05f465c7fd3eb"
+     "bytes": 31104972,
+     "sha256": "e95923cd02e95876305ffe4a260efcd033b2dd304ce11f64677e4c2b6b9a36f6"
     },
     "C16s_23_base.png": {
-     "bytes": 14680032,
-     "sha256": "1ae1ddfa4762f4ff88682d30c169d2c3c153da4221320833e19548add2d98bf3"
+     "bytes": 11891189,
+     "sha256": "9dd1cfbb311a73e85fbc503b02c2861536896ff964ce421d6fa59aed2cd6e10a"
     },
     "C16s_23_glow_emission.jpg": {
-     "bytes": 256777,
-     "sha256": "401929c938e280aaa3a57758a302b86cdea2735681504b36bbebd6e2ab97d16f"
+     "bytes": 237454,
+     "sha256": "9fd196c8b7a960ede4816ad4e72be081b8a390ea9757c4ee5473f69f1927ce7c"
     },
     "C16s_23_inside_fixture_d43bfe1c_base.png": {
      "bytes": 20930,
@@ -896,24 +896,24 @@
      "sha256": "506890fe3ecf297e3a006212d754bb0cc3da8fb6e746c4896334463e7cd10469"
     },
     "C16s_23_normal.png": {
-     "bytes": 17726639,
-     "sha256": "0cce9484d0c56a3a80e09df1ff44664d04ad033b0512382053818d545b167ff3"
+     "bytes": 23444132,
+     "sha256": "b6f469f29218beab3448cad3ea99031cf8265cda9263038079ac7220e7cedebb"
     },
     "C16s_23_orm.png": {
-     "bytes": 12218191,
-     "sha256": "dbd0bdb150bc3ee81840034f6ec57542cb7955f7aee45a6e56cd386e3ce2dd2a"
+     "bytes": 12945684,
+     "sha256": "a09bc21912eefbea455f731eaf540f655ea14a4262fc1e81ce3b78696891ffbb"
     },
     "C16s_23_parts_base.png": {
-     "bytes": 11539795,
-     "sha256": "84edee84eed8b264c84588e4f8f9fec79e7a0c2798c4604dd029d591c60660aa"
+     "bytes": 11493679,
+     "sha256": "3dbdcf3e95aee851ca7e9d5e70f5742752829449690d721549080ddde7485919"
     },
     "C16s_23_parts_normal.png": {
-     "bytes": 14500420,
-     "sha256": "5a250c952d9715561eaaa42eec9b1a5e8a37cfe09a5b02d08288bd2a7c96dcc1"
+     "bytes": 28198347,
+     "sha256": "bb479f63bb127ae1650f299dcbd35a1b71c4627311b1020f87f38718febdc905"
     },
     "C16s_23_parts_orm.png": {
-     "bytes": 10637840,
-     "sha256": "7eafbc4fba787bb195ada6e9b9822d4154bf015e748512a69fad4fc718e7c5cd"
+     "bytes": 13262722,
+     "sha256": "da8b8f79633e94b2b1716293415d7b7bd31d1078c3c740d85399790ef8269d6f"
     }
    },
    "pc_path": "godot/assets/ships/C16s_23/"
