@@ -9,27 +9,15 @@ const script = file => read(file).replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const entries = Object.entries;
 const own = Object.hasOwn;
-const BASELINE = { short: 44, synth: 263, pj: 101, idleTail: 92, unknown: 0 };
+const BASELINE = { short: 42, synth: 263, pj: 101, idleTail: 92, unknown: 0 };
 const LIT_2D = /^\s*&?(["'])(?:ui|ambient)\1\s*$/, END_STMT = /^[ \t]*(?:#[^\r\n]*)?(?:[;\r\n]|$)/;
 // 13 shipped 2D UI/ambient stereo clip sets (15 files). Combat usage overrides this allowlist.
 const STEREO_2D = new Set([
   'ambient', 'ui_reward_vault', 'ui_confirm_latch', 'ui_turn_start', 'ui_enemy_turn', 'ui_boss_arrival_long',
   'evt_gravity_well', 'map_fleet_jump', 'ui_module_install', 'ui_click_switch', 'evt_nebula_bed_f2', 'ui_rank_up_f2', 'battle_ambient_bed_waveh',
 ]);
-// 22 temporary pinned legacy combat stereo triples (clip_set, zero_based_index, filename).
-const STEREO_PINS = new Set([
-  ['wep_sunward_hbattery', 1, 'wep_sunward_hbattery_more_0.ogg'], ['wep_directorate_laser', 1, 'wep_directorate_laser_b_more_0.ogg'],
-  ['wep_directorate_turbo', 2, 'wep_directorate_turbo_more_0.ogg'], ['wep_directorate_hturbo', 1, 'wep_directorate_hturbo_more_0.ogg'],
-  ['wep_flak_airburst', 1, 'wep_flak_airburst_more_0.ogg'], ['wep_directorate_picket', 1, 'wep_directorate_picket_more_0.ogg'],
-  ['wep_chorus_spore_cloud', 1, 'wep_chorus_spore_cloud_more_0.ogg'], ['wep_hullbreaker_scatter', 1, 'wep_hullbreaker_scatter_more_0.ogg'],
-  ['wep_chorus_spines', 1, 'wep_chorus_spines_more_0.ogg'], ['wep_ithar_shard', 1, 'wep_ithar_shard_more_0.ogg'],
-  ['wep_ithar_needle', 1, 'wep_ithar_needle_more_0.ogg'], ['wep_ithar_needle', 2, 'wep_ithar_needle_more_1.ogg'],
-  ['wep_eclipse_gauss_fire', 1, 'wep_eclipse_gauss_fire_ctl_more_0.ogg'], ['wep_chorus_sporeb', 1, 'wep_chorus_sporeb_more_0.ogg'],
-  ['imp_metal_light', 1, 'imp_metal_light_more_0.ogg'], ['imp_metal_heavy', 2, 'imp_metal_heavy_more_0.ogg'],
-  ['imp_las', 1, 'imp_las_more_0.ogg'], ['imp_bio_flesh', 2, 'imp_bio_flesh_more_0.ogg'],
-  ['imp_bio_flesh', 3, 'imp_bio_flesh_more_1.ogg'], ['imp_glass_armor', 1, 'imp_glass_armor_more_0.ogg'],
-  ['imp_glass_armor', 2, 'imp_glass_armor_more_1.ogg'], ['shd_hit_absorb', 1, 'shd_hit_absorb_more_0.ogg'],
-].map(t => t.join('\0')));
+// All 22 legacy combat stereo clips were downmixed to true mono in Issue #5331; 0 combat stereo clips allowed.
+const STEREO_PINS = new Set();
 
 function readHeader(file) {
   let fd = fs.openSync(path.join(root, 'audio/clips', file), 'r'), b = Buffer.alloc(312), off = 0, n = 0;
