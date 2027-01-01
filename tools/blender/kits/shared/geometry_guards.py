@@ -416,8 +416,18 @@ def _tri_pair_exact_dist(A0, B0, C0, A1, B1, C1):
     return np.sqrt(d2), hit_all
 
 
-def _aabb_sweep_candidates(lo_o, hi_o, lo_i, hi_i, pad, *, max_chunk=_PAIR_CHUNK):
-    """Yield bounded (oi, ii) candidate triangle index arrays whose AABBs are within `pad`."""
+def _aabb_sweep_candidates(
+    lo_o,
+    hi_o,
+    lo_i,
+    hi_i,
+    pad,
+    *,
+    max_chunk=_PAIR_CHUNK,
+    dynamic_bound=None,
+    exact_aabb_sphere=False,
+):
+    """Yield bounded (oi, ii) candidate triangle index arrays whose AABBs are within `pad` (or shrinking `dynamic_bound[0]`)."""
     # Sort inner triangles by lower bound along the axis with widest spread.
     all_lo = np.minimum(lo_o.min(axis=0), lo_i.min(axis=0))
     all_hi = np.maximum(hi_o.max(axis=0), hi_i.max(axis=0))
@@ -435,22 +445,34 @@ def _aabb_sweep_candidates(lo_o, hi_o, lo_i, hi_i, pad, *, max_chunk=_PAIR_CHUNK
     buf_o, buf_i = [], []
     buf_len = 0
     for oi in range(len(lo_o)):
-        o_lo0, o_hi0 = lo_o[oi, axis] - pad, hi_o[oi, axis] + pad
-        hi_pos = int(np.searchsorted(lo_is_ax, o_hi0, side="right"))
-        if hi_pos == 0:
-            continue
-        lo_pos = int(np.searchsorted(pmax_hi[:hi_pos], o_lo0, side="left"))
-        if lo_pos >= hi_pos:
-            continue
+        cur_pad = (float(dynamic_bound[0]) + 1e-9) if dynamic_bound is not None else float(pad)
+        if not np.isfinite(cur_pad):
+            lo_pos, hi_pos = 0, len(lo_is)
+        else:
+            o_lo0, o_hi0 = lo_o[oi, axis] - cur_pad, hi_o[oi, axis] + cur_pad
+            hi_pos = int(np.searchsorted(lo_is_ax, o_hi0, side="right"))
+            if hi_pos == 0:
+                continue
+            lo_pos = int(np.searchsorted(pmax_hi[:hi_pos], o_lo0, side="left"))
+            if lo_pos >= hi_pos:
+                continue
         sub_lo = lo_is[lo_pos:hi_pos]
         sub_hi = hi_is[lo_pos:hi_pos]
-        ok = (
-            (sub_hi[:, axis] >= o_lo0)
-            & (sub_lo[:, ax1] <= hi_o[oi, ax1] + pad)
-            & (sub_hi[:, ax1] >= lo_o[oi, ax1] - pad)
-            & (sub_lo[:, ax2] <= hi_o[oi, ax2] + pad)
-            & (sub_hi[:, ax2] >= lo_o[oi, ax2] - pad)
-        )
+        if not np.isfinite(cur_pad):
+            ok = np.ones(len(sub_lo), dtype=np.bool_)
+        elif exact_aabb_sphere:
+            gx = np.maximum(0.0, np.maximum(lo_o[oi, 0] - sub_hi[:, 0], sub_lo[:, 0] - hi_o[oi, 0]))
+            gy = np.maximum(0.0, np.maximum(lo_o[oi, 1] - sub_hi[:, 1], sub_lo[:, 1] - hi_o[oi, 1]))
+            gz = np.maximum(0.0, np.maximum(lo_o[oi, 2] - sub_hi[:, 2], sub_lo[:, 2] - hi_o[oi, 2]))
+            ok = (gx * gx + gy * gy + gz * gz) <= (cur_pad * cur_pad + 1e-18)
+        else:
+            ok = (
+                (sub_hi[:, axis] >= o_lo0)
+                & (sub_lo[:, ax1] <= hi_o[oi, ax1] + cur_pad)
+                & (sub_hi[:, ax1] >= lo_o[oi, ax1] - cur_pad)
+                & (sub_lo[:, ax2] <= hi_o[oi, ax2] + cur_pad)
+                & (sub_hi[:, ax2] >= lo_o[oi, ax2] - cur_pad)
+            )
         if not np.any(ok):
             continue
         hits = order_i[lo_pos:hi_pos][ok]
@@ -548,24 +570,49 @@ def check_surface_separation(
         if cmin < min_d:
             min_d = cmin
 
-    # If no pair fell within min_dt, find exact minimum clearance using a tight upper bound so metric is exact and bounded-memory.
-    if viol_n == 0 and min_d == float("inf"):
-        # Compute fast upper bound from nearest triangle centroids (bounded chunk).
+    # When Pass 1 passes (viol_n == 0), Pass 1 only evaluated pairs with AABB gap <= min_dt.
+    # A farther pair whose AABBs overlap can produce a finite min_d > min_dt while a closer pair
+    # outside min_dt was culled. Always refine to the exact global minimum whenever min_d > min_dt.
+    if viol_n == 0 and min_d > min_dt:
         co = to.mean(axis=1)
         ci = ti.mean(axis=1)
+        # Tight bounded-memory upper bound from coarse 64x64 centroids plus sweep-axis nearest centroids.
         sample_o = np.linspace(0, len(co) - 1, min(len(co), 64), dtype=np.int64)
         sample_i = np.linspace(0, len(ci) - 1, min(len(ci), 64), dtype=np.int64)
         d_est = np.sqrt(np.sum((co[sample_o, None, :] - ci[None, sample_i, :]) ** 2, axis=2))
         bi, bj = np.unravel_index(int(np.argmin(d_est)), d_est.shape)
-        ub_d, _ = _eval_pair_chunk(Vo, Fo_s, Vi, Fi_s, np.array([sample_o[bi]]), np.array([sample_i[bj]]))
-        ub = float(ub_d[0])
-        min_d = ub
-        for oi, ii in _aabb_sweep_candidates(lo_o, hi_o, lo_i, hi_i, ub + 1e-9, max_chunk=chunk):
+        ub_o_list = [int(sample_o[bi])]
+        ub_i_list = [int(sample_i[bj])]
+
+        all_lo = np.minimum(lo_o.min(axis=0), lo_i.min(axis=0))
+        all_hi = np.maximum(hi_o.max(axis=0), hi_i.max(axis=0))
+        sweep_ax = int(np.argmax(all_hi - all_lo))
+        ci_ord = np.argsort(ci[:, sweep_ax], kind="mergesort")
+        ci_ax = ci[ci_ord, sweep_ax]
+        pos = np.searchsorted(ci_ax, co[sample_o, sweep_ax])
+        for k_s, oi_s in enumerate(sample_o):
+            p = int(pos[k_s])
+            for cand_p in (p - 1, p):
+                if 0 <= cand_p < len(ci_ord):
+                    ub_o_list.append(int(oi_s))
+                    ub_i_list.append(int(ci_ord[cand_p]))
+
+        ub_d, _ = _eval_pair_chunk(
+            Vo, Fo_s, Vi, Fi_s,
+            np.asarray(ub_o_list, dtype=np.int64),
+            np.asarray(ub_i_list, dtype=np.int64),
+        )
+        best_box = [min(min_d, float(np.min(ub_d)))]
+        for oi, ii in _aabb_sweep_candidates(
+            lo_o, hi_o, lo_i, hi_i, best_box[0],
+            max_chunk=chunk, dynamic_bound=best_box, exact_aabb_sphere=True,
+        ):
             dists, _ = _eval_pair_chunk(Vo, Fo_s, Vi, Fi_s, oi, ii)
             cand_n += len(oi)
             cmin = float(np.min(dists))
-            if cmin < min_d:
-                min_d = cmin
+            if cmin < best_box[0]:
+                best_box[0] = cmin
+        min_d = best_box[0]
 
     return _result(
         viol_n == 0 and inter_n == 0, float(min_d), float(min_dt),

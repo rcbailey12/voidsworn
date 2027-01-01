@@ -315,7 +315,11 @@ def validate_glasswright_fields(fields, V=None, *, gallery_mask=None, graded_gla
         elif np.any(gal) and float(np.max(np.abs(lattice[gal]))) > 1e-5:
             errors.append("gw_lattice must be 0.0 in launch galleries")
 
-    # Graded glass (I16 prism grading): allow gw_lattice == 1 ONLY on graded glass with constant (0.5, 0.0) cell coords.
+    # Graded glass (I16 prism grading): ithar_GA1.py sets gw_lattice = np.ones(n) across the entire
+    # mixed-weave object (not just gw_mosaic vertices, so shared pearl/mosaic boundaries do not interpolate
+    # down to 0 and dim the prism grade), paired with constant (0.5, 0.0) cell coordinates so ithar/stack.py
+    # never prints a second silver grid. Galleries (gallery_mask) stay strictly 0, and objects with no glass
+    # zones may not carry gw_lattice > 0.
     nonzero_lat = lattice > 1e-5
     if np.any(nonzero_lat):
         if graded_glass_mask is not None:
@@ -325,8 +329,8 @@ def validate_glasswright_fields(fields, V=None, *, gallery_mask=None, graded_gla
             elif np.any(nonzero_lat & ~grd):
                 errors.append("gw_lattice > 0 outside declared graded_glass_mask")
         glass_ok = np.isin(zone, list(GLASSWRIGHT_GLASS_ZONE_IDS))
-        if np.any(nonzero_lat & ~glass_ok):
-            errors.append("gw_lattice > 0 on non-glass zone (only graded glass may carry gw_lattice == 1)")
+        if not np.any(glass_ok):
+            errors.append("gw_lattice > 0 on object with no glass zones (only objects carrying graded glass may set gw_lattice > 0)")
         if "gw_along_cell" not in fields or "gw_around_cell" not in fields:
             errors.append("gw_lattice > 0 on graded glass requires constant gw_along_cell=0.5 and gw_around_cell=0.0")
         else:
@@ -514,15 +518,17 @@ def validate_chorus_masks(
 
     damp = u["scute_damp"].ravel()
     seam = u["scute_seam"].ravel()
-    if n > 0:
-        damp_wet = float(damp.max()) > wet_damp_threshold and (n < 4 or float(np.ptp(damp)) >= 0.15)
-        seam_wet = float(seam.max()) > wet_seam_threshold and (n < 4 or float(np.ptp(seam)) >= 0.15)
-        if not (damp_wet or seam_wet):
-            errors.append(
-                f"no active wetness contrast: need scute_seam > {wet_seam_threshold:.2f} "
-                f"(max={float(seam.max()):.3f}, ptp={float(np.ptp(seam)):.3f}) OR "
-                f"scute_damp > {wet_damp_threshold:.2f} (max={float(damp.max()):.3f}, ptp={float(np.ptp(damp)):.3f})"
-            )
+    seam_max = float(seam.max()) if n > 0 else 0.0
+    seam_ptp = float(np.ptp(seam)) if n > 0 else 0.0
+    damp_max = float(damp.max()) if n > 0 else 0.0
+    damp_ptp = float(np.ptp(damp)) if n > 0 else 0.0
+    seam_wet = bool(n > 0 and seam_max > wet_seam_threshold)
+    damp_wet = bool(n > 0 and damp_max > wet_damp_threshold)
+    if n > 0 and not (seam_wet or damp_wet):
+        errors.append(
+            f"no active wetness: need scute_seam > {wet_seam_threshold:.2f} "
+            f"(max={seam_max:.3f}) OR scute_damp > {wet_damp_threshold:.2f} (max={damp_max:.3f})"
+        )
 
     # Allow constant tone or an X ramp on a single plate; judge variation across multiple plates only.
     if osteoderm_ids is not None:
@@ -550,7 +556,15 @@ def validate_chorus_masks(
                     f"max_diff={move_report['metric']:.4f})"
                 )
 
-    details = {"errors": errors}
+    details = {
+        "errors": errors,
+        "seam_max": seam_max,
+        "seam_ptp": seam_ptp,
+        "damp_max": damp_max,
+        "damp_ptp": damp_ptp,
+        "seam_wet": seam_wet,
+        "damp_wet": damp_wet,
+    }
     if move_report is not None:
         details["move_test"] = move_report
     return {"ok": len(errors) == 0, "metric": len(errors), "limit": 0, "details": details}

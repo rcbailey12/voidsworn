@@ -17,8 +17,10 @@ TARGET_BYTES = 1_850_000
 MAX_BYTES = 2_097_152
 HULL_BUDGET_STANDARD = 8_000_000
 HULL_BUDGET_BOSS = 12_000_000
-UINT16_MAX_VERTS = 65_535
+UINT16_MAX_VERTS = 65_536
 VALID_DOMAINS = ("POINT", "FACE", "CORNER")
+MANIFEST_SCHEMA = "voidsworn.shard_pack.manifest.v2"
+MANIFEST_SUFFIX = "shard_pack_manifest.json"
 _ZIP_DATE = (2026, 1, 1, 0, 0, 0)
 _ALLOWED_DTYPE_NAMES = ("bool", "uint8", "int16", "int32", "float16", "float32")
 _UV_BAKE_RE = re.compile(r"(?:^|_)(?:uv|uv\d+|texcoord\d*|bake_uv|bake_coord|atlas_uv)(?:_|$)", re.IGNORECASE)
@@ -612,6 +614,77 @@ def _slug_group(group):
     return s or "group"
 
 
+def _manifest_filename(prefix):
+    return f"{prefix}{MANIFEST_SUFFIX}"
+
+
+def _is_safe_owned_shard_name(name, prefix):
+    if not isinstance(name, str) or not name:
+        return False
+    if Path(name).name != name or any(ch in name for ch in ("/", "\\", "..")):
+        return False
+    return name.endswith(".npz") and name.startswith(str(prefix))
+
+
+def _shard_name_pattern(prefix):
+    return re.compile(rf"^{re.escape(str(prefix))}g\d{{3}}_p\d{{3}}_.+\.npz$")
+
+
+def _read_owned_shards_from_manifest(manifest_path, prefix, *, require_valid=True):
+    if not manifest_path.is_file():
+        return set()
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        if require_valid:
+            raise ValueError(f"Unreadable shard manifest {manifest_path.name}: {exc}") from exc
+        return set()
+    if not isinstance(data, dict) or data.get("schema") != MANIFEST_SCHEMA:
+        if require_valid:
+            raise ValueError(f"Refusing to overwrite non-shard_pack file {manifest_path.name}")
+        return set()
+    if str(data.get("prefix", "")) != str(prefix):
+        if require_valid:
+            raise ValueError(
+                f"Manifest {manifest_path.name} prefix {data.get('prefix')!r} != expected {prefix!r}"
+            )
+        return set()
+    owned = set()
+    raw_files = list(data.get("shard_order") or [])
+    for rec in data.get("shards") or []:
+        if isinstance(rec, dict) and rec.get("file"):
+            raw_files.append(rec["file"])
+    for fname in raw_files:
+        if not _is_safe_owned_shard_name(fname, prefix):
+            if require_valid:
+                raise ValueError(f"Manifest {manifest_path.name} contains invalid shard name {fname!r}")
+            continue
+        owned.add(fname)
+    return owned
+
+
+def _other_manifest_owned_shards(root, exclude_manifest_name):
+    owned = set()
+    for mp in sorted(root.glob(f"*{MANIFEST_SUFFIX}")):
+        if not mp.is_file() or mp.name == exclude_manifest_name:
+            continue
+        try:
+            data = json.loads(mp.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(data, dict) or data.get("schema") != MANIFEST_SCHEMA:
+            continue
+        other_prefix = str(data.get("prefix", ""))
+        raw_files = list(data.get("shard_order") or [])
+        for rec in data.get("shards") or []:
+            if isinstance(rec, dict) and rec.get("file"):
+                raw_files.append(rec["file"])
+        for fname in raw_files:
+            if _is_safe_owned_shard_name(fname, other_prefix):
+                owned.add(fname)
+    return owned
+
+
 def _write_norm_shard(path, norm_meshes, *, max_bytes=MAX_BYTES):
     if not norm_meshes:
         raise ValueError("Cannot write an empty shard")
@@ -660,13 +733,16 @@ def build_contract(
     hull_budget_bytes=HULL_BUDGET_STANDARD,
     changed_bytes=None,
     budget_override_reason=None,
+    manifest_file=None,
 ):
     """Build a deterministic manifest contract dict preserving exact shard and mesh input order."""
     ordered = list(shard_records)
     total_bytes = sum(int(r["bytes"]) for r in ordered)
     contract = {
+        "schema": MANIFEST_SCHEMA,
         "format_version": FORMAT_VERSION,
         "prefix": str(prefix),
+        "manifest_file": str(manifest_file) if manifest_file is not None else _manifest_filename(prefix),
         "target_bytes": int(target_bytes),
         "max_bytes": int(max_bytes),
         "hull_budget_bytes": int(hull_budget_bytes),
@@ -696,6 +772,7 @@ def write_shards(
     boss=False,
     budget_override_reason=None,
     stale_policy="clean",
+    previous_contract=None,
 ):
     """Pack meshes into semantic .npz shards with order preservation, solid splitting, and budget checks."""
     if target_bytes <= 0 or max_bytes <= 0 or target_bytes > max_bytes:
@@ -788,17 +865,37 @@ def write_shards(
 
     root = Path(out_dir)
     root.mkdir(parents=True, exist_ok=True)
-    existing = {}
-    for fp in sorted(root.glob(f"{prefix}*.npz")):
-        if fp.is_file():
-            existing[fp.name] = sha256_bytes(fp.read_bytes())
+    manifest_name = _manifest_filename(prefix)
+    manifest_path = root / manifest_name
+
+    # Track stale ownership strictly from THIS hull's prior manifest (and optional previous_contract).
+    # Never glob arbitrary *.npz files in a shared directory.
+    prior_owned = _read_owned_shards_from_manifest(manifest_path, prefix, require_valid=True)
+    if previous_contract is not None:
+        if not isinstance(previous_contract, dict):
+            raise ValueError("previous_contract must be a contract dict when provided")
+        prev_prefix = str(previous_contract.get("prefix", prefix))
+        if prev_prefix != str(prefix):
+            raise ValueError(f"previous_contract prefix {prev_prefix!r} != {prefix!r}")
+        raw_prev = list(previous_contract.get("shard_order") or [])
+        for rec in previous_contract.get("shards") or []:
+            if isinstance(rec, dict) and rec.get("file"):
+                raw_prev.append(rec["file"])
+        for fname in raw_prev:
+            if not _is_safe_owned_shard_name(fname, prefix):
+                raise ValueError(f"previous_contract contains invalid shard name {fname!r}")
+            prior_owned.add(fname)
 
     new_names = {fname for fname, *_ in planned}
-    stale = sorted(set(existing.keys()) - new_names)
+    stale = sorted(old_name for old_name in (prior_owned - new_names) if (root / old_name).is_file())
     if stale and stale_policy == "error":
         raise ValueError(f"Leftover stale shard file(s) from prior run: {stale}")
-    for old_name in stale:
-        (root / old_name).unlink()
+
+    existing = {}
+    for fname in new_names:
+        fp = root / fname
+        if fp.is_file():
+            existing[fname] = sha256_bytes(fp.read_bytes())
 
     records = []
     changed_bytes = 0
@@ -818,7 +915,10 @@ def write_shards(
             "tris": sum(m["tris"] for m in manifest),
         })
 
-    return build_contract(
+    for old_name in stale:
+        (root / old_name).unlink()
+
+    contract = build_contract(
         records,
         target_bytes=target_bytes,
         max_bytes=max_bytes,
@@ -828,7 +928,25 @@ def write_shards(
         hull_budget_bytes=budget,
         changed_bytes=changed_bytes,
         budget_override_reason=override or None,
+        manifest_file=manifest_name,
     )
+    manifest_doc = {
+        "schema": MANIFEST_SCHEMA,
+        "format_version": FORMAT_VERSION,
+        "prefix": str(prefix),
+        "manifest_file": manifest_name,
+        "shard_order": list(contract["shard_order"]),
+        "mesh_order": list(contract["mesh_order"]),
+        "arrays_sha256": contract["arrays_sha256"],
+        "shards": [
+            {"file": r["file"], "group": r["group"], "sha256": r["sha256"], "arrays_sha256": r["arrays_sha256"]}
+            for r in records
+        ],
+    }
+    manifest_text = json.dumps(manifest_doc, indent=2, sort_keys=True) + "\n"
+    if not manifest_path.is_file() or manifest_path.read_text(encoding="utf-8") != manifest_text:
+        manifest_path.write_text(manifest_text, encoding="utf-8")
+    return contract
 
 
 def _load_shard_internal(path):
@@ -1066,8 +1184,26 @@ def verify_contract(out_dir, contract, *, max_bytes=MAX_BYTES, check_file_hash=T
     if contract.get("shard_order") is not None and expected_files != list(contract["shard_order"]):
         raise ValueError(f"Reordered shards detected: {expected_files} != contract shard_order {contract['shard_order']}")
     if reject_stale:
-        on_disk = sorted(fp.name for fp in root.glob(f"{prefix}*.npz") if fp.is_file())
-        stale = sorted(set(on_disk) - set(expected_files))
+        expected_set = set(expected_files)
+        manifest_name = str(contract.get("manifest_file") or _manifest_filename(prefix))
+        manifest_path = root / manifest_name
+        manifest_owned = _read_owned_shards_from_manifest(manifest_path, prefix, require_valid=False)
+        other_owned = _other_manifest_owned_shards(root, manifest_name)
+        pat = _shard_name_pattern(prefix)
+        stale_set = {
+            fname for fname in (manifest_owned - expected_set)
+            if (root / fname).is_file()
+        }
+        if root.is_dir():
+            for fp in sorted(root.iterdir()):
+                if not fp.is_file():
+                    continue
+                name = fp.name
+                if name in expected_set or name in other_owned:
+                    continue
+                if pat.match(name):
+                    stale_set.add(name)
+        stale = sorted(stale_set)
         if stale:
             raise ValueError(f"Stale leftover shard file(s) present in {root}: {stale}")
 
