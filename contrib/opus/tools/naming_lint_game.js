@@ -140,7 +140,7 @@ function patterns(root = ROOT) {
 function filesOf(file) {
   if (/(?:^|\/)(?:test|oracle)(?:\/|$)/.test(file.replace(/\\/g, '/'))) return [];
   if (!fs.existsSync(file)) return [];
-  if (fs.statSync(file).isFile()) return /\.(js|gd|json)$/.test(file) || path.basename(file) === 'head.html' ? [file] : [];
+  if (fs.statSync(file).isFile()) return /\.(js|gd|json)$/.test(file) ? [file] : [];
   return fs.readdirSync(file).sort().flatMap(name => filesOf(path.join(file, name)));
 }
 function scan(files, pats, allow = {}, root = ROOT) {
@@ -202,7 +202,7 @@ function main(args) {
   const allowPath = path.join(__dirname, 'naming_lint_allow.json');
   const allow = fs.existsSync(allowPath) ? JSON.parse(fs.readFileSync(allowPath, 'utf8')) : {};
   const targets = args.filter(a => a !== '--json');
-  const defaults = ['data.js', 'core.js', 'battle.js', 'campaign_meta.js', 'campaign_run.js', 'campaign3d.js', 'ui3d.js', 'main3d.js', 'head.html', 'godot'];
+  const defaults = ['godot'];
   const files = [...new Set((targets.length ? targets : defaults).flatMap(t => filesOf(path.resolve(ROOT, t))))];
   const hits = scan(files, pats, allow);
   for (const row of pats.unparsed) console.error(ascii('Unparsed rename row ' + row.line + ': ' + row.row));

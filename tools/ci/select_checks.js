@@ -407,12 +407,10 @@ const PC_TOOL_INPUTS = [
   'contrib/opus/pc/sky/capture_sky_2662.bat', 'contrib/opus/pc/sky/timing_sky_2662.bat',
   'contrib/opus/pc/sky/sky_2662_files.py',
 ];
-const OLD_GAME_FILES = ['data.js', 'core.js', 'battle.js', 'campaign_meta.js', 'campaign_run.js', 'campaign3d.js', 'ui3d.js',
-  'main3d.js', 'head.html'];
-// naming_lint_game.js scans the old game files and godot/, with the rename map and lore bible as its word lists; its
+// naming_lint_game.js scans godot/, with the rename map and lore bible as its word lists; its
 // allow list and baseline live in contrib/opus/tools/.
 const WORD_LISTS = ['contrib/opus/compute/rename_map_final.md', 'contrib/opus/compute/lore_bible_r9.md'];
-const NAMING_INPUTS = ['godot/', ...OLD_GAME_FILES, ...WORD_LISTS, 'contrib/opus/tools/naming_lint_game.js',
+const NAMING_INPUTS = ['godot/', ...WORD_LISTS, 'contrib/opus/tools/naming_lint_game.js',
   'contrib/opus/tools/naming_lint_allow.json', 'contrib/opus/tools/checks_baseline.json'];
 const BOOKKEEPING_ROWS = ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint'];
 const BOOKKEEPING_HELPERS = ['board_logs', 'sparse_check_inputs'];
@@ -628,7 +626,6 @@ function selfTest() {
     [['contrib/opus/pc/sky/sky_2662_files.py'], false, [pc]],
     [['contrib/opus/tools/naming_lint_allow.json'], false, [ci, naming]],
     [['contrib/opus/tools/authored_fx_allow.json'], false, [ci]],
-    [['ui3d.js'], false, [naming]],
     [['contrib/opus/compute/rename_map_final.md'], false, [naming]],
     [['contrib/opus/compute/lore_bible_r9.md'], false, [naming]],
     [['docs/a.md', '.github/workflows/checks.yml'], true],

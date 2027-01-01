@@ -1,8 +1,6 @@
 'use strict';
-// Issue #305 jobs 1 to 5 (tree skills in battle): every parity fixture must actually fire its pick.
-// Read the saved Godot battle records. The rules check matches them against fresh runs.
-// The direct browser rules unit cases below remain as coverage of the frozen implementation.
-const fs = require('fs');
+// Issue #305 jobs 1 to 7b (tree skills in battle): every saved Godot parity fixture must actually fire its pick
+// and satisfy its behaviour checks. Read the saved Godot battle records. The rules check matches them against fresh runs.
 const path = require('path');
 const ROOT = process.env.VS_ROOT || path.resolve(__dirname, '../../..');
 const saved = require(path.join(ROOT, 'godot/rules/test/saved/records'));
@@ -103,46 +101,6 @@ function recorded(name) {
   }
   // the Eclipse and Chorus x and c rows wait for job 7b: they must stay inert
   for (const key of INERT) if (Object.hasOwn(tables.TREE_FX, key)) { console.log('FAIL inert row has a TREE_FX entry: ' + key); bad++; }
-  // The three Hullbreakers rows run 2 corrected: prove the effect, not just the callout.
-  // Nothing Stays Broken: once per battle for the whole fleet, so a second ship is not saved.
-  // Second Knife: take 1 off cdLeft, never below 0.
-  {
-    const vm = require('vm');
-    Date.now = () => 0;
-    global.window = {}; global.document = undefined; global.performance = { now: () => 0 };
-    const rules = ['data.js', 'core.js', 'battle.js'].map(f => fs.readFileSync(path.join(ROOT, f), 'utf8'));
-    const stubs = [
-      'function fxText(){} function fxShield(){} function fxFlash(){} function fxSectionDown(){}',
-      'function fxRam(){} function fxBoard(){} function onCapture(){} function fxShieldBreak(){} function fxWithdraw(){}',
-      'function toast(){} function banner(){} function log(){}',
-      'async function animWeapon(){} async function animTorpLaunch(){} async function animPath(){} async function animMove(){}',
-      'async function animRotate(){} async function animExplode(){} async function animNova(){} async function animBlink(){}'
-    ].join('\n');
-    vm.runInThisContext(rules.join('\n') + '\n' + stubs + '\n' + [
-      'globalThis.__TREE={',
-      '  dmg:(t,sec,d)=>damageSection(t,sec,d,null),',
-      '  knife:(u)=>treeSecondKnife(u),',
-      '  clear:()=>{ B={tree:[],treeStats:{},tr:{},units:[],resolve:{player:0,enemy:0}}; },',
-      '  tree:(k)=>{ B.tree=[{key:k,k:TREE_FX[k].k}]; },',
-      '  tr:()=>B.tr};'
-    ].join('\n'), { filename: 'tree_effect_rules.js' });
-    const T = globalThis.__TREE;
-    const mkShip = id => ({ id, side: 'player', name: id, maxHp: 100, hp: 100, crewMax: 0,
-      sec: { prow: { hp: 5, max: 10, broken: false } }, weapons: [], st: {}, sh: [0, 0, 0, 0], shMax: 0, speed: 3, turns: 1, ev: 0 });
-    T.clear(); T.tree('vesh:cap:1');
-    const a = mkShip('x1'), b = mkShip('x2');
-    T.dmg(a, 'prow', 99); T.dmg(b, 'prow', 99);
-    if (!(T.tr().nothingSaved === 1 && !a.sec.prow.broken && a.sec.prow.hp === a.sec.prow.max && b.sec.prow.broken)) {
-      console.log('FAIL Nothing Stays Broken: the save is not once per battle for the whole fleet (nothingSaved ' + T.tr().nothingSaved + ', second ship broken ' + b.sec.prow.broken + ')'); bad++;
-    } else console.log('PASS Nothing Stays Broken: one fleet-wide save; the second ship loses its section');
-    T.clear(); T.tree('sable:A:1:1');
-    const u = { id: 'x3', side: 'player', name: 'u', dead: false, weapons: [{ k: 'torp', n: 'T', cdLeft: 2 }] };
-    T.knife(u); const once = u.weapons[0].cdLeft;
-    u.weapons[0].cdLeft = 0; T.knife(u); const floor = u.weapons[0].cdLeft;
-    if (!(once === 1 && floor === 0)) {
-      console.log('FAIL Second Knife: a missed torpedo went to cdLeft ' + once + ' from 2, and ' + floor + ' from 0'); bad++;
-    } else console.log('PASS Second Knife: a missed torpedo shows cdLeft 1 (was 2), never below 0');
-  }
   // Swarm Over the Scrap Field: the second launch is a pending entry, so no second wing exists at Command time.
   {
     const recs = recorded('t_hb_swarmscrap');
@@ -233,59 +191,8 @@ function recorded(name) {
     { const rs = R('t7a_screensshift'); let pair = false; if (rs) for (const r of rs) { const s = S(r); if (!(s.b.treeStats || {})['thale:A:0:1']) continue; if (s.b.treeShiftUp && s.b.treeShiftDown && s.b.treeShiftUp.id !== s.b.treeShiftDown.id) { pair = true; break; } } ok('Screens Where the Debt Falls', pair, 'one ship takes more of the wall and one other takes less'); }
     { const rs = R('t7a_wallearly'); let early = false; if (rs) for (const r of rs) { const s = S(r); if (!(s.b.treeStats || {})['thale:A:1:0']) continue; if (s.b.cmd && s.b.treeWallEarly === s.b.cmd.round) { early = true; break; } } ok('Wall Declared Early', early, 'the wall is 10 points stronger when declared before any ship acts'); }
     { const rs = R('t7a_wallmoves'); let up = false; if (rs) { const ci = cmdIdx(rs); if (ci > 0) { const a = S(rs[ci - 1]), b = S(rs[ci]); const caps = b.units.filter(u => u.side === 'player' && !u.isSq && !u.dead); up = caps.length > 0 && caps.every(u => { const o = a.units.find(x => x.id === u.id); return !o || (u.mp || 0) >= (o.mp || 0) + 1; }); } } ok('The Wall That Moves', up, 'every ship gains +1 movement while the wall is active'); }
-    // Job 7b: prove the numbers the Eclipse and Chorus texts promise.
+    // Job 7b: prove the saved Godot outcomes the Eclipse and Chorus texts promise.
     {
-      const close = (a, b) => Math.abs(a - b) < 1e-9;
-      const mkCap = (id, side, extra) => Object.assign({ id, side, name: id, dead: false, isSq: false, extra: false, parent: null, q: 0, r: 0, facing: 0, dmg: 1, speed: 3, hexMoved: 0, maxHp: 100, hp: 100, fx: {}, aim: 0, ev: 0, lockOn: false, fullAhead: false, crewMax: 0, braced: false, sqPct: 0, weapons: [], sh: [0, 0, 0, 0], shMax: 0, st: {}, stance: 'strike' }, extra || {});
-      const W = { dmg: 10, shots: 1, r: 6, opt: 6, acc: 50, arc: 'F', k: 'gun', vsSq: 1, vsCap: 1, fall: 0, pierce: 0, ion: 1 };
-      {
-        const vm = require('vm');
-        const rules = ['data.js', 'core.js', 'battle.js'].map(f => fs.readFileSync(path.join(ROOT, f), 'utf8'));
-        const stubs = [
-          'function fxText(){} function fxShield(){} function fxFlash(){} function fxSectionDown(){}',
-          'function fxRam(){} function fxBoard(){} function onCapture(){} function fxShieldBreak(){} function fxWithdraw(){}',
-          'function toast(){} function banner(){} function log(){}',
-          'async function animWeapon(){} async function animTorpLaunch(){} async function animPath(){} async function animMove(){}',
-          'async function animRotate(){} async function animExplode(){} async function animNova(){} async function animBlink(){}'
-        ].join('\n');
-        const ctx = vm.createContext({ console });
-        vm.runInContext('Date.now=()=>0; globalThis.window={}; globalThis.document=undefined; globalThis.performance={now:()=>0};\n' + rules.join('\n') + '\n' + stubs + '\n' + [
-          'globalThis.__T7B={',
-          '  clear:()=>{ B={tree:[],treeStats:{},tr:{},units:[],round:1,cmd:null,volleyMul:null,treeNoon:false,treeDebtDue:0,treePermFile:null,treeIronExtra:null,treeWallEarly:0,cfg:null}; },',
-          '  tree:(k)=>{ B.tree=[Object.assign({key:k},TREE_FX[k])]; },',
-          '  mult:(u,w,t,rear)=>dmgMult(u,w,t,rear),',
-          '  hit:(u,w,t)=>hitChance(u,w,t),',
-          '  taken:(t)=>cmdTaken(t),',
-          '  push:(x)=>B.units.push(x),',
-          '  set:(k,v)=>{B[k]=v} };'
-        ].join('\n'), ctx);
-        const T = ctx.__T7B;
-        { T.clear(); T.tree('anuket:A:1:0'); T.set('round', 2); T.set('cmd', { id: 'hunt', side: 'player', round: 2, tier: 0 });
-          const u = mkCap('a', 'player'), t = mkCap('e', 'enemy'); const base = T.mult(u, W, t, false); u.treeShadowPos = 1; const boost = T.mult(u, W, t, false);
-          ok('The Shadow Is a Position number', close(boost / base, 1.2), 'ending in a rear arc pays +20% (' + base.toFixed(2) + ' to ' + boost.toFixed(2) + ')'); }
-        { T.clear(); T.tree('nekhet:A:1:0'); const u = mkCap('a', 'player'), t = mkCap('e', 'enemy'); u.treeIterFire = 0; const base = T.mult(u, W, t, false); u.treeIterFire = 0.15; const boost = T.mult(u, W, t, false);
-          ok('Iteration Runs During Fire number', close(boost / base, 1.15), 'a repaired ship fires at +15% (' + base.toFixed(2) + ' to ' + boost.toFixed(2) + ')'); }
-        { T.clear(); T.tree('razormaw:A:0:1'); T.set('round', 1); T.set('cmd', { id: 'surge', side: 'player', round: 1, tier: 0 });
-          const u = mkCap('a', 'player'), t = mkCap('e', 'enemy'); u.treeTeethUsed = 0; const boost = T.mult(u, W, t, true); u.treeTeethUsed = 1; const base = T.mult(u, W, t, true);
-          ok('Teeth at the Throat number', close(boost / base, 1.25), 'the first rear hit in the frenzy pays +25% (' + base.toFixed(2) + ' to ' + boost.toFixed(2) + ')'); }
-        { T.clear(); T.tree('matriarch:cap:0'); T.set('round', 1); T.set('tr', { swarmHunger: { r: 1, id: 'zzz' } });
-          const par = mkCap('p', 'player'); T.push(par);
-          const u = mkCap('a', 'player', { isSq: true, extra: true, parent: 'p' }), t = mkCap('e', 'enemy');
-          const base = T.mult(u, W, t, false); T.set('tr', { swarmHunger: { r: 1, id: 'e' } }); const boost = T.mult(u, W, t, false);
-          ok('Nine Throats One Hunger number', close(boost / base, 1.25), 'swarms on the chosen enemy pay +25% (' + base.toFixed(2) + ' to ' + boost.toFixed(2) + ')'); }
-        { T.clear(); T.tree('matriarch:A:1:0'); T.set('round', 1);
-          const par = mkCap('p', 'player'); T.push(par);
-          const u = mkCap('a', 'player', { isSq: true, extra: true, parent: 'p' }), t = mkCap('e', 'enemy');
-          T.set('tr', {}); const base = T.mult(u, W, t, false); T.set('tr', { wingTargets: { p: [{ sq: 'other', tid: 'othertgt' }] } }); const boost = T.mult(u, W, t, false);
-          ok('The Brood Splits number', close(boost / base, 1.15), 'a swarm on a different target pays +15% (' + base.toFixed(2) + ' to ' + boost.toFixed(2) + ')'); }
-        { T.clear(); T.tree('sekhmar:A:1:1'); T.set('terrain', {});
-          const u = mkCap('a', 'player'), t = mkCap('e', 'enemy', { q: 3, r: 0 }); u.treeAimTgt = null; const base = T.hit(u, W, t); u.treeAimTgt = 'e'; const boost = T.hit(u, W, t);
-          ok('Target Archived Mid-Flight number', close(boost - base, 10), 'the unshared target gains 10 aim (' + base.toFixed(0) + ' to ' + boost.toFixed(0) + ')'); }
-        { T.clear(); T.tree('khepra:A:1:0'); T.set('round', 2); T.set('cmd', { id: 'iron', side: 'player', round: 2, tier: 1 });
-          const t = mkCap('t', 'player', { shMax: 100, sh: [100, 100, 100, 100] });
-          T.set('treeWallEarly', 0); const base = T.taken(t); T.set('treeWallEarly', 2); const boost = T.taken(t);
-          ok('Wall Archived in Advance number', close(base - boost, 0.1), 'the early wall cuts 10 points more (' + base.toFixed(2) + ' to ' + boost.toFixed(2) + ')'); }
-      }
       const forms = [['t7b_ecl_formation_a', 'nekhet:B:0:0'], ['t7b_ecl_formation_b', 'sekhmar:B:0:0'], ['t7b_ecl_formation_c', 'anuket:B:0:0'], ['t7b_ecl_formation_d', 'khepra:B:0:0']];
       for (const [name, key] of forms) {
         const rs = R(name); let hit = false;
@@ -321,4 +228,4 @@ function recorded(name) {
   }
 }
 if (bad) { console.log('FAIL: ' + bad + ' tree effect check(s)'); process.exit(1); }
-console.log('PASS: ' + Object.keys(WANT).length + ' saved Godot tree fixtures fired their pick; ' + INERT.length + ' waiting rows are inert; 3 corrected Hullbreakers rows behave as their text says');
+console.log('PASS: ' + Object.keys(WANT).length + ' saved Godot tree fixtures fired their pick; ' + INERT.length + ' waiting rows are inert; saved Godot behaviour checks passed');

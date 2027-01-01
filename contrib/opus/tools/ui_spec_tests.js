@@ -370,10 +370,10 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
   check(/headless\|ui\/battle\/test\/ledger_readability_test\.gd\|/.test(read('godot/tools/ci/godot_checks.txt')), 'the readability check is listed in godot/tools/ci/godot_checks.txt');
 }
 
-// 6. the diff script still reads every named pair (a pattern that stopped matching is reported, not failed)
+// 6. the constants script still reads every named Godot item (a pattern that stopped matching is reported, not failed)
 const r = diff.build();
-const stale = r.pairs.filter(p => /NOT FOUND/.test(p.a.v + p.b.v));
-if (stale.length) console.log('NOTE ui_constants_diff pairs no longer found: ' + stale.map(p => p.id + ' ' + p.what).join('; ') + ' (update PAIRS in ui_constants_diff.js)');
+const stale = r.pairs.filter(p => /NOT FOUND/.test(p.port.v));
+if (stale.length) console.log('NOTE ui_constants_diff items no longer found: ' + stale.map(p => p.id + ' ' + p.what).join('; ') + ' (update PAIRS in ui_constants_diff.js)');
 check(typeof r.text === 'string' && r.text.length > 1000, 'ui_constants_diff builds its table');
 
 console.log(`ui_spec_tests: ${pass + fail} checks, ${pass} pass, ${fail} fail`);

@@ -1,4 +1,4 @@
-// PC/Linux twins share coverage and diagnostics. Browser battles keep separate processes for timing.
+// PC/Linux Godot rules check against the reviewed saved results in ../saved.
 'use strict';
 const fs = require('fs'), os = require('os'), path = require('path');
 const { spawn } = require('child_process');
@@ -6,10 +6,6 @@ const T = path.resolve(__dirname, '..'), P = path.resolve(T, '../..');
 const S = JSON.parse(fs.readFileSync(path.join(T, 'scenarios.json'), 'utf8'));
 const godot = process.env.GODOT || 'godot', windows = process.platform === 'win32';
 let root, failures = 0;
-// Issue 1654 (R405, Ryan Nov 22 2026): the browser rules twin is retired; Godot is the only rules source. By default
-// this runs Godot alone and the saved Godot results in ../saved are the reference. RULES_TWIN=browser runs the old
-// side-by-side comparison against the frozen root JS files, for history only (it fails once Godot moves on).
-const TWIN = process.env.RULES_TWIN === 'browser';
 function say(line) {
   console.log(line);
   fs.appendFileSync(path.join(root, 'parity_log.txt'), line + '\n');
@@ -117,16 +113,9 @@ function execute(exe, args, log, env = process.env, seconds = 300, start = false
 function gd(args, log, env, seconds = 300, start = false) {
   return execute(godot, ['--headless', '--path', P, '--script', 'res://rules/test/parity_main.gd', '--', ...args], log, env, seconds, start);
 }
-function js(file, args, log) { return execute(process.execPath, [path.join(__dirname, file), ...args], log); }
 function checked(label, ok, details = '') {
   say(`  ${label}: ${ok ? 'PASS' : 'FAIL'}${details ? ' (' + details + ')' : ''}`);
   if (!ok) failures++;
-}
-async function compare(mode, a, b, log) {
-  if (!present(a) || !present(b)) {
-    fs.writeFileSync(log, `missing or empty record file: ${!present(a) ? a : b}\n`); return false;
-  }
-  return cleanExit(await js('compare.js', [mode, a, b], log));
 }
 async function verifyBattles(manifest) {
   const retryDir = path.join(root, 'retries');
@@ -138,24 +127,21 @@ async function verifyBattles(manifest) {
   }
   for (const name of manifest.names) {
     const w = manifest.workers.find(w => w.names.includes(name));
-    const a = path.join(root, 'golden', name + '.jsonl'), b = path.join(root, 'out', name + '.jsonl');
-    const cmp = path.join(root, 'out', 'cmp_' + name + '.txt');
+    const b = path.join(root, 'out', name + '.jsonl');
     const log = read(w.log), code = log.match(new RegExp(`^batch result ${name} exit ([0-9]+)$`, 'm'));
     const section = log.split(`batch start ${name}\n`)[1]?.split(/^batch (?:start|result) /m)[0] || '';
     if (!present(b) || !code) {
       // Diagnostics never repair the batch result or overwrite its records.
       const retry = path.join(retryDir, name + '.jsonl'), retryLog = path.join(retryDir, name + '.log');
       const r = await gd(['scenario', name, retry, '-1', w.file], retryLog, isolated(path.join(retryDir, 'user_' + name)), manifest.retrySeconds);
-      const alone = cleanExit(r) && (TWIN ? present(a) && await compare('scenario', a, retry, cmp) : present(retry));
+      const alone = cleanExit(r) && present(retry);
       checked(`battle ${name}`, false, `never ran in its batch; ${alone ? 'passes alone' : 'fails alone too'}, exit ${result(r)}`);
-      if (!alone) say(read(cmp).trim() || read(retryLog).trim());
+      if (!alone) say(read(retryLog).trim());
       continue;
     }
-    const same = TWIN ? await compare('scenario', a, b, cmp) : true;
-    const ok = same && code[1] === '0' && (!TWIN || cleanExit(w.browser[name])) && !/SCRIPT ERROR|NOT PORTED:/.test(section);
-    checked(`battle ${name}`, ok, ok ? (TWIN ? read(cmp).split('\n')[0] : 'Godot ran it cleanly') : `batch exit ${code[1]}${TWIN ? ', browser exit ' + result(w.browser[name]) : ''}`);
+    const ok = code[1] === '0' && !/SCRIPT ERROR|NOT PORTED:/.test(section);
+    checked(`battle ${name}`, ok, ok ? 'Godot ran it cleanly' : `batch exit ${code[1]}`);
     if (!ok) {
-      say(read(cmp).trim());
       const errors = section.split('\n').filter(l => /SCRIPT ERROR|NOT PORTED:/.test(l));
       if (errors.length) say(errors.join('\n'));
     }
@@ -176,90 +162,60 @@ async function run(names = process.argv.slice(2)) {
 async function runChecks(names, count, seconds, retrySeconds) {
   for (const dir of ['golden', 'out', 'workers']) fs.mkdirSync(path.join(root, dir));
   const env = isolated(path.join(root, 'user')), started = Date.now();
-  say(`Voidsworn rules ${TWIN ? 'parity against the frozen browser files' : 'check (Godot only, against the saved results)'}: ${names.length} battles, ${Math.min(count, names.length)} workers`);
+  say(`Voidsworn rules check (Godot only, against the saved results): ${names.length} battles, ${Math.min(count, names.length)} workers`);
   say(`Started (UTC): ${new Date(started).toISOString()}; Node ${process.version}; Godot ${godot}`);
   say(`Records and log: ${root}`);
-  if (TWIN) {
-    // History mode never writes the live table (Artoo on PR 1669): Godot is the source now. The frozen browser export goes to
-    // a scratch file; if it no longer matches the live table, the old comparison means nothing and the run stops.
-    say('[1/5] Exporting the frozen browser tables to a scratch file and comparing with the live Godot table...');
-    const live = path.join(P, 'rules/data/tables.json'), scratch = path.join(root, 'browser_tables.json');
-    const before = fs.readFileSync(live);
-    const ex = await js('export_data.js', [scratch], path.join(root, 'export.log'));
-    const same = cleanExit(ex) && present(scratch) && fs.readFileSync(scratch).equals(before);
-    if (!fs.readFileSync(live).equals(before)) throw new Error('history mode changed godot/rules/data/tables.json; stopped');
-    checked('frozen browser tables match the live Godot table', same);
-    if (!same) throw new Error('the Godot table has moved on from the frozen browser files, so RULES_TWIN=browser has nothing to compare; stopped');
-  } else say('[1/5] Tables: godot/rules/data/tables.json is the source (no export from the browser files)');
+  say('[1/5] Tables: godot/rules/data/tables.json is the source (no export from the browser files)');
   say('[2/5] Random numbers: first 10,000 draws from 3 seeds...');
   for (const seed of ['1001', '7', '4242424242']) {
-    const a = path.join(root, 'golden', `prng_${seed}.txt`), b = path.join(root, 'out', `prng_${seed}.txt`), log = b + '.compare.txt';
+    const b = path.join(root, 'out', `prng_${seed}.txt`);
     const childLog = b + '.log', g = await gd(['prng', seed, '10000', b], childLog, env);
     const godotOk = cleanGodot(g, childLog);
-    if (!TWIN) { checked(`seed ${seed}`, godotOk && present(b)); continue; }
-    const n = await js('golden.js', ['prng', seed, '10000', a], a + '.log');
-    const same = await compare('same', a, b, log);
-    checked(`seed ${seed}`, cleanExit(n) && godotOk && same);
-    if (!same) say(read(log).trim());
+    checked(`seed ${seed}`, godotOk && present(b));
   }
   say('[3/5] Math functions on all 316,090 inputs...');
   const math = path.join(root, 'golden/math.txt'), mathLog = path.join(root, 'out/math.txt');
-  // Godot only: the reviewed math inputs and expected values come from the saved results (frozen at retirement).
-  if (!TWIN) { const R = require('../saved/records'); fs.writeFileSync(math, R.unpack(R.HOME, R.manifest().files['math.txt'])); }
-  const mn = TWIN ? await js('golden.js', ['math', math], math + '.log') : { code: 0 }, mg = await gd(['math', math], mathLog, env);
+  const R = require('../saved/records');
+  fs.writeFileSync(math, R.unpack(R.HOME, R.manifest().files['math.txt']));
+  const mg = await gd(['math', math], mathLog, env);
   const mathOk = cleanGodot(mg, mathLog);
-  checked('math', cleanExit(mn) && mathOk, read(mathLog).split('\n').find(l => l.startsWith('math ')) || 'see out/math.txt');
+  checked('math', mathOk, read(mathLog).split('\n').find(l => l.startsWith('math ')) || 'see out/math.txt');
   say('[4/5] Seeded battles, every action compared (state hash, PRNG state)...');
   const manifest = { names, retrySeconds, workers: [] };
   for (let id = 0; id < Math.min(count, names.length); id++) {
     const list = names.filter((_, i) => i % Math.min(count, names.length) === id);
     const file = path.join(root, 'workers', `part${id}.json`), log = path.join(root, 'workers', `godot${id}.log`);
     fs.writeFileSync(file, JSON.stringify(Object.fromEntries(list.map(n => [n, S[n]]))));
-    manifest.workers.push({ id, names: list, file, log, browser: {} });
+    manifest.workers.push({ id, names: list, file, log });
   }
   await waitForAll(manifest.workers.map(async w => {
-    const browser = async () => {
-      if (!TWIN) return;
-      for (const name of w.names) w.browser[name] = await js('golden.js', ['scenario', name, path.join(root, 'golden', name + '.jsonl')], path.join(root, 'workers', `browser_${name}.log`));
-    };
-    const env = isolated(path.join(root, 'workers', `user${w.id}`));
-    await waitForAll([browser(), gd(['batch', w.file, path.join(root, 'out')], w.log, env, seconds, true).then(r => { w.godot = r; })]);
+    const workerEnv = isolated(path.join(root, 'workers', `user${w.id}`));
+    w.godot = await gd(['batch', w.file, path.join(root, 'out')], w.log, workerEnv, seconds, true);
     say(`  worker ${w.id}: batch ended (${w.names.length} assigned battles; Godot exit ${result(w.godot)})`);
   }));
   fs.writeFileSync(path.join(root, 'batches.json'), JSON.stringify(manifest, null, 2));
   await verifyBattles(manifest);
   say('[4b] Threat overlay, rounds 1 to 3...');
   for (const name of ['s4', 's19', 's23']) {
-    const a = path.join(root, 'golden', `threat_${name}.json`), b = path.join(root, 'out', `threat_${name}.json`);
+    const b = path.join(root, 'out', `threat_${name}.json`);
     const childLog = b + '.log', g = await gd(['threat', name, b], childLog, env);
     const godotOk = cleanGodot(g, childLog);
-    if (!TWIN) { checked(`threat map ${name}`, godotOk && present(b)); continue; }
-    const n = await js('golden.js', ['threat', name, a], a + '.log');
-    checked(`threat map ${name}`, cleanExit(n) && godotOk && present(a) && present(b) && fs.readFileSync(a).equals(fs.readFileSync(b)));
+    checked(`threat map ${name}`, godotOk && present(b));
   }
   say('[4c] Threads and the hard stop (s4, s23)...');
   const threadLog = path.join(root, 'out/thread.txt');
   const thread = await execute(godot, ['--headless', '--path', P, '--script', 'res://rules/test/thread_test.gd', '--', 's4', 's23'], threadLog, env);
   checked('threads', cleanGodot(thread, threadLog));
   say(read(threadLog).split('\n').filter(l => /^(thread test|hard stop|  halted)/.test(l)).join('\n'));
-  say('[5/5] Enemy think time (report only; game bar: worst under about 0.5 s)...');
-  for (const name of TWIN ? names.filter(n => S[n].timing) : []) {
-    const a = path.join(root, 'golden', name + '.jsonl.timing.json'), b = path.join(root, 'out', name + '.jsonl.timing.json');
-    if (!present(a) || !present(b)) { checked(`timing records ${name}`, false, 'missing file'); continue; }
-    const log = path.join(root, 'out', 'timing_' + name + '.txt'), r = await js('timing.js', [name, a, b], log);
-    say(read(log).trim());
-    if (!cleanExit(r)) checked(`timing report ${name}`, false);
-  }
-  // Path D step 3: use these very same Godot records. This never replaces a parity comparison.
   const parityFailures = failures;
   say('[saved] Checking Godot results against the reviewed results in the repo...');
   const saved = require('../saved/check').check(root, { names, print: say });
   failures += saved.failures;
   const elapsed = (Date.now() - started) / 1000;
   say(`Whole rules parity step: ${elapsed.toFixed(3)} s`);
-  fs.writeFileSync(path.join(root, 'summary.json'), JSON.stringify({ battles: names.length, workers: manifest.workers.length, failures, parity_failures: parityFailures, saved_failures: saved.failures, saved_seconds: saved.seconds, started_at: new Date(started).toISOString(), completed_at: new Date().toISOString(), seconds: elapsed }, null, 2));
+  fs.writeFileSync(path.join(root, 'summary.json'), JSON.stringify({ battles: names.length, workers: manifest.workers.length, failures, parity_failures: parityFailures, saved_failures: saved.failures, saved_seconds: saved.seconds, started_at: new Date(started).toISOString(), completed_at: new Date(started + elapsed * 1000).toISOString(), seconds: elapsed }, null, 2));
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\nWhole rules parity and saved-results step: ${elapsed.toFixed(3)} s (saved comparison: ${saved.seconds.toFixed(3)} s).\n`);
-  say(failures ? `FAIL: ${failures} check(s) differ.` : TWIN ? "PASS: the Godot port matches the frozen browser rules exactly." : 'PASS: every Godot battle matches the reviewed saved results.');
+  say(failures ? `FAIL: ${failures} check(s) differ.` : 'PASS: every Godot battle matches the reviewed saved results.');
   return failures ? 1 : 0;
 }
 // Recheck saved batch evidence using the same comparison and missing-file diagnostics.

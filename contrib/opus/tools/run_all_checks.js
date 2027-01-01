@@ -1,11 +1,10 @@
 'use strict';
 // Node 18+, no dependencies. All child processes run from the repository root.
 //
-// Issue 358: the table tells the truth. A row has one of four words:
+// Issue 358: the table tells the truth. A row has one of three words:
 //   PASS  the check found zero failures inside the row
-//   KNOWN only failures that sit on the baseline list, with the count
 //   FAIL  anything else
-//   SKIP  the check could not run on this machine (optional dependency)
+//   SKIP  the check could not run on this machine or was waived by the plan
 // A PASS row never carries a failure count or a CHECK count.
 // The naming lint baseline lives in checks_baseline.json.
 const fs = require('fs');
@@ -414,11 +413,6 @@ async function execute(c, baseline) {
     row.exitCode = run.code;
     if (run.timedOut) { row.detail = 'FAIL: timed out after ' + c.timeout + ' s'; return row; }
     if (run.error) throw new Error(run.error);
-    if (c.kind === 'optional' && run.code !== 0 && /ENOENT|Cannot find module|not recognised|Godot.*(?:not found|required|missing)/i.test(run.output)) {
-      row.result = 'SKIP';
-      row.detail = 'SKIP: ' + (run.output.split(/\r?\n/).find(l => /ENOENT|Cannot find module|not recognised|Godot/i.test(l)) || 'Missing dependency');
-      return row;
-    }
     let verdict;
     if (run.code === 0 && skipLines(run.output).length) verdict = classifyGeneric(run);
     else if (c.kind === 'naming') verdict = classifyNaming(run, baseline);
@@ -431,8 +425,8 @@ async function execute(c, baseline) {
     row.result = verdict.result;
     row.detail = verdict.detail;
   } catch (e) {
-    row.result = c.kind === 'optional' && e.code === 'ENOENT' ? 'SKIP' : 'FAIL';
-    row.detail = (row.result === 'SKIP' ? 'SKIP: ' : 'FAIL: ') + e.message;
+    row.result = 'FAIL';
+    row.detail = 'FAIL: ' + e.message;
   } finally {
     if (temp) fs.rmSync(temp, { recursive: true, force: true });
     // Keep failure evidence. Remove only the directory mkdtemp returned, once its child closed.

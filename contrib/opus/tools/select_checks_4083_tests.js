@@ -342,7 +342,7 @@ const laws = {
   production(s) {
     assert(inLane(s.select([ARC], true, index)) && inLane(s.select([TEST], true, index)), 'the two samples must use a lane');
     const plain = file => /(?:^|\/)test\/(?:.*\/)?[\w-]+_(?:check|test)\.gd$/.test(file);
-    const others = ['data.js', 'bin/x.bat', 'package.json', 'tools/ci/plan.js', 'tools/ci/x_lint.json', ...NODE_ONLY_JSON, 'contrib/opus/tools/run_all_checks.js',
+    const others = ['unknown_root.js', 'bin/x.bat', 'package.json', 'tools/ci/plan.js', 'tools/ci/x_lint.json', ...NODE_ONLY_JSON, 'contrib/opus/tools/run_all_checks.js',
       '.github/workflows/checks.yml', '.claude/settings.json', 'tools/pc/godot_check_profile.js', 'contrib/opus/tools/authored_fx_allow.json',
       'tools/blender/kits/hegemony_station/debris.py', 'tools/blender/vfx/weapon_layers/a.json', 'godot/story/data/arcs/deep/a.json',
       'godot/story/data/arcs/a.json.import', 'godot/story/data/arcs/a.gd', 'godot/fx/check.gd', 'godot/new/a_check.gd', 'godot/a_test.gd',

@@ -338,7 +338,7 @@ if (duet) {
     ['tables', ['godot/rules/data/tables.json'], true, s => tools.every(r => s.includes(r))],
     ['tools/pc', ['tools/pc/runner.ps1'], false, s => !tools.some(r => s.includes(r))],
     ['workflow', ['.github/workflows/checks.yml', 'godot/fx/fx.gd'], true, s => s.length === 0],
-    ['browser rules', ['core.js'], false, s => !s.includes('naming_lint_game')],
+    ['rename map', ['contrib/opus/compute/rename_map_final.md'], false, s => !s.includes('naming_lint_game')],
   ];
   for (const [what, paths, rules, rows] of fixtures) {
     const got = sel.select(paths);

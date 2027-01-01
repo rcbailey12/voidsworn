@@ -65,20 +65,19 @@ t('BD6 star count', () => {
   ok(star.shell(120).length > 0, 'the cell enumerator found no cells');
 });
 
-t('S8 rule and S9 defect', () => {
-  const js = sound.table(sound.jsCues());
+t('S8 rule on Godot cues', () => {
   const gd = sound.table(sound.godotCues());
-  const jsV = sound.verdict(js), gdV = sound.verdict(gd);
-  ok(jsV.fail25.includes('gun_sq'), 'gun_sq no longer fails the 2.5x rule in sfx.js');
-  ok(jsV.dropWorst.length > 0, 'sfx.js no longer drops voices in a full salvo');
+  const gdV = sound.verdict(gd);
+  ok(gd.length > 0, 'no gun cues found in godot/audio/cues.json');
   ok(gdV.fail25.length === 0, 'the port now fails the 2.5x rule: ' + gdV.fail25.join(', '));
   ok(gdV.dropWorst.length === 0, 'the port now drops salvo voices: ' + gdV.dropWorst.join('; '));
 });
 
 t('S8 full salvo arithmetic', () => {
-  const js = sound.table(sound.jsCues());
-  ok(js.some(r => r.starts_worst < r.starts_wanted), 'no sfx.js cue drops a voice in the worst-case salvo');
-  ok(js.every(r => r.starts_worst <= r.starts_wanted), 'a simulated cue started more voices than requested');
+  const gd = sound.table(sound.godotCues());
+  ok(gd.length > 0, 'no gun cues found in godot/audio/cues.json');
+  ok(gd.every(r => r.starts_worst === r.starts_wanted), 'a Godot gun cue drops voices in the worst-case salvo');
+  ok(gd.every(r => r.starts_worst <= r.starts_wanted), 'a simulated cue started more voices than requested');
 });
 
 t('HD6 battle log soak', () => {
