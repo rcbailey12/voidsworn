@@ -8,7 +8,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { verdictsAt, looseAt, timeline, round4ChairGate, postVerdict } = require('../../../tools/pc/review_verdict.js');
+const { verdictsAt, looseAt, timeline, round4ChairGate, postVerdict, opening } = require('../../../tools/pc/review_verdict.js');
 const { headReviewed } = require('./waiting_work.js');
 
 const ROOT = path.resolve(__dirname, '../../..');
@@ -277,6 +277,11 @@ const SHARED = (() => {
     row('postVerdict emitted FIX FIRST round-trips in JS and Python', { neon: 'hold' }, [emittedByHelper('neon', 'FIX FIRST', 'Row 4 fails.', 2)]),
     row('postVerdict emitted FIX FIRST blocks earlier CODE PASS in JS and Python', { codex: 'pass', neon: 'hold' }, [emittedByHelper('codex', 'CODE PASS', 'Clean.', 2), emittedByHelper('neon', 'FIX FIRST', 'Blocking bug.', 2)]),
     row('postVerdict emitted HOLD round-trips in JS and Python', { board: 'hold', codex: 'pass' }, [emittedByHelper('codex', 'CODE PASS', 'Clean.', 2), emittedByHelper('board', 'HOLD', 'Hold.', 1)]),
+    // Unclosed fences or bare unclosed HTML comments in notes hide emitted tags identically in JS and Python (and postVerdict refuses them before posting).
+    row('Unclosed fence hides FIX_FIRST tag identically in JS and Python', {}, ['Neon (review): FIX FIRST at ' + HEAD + '\n\n```js\nfoo()\n\n' + verdictTag('neon', 'FIX_FIRST', HEAD, 1)]),
+    row('Bare unclosed HTML comment hides HOLD tag identically in JS and Python', {}, ['Neon (review): HOLD at ' + HEAD + '\n\nsee <!-- note\n\n' + verdictTag('neon', 'HOLD', HEAD, 1)]),
+    row('Unclosed fence hides vs-hold tag identically in JS and Python', {}, ['Neon (review): REWORK at ' + HEAD + '\n\n~~~js\nfoo()\n\n' + holdTag('neon', HEAD)]),
+    row('Bare unclosed HTML comment hides vs-hold tag identically in JS and Python', {}, ['Neon (review): REWORK at ' + HEAD + '\n\nsee <!-- note\n\n' + holdTag('neon', HEAD)]),
 
     // Edit timestamps and review state semantics.
     row('Older comment edited into vs-hold beats earlier pass', { neon: 'hold' }, [{ body: holdTag('neon'), minute: 5, edited: 30 }, tagged('Neon')]),
@@ -544,6 +549,15 @@ for bad in (
     '<!-- vs-hold reviewer=unknown-codex at=' + SHA + ' -->',
 ):
     assert w.split_tag('Notes.\n\n' + bad)[1] is None and w.read_verdict('Notes.\n\n' + bad) is None, bad
+
+# Unclosed code fences or bare unclosed HTML comments hide emitted tags identically in Python read_verdicts and JS opening.
+for hidden_body in (
+    'Neon (review): FIX FIRST at ' + SHA + '\n\n' + FENCE + 'js\nfoo()\n\n' + vtag('neon', 'FIX_FIRST', SHA, 1),
+    'Neon (review): HOLD at ' + SHA + '\n\nsee <!-- note\n\n' + vtag('neon', 'HOLD', SHA, 1),
+    'Neon (review): REWORK at ' + SHA + '\n\n~~~js\nfoo()\n\n' + htag('neon', SHA),
+    'Neon (review): REWORK at ' + SHA + '\n\nsee <!-- note\n\n' + htag('neon', SHA),
+):
+    assert w.read_verdicts(hidden_body) == [], hidden_body
 
 # Mixed-case owner login ('Rcbailey12') matches identically to 'rcbailey12' in chair_gate and standing_verdicts.
 assert w.chair_gate(SHA, [note(ctag('hold', 1, SHA), 'Rcbailey12')], []) == (0, True, True)
@@ -1138,6 +1152,22 @@ async function pythonChecks() {
         );
       }
       assert.equal(timed.length, 1000);
+    });
+    check('postVerdict refuses unclosed fence or bare unclosed HTML comment before any POST (matching JS opening)', () => {
+      for (const [verdict, notes, tag] of [
+        ['FIX FIRST', 'See:\n```js\nfoo()', verdictTag('neon', 'FIX_FIRST', HEAD, 1)],
+        ['HOLD', 'see <!-- note', verdictTag('neon', 'HOLD', HEAD, 1)],
+        ['REWORK', 'See:\n~~~js\nfoo()', holdTag('neon', HEAD)],
+        ['REWORK', 'see <!-- note', holdTag('neon', HEAD)],
+      ]) {
+        const calls = [];
+        assert.throws(
+          () => postVerdict({ pr: '7', sha: HEAD, reviewer: 'neon', verdict, signoff: 'no-ryan-signoff', notes }, a => { calls.push(a); return '{}'; }),
+          /hides its vs-(?:verdict|hold) tag.*Nothing was posted/
+        );
+        assert.deepEqual(calls, []);
+        assert.deepEqual(opening(`Neon (review): ${verdict} at ${HEAD}\n\n${notes}\n\n${tag}`).said, []);
+      }
     });
   });
   const own = await python([at(PY), 'selftest']);

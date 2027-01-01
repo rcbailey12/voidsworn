@@ -108,12 +108,15 @@ function makeShim({ headSha = SHA, state = 'open', draft = false, baseRef = 'mai
   return shim;
 }
 
+const defaultAstraPass = { user: { login: 'rcbailey12' }, created_at: '2026-12-30T01:00:00Z', body: `Astra blind review R1: CODE PASS at ${SHA}\n\n${tagLine('astra', 1, 'CODE_PASS', SHA)}` };
 const CASES = [
   { name: 'MERGE from board approves AND requests squash auto-merge',
     args: { pr: '1', sha: SHA, reviewer: 'board', verdict: 'MERGE', signoff: 'no-ryan-signoff', notes: 'ok' },
+    shim: makeShim({ comments: [defaultAstraPass] }),
     approval: true, merge: true, comment: false },
   { name: 'APPROVE from codex approves AND requests squash auto-merge',
     args: { pr: '1', sha: SHA, reviewer: 'codex', verdict: 'APPROVE', signoff: 'no-ryan-signoff', notes: 'ok' },
+    shim: makeShim({ comments: [defaultAstraPass] }),
     approval: true, merge: true, comment: false },
   { name: 'PASS from neon posts a comment only (visual verdict, no merge)',
     args: { pr: '1', sha: SHA, reviewer: 'neon', verdict: 'PASS', signoff: 'no-ryan-signoff', notes: 'ok' },
@@ -188,7 +191,7 @@ for (const c of CASES) run(c);
       same(`${verdict} on an own PR (${author}) starts with the plain order`, own.shim.approved[0].body.split('\n')[0], `Board (review): ${verdict} at ${SHA}`);
     }
     for (const author of ['someone', undefined, '']) {
-      const other = post({ author }, { ...order, verdict });
+      const other = post({ author, comments: [astraPass] }, { ...order, verdict });
       same(verdict + ' on a PR by ' + JSON.stringify(author) + ' is an approval', [other.events, other.merge, /^Approved at/.test(other.said)], [['APPROVE APPROVED'], true, true]);
     }
   }
@@ -208,9 +211,9 @@ for (const c of CASES) run(c);
   // HTTP 422 self-approve fallback on APPROVE -> posts COMMENT receipt and executes REST squash merge cleanly.
   const fallback422 = post({ author: 'rcbailey-alias', reviewError: 'gh: Can not approve your own pull request (HTTP 422)', mergeable: true, comments: [astraPass, botNoise] });
   same('HTTP 422 self-approve falls back to COMMENT receipt + REST squash merge', [fallback422.events, fallback422.restMerge, fallback422.merge], [['COMMENT COMMENTED'], true, false]);
-  // HTTP 422 self-approve fallback with missing verdicts stops BOTH PUT /merge and gh pr merge --auto!
+  // HTTP 422 self-approve fallback with missing verdicts is refused BEFORE posting and stops BOTH PUT /merge and gh pr merge --auto!
   const fallback422Unmet = post({ author: 'rcbailey-alias', reviewError: 'gh: Can not approve your own pull request (HTTP 422)', mergeable: true, comments: [] });
-  same('HTTP 422 self-approve with missing verdict stops BOTH merge paths', [fallback422Unmet.restMerge, fallback422Unmet.merge, /needs 1 non-author CODE PASS/.test(fallback422Unmet.said)], [false, false, true]);
+  same('HTTP 422 self-approve with missing verdict stops BOTH merge paths', [fallback422Unmet.events, fallback422Unmet.restMerge, fallback422Unmet.merge, /needs 1 non-author CODE PASS/.test(fallback422Unmet.said)], [[], false, false, true]);
   // Non-self-approve HTTP 422 on someone else's PR still refuses.
   const other422 = post({ author: 'someone', reviewError: 'gh: Unprocessable Entity (HTTP 422)', mergeable: true, comments: [astraPass] });
   same('non-self-approve HTTP 422 still refuses', [other422.restMerge, /HTTP 422/.test(other422.said)], [false, true]);
@@ -235,8 +238,10 @@ for (const c of CASES) run(c);
     ['pending checks + HTTP 502 read failure', { green: 'in_progress', mergeable: true, live: { commentsUnreadable: true } }, /HTTP 502/],
     ['mergeable=null + Chair hold', { mergeable: null, comments: [astraPass, chairHold] }, /Board Chair holds this PR/],
     ['mergeable=null + missing verdict', { mergeable: null, comments: [] }, /needs 1 non-author CODE PASS/],
-    ['non-own PR held by Chair', { author: 'someone', mergeable: true, comments: [chairHold] }, /Board Chair holds this PR/],
-    ['non-own PR held by Chair (pending checks)', { author: 'someone', green: 'in_progress', mergeable: null, comments: [chairHold] }, /Board Chair holds this PR/],
+    ['non-own PR held by Chair', { author: 'someone', mergeable: true, comments: [astraPass, chairHold] }, /Board Chair holds this PR/],
+    ['non-own PR held by Chair (pending checks)', { author: 'someone', green: 'in_progress', mergeable: null, comments: [astraPass, chairHold] }, /Board Chair holds this PR/],
+    ['non-own PR standing FIX_FIRST (pending checks, mergeable=null)', { author: 'someone', green: 'in_progress', mergeable: null, comments: [astraPass, fixHold] }, /standing hold: neon FIX FIRST/],
+    ['non-own PR missing verdict (pending checks, mergeable=null)', { author: 'someone', green: 'in_progress', mergeable: null, comments: [] }, /needs 1 non-author CODE PASS/],
   ]) {
     const stopped = post({ author: 'rcbailey12', ...opts });
     same('stops BOTH merge paths on ' + label, [stopped.restMerge, stopped.merge, re.test(stopped.said)], [false, false, true]);
@@ -247,7 +252,9 @@ for (const c of CASES) run(c);
   for (const [label, opts] of [
     ['unmet verdicts', { author: 'rcbailey12', mergeable: true, comments: [] }],
     ['pending + mergeable=null + Chair hold', { author: 'rcbailey12', green: 'in_progress', mergeable: null, comments: [astraPass, chairHold] }],
-    ['non-own Chair hold', { author: 'someone', green: 'in_progress', mergeable: null, comments: [chairHold] }],
+    ['non-own Chair hold', { author: 'someone', green: 'in_progress', mergeable: null, comments: [astraPass, chairHold] }],
+    ['non-own standing FIX_FIRST (pending, mergeable=null)', { author: 'someone', green: 'in_progress', mergeable: null, comments: [astraPass, fixHold] }],
+    ['non-own missing verdict (pending, mergeable=null)', { author: 'someone', green: 'in_progress', mergeable: null, comments: [] }],
   ]) {
     const dryBlocked = post(opts, { ...order, dryRun: true });
     same('dryRun refuses cleanly on ' + label, [dryBlocked.events, dryBlocked.restMerge, dryBlocked.merge, /^threw Dry run: would refuse to merge/.test(dryBlocked.said)], [[], false, false, true]);
@@ -292,7 +299,7 @@ function expectRefusal(name, args, options, message, compare) {
   }
 }
 function expectPost(name, args, options, { merge, text }, compare) {
-  const shim = makeShim(options);
+  const shim = makeShim(merge && !options.comments ? { ...options, comments: [defaultAstraPass] } : options);
   let problem = '';
   try { postVerdict(args, shim, compare); } catch (error) { problem = 'threw: ' + error.message; }
   if (!problem && (shim.mergeInvoked() !== merge || shim.approvalPosted() !== merge || shim.commentPosted() === merge)) problem = 'merge expected ' + merge;

@@ -560,19 +560,17 @@ function verdictMachineTag({ reviewer, verdict, sha, round = 1, notes = '' }) {
     const r = /^[1-9]\d*$/.test(String(round)) ? Number(round) : 1;
     return `<!-- vs-verdict reviewer=${reviewer} round=${r} verdict=${tagWord} at=${sha} -->`;
   }
-  const existingHold = opening(notes).said.some(item => item.signer === signer && item.verdict === 'HOLD');
+  const existingHold = opening(notes).said.some(item => item.signer === signer && item.verdict === 'HOLD' && item.sha === sha);
   return existingHold ? '' : `<!-- vs-hold reviewer=${reviewer} at=${sha} -->`;
 }
 
-function chairHoldCheck({ pr, sha, api }) {
-  try {
-    const all = route => api(`repos/${REPO}/${route}`, ['--paginate', '--slurp']).flat();
-    const comments = all(`issues/${pr}/comments`), reviews = all(`pulls/${pr}/reviews`);
-    if (approvalHeld(reviews)) return { ok: false, why: 'Board has requested changes' };
-    if (round4ChairGate(comments, reviews, sha).held) return { ok: false, why: 'Board Chair holds this PR' };
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, why: error.message };
+function assertEmittedTagParses({ body, reviewer, verdict, sha }) {
+  const signer = VOICES.get(reviewer);
+  const tagWord = VERDICT_TAGS.get(verdict);
+  const expectedVerdict = tagWord ? tagWord.replace('_', ' ') : 'HOLD';
+  const matched = opening(body).said.some(item => item.signer === signer && item.verdict === expectedVerdict && item.sha === sha);
+  if (!matched) {
+    throw new Error(`Assembled comment body hides its ${tagWord ? 'vs-verdict' : 'vs-hold'} tag (e.g. unclosed code fence or HTML comment in notes). Fix notes and retry. Nothing was posted.`);
   }
 }
 
@@ -601,6 +599,7 @@ function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMai
   if (repairMain && !approves) throw new Error('--repair-main only goes with MERGE or APPROVE.');
   const machineTag = verdictMachineTag({ reviewer, verdict, sha, round, notes });
   let body = [`${REVIEWERS.get(reviewer)} (review): ${verdict} at ${sha}`, notes.trim() ? notes.trimEnd() : '', machineTag].filter(Boolean).join('\n\n');
+  if (!approves && verdict !== CARRY) assertEmittedTagParses({ body, reviewer, verdict, sha });
   const api = (route, flags = []) => JSON.parse(run(['api', '--hostname', 'github.com', route, ...flags]));
   const send = (method, route, data) => JSON.parse(run(['api', '--hostname', 'github.com', '-X', method, route, '--input', '-'], JSON.stringify(data)));
   const post = (route, data) => send('POST', route, data);
@@ -681,9 +680,7 @@ function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMai
   let own = isLogin(author) && author.toLowerCase() === getViewer().toLowerCase();
   let [event, state, what, What] = own ? ['COMMENT', 'COMMENTED', 'receipt', 'Receipt'] : ['APPROVE', 'APPROVED', 'approval', 'Approval'];
   if (!batch) {
-    const preGate = own
-      ? requiredVerdictsMet({ pr, sha, info: before, api, authorFamily, carried: carries })
-      : chairHoldCheck({ pr, sha, api });
+    const preGate = requiredVerdictsMet({ pr, sha, info: before, api, authorFamily, carried: carries });
     if (!preGate.ok) {
       throw new Error(dryRun
         ? `Dry run: would refuse to merge (${preGate.why}). Nothing was posted.`
@@ -737,12 +734,10 @@ function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMai
     const after = api(pull);
     if (after.merged && after.head?.sha === sha) return `${own ? 'Receipt posted' : 'Approved'} and already merged at the reviewed commit.`;
     last = recheck();
-    // Bundle A3b (issue 5353): enforce verdict/hold gate before BOTH PUT /merge and gh pr merge --auto --squash,
-    // regardless of hosted check state or mergeable value (also covers HTTP 422 self-approve fallback where `own` flipped).
+    // Bundle A3b (issue 5353): enforce full requiredVerdictsMet gate before BOTH PUT /merge and gh pr merge --auto --squash
+    // for own AND non-own PRs, regardless of hosted check state or mergeable value (also covers HTTP 422 self-approve fallback).
     if (!batch) {
-      const postGate = own
-        ? requiredVerdictsMet({ pr, sha, info: last, api, authorFamily, carried: carries })
-        : chairHoldCheck({ pr, sha, api });
+      const postGate = requiredVerdictsMet({ pr, sha, info: last, api, authorFamily, carried: carries });
       if (!postGate.ok) throw new Error(postGate.why);
       if (own && green && last.mergeable === true) {
         const checksNow = hostedChecks(api, sha, last.head.ref);

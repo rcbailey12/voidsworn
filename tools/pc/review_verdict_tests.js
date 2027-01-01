@@ -14,7 +14,9 @@ const fix = { ...look, verdict: 'FIX FIRST', notes: look.notes + '\n- 4. FAIL: s
 const greenRun = { id: 7, head_sha: sha, run_attempt: 2, status: 'completed', conclusion: 'success' };
 const greenJob = { name: 'All checks', head_sha: sha, status: 'completed', conclusion: 'success' };
 
-function fixture({ runs = [greenRun], runsSeq, jobs = [greenJob], heads = [sha], reviews = [], comments = [], commentsError, files = [{ filename: 'godot/ui/hud.gd', status: 'modified', additions: 10, deletions: 2, patch: '@@ -1 +1 @@\n-a\n+b' }],
+const defaultOpusPass = { user: { login: 'rcbailey12' }, created_at: '2026-12-27T00:00:00Z', body: `Opus blind review R1: CODE PASS at ${sha}\n\n<!-- vs-verdict reviewer=opus round=1 verdict=CODE_PASS at=${sha} -->` };
+
+function fixture({ runs = [greenRun], runsSeq, jobs = [greenJob], heads = [sha], reviews = [], comments = [defaultOpusPass], commentsError, files = [{ filename: 'godot/ui/hud.gd', status: 'modified', additions: 10, deletions: 2, patch: '@@ -1 +1 @@\n-a\n+b' }],
   approval = { state: 'APPROVED', commit_id: sha }, reviewError, mergeError, mergeResult = { merged: true, sha: 'e'.repeat(40) },
   draft = false, base = 'main', source = repo, state = 'open', auto_merge = null, mergeable = undefined,
   author = 'someone-else', viewer = 'rcbailey12', ref = 'codex/issue-42' } = {}) {
@@ -274,6 +276,21 @@ for (const heads of [[next], [sha, next], [sha, sha, next], [sha, sha, sha, next
     const mergeBody = mergeFixture.calls.find(c => c.payload).payload.body;
     assert.ok(!mergeBody.includes('vs-verdict'), 'MERGE receipt emits no vs-verdict tag');
     assert.deepEqual([...verdictsAt([ownerPost(mergeBody)], sha)], [], 'MERGE receipt never satisfies or overwrites review seats');
+    // Unclosed code fence or bare unclosed HTML comment in notes hides emitted tag -> postVerdict refuses BEFORE any POST!
+    for (const [label, verdict, notes] of [
+      ['FIX FIRST with unclosed code fence', 'FIX FIRST', 'See:\n```js\nfoo()'],
+      ['HOLD with bare unclosed HTML comment', 'HOLD', 'see <!-- note'],
+      ['unmapped vs-hold with unclosed fence', 'REWORK', 'See:\n~~~js\nfoo()'],
+      ['unmapped vs-hold with bare unclosed HTML comment', 'REWORK', 'see <!-- note'],
+    ]) {
+      const f = fixture();
+      assert.throws(
+        () => postVerdict({ pr: '42', sha, reviewer: 'neon', verdict, signoff: 'no-ryan-signoff', notes }, f.run),
+        /hides its vs-(?:verdict|hold) tag.*Nothing was posted/,
+        `must refuse before posting on ${label}`
+      );
+      assert.deepEqual(f.calls, [], `zero GitHub calls on ${label}`);
+    }
   }
 
   const opusPass = ownerPost(`Opus blind review R1: CODE PASS at ${sha}\n\n<!-- vs-verdict reviewer=opus round=1 verdict=CODE_PASS at=${sha} -->`);
@@ -310,11 +327,16 @@ for (const heads of [[next], [sha, next], [sha, sha, next], [sha, sha, sha, next
     ['pending checks + HTTP 502 read failure', { runs: pendingRuns, mergeable: true, commentsError: 'HTTP 502' }, /HTTP 502/],
     ['mergeable=null + chair hold', { mergeable: null, comments: [opusPass, chairHoldComment] }, /Board Chair holds this PR/],
     ['mergeable=null + missing verdict', { mergeable: null, comments: [] }, /needs 1 non-author CODE PASS/],
-    ['non-own PR held by Chair', { author: 'someone-else', mergeable: true, comments: [chairHoldComment] }, /Board Chair holds this PR/],
-    ['non-own PR held by Chair (pending checks)', { author: 'someone-else', runs: pendingRuns, mergeable: null, comments: [chairHoldComment] }, /Board Chair holds this PR/],
+    ['non-own PR held by Chair', { author: 'someone-else', mergeable: true, comments: [opusPass, chairHoldComment] }, /Board Chair holds this PR/],
+    ['non-own PR held by Chair (pending checks)', { author: 'someone-else', runs: pendingRuns, mergeable: null, comments: [opusPass, chairHoldComment] }, /Board Chair holds this PR/],
+    ['non-own PR standing FIX_FIRST (pending checks, mergeable=null)', { author: 'someone-else', runs: pendingRuns, mergeable: null, comments: [opusPass, fixHoldComment] }, /standing hold: neon FIX FIRST/],
+    ['non-own PR missing verdict (pending checks, mergeable=null)', { author: 'someone-else', runs: pendingRuns, mergeable: null, comments: [] }, /needs 1 non-author CODE PASS/],
   ]) {
     const blocked = fixture({ author: 'rcbailey12', approval: { state: 'COMMENTED', commit_id: sha }, ...opts });
     assert.throws(() => postVerdict(input, blocked.run), errRe, `must refuse on ${label}`);
+    if (label !== 'newly started rerun before PUT') {
+      assert.ok(!blocked.calls.some(c => c.payload && c.args[5] === `${prefix}/pulls/42/reviews`), `APPROVE/receipt must not post on ${label}`);
+    }
     assert.ok(!blocked.calls.some(c => c.args[5] === `${prefix}/pulls/42/merge`), `PUT /merge must not fire on ${label}`);
     assert.ok(!blocked.calls.some(c => c.args[0] === 'pr'), `gh pr merge --auto must not fire on ${label}`);
   }
@@ -357,7 +379,9 @@ for (const heads of [[next], [sha, next], [sha, sha, next], [sha, sha, sha, next
     ['missing verdict (green)', { author: 'rcbailey12', mergeable: true, comments: [] }],
     ['missing verdict (pending, mergeable=null)', { author: 'rcbailey12', runs: pendingRuns, mergeable: null, comments: [] }],
     ['chair hold (pending)', { author: 'rcbailey12', runs: pendingRuns, mergeable: null, comments: [opusPass, chairHoldComment] }],
-    ['non-own chair hold', { author: 'someone-else', runs: pendingRuns, mergeable: null, comments: [chairHoldComment] }],
+    ['non-own chair hold', { author: 'someone-else', runs: pendingRuns, mergeable: null, comments: [opusPass, chairHoldComment] }],
+    ['non-own standing FIX_FIRST (pending, mergeable=null)', { author: 'someone-else', runs: pendingRuns, mergeable: null, comments: [opusPass, fixHoldComment] }],
+    ['non-own missing verdict (pending, mergeable=null)', { author: 'someone-else', runs: pendingRuns, mergeable: null, comments: [] }],
   ]) {
     const dryBad = fixture(opts);
     assert.throws(() => postVerdict({ ...input, dryRun: true }, dryBad.run), /Dry run: would refuse to merge/, `dry-run must refuse on ${label}`);
