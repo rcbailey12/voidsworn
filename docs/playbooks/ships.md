@@ -10,11 +10,10 @@ A ruling that changes how ships are built is not landed until the same pull requ
 Each line below is a ruling Ryan made; the source is named so anyone can check it.
 
 1. **Parts and hull.** Hand-built parts by default; AI-made parts only through a reviewed part library per faction (R96 Q5).
-   The hull is traced in clean faceted sections from an AI shape reference made from the concept (recipe stages 2 and 3):
-   the AI mesh is a tracing guide and a grime source, never shipped (RECIPE.md stage 2). A ship with an approved build sheet
-   (item 5) is not traced again: the sheet is its hull, the recipe builds the sheet through one build contract and reads every
-   fact from it (RECIPE.md "Ships built from a build sheet", issue 592); stage 2's reference still comes from the accepted
-   concept, for the outline score and the grime.
+   Active ship builds use procedural pure-NumPy/Blender Phase 1 build sheets (item 5): the sheet is the ship's hull, and the
+   recipe builds the sheet through one build contract and reads every fact from it directly in stage 3 (RECIPE.md "Ships
+   built from a build sheet", issue 592). Mandatory Stage-2 TRELLIS.2 AI shape-reference tracing is retired; legacy stage 2
+   references (never shipped) remain optional only for historical traced hulls or outline/grime comparison.
 
    **Opt-in hull methods from the Astra Picket (R443, issue 1888).** Import these inside a sheet's `build(K)` from
    `tools/recipe/hull_methods.py`. They run through the usual sheet recipe. Use the faction sheet's shapes, spacing and
