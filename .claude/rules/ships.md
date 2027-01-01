@@ -89,10 +89,11 @@ verdicts on pictures stand. Why: "You're the final designer and director" (R233)
 
 5.3 **The settled build method is binding** (docs/playbooks/ships.md section 0; docs/ship_pipeline/RECIPE.md): active ship
 builds use procedural pure-NumPy/Blender Phase 1 build sheets (5.1, 5.2), which the recipe builds as they are through one
-build contract and never traces again (issue 592); mandatory Stage-2 TRELLIS.2 AI shape-reference tracing is retired, and
-legacy stage 2 references (`tools/recipe/2_shape_ref.bat`, never shipped) remain optional only for historical traced hulls
-or outline/grime comparison; hand-built parts, AI parts only through a reviewed faction library; paint from geometry masks,
-trim sheets and decals, never projected concept art; the seven stages. Why: projected
+build contract and never traces again (issue 592); mandatory Stage-2 TRELLIS.2 AI shape-reference tracing is retired, though
+the current `tools/recipe/3_trace_hull.bat` batch runner still requires Stage 2's `%B0%` GLB (`tools/recipe/2_shape_ref.bat`,
+never shipped) before stage 3 starts for sheet camera/slice/outline reference (stages 3 and 4, never traced), while
+`tools/recipe/5_paint_bake.bat` requires `%B0%` only on non-sheet runs; hand-built parts, AI parts only through a reviewed
+faction library; paint from geometry masks, trim sheets and decals, never projected concept art; the seven stages. Why: projected
 concept paint was dropped on all 36 hulls (R82); Ryan adopted the research route (R96); the method kept drifting between
 documents (R214). Set: Ryan (R82, R96, R214, R215). Ids: R82d, R96a, R96c, R150a.
 
