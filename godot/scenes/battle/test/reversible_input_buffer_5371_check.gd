@@ -223,6 +223,7 @@ func _run() -> void:
 	await _test_irreversible_exclusions_and_cancel()
 	await _test_double_click_across_reopen_safety()
 	await _test_threat_worker_pending_buffer_races()
+	await _test_mid_frame_reap_direct_input_race()
 	KeyBindings.reset_all()
 	print("reversible input buffer check: ", "PASS" if failures == 0 else "FAIL (%d)" % failures)
 	quit(1 if failures > 0 else 0)
@@ -947,3 +948,105 @@ func _test_threat_worker_pending_buffer_races() -> void:
 		_free_bare(b_foc)
 
 	_item("E3", "threat-worker races after reopen clear older _rev_buffer on newer clicks/turns/irreversible keys, and focus loss clears _rev_buffer")
+
+
+# ---------------------------------------------------------------- E4. Mid-frame _api_free() reap before _process (direct non-busy path)
+
+func _reap_mid_frame_without_await(b: Bare) -> bool:
+	var tid := b._threat_tid
+	if tid < 0 or b.held_gate == null:
+		return false
+	b.held_gate.post()
+	var t0 := Time.get_ticks_msec()
+	while not WorkerThreadPool.is_task_completed(tid) and Time.get_ticks_msec() - t0 < 2000:
+		OS.delay_msec(1)
+	if not WorkerThreadPool.is_task_completed(tid):
+		return false
+	# Exact hover path: _api_free() -> _worker_owns_rules() -> _threat_reap() -> _threat_done()
+	# drops _threat_busy to false synchronously BEFORE _process or deferred replay runs.
+	return b._api_free() and not b._threat_busy and b._threat_tid == -1
+
+
+func _test_mid_frame_reap_direct_input_race() -> void:
+	# (a) Buffered Hex A pending while _threat_busy -> worker finishes and _api_free() reaps before _process ->
+	#     direct non-busy click on Hex B clears _rev_buffer so _replay_rev_buffer never overwrites Hex B with Hex A.
+	var b_a := _bare()
+	_check(_start_one_hex_move(b_a), "E4(a) fixture starts move playback")
+	var pair := _find_two_post_move_hexes(b_a)
+	_check(pair.size() == 2, "E4(a) fixture finds two distinct post-move hexes")
+	var hex_a: Vector2i = pair[0]
+	var hex_b: Vector2i = pair[1]
+	var kb: String = b_a.board.key(hex_b.x, hex_b.y)
+	var cmds_a := b_a.cmd_calls
+	b_a.hover = hex_a
+	b_a.now_ms = 9000
+	b_a._on_click()
+	_check(str(b_a._rev_buffer.get("rev_kind", "")) == "move_preview", "E4(a): Hex A buffered during playback")
+	b_a.hold_worker_on_reopen = true
+	b_a.now_ms = 9100
+	await _finish_playback(b_a)
+	_check(not b_a.busy and b_a._threat_busy and not b_a._rev_buffer.is_empty(),
+		"E4(a): Hex A pending while threat worker runs after reopen")
+	_check(_reap_mid_frame_without_await(b_a) and not b_a._rev_buffer.is_empty(),
+		"E4(a): _api_free() reaps threat worker mid-frame with _rev_buffer still pending")
+	b_a.hover = hex_b
+	b_a._on_click()
+	_check(b_a._rev_buffer.is_empty() and b_a.plan != null and b_a.plan_k == kb,
+		"E4(a): direct non-busy Hex B click clears _rev_buffer and plans Hex B")
+	b_a._replay_rev_buffer(b_a._gen)
+	await process_frame
+	_check(b_a.plan != null and b_a.plan_k == kb and b_a.cmd_calls == cmds_a and b_a._rev_buffer.is_empty(),
+		"E4(a): Hex B is preserved after _replay_rev_buffer and deferred frame (plan_k=%s, want=%s)" % [b_a.plan_k, kb])
+	_free_bare(b_a)
+
+	# (b) Buffered E pending while _threat_busy -> mid-frame _api_free() reap -> direct E or HUD rotr
+	#     clears _rev_buffer so only 1 facing step applies (never double-turns to 2).
+	for route: String in ["key_e", "hud_rotr"]:
+		var b_r := _bare()
+		_check(_start_one_hex_move(b_r), "E4(b) " + route + " fixture starts move playback")
+		var cmds_r := b_r.cmd_calls
+		b_r.hover = Vector2i(99999, 99999)
+		b_r.now_ms = 9200
+		b_r._on_key(KEY_E)
+		b_r.hold_worker_on_reopen = true
+		b_r.now_ms = 9300
+		await _finish_playback(b_r)
+		_check(not b_r.busy and b_r._threat_busy and not b_r._rev_buffer.is_empty(),
+			"E4(b) " + route + ": buffered E pending while threat worker runs")
+		_check(_reap_mid_frame_without_await(b_r) and not b_r._rev_buffer.is_empty(),
+			"E4(b) " + route + ": _api_free() reaps mid-frame before _process")
+		if route == "key_e":
+			b_r._on_key(KEY_E)
+		else:
+			b_r._on_action("rotr", null)
+		_check(b_r._rev_buffer.is_empty() and b_r.plan != null and int(b_r.plan.get("rot", 0)) == 1,
+			"E4(b) " + route + ": direct non-busy rotate clears _rev_buffer and applies 1 step")
+		b_r._replay_rev_buffer(b_r._gen)
+		await process_frame
+		_check(b_r.plan != null and int(b_r.plan.get("rot", 0)) == 1 and b_r.cmd_calls == cmds_r and b_r._rev_buffer.is_empty(),
+			"E4(b) " + route + ": only 1 facing step remains after _replay_rev_buffer (plan=%s)" % str(b_r.plan))
+		_free_bare(b_r)
+
+	# (c) Lapsed Command Space branch clears _rev_buffer unconditionally
+	var b_sp := _bare()
+	_check(_start_one_hex_move(b_sp), "E4(c) lapsed-Space fixture starts move playback")
+	var cmds_sp := b_sp.cmd_calls
+	b_sp.hover = Vector2i(99999, 99999)
+	b_sp.now_ms = 9400
+	b_sp._on_key(KEY_E)
+	b_sp.hold_worker_on_reopen = true
+	b_sp.now_ms = 9500
+	await _finish_playback(b_sp)
+	_check(_reap_mid_frame_without_await(b_sp) and not b_sp._rev_buffer.is_empty(),
+		"E4(c): mid-frame reap leaves _rev_buffer pending")
+	b_sp.cmd_armed_t = Time.get_ticks_msec() / 1000.0 - 5.0
+	_check(b_sp._command_lapsed(), "E4(c): fixture enters lapsed Command branch")
+	b_sp._on_key(KEY_SPACE)
+	_check(b_sp._rev_buffer.is_empty(), "E4(c): lapsed-Command Space clears _rev_buffer")
+	b_sp._replay_rev_buffer(b_sp._gen)
+	await process_frame
+	_check(b_sp.plan == null and b_sp.cmd_calls == cmds_sp and b_sp._rev_buffer.is_empty(),
+		"E4(c): buffered E does not replay after lapsed-Command Space")
+	_free_bare(b_sp)
+
+	_item("E4", "mid-frame _api_free() reap before _process lets direct clicks, turns, and lapsed-Command Space clear _rev_buffer with zero overwrite")

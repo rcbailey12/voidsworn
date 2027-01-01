@@ -9879,6 +9879,7 @@ func _on_key_event(e: InputEventKey) -> void:
 func _on_smart_space() -> void:
 	if KeyBindings.is_typing(self):
 		return
+	_clear_rev_buffer()
 	if _cinematic_mode and not busy and api.phase == "player":
 		_cinematic_note()   # as for any order key, whatever is armed or being aimed (issue 4407)
 		return
@@ -10004,6 +10005,8 @@ func _on_battle_action(action: StringName, turn = null) -> void:
 			return
 		if action in [&"vs_undo", &"vs_brace", &"vs_ability", &"vs_ram", &"vs_command"]:
 			return
+	if action in [&"vs_turn_left", &"vs_turn_right"]:
+		_clear_rev_buffer()
 	if action == &"vs_confirm" and (wing_sel != "" or mode not in ["", "ram"]) and not _inputs_waiting():
 		return   # a targeting prompt cannot queue the underlying plan. Behind older orders this is asked at its turn.
 	if action in [&"vs_end_ship", &"vs_confirm", &"vs_turn_left", &"vs_turn_right", &"vs_undo", &"vs_brace", &"vs_ram", &"vs_ability"]:
@@ -10326,6 +10329,7 @@ func _next_ship(how := "tab") -> void:
 		_clear_rev_buffer()
 		hud.toast("Finish the %s first (%s ends it)." % [_name(act), KeyBindings.end_ship_keys()])
 		return
+	_clear_rev_buffer()
 	var mine := _ready_ships()
 	if mine.is_empty():
 		return
@@ -10650,6 +10654,7 @@ func _on_click() -> void:
 		if not _buffer_reversible_click():
 			_clear_rev_buffer()
 		return
+	_clear_rev_buffer()
 	if not _can_act() or not _api_join():
 		return
 	if hover.x == 99999:
@@ -11944,6 +11949,7 @@ func _on_action(name: String, arg) -> void:
 		"cancel":
 			_cancel_step("button")
 		"pick":
+			_clear_rev_buffer()
 			var u: Dictionary = VU.get(arg, {})
 			if not u.is_empty() and not u["dead"]:
 				var act := _active_id()
@@ -12014,6 +12020,7 @@ func _on_action(name: String, arg) -> void:
 			var d := -1 if name == "rotl" else 1
 			if _buffer_reversible_rotate(d):
 				return
+			_clear_rev_buffer()
 			var turn := _turn_press()
 			if not _queue_threat_input(_rotate.bind(d, turn), true, turn):
 				_rotate(d, turn)
