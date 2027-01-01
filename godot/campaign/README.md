@@ -6,7 +6,7 @@ The rules of a whole run in Godot: the sector map, shipyards, drydocks, events, 
 
 - `campaign.gd`: the rules and the screen flow, one object.
 - `data/campaign_tables.json` holds campaign-only tables. Shared and battle tables live in `../rules/data/tables.json`. Edit the Godot JSON files directly, then run `godot --headless --path godot --script res://rules/tools/reseal_tables.gd` from the repo root.
-- `test/`: the campaign parity test (below).
+- `test/`: the Godot campaign checks against saved results (below).
 
 ## How the screens work
 
@@ -40,7 +40,7 @@ Events with blue options (`needMet`, `needText`, `eventFlags`, no event repeats,
 
 ## Stream B R42 Hunter v2, R41 arc variants and step 4 (port_notes.md "R42 Hunter v2" and "Step 4", oracle d8b47c6)
 
-A new identity every run from the faction's own pools (`hunterName`, `hunterGender`, title, persona, two strength traits, a stored portrait id `nem_<faction>_<1..6>`), faction behaviour (`hunterBeh`: clock pace, raid or tithe strikes on the map, flee, revive, feed, fast adaptation, reinforcements, duel, challenge), each logged in `RUN.hunter.signatures` (`hunterSignature`), scars with their cause (`scarKinds`) and an epithet each (`hunterScar`), faction-named adaptations plus a faction special (`hunterAdaptName`, `hunterAdaptDesc`, `hunterAdaptWhy`), what beat him last (`hunterBeatOf`, `last_beat`), the Chorus feeding on your losses (`hunterFeedLosses`), and the R41 arc hull unlock when he dies for good in sector III (`arcComplete`; arc variants cannot be bought). `cfg.hunter` now also carries persona, traits, fed, riches, last_beat, g and met for the rules. Step 4 (R49): the weakness pool drops a weakness that cancels a drawn strength; a raid's credits go to `loot` and a towed ship to `held`, both returned when he dies; `gloat` after he beats you, `honed` for the Ithar who flees; the Deathless comeback only in sector III; the arc hull unlocks on any sector III win that does not bring him back; `hunterBeatTeach` makes his next adaptation counter what beat him; `hunterFoundMerge(B.hunterFound)` keeps weaknesses found in battle; his fight uses his faction's fleet archetype; `hunterSay` swaps pronouns for a she or an it; `hunterWarnLine` says what the next win will do. `cfg.hunter` also carries gloat, honed and beaten. Battle signatures: the browser's `hunterSig` calls the campaign directly; in external battles the campaign records `B.hunterSigs` kinds at `finish_battle`, before its own. `test/hunter_scenarios.gd` against `test/node/nem_scenarios.js` (`run_nem_scenarios.sh`): the step 4 golden scenarios on the campaign side, identical record by record.
+A new identity every run from the faction's own pools (`hunterName`, `hunterGender`, title, persona, two strength traits, a stored portrait id `nem_<faction>_<1..6>`), faction behaviour (`hunterBeh`: clock pace, raid or tithe strikes on the map, flee, revive, feed, fast adaptation, reinforcements, duel, challenge), each logged in `RUN.hunter.signatures` (`hunterSignature`), scars with their cause (`scarKinds`) and an epithet each (`hunterScar`), faction-named adaptations plus a faction special (`hunterAdaptName`, `hunterAdaptDesc`, `hunterAdaptWhy`), what beat him last (`hunterBeatOf`, `last_beat`), the Chorus feeding on your losses (`hunterFeedLosses`), and the R41 arc hull unlock when he dies for good in sector III (`arcComplete`; arc variants cannot be bought). `cfg.hunter` now also carries persona, traits, fed, riches, last_beat, g and met for the rules. Step 4 (R49): the weakness pool drops a weakness that cancels a drawn strength; a raid's credits go to `loot` and a towed ship to `held`, both returned when he dies; `gloat` after he beats you, `honed` for the Ithar who flees; the Deathless comeback only in sector III; the arc hull unlocks on any sector III win that does not bring him back; `hunterBeatTeach` makes his next adaptation counter what beat him; `hunterFoundMerge(B.hunterFound)` keeps weaknesses found in battle; his fight uses his faction's fleet archetype; `hunterSay` swaps pronouns for a she or an it; `hunterWarnLine` says what the next win will do. `cfg.hunter` also carries gloat, honed and beaten. Battle signatures: the browser's `hunterSig` calls the campaign directly; in external battles the campaign records `B.hunterSigs` kinds at `finish_battle`, before its own. `test/hunter_scenarios.gd` via `test/node/saved_campaign.js` (`test/run_campaign_checks.sh`): the step 4 Hunter scenarios on the campaign side, verified against `test/saved/hunter.txt.br`.
 
 The war-room Hunter card shows all of it in words (persona, strengths with their effect, his faction's behaviour line, the clock with half steps and its pace, fed, riches, the Deathless comeback, weaknesses and adaptations with their effects, what he remembers), and his face from the stored portrait id with one overlay per scar. The map's danger estimate counts his scars, adaptations, strengths, fed and riches, and the hover card lists what moved the number.
 
@@ -69,7 +69,7 @@ The 3D map is a star system round the Hollow Sun (Ryan, R51: a Sins of a Solar E
 ## Rules access and tables
 
 - The campaign reaches the battle rules only through `res://rules/battle_api.gd` (its `JSM`, the shared JS maths and PRNG, and a table-free rules object for the weapon trait effects). No copy of rules code is kept here.
-- `load_tables` refuses to start when the merged tables lack a key in `REQUIRED_TABLES`. The frozen browser exporter `test/node/export_campaign.js` requires an explicit scratch file for historical comparisons. Its output can omit current Godot data.
+- `load_tables` refuses to start when the merged tables lack a key in `REQUIRED_TABLES`.
 
 ## Saves
 
@@ -79,11 +79,14 @@ A fresh Godot save (browser saves are not carried over, R33): `user://voidsworn_
 
 **Story buff and old saves (issue 1338).** Saves now carry `storyGuard`. Only a save from before it may have lost a Sector III story buff to the old mid-battle checkpoint, so only such a save is repaired (`_restore_legacy_story_modifier`), on its first Continue only; a buff already spent never comes back.
 
-## Parity test
+## Campaign checks (saved results)
 
-- **PC:** double-click `tools\pc\parity_campaign.bat` (also run at the end of `parity.bat`). It plays 30 seeded runs.
-- **Linux or the cloud:** `GODOT=/path/to/godot sh godot/campaign/test/run_parity_campaign.sh [first] [last]`.
+After the browser twin's retirement (issue 1654, R405), the Godot campaign is checked in Godot against reviewed saved results in `godot/campaign/test/saved/`, never against frozen browser scripts.
 
-Node runs the pinned JS files (`test/oracle/`, unchanged) and plays whole runs, title to end screen, with a scripted player that clicks the buttons a player sees (read from the game's own HTML). Godot plays the same runs through `act()`. After every click both write the buttons on screen, the PRNG state and the campaign state in canonical form (run, map, profile, screen transients, the saved copy). `compare_campaign.js` names the first step and field that differ. There is no tolerance: numbers compare as exact doubles. The scripted player also reloads the page now and then (save, load, continue), which tests the save format and the reward-resume path.
+- **PC:** double-click `tools\pc\parity.bat` (runs the Godot rules check and `godot/campaign/test/node/saved_campaign.js` self-test and `check 1 30`).
+- **Linux or the cloud:** `GODOT=/path/to/godot sh godot/campaign/test/run_campaign_checks.sh [first] [last]` (verifies table checksums via `reseal_tables.gd -- check`, runs `godot/campaign/test/node/saved_campaign.js` `check` and self-test, and runs `hunter_read_test.gd` and `map_readonly_test.gd`).
+- **Direct Node entry point:** `GODOT=/path/to/godot node godot/campaign/test/node/saved_campaign.js check [first] [last]` (default `1` to `30`; use `update` after a reviewed campaign rules change).
 
-What the harness leaves out, on both sides: the decorative title and map showcase battles (in the browser they draw from the rules PRNG, see the G3 report), telemetry, and the browser's back-fill of old run logs.
+`godot/campaign/test/node/saved_campaign.js` plays the 30 seeded bot runs (`test/parity_campaign.gd`) through `act()` and the Hunter scenarios (`test/hunter_scenarios.gd`) in Godot, then compares exact bytes against the compressed records in `test/saved/` (`c1.jsonl.br` to `c30.jsonl.br` and `hunter.txt.br`). After every click, each run records the buttons on screen, the PRNG state and the campaign state in canonical form (run, map, profile, screen transients, and the in-memory saved copy). When a run moves, `test/node/compare_campaign.js` names the first step and field that differ, with zero tolerance on numbers. The scripted player also reloads periodically (save, load, continue), exercising the save format and reward-resume path.
+
+What the harness leaves out: the decorative title and map showcase battles, telemetry, and legacy browser run-log backfill.
