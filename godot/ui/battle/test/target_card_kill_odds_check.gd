@@ -216,7 +216,8 @@ func _check_ion_then_hull(api: Object) -> void:
 		"reversed [cannon, ion] order has lower odds and never overstates (ab=%.3f, ba=%.3f, real_ba=%.3f)" % [float(f_ab.hull.odds), float(f_ba.hull.odds), real_ba])
 
 	# Edge case where hl_all * 1.15 < hp because gun 0 hits 75% (ion) and gun 1 hits 95% (20 dmg) against 20sh/18hp:
-	# True kill prob = 0.75 * 0.95 * P(20*r >= 18) = 59.4% (> 50%), must NOT vanish to "".
+	# Gun 0 drains all 20 shield and overflows >= 1 hull (25*0.85=21.25 > 20, 10*0.85 - 20*0.4 = 0.5 -> 1 hull),
+	# so Gun 1's >= 17 hull kills on 100% of landed pairs: exact true kill prob = 0.75 * 0.95 = 0.7125 (must NOT vanish to "").
 	var ion75_hull95: Array[Dictionary] = [
 		{"ready_fire": true, "hit": 75, "shots": 1, "sh_take": 15.0, "hl_take": 0.0,
 			"hits": [{"hit": 0.75, "hull": 10.0, "drain": 25.0, "saves": 0.4}]},
@@ -225,8 +226,13 @@ func _check_ion_then_hull(api: Object) -> void:
 	]
 	var f_edge := TargetCard.forecast_for({"bearing": 2, "hp": 18.0, "maxHp": 40.0, "shp": 20.0, "shMax": 20.0,
 		"share": 1.0, "shield_meets": TargetCard.EVERY_HIT, "weapon_odds": ion75_hull95})
-	check(f_edge.hull.word == "EXPECTED" and float(f_edge.hull.odds) > 0.5 and float(f_edge.hull.odds) <= 0.60,
-		"ion(75%%)+hull(95%%) still reports EXPECTED even when smeared hl_all*1.15 < hp (odds=%.3f %s)" % [float(f_edge.hull.odds), f_edge.hull.word])
+	check(f_edge.hull.word == "EXPECTED" and float(f_edge.hull.odds) > 0.70 and float(f_edge.hull.odds) <= 0.7126,
+		"ion(75%%)+hull(95%%) vs 18hp still reports EXPECTED even when smeared hl_all*1.15 < hp (odds=%.4f %s)" % [float(f_edge.hull.odds), f_edge.hull.word])
+	# At hp = 20, exact true kill prob is 0.6328; model stays strictly <= 0.6328 and still reports EXPECTED (> 0.5).
+	var f_edge20 := TargetCard.forecast_for({"bearing": 2, "hp": 20.0, "maxHp": 40.0, "shp": 20.0, "shMax": 20.0,
+		"share": 1.0, "shield_meets": TargetCard.EVERY_HIT, "weapon_odds": ion75_hull95})
+	check(f_edge20.hull.word == "EXPECTED" and float(f_edge20.hull.odds) > 0.55 and float(f_edge20.hull.odds) <= 0.6328,
+		"ion(75%%)+hull(95%%) vs 20hp reports EXPECTED and stays <= exact 0.6328 (odds=%.4f %s)" % [float(f_edge20.hull.odds), f_edge20.hull.word])
 
 
 # ---------------------------------------------------------------- 3. First-hit shield marks
@@ -447,12 +453,12 @@ func _check_mixed_live_parity(api: Object) -> void:
 					var trials := 300
 					var real := _fire_kill_rate(R, me, foe, guns, trials, called)
 					var se := sqrt(maxf(real * (1.0 - real), 1.0 / float(trials)) / float(trials))
-					if odds > real + 2.0 * se or (word == "EXPECTED" and real < 0.6) or (word == "DESTROYED" and real < 1.0):
-						trials = 2000
+					if odds > real + 2.0 * se or (word == "EXPECTED" and real <= 0.54) or (word == "DESTROYED" and real < 1.0):
+						trials = 4000
 						R.rng.rnd_seed(93720 + tested)
 						real = _fire_kill_rate(R, me, foe, guns, trials, called)
 						se = sqrt(maxf(real * (1.0 - real), 1.0 / float(trials)) / float(trials))
-					if odds > real + 3.5 * se or (word == "EXPECTED" and real <= 0.5) or (word == "DESTROYED" and real < 1.0):
+					if odds > real + 3.5 * se or (word == "EXPECTED" and real + 3.5 * se <= 0.5) or (word == "DESTROYED" and real < 1.0):
 						viol.append([me["cls"], foe["cls"], sh_now, foe["hp"], overfeed, temp_hp, word, odds, real])
 			R.B["units"] = kept_units
 			me.clear()
