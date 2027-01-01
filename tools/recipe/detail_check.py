@@ -363,13 +363,16 @@ def measure(job, cell, r=3, masks=None):
         grain_by_atlas[atlas] = dict(rms=_grain(native[0], wt, visible_uvs.get(atlas)),
                                      size=max(native[0].size))
         sel = np.nonzero(wt > 0)
+        # Scale box radius proportionally to atlas resolution (1024 baseline) so the physical UV window
+        # stays invariant at 2K/4K without downsampling the maps (r=3 at 1024, 6 at 2048, 12 at 4096).
+        r_atlas = max(r, int(round(r * min(nrm.shape[0], nrm.shape[1]) / float(SMALL_GRAIN_SIZE))))
         n = nrm * 2.0 - 1.0
         nl = n / np.maximum(np.linalg.norm(n, axis=2, keepdims=True), 1e-6)
-        avg = _box(nl, r)
+        avg = _box(nl, r_atlas)
         avg /= np.maximum(np.linalg.norm(avg, axis=2, keepdims=True), 1e-6)
         ang = np.degrees(np.arccos(np.clip((nl * avg).sum(2), -1, 1)))
         lum = alb[..., 0] * 0.2126 + alb[..., 1] * 0.7152 + alb[..., 2] * 0.0722
-        la = _box(lum, r)
+        la = _box(lum, r_atlas)
         sums['normal'].append(ang[sel]); sums['albedo'].append(np.abs(lum - la)[sel]); sums['lum'].append(lum[sel])
         sums['rough'].append(orm[..., 1][sel]); sums['w'].append(wt[sel])
         texels += len(sel[0])

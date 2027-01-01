@@ -456,6 +456,64 @@ class TestDetailCheckR555AndNative4K(unittest.TestCase):
             self.assertEqual(m["measured_sizes"]["hull"], [4096, 4096])
             self.assertEqual(m["texels"], 4096 * 4096)
 
+    def test_4k_scaled_radius_preserves_accepted_c12_and_fails_flat_clay_4k(self):
+        fix = HERE / "test" / "detail_fixtures" / "C12"
+        m1k_masks = {a: np.load(fix / f"C12_{a}_weight.npz")["weight"] for a in ("hull", "parts")}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1) Baseline 1024 C12 control passes.
+            d1k = root / "c12_1024"
+            d1k.mkdir()
+            for p in fix.glob("*.png"):
+                (d1k / p.name).write_bytes(p.read_bytes())
+            sj1k = d1k / "ship.json"
+            sj1k.write_text(json.dumps({"faction": "chorus"}), encoding="utf-8")
+            buf1k = io.StringIO()
+            with contextlib.redirect_stdout(buf1k):
+                rc1k = DC.main(str(d1k), "C12", str(sj1k), masks=m1k_masks)
+            rec1k = json.loads((d1k / "detail_check.json").read_text(encoding="utf-8"))
+            self.assertEqual(rc1k, 0, buf1k.getvalue())
+            self.assertEqual(rec1k["verdict"], "PASS")
+            self.assertEqual(rec1k["measured"]["measured_sizes"], {"hull": [1024, 1024], "parts": [1024, 1024]})
+
+            # 2) Same C12 control upscaled 4x (bilinear) to 4096 keeps consistent contrast and PASSES at native 4K.
+            d4k = root / "c12_4096"
+            d4k.mkdir()
+            for p in fix.glob("*.png"):
+                with Image.open(p) as im:
+                    im.resize((4096, 4096), Image.BILINEAR).save(d4k / p.name)
+            m4k_masks = {a: np.repeat(np.repeat(w, 4, axis=0), 4, axis=1) for a, w in m1k_masks.items()}
+            sj4k = d4k / "ship.json"
+            sj4k.write_text(json.dumps({"faction": "chorus"}), encoding="utf-8")
+            buf4k = io.StringIO()
+            with contextlib.redirect_stdout(buf4k):
+                rc4k = DC.main(str(d4k), "C12", str(sj4k), masks=m4k_masks)
+            rec4k = json.loads((d4k / "detail_check.json").read_text(encoding="utf-8"))
+            self.assertEqual(rc4k, 0, buf4k.getvalue())
+            self.assertEqual(rec4k["verdict"], "PASS")
+            self.assertEqual(rec4k["low"], [])
+            self.assertEqual(rec4k["measured"]["measured_sizes"], {"hull": [4096, 4096], "parts": [4096, 4096]})
+            # Contrast stays within a tight ratio of 1024 (no 3-4x collapse from unscaled r=3).
+            self.assertGreater(rec4k["measured"]["albedo"], rec1k["measured"]["albedo"] * 0.65)
+            self.assertGreater(rec4k["measured"]["normal"], rec1k["measured"]["normal"] * 0.65)
+
+            # 3) Flat clay 4096 atlas still hard-fails MEASURED FLOOR MISS.
+            clay4k = root / "clay_4096"
+            clay4k.mkdir()
+            self._write_atlas(clay4k, "CLAY4K", 4096, mode="flat_clay")
+            sj_clay = clay4k / "ship.json"
+            sj_clay.write_text(json.dumps({"faction": "sunward"}), encoding="utf-8")
+            buf_clay = io.StringIO()
+            with contextlib.redirect_stdout(buf_clay):
+                rc_clay = DC.main(str(clay4k), "CLAY4K", str(sj_clay))
+            out_clay = buf_clay.getvalue()
+            rec_clay = json.loads((clay4k / "detail_check.json").read_text(encoding="utf-8"))
+            self.assertEqual(rc_clay, 1, out_clay)
+            self.assertEqual(rec_clay["verdict"], "FAIL")
+            self.assertTrue(rec_clay["floor_miss"])
+            self.assertIn(DC.FLOOR_MISS, out_clay.splitlines()[0])
+            self.assertEqual(rec_clay["measured"]["measured_sizes"]["hull"], [4096, 4096])
+
 
 class TestCheckExportAndMicroLibs(unittest.TestCase):
     def test_check_export_interior_tint_deviation_is_warning_only(self):
