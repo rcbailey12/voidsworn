@@ -132,6 +132,8 @@ func _run() -> void:
 	_check(puff.get_ref() == null and texture.get_ref() == null, "shutdown releases the cached puff material and texture")
 	_check(SV._rcs_jet_mat(0).get_shader_parameter("rcs_atlas") != null, "the puff material can be built again after cleanup")
 	SV.clear_static()
+	_check(SHIELD_CACHE.MAX_BYTES == 64 * 1024 * 1024 and SHIELD_CACHE.MAX_CACHE_BYTES == 512 * 1024 * 1024,
+		"shield disk cache caps raised to 64 MiB per entry and 512 MiB total")
 	_check_prune()
 	print("Shield cache and puff cleanup failures=%d" % failures)
 	quit(0 if failures == 0 else 1)

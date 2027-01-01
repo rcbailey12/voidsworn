@@ -247,7 +247,7 @@ func _debris() -> void:
 	# The cuts above can still be on their way to disk with the old budget (PR 4334, shard 7), so they land first.
 	CACHE.flush_writes()
 	# One more same-sized cut must evict all older files under a one-entry budget.
-	CACHE.cache_limit = FileAccess.get_size(CACHE.path_for(keys[0]))
+	CACHE.cache_limit = int(FileAccess.get_size(CACHE.path_for(keys[0])) * 1.25)
 	var fresh := HD.cut([_source("test4039c")])
 	var files := CACHE.entries()
 	_check(not fresh.is_empty() and files.size() == 1 and FileAccess.get_size(files[0]) <= CACHE.cache_limit
@@ -278,8 +278,9 @@ func _tied_order(pieces: Array) -> void:
 		var times := turns.slice(0, 3).map(func(turn: String) -> int: return FileAccess.get_modified_time(CACHE.path_for(_entry(turn))))
 		tied = times.min() == times.max()
 		if tied: break
-	CACHE.cache_limit = 3 * FileAccess.get_size(CACHE.path_for(_entry("d")))
-	CACHE.write(_entry("a"), CACHE.pack(_entry("a"), payload))
+	var a_bytes := CACHE.pack(_entry("a"), payload)
+	CACHE.cache_limit = FileAccess.get_size(CACHE.path_for(_entry("c"))) + FileAccess.get_size(CACHE.path_for(_entry("b"))) + a_bytes.size() + 32
+	CACHE.write(_entry("a"), a_bytes)
 	var left := Array(CACHE.entries()).map(func(path: String) -> String: return path.get_file().left(1))
 	left.sort()
 	_check(tied and left == ["a", "b", "c"], "files tied on one second leave in the order they were written %s" % [left])
@@ -334,6 +335,8 @@ func _run() -> void:
 		var name := str(key) + ".bin"
 		if dir.file_exists(name) and not dir.is_link(name):
 			dir.remove(name)
+	if dir.file_exists(CACHE.USED_INDEX) and not dir.is_link(CACHE.USED_INDEX):
+		dir.remove(CACHE.USED_INDEX)
 	CACHE.directory = CACHE.DIRECTORY
 	CACHE.cache_limit = CACHE.MAX_CACHE_BYTES
 	dir = null

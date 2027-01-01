@@ -2338,8 +2338,8 @@ static func _label_faces(s, layout: Dictionary) -> Variant:
 # id takes it at once instead of cutting again. Materials are the battle's own: the kept pieces hold each surface's
 # material as its index among the inputs' materials and take the new battle's in its place. The same pieces, LOD-free as
 # every cover cut is, so a wreck looks exactly as a fresh cut would. Kept until the cap (oldest out first) or the quit.
-const SESSION_CUT_LIMIT := 24
-const SESSION_CUT_BYTES := 448 * 1024 * 1024   # 448 MiB (~469.8 MB), leaving ~42 MB under the 512 MB G7 gate
+const SESSION_CUT_LIMIT := 48
+const SESSION_CUT_BYTES := 1536 * 1024 * 1024   # 1536 MiB session store cap (issue 5341)
 const SUNWARD_TORN_IRON_SURFACE := "res://fx/atlases/death/sunward_torn_iron_surface.png"
 const SUNWARD_TORN_IRON_NORMAL := "res://fx/atlases/death/sunward_torn_iron_normal.png"
 static var _sunward_plate_albedo: Texture2D = null

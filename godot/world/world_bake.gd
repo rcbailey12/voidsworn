@@ -23,12 +23,10 @@ const PLANET_SIZE := Vector2i(4096, 2048)
 # Issue 1765: moons bake at 2K so craters and rays stay crisp when a moon sits large in the frame.
 # Issue 3096: one 2048x1024 moon is 11,184,812 bytes (10.7 MB) as RGBA8 with mips; the 4096x2048 trial showed no gain.
 const MOON_SIZE := Vector2i(2048, 1024)
-# Issue 1265 / 3539: the disk cache on C: is capped. With default RGBA16F sky bakes on Forward+ (~85.3 MiB per
-# 4096x2048 .bake16 with mips) plus a backdrop planet (~35 MiB), board planet (.bake ~128 MiB) and moons (~20 MiB),
-# one sector's working set is ~268 MiB; 768 MiB holds multiple recent sectors without thrashing while staying bounded.
+# Issue 1265 / 3539 / 5341: the disk cache on C: is capped at 2 GiB so multiple recent sectors stay warm without thrashing.
 # After a bake is saved, least recently used maps go first; maps the running battle holds never go; a stray .tmp older
 # than a day goes. Only rebuildable bakes are removed.
-const CACHE_CAP_BYTES := 768 * 1024 * 1024
+const CACHE_CAP_BYTES := 2048 * 1024 * 1024
 const SOURCE_MAX := 256
 const TMP_MAX_AGE := 86400
 # Last use per key. Windows often leaves file access times frozen, so the game keeps its own stamps.
