@@ -52,6 +52,20 @@ func _luma(v: Vector3) -> float:
 	return 0.2126 * v.x + 0.7152 * v.y + 0.0722 * v.z
 
 
+func _fragment_body(code: String) -> String:
+	var head := "void fragment() {"
+	var at := code.find(head)
+	if at < 0:
+		return ""
+	at += head.length()
+	var depth := 1
+	var end := at
+	while depth > 0 and end < code.length():
+		depth += 1 if code[end] == "{" else (-1 if code[end] == "}" else 0)
+		end += 1
+	return code.substr(at, end - at - 1)
+
+
 func _check_parity_and_compile() -> void:
 	var ls_glsl := _norm_lf(LS.GLSL)
 	var casing_glsl := _norm_lf(LS.CASING_GLSL)
@@ -73,7 +87,7 @@ func _check_parity_and_compile() -> void:
 			_check(code.contains(hull_mask), "%s keeps exact BOARD.HULL_MASK parity" % name)
 		_check(code.contains("blend_mix") and not code.contains("blend_add"),
 			"%s uses alpha-blended blend_mix instead of additive blend_add" % name)
-		_check(code.contains("ls_casing_blend("), "%s invokes ls_casing_blend()" % name)
+		_check(_fragment_body(code).contains("ls_casing_blend("), "%s fragment() invokes ls_casing_blend()" % name)
 		var before := logger.errors.size()
 		var copy := Shader.new()
 		copy.code = mat.shader.code

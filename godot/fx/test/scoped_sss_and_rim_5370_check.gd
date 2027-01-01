@@ -18,6 +18,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const SURF := preload("res://render/look_hull_surface.gd")
 const LOOK := preload("res://render/look.gd")
 const HULL := preload("res://fx/fx_hull.gd")
+const DEATH := preload("res://fx/fx_death.gd")
 const DEAD := preload("res://render/dead_wreck.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
@@ -53,6 +54,9 @@ class SssProbe:
 		super(mat, {})
 		var code := mat.shader.code
 		var text := _inside(code, "void fragment() {")
+		var start := text.find("\tALBEDO = hull_albedo.rgb")
+		if start > 0:
+			text = text.substr(start)
 		var tail := "* hull_emission_energy;\n"
 		var cut := text.find(tail)
 		if cut > 0:
@@ -431,6 +435,33 @@ func _check_masked_sss() -> void:
 		and float(g_edge["SSS_STRENGTH"]) > 0.13 and float(g_edge["SSS_STRENGTH"]) < 0.18
 		and g_edge_b.z > g_edge_b.y and g_edge_b.y > g_edge_b.x and g_edge_b.z > 0.08,
 		"glasswrights masked SSS evaluates zero at mask=0 and cool alabaster-pearl scatter at mask=1")
+
+	# Dark-death / powered-off hulks: duplicating active intact or damaged masked SSS materials and passing
+	# them through fx_death._wreck_power_off() must zero both SSS_STRENGTH and BACKLIGHT (leaving live originals lit).
+	for pair: Array in [["chorus", c_intact, c_dmg], ["glasswrights", g_intact, g_dmg]]:
+		var fac_name: String = str(pair[0])
+		var live_intact := pair[1] as ShaderMaterial
+		var live_dmg := pair[2] as ShaderMaterial
+		var off_intact := live_intact.duplicate() as ShaderMaterial
+		var off_dmg := live_dmg.duplicate() as ShaderMaterial
+		DEATH._wreck_power_off(off_intact)
+		DEATH._wreck_power_off(off_dmg)
+		var ev_intact := _eval_sss(off_intact, 1.0, 80.0)
+		var ev_dmg := _eval_sss(off_dmg, 1.0, 80.0)
+		var dying := ShaderMaterial.new()
+		dying.shader = Shader.new()
+		dying.shader.code = DEATH.power_code(live_dmg.shader.code, fac_name == "glasswrights")
+		_check(live_intact.get_shader_parameter("fx_power") == null
+			and is_equal_approx(float(off_intact.get_shader_parameter("fx_power")), 0.0)
+			and is_equal_approx(float(off_dmg.get_shader_parameter("fx_power")), 0.0)
+			and not ev_intact.has("trouble") and not ev_dmg.has("trouble")
+			and is_equal_approx(float(ev_intact["SSS_STRENGTH"]), 0.0)
+			and (ev_intact["BACKLIGHT"] as Vector3).is_equal_approx(Vector3.ZERO)
+			and is_equal_approx(float(ev_dmg["SSS_STRENGTH"]), 0.0)
+			and (ev_dmg["BACKLIGHT"] as Vector3).is_equal_approx(Vector3.ZERO)
+			and live_dmg.shader.code.count("uniform float fx_power") == 1
+			and _compiles(dying),
+			"%s dark-death _wreck_power_off zeroes SSS_STRENGTH and BACKLIGHT on intact/damaged copies and power_code compiles" % fac_name)
 
 	# Cache invalidation: mutating albedo_texture or look_hull on the same material never returns a stale mask path.
 	var mut_m := _paint("chorus", "hull", c_base)

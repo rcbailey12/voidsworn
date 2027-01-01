@@ -871,7 +871,8 @@ static func _damage_code(source: String, disable_fog := false, fixed_wreck := fa
 	var heated := not fixed_wreck and source.contains("uniform float hull_pilot")   # issue 4355: only EXTERIOR's plating can glow
 	# Issue 2199: the live flicker rides on the mesh, so it does not dirty the damage material's mouth arrays.
 	var power_uniform := "uniform bool cold_debris = false;\n" if fixed_wreck else "instance uniform float fx_flick = 1.0;\n"
-	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + SCORCH_GRAIN + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + DAMAGE_UNIFORMS + (SURFACE.HEAT_UNIFORMS if heated else "") + PLATE_FINISH + power_uniform)
+	var dmg_uniforms: String = DAMAGE_UNIFORMS.replace(STAGE_POWER, "") if source.contains(STAGE_POWER) else DAMAGE_UNIFORMS
+	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + SCORCH_GRAIN + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + dmg_uniforms + (SURFACE.HEAT_UNIFORMS if heated else "") + PLATE_FINISH + power_uniform)
 	# Board chunks are already cut and never get mouths. Keeping the discard in their shader
 	# makes Forward+ compile material-specific depth and shadow shaders for a path that cannot run.
 	var hull_pos := "VERTEX" if fixed_wreck else "(fx_hull_frame * vec4(VERTEX, 1.0)).xyz"
@@ -1360,7 +1361,7 @@ static func _masked_sss_code(code: String, faction: String, intact: bool) -> Str
 	var body: String = str(SURFACE.SSS_GLSL.get(faction, ""))
 	if body.is_empty():
 		return code
-	var need_power := intact and not code.contains(STAGE_POWER)
+	var need_power := not code.contains(STAGE_POWER)
 	code = SHD.patch(code, SURFACE.SURFACE_GLSL, SURFACE.SURFACE_GLSL + SURFACE.SSS_UNIFORM + (STAGE_POWER if need_power else ""))
 	code = SHD.patch(code, STAGE_MARK, STAGE_MARK + body)
 	var em_power := "\tEMISSION *= clamp(fx_power, 0.0, 1.0);\n"

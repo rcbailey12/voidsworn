@@ -149,16 +149,18 @@ const SSS_FACTIONS := ["chorus", "glasswrights"]
 const SSS_UNIFORM := "uniform sampler2D sss_mask : hint_default_black, filter_linear_mipmap_anisotropic;\n"
 const SSS_GLSL := {
 	"chorus": """
-	float chitin_weight = texture(sss_mask, UV).r;
+	float sss_power = clamp(fx_power, 0.0, 1.0);
+	float chitin_weight = texture(sss_mask, UV).r * sss_power;
 	float chitin_glance = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 2.5);
 	SSS_STRENGTH = chitin_weight * (0.095 + 0.105 * chitin_glance);
-	BACKLIGHT += vec3(1.0, 0.43, 0.18) * chitin_weight * (0.055 + 0.14 * chitin_glance);
+	BACKLIGHT = BACKLIGHT * sss_power + vec3(1.0, 0.43, 0.18) * chitin_weight * (0.055 + 0.14 * chitin_glance);
 """,
 	"glasswrights": """
-	float pearl_weight = texture(sss_mask, UV).r;
+	float sss_power = clamp(fx_power, 0.0, 1.0);
+	float pearl_weight = texture(sss_mask, UV).r * sss_power;
 	float pearl_glance = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 2.2);
 	SSS_STRENGTH = pearl_weight * (0.08 + 0.09 * pearl_glance);
-	BACKLIGHT += vec3(0.76, 0.90, 1.0) * pearl_weight * (0.035 + 0.08 * pearl_glance);
+	BACKLIGHT = BACKLIGHT * sss_power + vec3(0.76, 0.90, 1.0) * pearl_weight * (0.035 + 0.08 * pearl_glance);
 """,
 }
 const STAGE_OPEN := """
