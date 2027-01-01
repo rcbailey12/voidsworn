@@ -659,11 +659,6 @@ static func action_bar(k: float, left: Array, primary: Control = null, mid: Cont
 	return r
 
 
-# A modal backing for Settings, Credits and drawers: authored UI-F2 obsidian modal frame.
-static func sheet_box(k: float, pad_x := 32.0, pad_y := 24.0) -> StyleBox:
-	return UiF2.modal_box(k, pad_x, pad_y)
-
-
 # A drawer: an opaque UI-F2 modal panel on the right edge of parent, full height, w pixels wide.
 static func drawer(parent: Control, k: float, w: float, slide := true, reduce_motion := false) -> PanelContainer:
 	var p := PanelContainer.new()
