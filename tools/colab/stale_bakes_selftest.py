@@ -570,6 +570,80 @@ class StaleBakes(unittest.TestCase):
         subprocess.run(["git", "-C", str(fresh), "checkout", "-q", "--detach", moved], check=True)  # moved commit
         self.assertNotIn(stale_bakes.worktree(scratch, self.base), (wt, fresh))
 
+    def test_anchor_pins_match_manifest_and_catch_drift(self):
+        import copy, stale_bakes
+        real = HERE.parents[1]
+        pins = json.loads((real / stale_bakes.ANCHOR_PINS).read_text(encoding="utf-8"))
+        manifest = json.loads((real / "godot/assets/ships/manifest.json").read_text(encoding="utf-8"))
+        counts = {"I8_37": 30, "V17_37": 26, "H10_23": 16, "E15": 16, "B22_11": 22, "C19_51": 16}
+        self.assertEqual({c: len(e["files"]) for c, e in pins["anchors"].items()}, counts)
+        self.assertEqual(stale_bakes.anchor_pin_mismatches(pins, manifest), [])
+        for code, entry in pins["anchors"].items():
+            rec = json.loads((real / f"tools/recipe/ships/{entry['runner_name']}.json").read_text(encoding="utf-8"))
+            self.assertEqual(rec["game_code"], code)
+        for mutate, needle in (
+            (lambda p: p["anchors"]["E15"]["files"]["E15.glb"].__setitem__("sha256", "0" * 64), "E15/E15.glb"),
+            (lambda p: p["anchors"]["I8_37"]["files"]["I8_37.glb"].__setitem__("bytes", 1), "I8_37/I8_37.glb"),
+            (lambda p: p["anchors"]["V17_37"]["files"].pop("V17_37.glb"), "V17_37/V17_37.glb"),
+        ):
+            bad = copy.deepcopy(pins); mutate(bad)
+            self.assertTrue(any(needle in e for e in stale_bakes.anchor_pin_mismatches(bad, manifest)), needle)
+        with patch.object(stale_bakes, "ROOT", real):
+            for k, want in (("E15", "graft_do_not_bake"), ("deathless_E15", "graft_do_not_bake"),
+                            ("I8_37", "frozen_do_not_bake"), ("ithar_CD5", "frozen_do_not_bake")):
+                self.assertIn(want, stale_bakes.do_not_bake_reason(k) or "", k)
+            for k in ("V17_37", "voidsworn_V17", "H10_23", "B22_11", "C19_51", "corsair_A16", "", None):
+                self.assertIsNone(stale_bakes.do_not_bake_reason(k), k)
+        bad_root = Path(self.tmp.name) / "bad_pins_root"
+        (bad_root / "tools/colab").mkdir(parents=True)
+        (bad_root / stale_bakes.ANCHOR_PINS).write_text("{not-json", encoding="utf-8")
+        with patch.object(stale_bakes, "ROOT", bad_root), self.assertRaises(ValueError):
+            stale_bakes.load_anchor_pins()
+
+    def test_do_not_bake_blocks_frozen_and_graft_anchors(self):
+        import stale_bakes
+        rec = lambda s, f, c, cell: json.dumps(dict(ship=s, faction=f, game_code=c, sheet=s, cell=cell, hull="sheet_hull", bake="stack"))
+        base_files = {
+            stale_bakes.ANCHOR_PINS: (HERE / "anchor_pins.json").read_text(encoding="utf-8"),
+            "tools/blender/kits/eclipse/stack.py": "E = 1\n",
+            "tools/recipe/ships/deathless_E11.json": rec("deathless_E11", "eclipse", "E11_23", "E11"),
+            "tools/recipe/ships/deathless_E15.json": rec("deathless_E15", "eclipse", "E15", "E15"),
+            "tools/blender/build_sheets/ships/deathless_E15.py": "KIT = 'eclipse'\n",
+            "tools/recipe/ships/ithar_CD5.json": rec("ithar_CD5", "ithar", "I8_37", "CD5"),
+            "tools/blender/build_sheets/ships/ithar_CD5.py": "KIT = 'ithar'\n",
+        }
+        old = self.change(base_files)
+        new = self.change({**base_files, "tools/blender/kits/eclipse/stack.py": "E = 2\n",
+                           "tools/blender/kits/ithar/stack.py": "GLASS = 9\n",
+                           "tools/blender/build_sheets/ships/deathless_E15.py": "KIT = 'eclipse'\nX = 2\n",
+                           "tools/blender/build_sheets/ships/ithar_CD5.py": "KIT = 'ithar'\nX = 2\n"})
+        for ship, pol in (("deathless_E15", "graft_do_not_bake"), ("ithar_CD5", "frozen_do_not_bake")):
+            for pair in ((old, new), (new, new)):
+                status, hits = stale_bakes.judge(ship, *pair)
+                self.assertEqual((status, hits["model"]), ("DO_NOT_BAKE", []), (ship, pair))
+                self.assertIn(pol, hits["policy"][0])
+        for sister in ("deathless_E11", "ithar_G1"):
+            self.assertEqual(stale_bakes.judge(sister, old, new)[0], "REBAKE", sister)
+        out = self.run_tool("--pin", new, f"run@{old}=deathless_E15,deathless_E11,ithar_CD5,ithar_G1")
+        self.assertIn("REBAKE (2): deathless_E11,ithar_G1", out)
+        self.assertIn("DO_NOT_BAKE (2): deathless_E15,ithar_CD5", out)
+
+    def test_gcp_bake_launch_refuses_do_not_bake(self):
+        import gcp_bake_launch as farm, stale_bakes
+        real, ok = HERE.parents[1], subprocess.CompletedProcess(["git"], 0, "")
+        self.addCleanup(stale_bakes.tree.cache_clear); self.addCleanup(stale_bakes.show.cache_clear)
+        with (patch.object(stale_bakes, "ROOT", real), patch.object(farm.runner, "ROOT", real),
+              patch.object(farm.runner, "RC", real / "tools/recipe"), patch.object(farm.runner, "BL", real / "tools/blender"),
+              patch.object(farm.runner, "git", side_effect=lambda *a: "0" * 40 if "rev-parse" in a else ""),
+              patch.object(farm.subprocess, "run", return_value=ok),
+              patch.object(stale_bakes, "judge", side_effect=AssertionError("must stop before judge"))):
+            for sel in ("deathless_E15", "E15", "ithar_CD5", "I8_37"):
+                with self.assertRaisesRegex(ValueError, "DO_NOT_BAKE"):
+                    farm.main(["--ships", sel, "--dry-run"])
+            with patch.object(farm.runner, "select", return_value={"deathless_E15": "E15"}), \
+                 self.assertRaisesRegex(ValueError, "DO_NOT_BAKE"):
+                farm.main(["--pilot", "--dry-run"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
