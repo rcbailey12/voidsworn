@@ -3045,12 +3045,13 @@ func _ev_row(n: int) -> Array:
 	return _ev_rows[n]
 
 
-static func _pad_hints(hints: PackedInt32Array, target: int) -> void:
+static func _pad_hints(hints: PackedInt32Array, target: int) -> PackedInt32Array:
 	var prev := hints.size()
 	if prev < target:
 		hints.resize(target)
 		for i in range(prev, target):
 			hints[i] = -1
+	return hints
 
 
 func _ensure_slot_state(cap: int) -> void:
@@ -3213,7 +3214,8 @@ func _update_lights() -> void:
 	var cp = camera.global_position if camera != null else Vector3.ZERO
 	_fresh_e.clear()
 	_fresh_i.resize(0)
-	_pad_hints(_lev_slot, _lev.size())
+	if _lev_slot.size() < _lev.size():
+		_lev_slot = _pad_hints(_lev_slot, _lev.size())
 	for i in _lev.size():
 		var e: Array = _lev[i]
 		var t0: float = float(e[1])
@@ -3308,7 +3310,8 @@ func _update_lights() -> void:
 		_ev_rows[_fresh_i[k]][5] = won
 	_fresh_e.clear()
 	w = 0
-	_pad_hints(_lsrc_slot, _lsrc.size())
+	if _lsrc_slot.size() < _lsrc.size():
+		_lsrc_slot = _pad_hints(_lsrc_slot, _lsrc.size())
 	for i in _lsrc.size():
 		var s: Dictionary = _lsrc[i]
 		if not bool(s["on"]) or not is_instance_valid(s["node"]) or (s["node"] as Node).is_queued_for_deletion():

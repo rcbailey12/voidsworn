@@ -205,6 +205,13 @@ func _check_stationary_pinning() -> void:
 				unique_slots[s] = true
 		_check(base_slots.size() == 12 and unique_slots.size() == 12 and fx.active_lights() == 12,
 			"%s: 12 stationary lights occupy 12 distinct initial slots (%d unique)" % [tag, unique_slots.size()])
+		var hints_init := fx._lev_slot.size() == 6 and fx._lsrc_slot.size() == 6
+		for i in 6:
+			if not hints_init:
+				break
+			if fx._lev_slot[i] != base_slots[i] or fx._lsrc_slot[i] != base_slots[6 + i]:
+				hints_init = false
+		_check(hints_init, "%s: _lev_slot and _lsrc_slot store exact initial pinned slots for Pass 1a O(1) hits" % tag)
 		_check(_actual_multiset(fx) == _expected_multiset(fx),
 			"%s: initial stationary multiset matches rank-order reference" % tag)
 		fx.light_moves_take()
@@ -219,8 +226,14 @@ func _check_stationary_pinning() -> void:
 			if _find_slot_by_pos(fx, positions[i]) != base_slots[i]:
 				pinned_enter = false
 		var flash_slot := _find_slot_by_pos(fx, flash_pos)
-		_check(pinned_enter and flash_slot >= 0 and not unique_slots.has(flash_slot) and fx.active_lights() == 13,
-			"%s: higher-rank flash takes free slot %d without shifting any of 12 stationary lights" % [tag, flash_slot])
+		var hints_enter := fx._lev_slot.size() == 7 and fx._lsrc_slot.size() == 6 and fx._lev_slot[6] == flash_slot
+		for i in 6:
+			if not hints_enter:
+				break
+			if fx._lev_slot[i] != base_slots[i] or fx._lsrc_slot[i] != base_slots[6 + i]:
+				hints_enter = false
+		_check(pinned_enter and hints_enter and flash_slot >= 0 and not unique_slots.has(flash_slot) and fx.active_lights() == 13,
+			"%s: higher-rank flash takes free slot %d without shifting any of 12 stationary lights (hints=%s)" % [tag, flash_slot, str(hints_enter)])
 		if fx.perf6:
 			_check(moves_enter == 1, "%s: entering flash records exactly 1 light move, got %d" % [tag, moves_enter])
 		_check(_actual_multiset(fx) == _expected_multiset(fx),
@@ -262,8 +275,14 @@ func _check_stationary_pinning() -> void:
 				pinned_exit = false
 		var flash_cleared := flash_slot >= 0 and not (fx._lpool[flash_slot] as OmniLight3D).visible \
 			and fx._slot_owner[flash_slot] == null and fx._slot_row[flash_slot] == null
-		_check(pinned_exit and flash_cleared and fx.active_lights() == 12,
-			"%s: expiring flashes release their slots cleanly without shifting stationary lights" % tag)
+		var hints_exit := fx._lev_slot.size() == 6 and fx._lsrc_slot.size() == 6
+		for i in 6:
+			if not hints_exit:
+				break
+			if fx._lev_slot[i] != base_slots[i] or fx._lsrc_slot[i] != base_slots[6 + i]:
+				hints_exit = false
+		_check(pinned_exit and flash_cleared and hints_exit and fx.active_lights() == 12,
+			"%s: expiring flashes release their slots cleanly without shifting stationary lights (hints=%s)" % [tag, str(hints_exit)])
 		if fx.perf6:
 			_check(moves_exit == 0, "%s: flash expiry records 0 moves, got %d" % [tag, moves_exit])
 
@@ -579,8 +598,21 @@ func _check_reset_and_clear_hygiene() -> void:
 	var p3 := Vector3(-7.0, 2.0, -3.0)
 	fx.light(p3, fx.now, 5.0, 4.0, Color.GREEN, 1, 20.0)
 	fx.step(0.4)
-	_check(_find_slot_by_pos(fx, p3) == 0 and fx.active_lights() == 1,
-		"direct _lev.clear() + replacement light cleanly takes slot 0 with no stale hint match")
+	_check(_find_slot_by_pos(fx, p3) == 0 and fx.active_lights() == 1 and fx._lev_slot.size() == 1 and fx._lev_slot[0] == 0,
+		"direct _lev.clear() + replacement light cleanly takes slot 0 and updates _lev_slot")
+
+	# Compaction check: when _lev[0] expires while _lev[1] survives, _lev_slot compacts in lockstep.
+	fx._lev.clear()
+	var p_short := Vector3(-4.0, 2.0, 0.0)
+	var p_long := Vector3(4.0, 2.0, 0.0)
+	fx.light(p_short, fx.now, 0.20, 5.0, Color.WHITE, 0, 20.0, true)
+	fx.light(p_long, fx.now, 5.0, 4.0, Color.ORANGE, 1, 20.0)
+	fx.step(0.10)
+	var s_long := _find_slot_by_pos(fx, p_long)
+	fx.step(0.25)   # p_short expires; p_long compacts from _lev[1] to _lev[0]
+	_check(s_long >= 0 and _find_slot_by_pos(fx, p_long) == s_long
+		and fx._lev.size() == 1 and fx._lev_slot.size() == 1 and fx._lev_slot[0] == s_long,
+		"expiring _lev[0] compacts _lev_slot in lockstep so surviving _lev[1] keeps Pass 1a hint %d" % s_long)
 
 	fx.release(true)
 	var release_clear := fx._lev_slot.is_empty() and fx._lsrc_slot.is_empty()
