@@ -33,7 +33,7 @@ static func clear_static() -> void:
 # instead of the plain confirm, so the two never sound together.
 const PRESS_CUE := {"primary": "ui_confirm", "quiet": "ui_click", "link": "ui_click", "back": "ui_cancel",
 	"tab": "ui_select", "reward": "ui_reward", "purchase": "ui_purchase", "install": "ui_module_install",
-	"relic": "ui_relic_socket"}
+	"relic": "ui_relic_socket", "refuse": "ui_refuse"}
 const HOVER_CUE := "ui_hover"
 const OPEN_CUE := "ui_panel"
 

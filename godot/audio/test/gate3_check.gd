@@ -78,6 +78,11 @@ func _run() -> void:
 			var variant: String = route[1]
 			var c: Dictionary = s.cues.get(cue, {})
 			var branch: Dictionary = c if variant == "" else c.get("variants", {}).get(variant, {})
+			if key == "wep_hullbreaker_rockets_b" and cue == "torp_rocket" and variant == "corsair.htorp":
+				# Issue #5333 (Pack A Slice 2): heavy Ashfall torp salvo split onto dedicated wep_hullbreaker_htorp_2c;
+				# torp_rocket:corsair.torp keeps locked wep_hullbreaker_rockets_b live.
+				_check(_has_layer(branch, "wep_hullbreaker_htorp_2c"), "corsair.htorp upgraded to wep_hullbreaker_htorp_2c (#5333)")
+				continue
 			_check(_has_layer(branch, key), id + " is on " + cue + ":" + variant)
 			if cue.begins_with("ui_"):
 				_check(ui.cues.has(cue) and ui.clips.has(key), cue + " loads in the UI-only player")
@@ -167,6 +172,10 @@ func _wave_h(s: Sfx, index: Dictionary) -> void:
 			variants = [""] + variants
 		for v in variants:
 			var branch: Dictionary = c if v == "" else c.get("variants", {}).get(v, {})
+			if key == "wep_hullbreaker_rockets_b" and name == "torp_rocket" and v == "corsair.htorp":
+				# Issue #5333 (Pack A Slice 2): corsair.htorp split onto wep_hullbreaker_htorp_2c; corsair.torp keeps Wave H.
+				_check(_has_layer(branch, "wep_hullbreaker_htorp_2c"), "corsair.htorp upgraded to wep_hullbreaker_htorp_2c (#5333)")
+				continue
 			_check(_has_layer(branch, key), key + " is heard on " + name + ":" + v)
 			if row.action in ["replace", "swap"]:
 				_check(branch.get("synth", []).is_empty() and (v == "" or branch.get("replace", false)),

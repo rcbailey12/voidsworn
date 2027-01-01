@@ -22,7 +22,7 @@ const FactionIds := preload("res://rules/faction_ids.gd")   # R590: cues.json ke
 # RULEBOOK 8.4 and the sound playbook: count cues by family, never by one exact table total. Each family below lists the
 # takes it has now and is a floor: adding a cue to a family passes, removing one fails. A new cue id with no family fails.
 const CUE_FAMILIES := {
-	"guns": ["gun_shell", "gun_flak", "gun_sq", "gun_las", "gun_plasma", "gun_tracer", "gun_spine", "gun_needle", "gun_rail", "gun_glob"],
+	"guns": ["gun_shell", "gun_flak", "gun_sq", "gun_las", "gun_plasma", "gun_tracer", "gun_spine", "gun_needle", "gun_rail", "gun_glob", "nova_release"],
 	"weapon_tails": ["salvo_tail", "shot_pass_by"],
 	"lances": ["lance", "lance_ion", "lance_dark", "lance_choir"],
 	"torpedoes": ["torp", "torp_rocket", "torp_sac", "torp_star", "torp_heavy"],
@@ -32,7 +32,7 @@ const CUE_FAMILIES := {
 	"patterns": ["patter_hull", "patter_shield"],
 	"explosions": ["pop", "boom_s", "boom_m", "boom_l"],
 	"ship": ["phase", "launch", "engine", "cough", "puff", "charge", "acid_sizzle", "burn_tick", "hull_mend"],
-	"ui": ["ui_click", "ui_confirm", "ui_cancel", "ui_round", "ui_your", "ui_enemy", "ui_select", "ui_panel", "ui_reward", "ui_alert", "ui_boss",
+	"ui": ["ui_click", "ui_confirm", "ui_cancel", "ui_refuse", "ui_round", "ui_your", "ui_enemy", "ui_select", "ui_panel", "ui_reward", "ui_alert", "ui_boss",
 		"ui_hover", "ui_command_issue", "ui_purchase", "ui_module_install", "ui_relic_socket", "ui_rank_up", "ui_event_comm", "ui_ship_lost", "evt_hull_alarm"],
 	"stings": ["sting_win", "sting_loss", "evt_boss_arrival"],
 	"fleet": ["arrive_jump", "ui_map_fleet_jump", "ui_map_fleet_arrive"],
@@ -40,7 +40,7 @@ const CUE_FAMILIES := {
 	"collision": ["evt_ram_impact", "evt_torp_intercept", "pd_spark_release"],
 	"death": ["death_powerdown", "death_vent", "death_crack", "death_run", "chunk_cool", "hulk_vent", "bass_drop", "wreck", "death_bed", "death_tail", "death_magazine"],
 	"damage": ["dmg_breach_vent", "dmg_breach_shear", "dmg_turret_knockout", "dmg_engine_fail", "dmg_shield_burnout"],
-	"orders": ["brace_lock", "adapt_shift"],
+	"orders": ["brace_lock", "adapt_shift", "boss_lock"],
 }
 var fails: Array = []
 var heard: Array = []
@@ -159,6 +159,7 @@ class HudEar extends CanvasLayer:
 	func set_plan(_d: Dictionary) -> void: pass
 	func set_wave_marks(_d: Dictionary) -> void: pass
 	func set_chip(_s: String) -> void: pass
+	func toast(_s: String) -> void: pass
 
 class ResultApi extends RefCounted:
 	var outcome := "win"
@@ -1255,60 +1256,60 @@ func _daybreak_3beat_5244(s: Sfx, b: PolishBattle, log_events: Array) -> void:
 	var lock_a: Dictionary = {"shooter": "db", "center": {"q": 1, "r": 0}, "due_round": 2}; var lock_b: Dictionary = {"shooter": "db", "center": {"q": 0, "r": 0}, "due_round": 2}; var lock_c: Dictionary = {"shooter": "db", "center": {"q": 2, "r": 0}, "due_round": 3}
 	var orig_max: int = s.max_voices; var cmd_ev: Dictionary = {"t": "command_warning", "side": "enemy", "id": "barrage", "unit": "db"}
 	b._sync({"round": 1, "units": units, "locked_blast": {}})
-	# Beat 1: lock click pri 3 (< Command 4), volley/pri-4 stress, no delayed sync replay, restore/redraw/skip/cancel/re-aim.
+	# Beat 1: boss_lock pri 3 (< Command 4), volley/pri-4 stress, no delayed sync replay, restore/redraw/skip/cancel/re-aim.
 	s.stop_all(); s.max_voices = 4
 	for k: int in 4: s.last.clear(); s.play("gun_sq" if k < 3 else "gun_shell", {"pos": Vector3.ZERO})
 	log_events.clear()
 	await b._play_batch({"events": [cmd_ev], "view": {"round": 1, "units": units, "locked_blast": lock_a}})
 	b._sync_batch({"round": 1, "units": units, "locked_blast": lock_a})
-	var clicks: Array = _cues_named(log_events, "ui_module_install")
-	_ok(clicks.size() == 1 and int((clicks[0] as Dictionary)["pri"]) == 3 and int((s.cues["ui_module_install"] as Dictionary)["pri"]) == 1 and int((s.cues["ui_alert"] as Dictionary)["pri"]) == 4 and _cues_named(log_events, "ui_alert").size() == 1 and not (s.by_cue.get("ui_alert", []) as Array).is_empty() and _cues_named(log_events, "brace_lock").is_empty(), "5244 lock click plays once at pri 3 (< Command 4) under full volley, keeping yard pri 1 and Command intact")
+	var clicks: Array = _cues_named(log_events, "boss_lock")
+	_ok(clicks.size() == 1 and str((clicks[0] as Dictionary)["variant"]) == "voidsworn" and int((clicks[0] as Dictionary)["pri"]) == 3 and int((s.cues["boss_lock"] as Dictionary)["pri"]) == 3 and int((s.cues["ui_module_install"] as Dictionary)["pri"]) == 1 and int((s.cues["ui_alert"] as Dictionary)["pri"]) == 4 and _cues_named(log_events, "ui_alert").size() == 1 and not (s.by_cue.get("ui_alert", []) as Array).is_empty() and _cues_named(log_events, "ui_module_install").is_empty() and _cues_named(log_events, "brace_lock").is_empty(), "5244 boss_lock:voidsworn plays once at pri 3 (< Command 4) under full volley, keeping yard pri 1 and Command intact")
 	s.stop_all(); s.max_voices = 4
 	for k: int in 4: s.last.clear(); s.play("boom_l", {"pos": Vector3.ZERO})
 	log_events.clear()
 	await b._play_batch({"events": [cmd_ev], "view": {"round": 1, "units": units, "locked_blast": lock_b}})
-	var drop_ok: bool = _cues_named(log_events, "ui_module_install").is_empty() and _cues_named(log_events, "ui_alert").size() == 1 and not (s.by_cue.get("ui_alert", []) as Array).is_empty()
+	var drop_ok: bool = _cues_named(log_events, "boss_lock").is_empty() and _cues_named(log_events, "ui_alert").size() == 1 and not (s.by_cue.get("ui_alert", []) as Array).is_empty()
 	s.stop_all(); s.max_voices = orig_max; log_events.clear(); b._sync_batch({"round": 1, "units": units, "locked_blast": lock_b})
-	_ok(drop_ok and _cues_named(log_events, "ui_module_install").is_empty(), "5244 pri 4 pool drops lock without delayed sync replay")
+	_ok(drop_ok and _cues_named(log_events, "boss_lock").is_empty(), "5244 pri 4 pool drops lock without delayed sync replay")
 	s.stop_all(); b._blast_lock_sig = ""; log_events.clear(); b._sync({"round": 1, "units": units, "locked_blast": lock_a}); b._sync_batch({"round": 1, "units": units, "locked_blast": lock_a}); b._overlay()
-	_ok(_cues_named(log_events, "ui_module_install").is_empty(), "5244 restore and redraw suppress lock replay")
+	_ok(_cues_named(log_events, "boss_lock").is_empty(), "5244 restore and redraw suppress lock replay")
 	b._retire_blast(); log_events.clear(); b.skip = true
 	await b._play_batch({"events": [], "view": {"round": 1, "units": units, "locked_blast": lock_a}})
 	b._sync_batch({"round": 1, "units": units, "locked_blast": lock_a}); b._sync_batch({"round": 1, "units": units, "locked_blast": lock_a})
-	_ok(_cues_named(log_events, "ui_module_install").is_empty(), "5244 skip suppresses lock click with no delayed sync replay")
+	_ok(_cues_named(log_events, "boss_lock").is_empty(), "5244 skip suppresses boss_lock with no delayed sync replay")
 	log_events.clear()
 	await b._play_batch({"events": [{"t": "blast_cancel", "unit": "db", "reason": "escort"}], "view": {"round": 1, "units": units, "locked_blast": {}}})
 	b._sync_batch({"round": 1, "units": units, "locked_blast": {}}); var cancel_ok: bool = log_events.is_empty()
 	await b._play_batch({"events": [], "view": {"round": 2, "units": units, "locked_blast": lock_c}})
 	b._sync_batch({"round": 2, "units": units, "locked_blast": lock_c}); b._overlay(); b._sync_batch({"round": 2, "units": units, "locked_blast": lock_c})
-	_ok(cancel_ok and _cues_named(log_events, "ui_module_install").size() == 1 and _cues_named(log_events, "brace_lock").is_empty(), "5244 cancel is silent and re-aiming a new lock plays ui_module_install once")
-	# Beats 2 & 3: recoil crack + empty dodge vs hull, shield, multi-victim, unrelated hit, unknown, other user, pace, stale.
+	_ok(cancel_ok and _cues_named(log_events, "boss_lock").size() == 1 and _cues_named(log_events, "ui_module_install").is_empty() and _cues_named(log_events, "brace_lock").is_empty(), "5244 cancel is silent and re-aiming a new lock plays boss_lock once")
+	# Beats 2 & 3: nova_release recoil + empty dodge vs hull, shield, multi-victim, unrelated hit, unknown, other user, pace, stale.
 	var nfx: LaterFxStub = LaterFxStub.new(); b.add_child(nfx); b.gfx = nfx
 	var nova_ev: Dictionary = {"t": "ability", "unit": "db", "ab": "nova", "hex": {"q": 1, "r": 0}}
 	await _run_nova_5244(s, b, nfx, log_events, units, lock_a, [nova_ev], 1.0, 4.0)
-	var ds: Array = _cues_named(log_events, "boom_s"); var dg: Array = _cues_named(log_events, "gun_shell"); var dv: Array = s.by_cue.get("boom_s", []); var dc: Array = s.clips.get("boom_s_sunward_waveh", [])
+	var ds: Array = _cues_named(log_events, "boom_s"); var dg: Array = _cues_named(log_events, "nova_release"); var dv: Array = s.by_cue.get("boom_s", []); var dc: Array = s.clips.get("boom_s_sunward_waveh", [])
 	var d_stream: bool = not dv.is_empty() and ((dv[0] as Dictionary)["players"] as Array).any(func(p: Variant) -> bool: return p.stream in dc); var d_dip: float = Sfx._music_db
-	_ok(_cues_named(log_events, "charge").size() == 1 and _cues_named(log_events, "gauss_charge").is_empty() and dg.size() == 1 and str((dg[0] as Dictionary)["variant"]) == "voidsworn.hbattery" and float((dg[0] as Dictionary)["rate"]) < 1.0 and nfx.booked.size() == 1 and is_equal_approx(nfx.booked[0], 4.50) and ds.size() == 1 and str((ds[0] as Dictionary)["variant"]) == "voidsworn" and d_stream and _cues_named(log_events, "boom_l").is_empty() and _cues_named(log_events, "bass_drop").is_empty() and _cues_named(log_events, "wreck").is_empty() and d_dip < 0.0 and d_dip > -5.0, "5244 empty dodge plays one lower hbattery recoil at +0.50 and Sunward boom_s with smaller dip, no boom_l/bass_drop/wreck")
+	_ok(_cues_named(log_events, "charge").size() == 1 and _cues_named(log_events, "gauss_charge").is_empty() and dg.size() == 1 and str((dg[0] as Dictionary)["variant"]) == "voidsworn" and int((dg[0] as Dictionary)["pri"]) == 3 and _cues_named(log_events, "gun_shell").is_empty() and nfx.booked.size() == 1 and is_equal_approx(nfx.booked[0], 4.50) and ds.size() == 1 and str((ds[0] as Dictionary)["variant"]) == "voidsworn" and d_stream and _cues_named(log_events, "boom_l").is_empty() and _cues_named(log_events, "bass_drop").is_empty() and _cues_named(log_events, "wreck").is_empty() and d_dip < 0.0 and d_dip > -5.0, "5244 empty dodge plays one nova_release:voidsworn recoil at +0.50 and Sunward boom_s with smaller dip, no gun_shell/boom_l/bass_drop/wreck")
 	for spec: Array in [["hull", [nova_ev, {"t": "hit", "unit": "db", "target": "p1", "weapon": "nova", "hull": 25, "shield": 0}]], ["shield", [nova_ev, {"t": "hit", "unit": "db", "target": "p1", "weapon": "nova", "hull": 0, "shield": 24}]], ["multi", [nova_ev, {"t": "hit", "unit": "db", "target": "p1", "weapon": "nova", "hull": 20, "shield": 0}, {"t": "hit", "unit": "db", "target": "p2", "weapon": "nova", "hull": 15, "shield": 0}]]]:
 		await _run_nova_5244(s, b, nfx, log_events, units, lock_a, spec[1] as Array, 1.0, 2.0)
-		_ok(_cues_named(log_events, "charge").size() == 1 and _cues_named(log_events, "gun_shell").size() == 1 and _cues_named(log_events, "boom_l").size() == 1 and _cues_named(log_events, "bass_drop").size() == 1 and _cues_named(log_events, "boom_s").is_empty() and Sfx._music_db < d_dip, "5244 %s Nova hit keeps #4281 boom_l + bass_drop and deeper dip" % str(spec[0]))
+		_ok(_cues_named(log_events, "charge").size() == 1 and _cues_named(log_events, "nova_release").size() == 1 and _cues_named(log_events, "boom_l").size() == 1 and _cues_named(log_events, "bass_drop").size() == 1 and _cues_named(log_events, "boom_s").is_empty() and Sfx._music_db < d_dip, "5244 %s Nova hit keeps #4281 boom_l + bass_drop and deeper dip" % str(spec[0]))
 	await _run_nova_5244(s, b, nfx, log_events, units, lock_a, [nova_ev, {"t": "hit", "unit": "p2", "target": "p1", "weapon": "nova", "hull": 5, "shield": 0}, {"t": "hit", "unit": "db", "target": "p1", "weapon": "hbattery", "hull": 5, "shield": 0}, {"t": "move", "unit": "db", "path": []}, {"t": "hit", "unit": "db", "target": "p1", "weapon": "nova", "hull": 10, "shield": 0}], 1.0, 3.0)
-	_ok(_cues_named(log_events, "gun_shell").size() == 1 and _cues_named(log_events, "boom_s").size() == 1 and _cues_named(log_events, "boom_l").is_empty() and _cues_named(log_events, "bass_drop").is_empty(), "5244 unrelated later hits do not mask confirmed empty dodge")
+	_ok(_cues_named(log_events, "nova_release").size() == 1 and _cues_named(log_events, "boom_s").size() == 1 and _cues_named(log_events, "boom_l").is_empty() and _cues_named(log_events, "bass_drop").is_empty(), "5244 unrelated later hits do not mask confirmed empty dodge")
 	await _run_nova_5244(s, b, nfx, log_events, units, {}, [{"t": "ability", "unit": "p1", "ab": "nova", "hex": {"q": 1, "r": 0}}], 1.0, 1.0)
-	var other_ok: bool = _cues_named(log_events, "gun_shell").is_empty() and _cues_named(log_events, "boom_s").is_empty() and _cues_named(log_events, "boom_l").size() == 1 and _cues_named(log_events, "bass_drop").size() == 1
+	var other_ok: bool = _cues_named(log_events, "nova_release").is_empty() and _cues_named(log_events, "boom_s").is_empty() and _cues_named(log_events, "boom_l").size() == 1 and _cues_named(log_events, "bass_drop").size() == 1
 	s.stop_all(); s.last.clear(); log_events.clear(); nfx.queue.clear(); nfx.booked.clear(); nfx.auto_step = true; nfx.now = 1.0; b.user_speed = 1.0; b._sync({"round": 1, "units": units, "locked_blast": lock_a})
 	await b._play_event(nova_ev)
-	_ok(other_ok and _cues_named(log_events, "gun_shell").size() == 1 and _cues_named(log_events, "boom_l").size() == 1 and _cues_named(log_events, "bass_drop").size() == 1 and _cues_named(log_events, "boom_s").is_empty(), "5244 other Nova users and unknown direct _play_event results preserve #4281")
+	_ok(other_ok and _cues_named(log_events, "nova_release").size() == 1 and _cues_named(log_events, "boom_l").size() == 1 and _cues_named(log_events, "bass_drop").size() == 1 and _cues_named(log_events, "boom_s").is_empty(), "5244 other Nova users and unknown direct _play_event results preserve #4281")
 	await _run_nova_5244(s, b, nfx, log_events, units, lock_a, [nova_ev], 0.5, 10.0)
-	var pace_ok: bool = nfx.booked.size() == 1 and is_equal_approx(nfx.booked[0], 10.25) and _cues_named(log_events, "gun_shell").size() == 1 and _cues_named(log_events, "boom_s").size() == 1
+	var pace_ok: bool = nfx.booked.size() == 1 and is_equal_approx(nfx.booked[0], 10.25) and _cues_named(log_events, "nova_release").size() == 1 and _cues_named(log_events, "boom_s").size() == 1
 	b.gfx = null; s.stop_all(); s.last.clear(); log_events.clear(); b.user_speed = 1.0; b._sync({"round": 1, "units": units, "locked_blast": lock_a})
 	await b._play_batch({"events": [nova_ev], "view": {"round": 1, "units": units, "locked_blast": {}}})
-	_ok(pace_ok and _cues_named(log_events, "gun_shell").size() == 1 and _cues_named(log_events, "boom_s").size() == 1 and _cues_named(log_events, "boom_l").is_empty(), "5244 pace scaling books recoil at 0.50*pace and fallback keeps recoil + dodge blast")
+	_ok(pace_ok and _cues_named(log_events, "nova_release").size() == 1 and _cues_named(log_events, "boom_s").size() == 1 and _cues_named(log_events, "boom_l").is_empty(), "5244 pace scaling books recoil at 0.50*pace and fallback keeps recoil + dodge blast")
 	b.gfx = nfx; s.stop_all(); s.last.clear(); log_events.clear(); nfx.queue.clear(); nfx.booked.clear(); nfx.auto_step = false; nfx.now = 6.0; b.user_speed = 1.0
 	b._sync({"round": 1, "units": units, "locked_blast": lock_a}); b._play_event(nova_ev); var queued_n: int = nfx.queue.size()
 	b._audio_gen += 1; b._gen += 1; nfx.advance(8.0)
 	await process_frame
-	_ok(queued_n == 1 and _cues_named(log_events, "gun_shell").is_empty() and _cues_named(log_events, "boom_s").is_empty() and _cues_named(log_events, "boom_l").is_empty(), "5244 stale _at_fx callback is suppressed after generation advance")
+	_ok(queued_n == 1 and _cues_named(log_events, "nova_release").is_empty() and _cues_named(log_events, "boom_s").is_empty() and _cues_named(log_events, "boom_l").is_empty(), "5244 stale _at_fx callback is suppressed after generation advance")
 	await _daybreak_charge_cap_5313(s, b, nfx, log_events, units, lock_a, nova_ev)
 	s.stop_all(); s.max_voices = orig_max; b.gfx = null; nfx.free(); b.hud = null; hud_ear.free()
 
@@ -1319,25 +1320,25 @@ func _daybreak_charge_cap_5313(s: Sfx, b: PolishBattle, nfx: LaterFxStub, log_ev
 	await _run_nova_5244(s, b, nfx, log_events, units, lock_a, [nova_ev], 1.0, 4.0)
 	var ch_norm: Array = _cues_named(log_events, "charge")
 	var cn: Dictionary = (ch_norm[0] as Dictionary) if not ch_norm.is_empty() else {}
-	_ok(ch_norm.size() == 1 and bool(cn.get("has_dur", false)) and is_equal_approx(float(cn.get("duration", -1.0)), 0.50) and is_equal_approx(float(cn.get("fade_dt", -1.0)), 0.44) and is_equal_approx(float(cn.get("end_dt", -1.0)), 0.55) and nfx.booked.size() == 1 and is_equal_approx(nfx.booked[0], 4.50) and _cues_named(log_events, "gun_shell").size() == 1, "5313 marked Daybreak Normal pace caps charge duration at 0.50 s (fade 0.44 s, end 0.55 s) aligned to recoil")
+	_ok(ch_norm.size() == 1 and bool(cn.get("has_dur", false)) and is_equal_approx(float(cn.get("duration", -1.0)), 0.50) and is_equal_approx(float(cn.get("fade_dt", -1.0)), 0.44) and is_equal_approx(float(cn.get("end_dt", -1.0)), 0.55) and nfx.booked.size() == 1 and is_equal_approx(nfx.booked[0], 4.50) and _cues_named(log_events, "nova_release").size() == 1, "5313 marked Daybreak Normal pace caps charge duration at 0.50 s (fade 0.44 s, end 0.55 s) aligned to recoil")
 	await _run_nova_5244(s, b, nfx, log_events, units, lock_a, [nova_ev, {"t": "hit", "unit": "db", "target": "p1", "weapon": "nova", "hull": 25, "shield": 0}], 1.0, 6.0)
 	var ch_hit: Array = _cues_named(log_events, "charge")
 	var chi: Dictionary = (ch_hit[0] as Dictionary) if not ch_hit.is_empty() else {}
-	_ok(ch_hit.size() == 1 and bool(chi.get("has_dur", false)) and is_equal_approx(float(chi.get("duration", -1.0)), 0.50) and _cues_named(log_events, "gun_shell").size() == 1 and _cues_named(log_events, "boom_l").size() == 1 and _cues_named(log_events, "bass_drop").size() == 1, "5313 marked Daybreak Normal hit keeps 0.50 s charge cap and boom_l + bass_drop")
+	_ok(ch_hit.size() == 1 and bool(chi.get("has_dur", false)) and is_equal_approx(float(chi.get("duration", -1.0)), 0.50) and _cues_named(log_events, "nova_release").size() == 1 and _cues_named(log_events, "boom_l").size() == 1 and _cues_named(log_events, "bass_drop").size() == 1, "5313 marked Daybreak Normal hit keeps 0.50 s charge cap and boom_l + bass_drop")
 	await _run_nova_5244(s, b, nfx, log_events, units, lock_a, [nova_ev], 0.45, 8.0)
 	var ch_fast: Array = _cues_named(log_events, "charge")
 	var cf: Dictionary = (ch_fast[0] as Dictionary) if not ch_fast.is_empty() else {}
-	_ok(ch_fast.size() == 1 and bool(cf.get("has_dur", false)) and is_equal_approx(float(cf.get("duration", -1.0)), 0.225) and is_equal_approx(float(cf.get("fade_dt", -1.0)), 0.165) and is_equal_approx(float(cf.get("end_dt", -1.0)), 0.275) and nfx.booked.size() == 1 and is_equal_approx(nfx.booked[0], 8.225) and _cues_named(log_events, "gun_shell").size() == 1, "5313 marked Daybreak Fast pace caps charge duration at 0.225 s (fade 0.165 s, end 0.275 s)")
+	_ok(ch_fast.size() == 1 and bool(cf.get("has_dur", false)) and is_equal_approx(float(cf.get("duration", -1.0)), 0.225) and is_equal_approx(float(cf.get("fade_dt", -1.0)), 0.165) and is_equal_approx(float(cf.get("end_dt", -1.0)), 0.275) and nfx.booked.size() == 1 and is_equal_approx(nfx.booked[0], 8.225) and _cues_named(log_events, "nova_release").size() == 1, "5313 marked Daybreak Fast pace caps charge duration at 0.225 s (fade 0.165 s, end 0.275 s)")
 	b.skip = true
 	await _run_nova_5244(s, b, nfx, log_events, units, lock_a, [nova_ev], 1.0, 12.0)
 	var ch_skip: Array = _cues_named(log_events, "charge")
 	var cs: Dictionary = (ch_skip[0] as Dictionary) if not ch_skip.is_empty() else {}
-	_ok(ch_skip.size() == 1 and not bool(cs.get("has_dur", true)) and is_inf(float(cs.get("fade_dt", 0.0))) and _cues_named(log_events, "gun_shell").size() == 1 and _cues_named(log_events, "boom_s").size() == 1, "5313 skip preserves uncapped P1-02 charge behavior")
+	_ok(ch_skip.size() == 1 and not bool(cs.get("has_dur", true)) and is_inf(float(cs.get("fade_dt", 0.0))) and _cues_named(log_events, "nova_release").size() == 1 and _cues_named(log_events, "boom_s").size() == 1, "5313 skip preserves uncapped P1-02 charge behavior")
 	b.skip = false
 	await _run_nova_5244(s, b, nfx, log_events, units, lock_a, [nova_ev], 0.10, 14.0)
 	var ch_min: Array = _cues_named(log_events, "charge")
 	var cm: Dictionary = (ch_min[0] as Dictionary) if not ch_min.is_empty() else {}
-	_ok(ch_min.size() == 1 and not bool(cm.get("has_dur", true)) and is_inf(float(cm.get("fade_dt", 0.0))) and _cues_named(log_events, "gun_shell").size() == 1, "5313 sub-60ms recoil window leaves charge uncapped")
+	_ok(ch_min.size() == 1 and not bool(cm.get("has_dur", true)) and is_inf(float(cm.get("fade_dt", 0.0))) and _cues_named(log_events, "nova_release").size() == 1, "5313 sub-60ms recoil window leaves charge uncapped")
 	for row: Array in [["unmarked_sunward", "db", "sunward", {}], ["chorus_p1", "p1", "chorus", {}], ["h_boss_meridian", "db", "meridian", lock_a], ["d_boss_eclipse", "db", "eclipse", lock_a]]:
 		var test_units: Array = []
 		for u_item: Dictionary in units:
@@ -1350,18 +1351,18 @@ func _daybreak_charge_cap_5313(s: Sfx, b: PolishBattle, nfx: LaterFxStub, log_ev
 		await _run_nova_5244(s, b, nfx, log_events, test_units, row[3] as Dictionary, [ev_u], 1.0, 2.0)
 		var ch_u: Array = _cues_named(log_events, "charge")
 		var cu: Dictionary = (ch_u[0] as Dictionary) if not ch_u.is_empty() else {}
-		_ok(ch_u.size() == 1 and not bool(cu.get("has_dur", true)) and is_inf(float(cu.get("fade_dt", 0.0))) and _cues_named(log_events, "gun_shell").is_empty() and _cues_named(log_events, "boom_l").size() == 1 and _cues_named(log_events, "bass_drop").size() == 1, "5313 %s Nova keeps uncapped charge and #4281 boom_l + bass_drop" % str(row[0]))
+		_ok(ch_u.size() == 1 and not bool(cu.get("has_dur", true)) and is_inf(float(cu.get("fade_dt", 0.0))) and _cues_named(log_events, "nova_release").is_empty() and _cues_named(log_events, "boom_l").size() == 1 and _cues_named(log_events, "bass_drop").size() == 1, "5313 %s Nova keeps uncapped charge and #4281 boom_l + bass_drop" % str(row[0]))
 	nfx.fail_nova = true
 	await _run_nova_5244(s, b, nfx, log_events, units, lock_a, [nova_ev], 1.0, 5.0)
 	nfx.fail_nova = false
 	var ch_fail: Array = _cues_named(log_events, "charge")
 	var cfl: Dictionary = (ch_fail[0] as Dictionary) if not ch_fail.is_empty() else {}
-	_ok(ch_fail.size() == 1 and not bool(cfl.get("has_dur", true)) and is_inf(float(cfl.get("fade_dt", 0.0))) and _cues_named(log_events, "gun_shell").size() == 1 and _cues_named(log_events, "boom_s").size() == 1, "5313 negative FX booking keeps uncapped charge and fallback recoil")
+	_ok(ch_fail.size() == 1 and not bool(cfl.get("has_dur", true)) and is_inf(float(cfl.get("fade_dt", 0.0))) and _cues_named(log_events, "nova_release").size() == 1 and _cues_named(log_events, "boom_s").size() == 1, "5313 negative FX booking keeps uncapped charge and fallback recoil")
 	b.gfx = null; s.stop_all(); s.last.clear(); log_events.clear(); b.user_speed = 1.0; b._sync({"round": 1, "units": units, "locked_blast": lock_a})
 	await b._play_batch({"events": [nova_ev], "view": {"round": 1, "units": units, "locked_blast": {}}})
 	var ch_nofx: Array = _cues_named(log_events, "charge")
 	var cnf: Dictionary = (ch_nofx[0] as Dictionary) if not ch_nofx.is_empty() else {}
-	_ok(ch_nofx.size() == 1 and not bool(cnf.get("has_dur", true)) and is_inf(float(cnf.get("fade_dt", 0.0))) and _cues_named(log_events, "gun_shell").size() == 1 and _cues_named(log_events, "boom_s").size() == 1, "5313 gfx == null fallback keeps uncapped charge and P1-02 recoil + dodge")
+	_ok(ch_nofx.size() == 1 and not bool(cnf.get("has_dur", true)) and is_inf(float(cnf.get("fade_dt", 0.0))) and _cues_named(log_events, "nova_release").size() == 1 and _cues_named(log_events, "boom_s").size() == 1, "5313 gfx == null fallback keeps uncapped charge and P1-02 recoil + dodge")
 	for ab_name: String in ["surge", "focus", "overburn", "frenzy", "ionpulse", "evasive"]:
 		s.stop_all(); s.last.clear(); log_events.clear()
 		await b._play_event({"t": "ability", "unit": "p1", "ab": ab_name})
@@ -1650,6 +1651,7 @@ func _run() -> void:
 	await _p5_01a_shield_break_timing_check(s)
 	_hull_mend_5293(s)
 	_p5_03_pd_spark_release_check(s)
+	await _pack_a_slice2_5333(s)
 
 	# Exercise the real observer with controlled FX results, including a late split.
 	var fx := FakeFX.new()
@@ -1874,21 +1876,21 @@ func _result_exit_2659(music_on: bool, long_death: bool, action := "continue", w
 
 
 func _hull_mend_5293(s: Sfx) -> void:
-	for spec: Array in [["chorus", "weapon_body_organic_waveh", 0.37], ["eclipse", "weapon_body_obsidian_waveh", 0.35]]:
-		var fac := str(spec[0]); var pool_name := str(spec[1]); var dur := float(spec[2]); var pool: Array = s.clips.get(pool_name, [])
-		_ok(pool.size() == 2, "5293 %s pool has both takes (%d)" % [pool_name, pool.size()])
+	for spec: Array in [["chorus", "hull_mend_chorus_2c"], ["eclipse", "hull_mend_eclipse_2c"]]:
+		var fac := str(spec[0]); var pool_name := str(spec[1]); var pool: Array = s.clips.get(pool_name, [])
+		_ok(pool.size() == 4, "5293 %s pool has all 4 Pack A takes (%d)" % [pool_name, pool.size()])
 		var prev: AudioStream = null; var seen: Array = []
-		for i in 4:
+		for i in 64:
 			s.stop_all(); heard.clear(); s.play("hull_mend", {"variant": fac, "pos": Vector3.ZERO, "gain": 0.25, "gap_key": "turn_mend"})
 			var vs: Array = s.by_cue.get("hull_mend", []); var ok_v: bool = vs.size() == 1 and ((vs[0] as Dictionary)["players"] as Array).size() == 1
 			var st: AudioStream = ((vs[0] as Dictionary)["players"] as Array)[0].stream if ok_v else null
 			var span: float = float((vs[0] as Dictionary)["end"]) - float((vs[0] as Dictionary)["start"]) if ok_v else 0.0
-			_ok(ok_v and pool.has(st) and is_equal_approx(span, dur + 0.05) and (i == 0 or st != prev), "5293 %s take %d: 1 layer, dur %.2f, alternates" % [fac, i, dur])
+			_ok(ok_v and pool.has(st) and st.get_length() > 0.70 and is_equal_approx(span, st.get_length() + 0.05) and (i == 0 or st != prev), "5293 %s take %d: 1 layer, full Pack A duration, alternates" % [fac, i])
 			prev = st
 			if st != null and not seen.has(st): seen.append(st)
-		_ok(seen.size() == 2, "5293 %s visits both takes" % fac)
+		_ok(seen.size() == 4, "5293 %s visits all 4 Pack A takes (%d)" % [fac, seen.size()])
 	var orig_clips: Dictionary = s.clips
-	for spec: Array in [["chorus", "weapon_body_organic_waveh"], ["eclipse", "weapon_body_obsidian_waveh"]]:
+	for spec: Array in [["chorus", "hull_mend_chorus_2c"], ["eclipse", "hull_mend_eclipse_2c"]]:
 		var partial: Dictionary = orig_clips.duplicate(); partial.erase(str(spec[1])); s.clips = partial; s.stop_all(); heard.clear()
 		s.play("hull_mend", {"variant": str(spec[0]), "pos": Vector3.ZERO, "gain": 0.25, "gap_key": "turn_mend"})
 		_ok(heard.is_empty() and (s.by_cue.get("hull_mend", []) as Array).is_empty() and (s.by_cue.get("shd_raise", []) as Array).is_empty(), "5293 %s late load silent" % str(spec[0]))
@@ -1900,6 +1902,71 @@ func _hull_mend_5293(s: Sfx) -> void:
 	var evs: Array = s.by_cue.get("hull_mend", [])
 	_ok(AudioServer.is_bus_mute(AudioServer.get_bus_index("battle_sfx")) and AudioServer.get_bus_send(AudioServer.get_bus_index("impacts")) == &"battle_sfx" and evs.size() == 1 and ((evs[0] as Dictionary)["players"] as Array)[0].bus == &"impacts", "5293 Effects=0 mutes bus separately from voice count")
 	s.set_effects_volume(1.0); s.stop_all(); heard.clear()
+
+
+# Issue 5333 (SFX-2C-SLICE2): verify all 11 Pack A identity/gap SFX roles and zero locked keeper overwrites.
+func _pack_a_slice2_5333(s: Sfx) -> void:
+	var roles := [
+		["hull_mend", "chorus", "hull_mend_chorus_2c", 4, "impacts", 0],
+		["hull_mend", "deathless", "hull_mend_eclipse_2c", 4, "impacts", 0],
+		["burn_tick", "", "dmg_fire_tick_2c", 4, "impacts", 0],
+		["lance_charge", "voidsworn.lance", "lance_charge_sunward_2c", 4, "weapons", 1],
+		["torp", "hegemony.torp", "wep_directorate_torp_2c", 3, "weapons", 2],
+		["torp", "deathless.torp", "wep_eclipse_torp_2c", 3, "weapons", 2],
+		["torp_sac", "", "wep_chorus_torp_sac_2c", 4, "weapons", 2],
+		["torp_rocket", "corsair.htorp", "wep_hullbreaker_htorp_2c", 3, "weapons", 2],
+		["nova_release", "voidsworn", "nova_release_sunward_2c", 4, "weapons", 3],
+		["boss_lock", "voidsworn", "boss_lock_sunward_2c", 3, "impacts", 3],
+		["ui_refuse", "", "ui_refuse_2c", 4, "ui", 1],
+	]
+	var total_takes := 0
+	for row: Array in roles:
+		var cid := str(row[0]); var vkey := str(row[1]); var set_key := str(row[2])
+		var want_n := int(row[3]); var want_bus := str(row[4]); var want_pri := int(row[5])
+		var pool: Array = s.clips.get(set_key, [])
+		total_takes += pool.size()
+		_ok(pool.size() == want_n, "5333 %s has %d Pack A takes (%d)" % [set_key, want_n, pool.size()])
+		var cue: Dictionary = s.cues.get(cid, {})
+		var branch: Dictionary = cue if vkey.is_empty() else cue.get("variants", {}).get(vkey, {})
+		var layers: Array = branch.get("layers", [])
+		_ok(str(cue.get("bus", "")) == want_bus and int(cue.get("pri", -1)) == want_pri
+			and layers.size() == 1 and str(layers[0].get("s", "")) == set_key
+			and is_equal_approx(float(layers[0].get("r", 0.0)), 1.0)
+			and (vkey.is_empty() or bool(branch.get("replace", false))),
+			"5333 %s:%s routes cleanly to %s on %s pri %d at r=1.0" % [cid, vkey, set_key, want_bus, want_pri])
+	_ok(total_takes == 40, "5333 all 11 Pack A sets load 40 new takes (%d)" % total_takes)
+	# Locked keepers stay untouched on their existing routes.
+	_ok(str(s.cues["torp_rocket"]["variants"]["corsair.torp"]["layers"][0]["s"]) == "wep_hullbreaker_rockets_b",
+		"5333 corsair.torp preserves locked wep_hullbreaker_rockets_b")
+	_ok(str(s.cues["dmg_breach_vent"]["layers"][0]["s"]) == "dmg_breach_vent",
+		"5333 dmg_breach_vent stays untouched on hull breaches")
+	_ok(str(s.cues["torp_heavy"]["variants"]["voidsworn.torp"]["layers"][0]["s"]) == "wep_sunward_torp_launch",
+		"5333 voidsworn.torp preserves locked wep_sunward_torp_launch")
+	_ok(str(s.cues["lance_dark"]["variants"]["deathless.nlance"]["layers"][0]["s"]) == "wep_eclipse_nlance",
+		"5333 deathless.nlance preserves locked wep_eclipse_nlance")
+	_ok(not s.clips.has("torpSac"), "5333 retired legacy torpSac clip set is removed")
+	# ui_refuse contract: OrdersKit PRESS_CUE, UI-only bank load, gap 0.08, and battle._blocked_by_open_plan().
+	_ok(Kit.press_cue("refuse") == "ui_refuse" and is_equal_approx(float(s.cues["ui_refuse"]["gap"]), 0.08),
+		"5333 OrdersKit PRESS_CUE['refuse'] maps to ui_refuse (gap 0.08)")
+	var ui_sfx := Sfx.new()
+	ui_sfx.only = "ui_"
+	root.add_child(ui_sfx)
+	await process_frame
+	_ok(ui_sfx.cues.has("ui_refuse") and (ui_sfx.clips.get("ui_refuse_2c", []) as Array).size() == 4,
+		"5333 ui_refuse loads in UI-only Sfx bank with all 4 takes")
+	ui_sfx.free()
+	var b := QuietBattle.new()
+	var hud_stub := HudEar.new()
+	b.sfx = s
+	b.hud = hud_stub
+	b.plan = {"q": 1, "r": 0}
+	root.add_child(b)
+	root.add_child(hud_stub)
+	s.stop_all(); heard.clear()
+	var blocked: bool = b._blocked_by_open_plan()
+	_ok(blocked and heard == ["ui_refuse"], "5333 _blocked_by_open_plan plays ui_refuse (%s)" % str(heard))
+	b.free(); hud_stub.free()
+	s.stop_all(); heard.clear()
 
 
 func _shield_recovery_2366(s: Node) -> void:
