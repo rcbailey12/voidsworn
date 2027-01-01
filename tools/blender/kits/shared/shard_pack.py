@@ -250,7 +250,7 @@ def _validate_canonical_meta(value, path="meta", _seen=None):
             raise ValueError(f"{path}: non-finite float {value!r} rejected")
         return fval
     if isinstance(value, str):
-        return str(value)
+        return str.__str__(value)
     if isinstance(value, (list, tuple)):
         seen = set() if _seen is None else _seen
         obj_id = id(value)
@@ -277,7 +277,7 @@ def _validate_canonical_meta(value, path="meta", _seen=None):
                     raise ValueError(
                         f"{path}: dict key {k!r} must be str, got {type(k).__name__}"
                     )
-                ks = str(k)
+                ks = str.__str__(k)
                 if ks in out:
                     raise ValueError(f"{path}: duplicate dict key {ks!r}")
                 out[ks] = _validate_canonical_meta(v, path=f"{path}.{ks}", _seen=seen)
@@ -321,8 +321,8 @@ def _require_exact_int_array(raw, label, *, expected_ndim=None, last_dim=None):
     raise ValueError(f"{label} must contain exact integers, got dtype {arr.dtype}")
 
 
-def quantize_normals(normals):
-    """Quantize non-zero finite unit normals (N, 3) into deterministic int16 [-32767, 32767]."""
+def _quantize_normals_once(normals):
+    """Single-pass quantization of finite non-zero (N, 3) normals into int16 [-32767, 32767]."""
     _need_np()
     raw = np.asarray(normals)
     if raw.ndim != 2 or raw.shape[1] != 3:
@@ -341,6 +341,25 @@ def quantize_normals(normals):
     q = np.round(np.clip(unit, -1.0, 1.0) * 32767.0).astype(np.int16)
     if np.any(np.all(q == 0, axis=1)):
         raise ValueError("Normal quantized to zero vector")
+    return q
+
+
+def quantize_normals(normals):
+    """Quantize non-zero finite unit normals (N, 3) into idempotent int16 [-32767, 32767]."""
+    q = _quantize_normals_once(normals)
+    if len(q) == 0:
+        return q
+    # Stabilize to a strict fixed point of q -> _quantize_normals_once(dequantize_normals(q))
+    # so write_shards -> load_shards(dequantize=True) -> write_shards is exact bit-for-bit idempotent.
+    active = np.arange(len(q), dtype=np.intp)
+    for _ in range(4):
+        q_sub = q[active]
+        q_next = _quantize_normals_once(dequantize_normals(q_sub))
+        changed = np.any(q_next != q_sub, axis=1)
+        if not np.any(changed):
+            break
+        q[active[changed]] = q_next[changed]
+        active = active[changed]
     return q
 
 

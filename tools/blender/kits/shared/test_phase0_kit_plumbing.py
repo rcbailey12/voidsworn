@@ -1,6 +1,7 @@
 """CPU-only unit tests, planted-fault controls, real GA1/C13 samples, and cross-Python bundle check (Refs #5325)."""
 
 import argparse
+from enum import Enum
 import importlib
 import importlib.util
 import json
@@ -1338,6 +1339,123 @@ class TestShardPack(unittest.TestCase):
             self.assertEqual(sp.canonical_arrays_sha256(loaded), c["arrays_sha256"])
             self.assertEqual(sp.canonical_arrays_sha256([_mesh(rich_meta)]), c["arrays_sha256"])
 
+        # str-mixin Enum keys and values MUST serialize to their exact string value (matching json.dumps), not "E.A".
+        class _MetaStrEnum(str, Enum):
+            KEY = "zone_tag"
+            VAL = "carapace_fore"
+
+        enum_meta = {_MetaStrEnum.KEY: _MetaStrEnum.VAL, "list_val": [_MetaStrEnum.VAL]}
+        with tempfile.TemporaryDirectory() as d_enum:
+            c_enum = sp.write_shards(d_enum, [_mesh(enum_meta)])
+            loaded_enum = sp.load_shards(d_enum, c_enum)
+            self.assertEqual(loaded_enum[0]["meta"], {"zone_tag": "carapace_fore", "list_val": ["carapace_fore"]})
+            self.assertEqual(sp.canonical_arrays_sha256(loaded_enum), c_enum["arrays_sha256"])
+            self.assertEqual(sp.canonical_arrays_sha256([_mesh(enum_meta)]), c_enum["arrays_sha256"])
+
+    def test_write_load_write_idempotence_with_normals_and_attrs(self):
+        # 1) 20,000 deterministic random non-axis unit normals + boundary/diagonal vectors MUST be exact fixed points.
+        rng = np.random.default_rng(5325)
+        rand_raw = rng.normal(size=(20_000, 3)).astype(np.float32)
+        rand_raw[np.linalg.norm(rand_raw, axis=1) < 1e-3] = [0.3, -0.5, 0.8]
+        boundary = np.array([
+            [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0],
+            [1.0, 1.0, 0.0], [1.0, 1.0, 1.0], [-1.0, 1.0, -1.0],
+            [23170.49, 23170.49, 0.5], [18918.5, 18918.5, 18918.5],
+        ], dtype=np.float32)
+        all_n = np.vstack([rand_raw, boundary])
+        all_n = (all_n.astype(np.float64) / np.linalg.norm(all_n.astype(np.float64), axis=1, keepdims=True)).astype(np.float32)
+        q1 = sp.quantize_normals(all_n)
+        d1 = sp.dequantize_normals(q1)
+        q2 = sp.quantize_normals(d1)
+        np.testing.assert_array_equal(q2, q1)
+        n64 = all_n.astype(np.float64)
+        d64 = d1.astype(np.float64)
+        angles = np.arctan2(np.linalg.norm(np.cross(n64, d64), axis=1), np.sum(n64 * d64, axis=1))
+        max_angle_rad = float(np.max(angles))
+        self.assertLessEqual(max_angle_rad, 1e-4)
+
+        # 2) Multi-mesh hull with POINT/CORNER/FACE non-axis normals, UV float32, float16/uint8/int16/float32 attrs,
+        #    str-mixin Enum meta, and an oversized split solid MUST be bit-exact idempotent across
+        #    write_shards -> load_shards(dequantize=True) -> canonical_arrays_sha256 & write_shards (changed_bytes == 0).
+        class _PartTag(str, Enum):
+            ROLE = "role"
+            HULL = "split_hull"
+
+        v_split, f_split = _closed_grid_sphere(42, 30, seed=5325, jitter=0.04)
+        n_split_pt = rng.normal(size=(len(v_split), 3)).astype(np.float32)
+        n_split_pt /= np.maximum(np.linalg.norm(n_split_pt, axis=1, keepdims=True), 1e-6)
+        uv_split_corner = rng.random((3 * len(f_split), 2), dtype=np.float32)
+        split_mesh = {
+            "name": "oversized_hull_n",
+            "shard": "z_hull_split",
+            "part_id": "part_split",
+            "material_slots": ["carapace", "seam"],
+            "material_index": (np.arange(len(f_split), dtype=np.int32) % 2),
+            "smooth": (np.arange(len(f_split)) % 2 == 0).astype(np.bool_),
+            "sharp_edges": np.array([[0, 1], [1, 2], [2, 3]], dtype=np.int32),
+            "V": v_split,
+            "F": f_split,
+            "UV": sp.field_spec(uv_split_corner, "CORNER", "float32"),
+            "N": sp.field_spec(n_split_pt, "POINT", "float32"),
+            "attrs": {
+                "ao_f16": sp.field_spec(rng.random(len(v_split)).astype(np.float16), "POINT", "float16"),
+                "scute_damp": sp.field_spec(rng.integers(0, 256, size=len(v_split), dtype=np.uint8), "POINT", "uint8"),
+                "edge_i16": sp.field_spec(rng.integers(-32000, 32000, size=len(f_split), dtype=np.int16), "FACE", "int16"),
+                "p_weight": sp.field_spec(rng.random(len(v_split), dtype=np.float32), "POINT", "float32"),
+            },
+            "meta": {_PartTag.ROLE: _PartTag.HULL, "layer": 0},
+        }
+
+        v_c, f_c = _unit_box()
+        n_corner = rng.normal(size=(3 * len(f_c), 3)).astype(np.float32)
+        n_corner /= np.maximum(np.linalg.norm(n_corner, axis=1, keepdims=True), 1e-6)
+        corner_mesh = {
+            "name": "turret_corner_n",
+            "shard": "a_turrets",
+            "part_id": "part_turret_c",
+            "parent_id": "part_split",
+            "V": v_c,
+            "F": f_c,
+            "UV": sp.field_spec(rng.random((len(v_c), 2), dtype=np.float32), "POINT", "float32"),
+            "N": sp.field_spec(n_corner, "CORNER", "float32"),
+            "attrs": {
+                "gw_across": sp.field_spec(rng.uniform(-1.0, 1.0, size=len(v_c)).astype(np.float16), "POINT", "float16"),
+                "micro_id": sp.field_spec(rng.integers(0, 256, size=3 * len(f_c), dtype=np.uint8), "CORNER", "uint8"),
+                "panel_f32": sp.field_spec(rng.random(len(f_c), dtype=np.float32), "FACE", "float32"),
+            },
+            "meta": {"kind": "turret"},
+        }
+
+        n_face = rng.normal(size=(len(f_c), 3)).astype(np.float32)
+        n_face /= np.maximum(np.linalg.norm(n_face, axis=1, keepdims=True), 1e-6)
+        face_mesh = {
+            "name": "fin_face_n",
+            "shard": "a_turrets",
+            "part_id": "part_fin_f",
+            "V": v_c + 3.0,
+            "F": f_c,
+            "N": sp.field_spec(n_face, "FACE", "float32"),
+        }
+
+        meshes = [split_mesh, corner_mesh, face_mesh]
+        with tempfile.TemporaryDirectory() as d:
+            c1 = sp.write_shards(d, meshes, target_bytes=45_000, max_bytes=65_000)
+            self.assertGreaterEqual(len(c1["shards"]), 3)
+            self.assertTrue(sp.verify_contract(d, c1, max_bytes=65_000)["ok"])
+
+            loaded = sp.load_shards(d, c1, max_bytes=65_000)  # default dequantize=True
+            self.assertEqual(loaded[0]["N"]["dtype"], "float32")
+            self.assertEqual(loaded[1]["N"]["dtype"], "float32")
+            self.assertEqual(loaded[2]["N"]["dtype"], "float32")
+            self.assertEqual(loaded[0]["meta"], {"role": "split_hull", "layer": 0})
+            self.assertEqual(sp.canonical_arrays_sha256(loaded), c1["arrays_sha256"])
+
+            c2 = sp.write_shards(d, loaded, target_bytes=45_000, max_bytes=65_000)
+            self.assertEqual(c2["arrays_sha256"], c1["arrays_sha256"])
+            self.assertEqual(c2["changed_bytes"], 0)
+            self.assertEqual(c2["shards"], c1["shards"])
+            self.assertTrue(sp.verify_contract(d, c2, max_bytes=65_000)["ok"])
+
 
 class TestGeometryGuards(unittest.TestCase):
     def _assert_receipt(self, res):
@@ -2314,11 +2432,18 @@ def _verify_cross_python_bundle(bundle_dir):
                 np.testing.assert_array_equal(m["N"]["data"], ref[f"m{i}_N"])
             for k, v in sorted(m["attrs"].items()):
                 np.testing.assert_array_equal(v["data"], ref[f"m{i}_attr_{k}"])
-    # Re-pack the decoded meshes under this Python/NumPy runtime and verify canonical arrays_sha256 is bit-exact!
-    with tempfile.TemporaryDirectory() as tmp:
+    # Re-pack the decoded meshes (both dequantize=False and dequantize=True) under this runtime and verify bit-exact arrays_sha256!
+    assert sp.canonical_arrays_sha256(loaded_f) == contract["arrays_sha256"], (
+        f"Cross-Python dequantize=True canonical_arrays_sha256 mismatch"
+    )
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as tmp_f:
         c_repack = sp.write_shards(tmp, loaded_q, target_bytes=25_000, max_bytes=60_000)
         assert c_repack["arrays_sha256"] == contract["arrays_sha256"], (
-            f"Cross-Python repack arrays_sha256 mismatch: {c_repack['arrays_sha256']} != {contract['arrays_sha256']}"
+            f"Cross-Python repack (dequantize=False) arrays_sha256 mismatch: {c_repack['arrays_sha256']} != {contract['arrays_sha256']}"
+        )
+        c_repack_f = sp.write_shards(tmp_f, loaded_f, target_bytes=25_000, max_bytes=60_000)
+        assert c_repack_f["arrays_sha256"] == contract["arrays_sha256"], (
+            f"Cross-Python repack (dequantize=True) arrays_sha256 mismatch: {c_repack_f['arrays_sha256']} != {contract['arrays_sha256']}"
         )
     # Also rebuild C13 scutes + mirrored seam from scratch under this runtime and verify exact bit-for-bit parity.
     rebuilt = _make_cross_python_bundle_meshes()
