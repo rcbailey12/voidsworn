@@ -27,7 +27,7 @@ const NAME := "burn7_r8_juggernaut_test"
 const SCRIPT := "res://rules/test/burn7_r8_juggernaut_test.gd"
 const JUGG := [{"id": "d_jugg", "r": 0}]
 const SHOTS := 1500
-const LINES := 42
+const LINES := 56
 const STEPS := 36
 const ORDERS := [["ram", 20], ["fire", 22], ["move", 8], ["rotate", 5], ["ability", 5], ["brace", 5], ["command", 5], ["end", 14]]
 
@@ -547,6 +547,8 @@ func _line(kit: KIT, before: KIT, seed_n: int, ops: Array) -> String:
 	var rams := {}   # ship id -> the round it rammed in
 	var orders := {}   # ship id -> the round it was ordered to brace in
 	var together := true
+	var parted_on_ram := false
+	var counted_shot_part := false
 	if _whole(kit) != _whole(before):
 		return "J1: the two battles start apart: " + _parting(kit, before)
 	var given := 0
@@ -605,12 +607,17 @@ func _line(kit: KIT, before: KIT, seed_n: int, ops: Array) -> String:
 				kit.count("a ram and End ship, as before")
 			elif rammed and up and go["id"] in now:
 				together = false   # from here on its guns are still to come, and the old rule has ended it
+				parted_on_ram = true
 			elif not shots.is_empty():
 				together = false
+				counted_shot_part = true
 				kit.count("battles parted by its shot")
 			var look: bool = rammed or given % 6 == 0 or kit.R.rng.rng_u32() != before.R.rng.rng_u32()
 			if together and (not same or (look and _whole(kit) != _whole(before))):
 				return "J1: %s with %s parted the battles: %s" % [go["kind"], "no braced rammer" if now.is_empty() else "a braced rammer that never fired", _parting(kit, before)]
+		elif parted_on_ram and not counted_shot_part and not shots.is_empty():
+			counted_shot_part = true
+			kit.count("battles parted by its shot")
 		var said := _braced_law(kit, _braced_rammers(kit, rams, orders))
 		if said != "":
 			return said
