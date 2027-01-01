@@ -333,8 +333,9 @@ function probeLaws(probe) {
       if (kind < 5) return verdict(at, voices[pick(3)], round, kind < 2 ? 'FIX FIRST' : 'CODE PASS', sha);
       return kind === 7 ? said(at, `<!-- vs-chair action=hold round=${round} at=${sha} -->`) : said(at, `Chair Gate: cleared\n\n<!-- vs-chair action=clear round=${2 + pick(3)} at=${sha} -->`);
     });
-    const pr = pull(0, { comments }), { why } = dispatchSeats({ comments, sha: HEAD, ref: pr.head.ref, pr: pr.number }), stuck = /^(?:Nobody looks again|Held by|R\d+: only a seat that blocks)/.test(why);
-    const passed = voices.filter(name => comments.some(({ body }) => body.startsWith(name + ' ') && body.includes('CODE PASS at ' + HEAD))), closed = round4ChairGate(comments, [], HEAD).blocked;
+    const pr = pull(0, { comments }), { why } = dispatchSeats({ comments, sha: HEAD, ref: pr.head.ref, pr: pr.number }), closed = round4ChairGate(comments, [], HEAD).blocked;
+    const stuck = closed || /^(?:Nobody looks again|Held by|R\d+: only a seat that blocks)/.test(why);
+    const passed = voices.filter(name => comments.some(({ body }) => body.startsWith(name + ' ') && body.includes('CODE PASS at ' + HEAD)));
     const found = probe.evaluate(world({ pulls: [pr] })), told = comments.map(({ body }) => body.split('\n').at(-1)).join('\n') + '\n' + why;
     assert.equal(found.debt, stuck ? 0 : missing(2, true, 'opus', passed), told);
     assert.equal(found.alerts.some(({ id }) => id === 'R3_LOOP'), closed, told);

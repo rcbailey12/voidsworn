@@ -10,7 +10,7 @@ const { execFileSync } = require('node:child_process');
 const ROOT = path.resolve(__dirname, '../..');
 const { MAX_SOURCE, WARN_SOURCE, classifyDiff } = require('./review_tier');
 const { REPO, preflight } = require('./pr_preflight');
-const { chairAllowsSize, round4ChairGate } = require('../pc/review_verdict');
+const { chairAllowsSize, round4ChairGate, dispatchSeats } = require('../pc/review_verdict');
 
 const file = (name, extra = {}) => ({ path: name, status: 'M', oldMode: '100644', newMode: '100644', added: 1, deleted: 1, ...extra });
 const fresh = (name, added = 5, extra = {}) => file(name, { status: 'A', oldMode: '000000', added, deleted: 0, ...extra });
@@ -109,18 +109,20 @@ assert.equal(MAX_SOURCE, 1000);
   }
 }
 
-// 4. PR-wide Chair size waivers survive follow-up head moves.
+// 4. PR-wide Chair size waivers survive follow-up head moves, and pr=<N> validates strictly against the PR number.
 {
   const sha1 = '1'.repeat(40);
   const sha2 = '2'.repeat(40);
   const owner = body => ({ user: { login: 'rcbailey12' }, created_at: '2026-12-30T00:00:00Z', body });
-  assert.equal(chairAllowsSize([owner('Waived.\n\n<!-- vs-chair action=allow_size -->')], sha2), true);
-  assert.equal(chairAllowsSize([owner(`Waived at R1.\n\n<!-- vs-chair action=allow_size at=${sha1} -->`)], sha2), true);
-  assert.equal(chairAllowsSize([owner('Waived.\n\n<!-- vs-chair action=allow_size pr=5347 -->')], sha2), true);
-  assert.equal(chairAllowsSize([owner('<!-- vs-chair action=allow_size at=1234567 -->')], sha2), false);
-  assert.equal(chairAllowsSize([owner('<!-- vs-chair action=allow_size at=SHA -->')], sha2), false);
-  assert.equal(chairAllowsSize([owner('```\n<!-- vs-chair action=allow_size -->\n```')], sha2), false);
-  assert.equal(chairAllowsSize([{ user: { login: 'other' }, created_at: '2026-12-30T00:00:00Z', body: '<!-- vs-chair action=allow_size -->' }], sha2), false);
+  assert.equal(chairAllowsSize([owner('Waived.\n\n<!-- vs-chair action=allow_size -->')], sha2, 5351), true);
+  assert.equal(chairAllowsSize([owner(`Waived at R1.\n\n<!-- vs-chair action=allow_size at=${sha1} -->`)], sha2, 5351), true);
+  assert.equal(chairAllowsSize([owner('Waived.\n\n<!-- vs-chair action=allow_size pr=5351 -->')], sha2, 5351), true);
+  assert.equal(chairAllowsSize([owner('Waived.\n\n<!-- vs-chair action=allow_size pr=999 -->')], sha2, 5351), false);
+  assert.equal(chairAllowsSize([owner('Waived.\n\n<!-- vs-chair action=allow_size pr=5351 -->')], sha2), false);
+  assert.equal(chairAllowsSize([owner('<!-- vs-chair action=allow_size at=1234567 -->')], sha2, 5351), false);
+  assert.equal(chairAllowsSize([owner('<!-- vs-chair action=allow_size at=SHA -->')], sha2, 5351), false);
+  assert.equal(chairAllowsSize([owner('```\n<!-- vs-chair action=allow_size -->\n```')], sha2, 5351), false);
+  assert.equal(chairAllowsSize([{ user: { login: 'other' }, created_at: '2026-12-30T00:00:00Z', body: '<!-- vs-chair action=allow_size -->' }], sha2, 5351), false);
 }
 
 // 5. End-to-end pr_preflight check: >500 warn, >1000 PR-wide waiver across SHA move, Round 3+ telemetry vs explicit hold.
@@ -206,7 +208,21 @@ assert.equal(MAX_SOURCE, 1000);
     const rWaived = runPreflight(bigSha2, [waiverAtOldHead]);
     assert.equal(rWaived.ok, true, JSON.stringify(rWaived.rows));
 
-    // Round 3/4 FIX FIRST does NOT hard-fail pr_preflight (telemetry only), while explicit action=hold DOES fail.
+    // Wrong pr=<N> tag must be rejected on PR 99, while pr=99 passes.
+    const wrongPrWaiver = {
+      user: { login: 'rcbailey12' },
+      created_at: '2026-12-30T00:00:00Z',
+      body: 'Wrong PR.\n\n<!-- vs-chair action=allow_size pr=999 -->',
+    };
+    assert.equal(runPreflight(bigSha2, [wrongPrWaiver]).rows.find(r => r.name === 'source size').ok, false);
+    const rightPrWaiver = {
+      user: { login: 'rcbailey12' },
+      created_at: '2026-12-30T00:00:00Z',
+      body: 'Right PR.\n\n<!-- vs-chair action=allow_size pr=99 -->',
+    };
+    assert.equal(runPreflight(bigSha2, [rightPrWaiver]).ok, true);
+
+    // Round 3/4 FIX FIRST does NOT hard-fail pr_preflight or dispatchSeats (telemetry only), while explicit action=hold DOES fail both.
     const r3Comments = [1, 2, 3].map(n => ({
       user: { login: 'rcbailey12' },
       created_at: `2026-12-30T0${n}:00:00Z`,
@@ -215,6 +231,8 @@ assert.equal(MAX_SOURCE, 1000);
     const rRound3 = runPreflight(bigSha2, [waiverAtOldHead, ...r3Comments]);
     assert.equal(rRound3.ok, true);
     assert.match(rRound3.rows.find(r => r.name === 'review rounds').detail, /^INFO: 3 round\(s\) ended in FIX FIRST/);
+    assert.deepEqual(rRound3.dispatch.seats, ['codex']);
+    assert.deepEqual(dispatchSeats({ comments: r3Comments, sha: bigSha2, ref, pr: 99 }).seats, ['codex']);
     assert.equal(round4ChairGate(r3Comments, [], bigSha2).failing, true);
 
     const rHeld = runPreflight(bigSha2, [waiverAtOldHead, ...r3Comments, {
@@ -224,6 +242,7 @@ assert.equal(MAX_SOURCE, 1000);
     }]);
     assert.equal(rHeld.ok, false);
     assert.equal(rHeld.rows.find(r => r.name === 'review rounds').ok, false);
+    assert.deepEqual(rHeld.dispatch.seats, []);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
   }

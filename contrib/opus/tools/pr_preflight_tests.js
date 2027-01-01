@@ -167,6 +167,7 @@ try {
     const telemetry = run(options);
     assert.deepEqual([telemetry.ok, telemetry.failed], [true, []], telemetry.text);
     assert.match(telemetry.text, /INFO: [34] round\(s\) ended in FIX FIRST \(telemetry only; Chair decides when to split\)/);
+    assert.ok(telemetry.dispatch.seats.length > 0, 'Round 3+ dispatches fixing seats without ritual Chair clear: ' + JSON.stringify(telemetry.dispatch));
   }
   {
     const comments = [...rounds], result = run({ comments, checks: { status: 'queued' }, lint: () => { comments.push(post(chairTag('hold', 1), '03')); return ''; } });
@@ -321,14 +322,20 @@ try {
     const followUp = sized({ 'tools/big.js': 1005, 'tools/pc/Play.bat': 1 });
     assert.ok(size(followUp, { comments: [post('Waived at earlier head.\n\n' + legacyTag, '02')] }).ok, 'legacy allow_size survives a follow-up head move');
     assert.ok(size(followUp, { comments: [post('Waived PR-wide.\n\n' + prWideTag, '02')] }).ok, 'PR-wide allow_size survives a follow-up head move');
-    for (const body of [prWideTag, legacyTag, 'Size allowed.\r\n' + legacyTag, '<!-- a note -->\nWhy: `git show`.\n```\nls\n```\n' + prWideTag]) assert.ok(chairAllowsSize([post(body, '02')], followUp), body);
+    // Explicit pr=<N> validates strictly against the current PR number (PR 7 in this fixture).
+    const rightPrTag = '<!-- vs-chair action=allow_size pr=7 -->', wrongPrTag = '<!-- vs-chair action=allow_size pr=999 -->';
+    assert.ok(size(followUp, { comments: [post('Waived for PR 7.\n\n' + rightPrTag, '02')] }).ok, 'matching pr=7 allow_size passes on PR 7');
+    assert.deepEqual(size(followUp, { comments: [post('Waived for PR 999.\n\n' + wrongPrTag, '02')] }).failed, ['source size'], 'mismatched pr=999 allow_size fails on PR 7');
+    for (const body of [prWideTag, legacyTag, rightPrTag, 'Size allowed.\r\n' + legacyTag, '<!-- a note -->\nWhy: `git show`.\n```\nls\n```\n' + prWideTag]) assert.ok(chairAllowsSize([post(body, '02')], followUp, 7), body);
+    assert.equal(chairAllowsSize([post(wrongPrTag, '02')], followUp, 7), false, 'pr=999 rejected on PR 7');
+    assert.equal(chairAllowsSize([post(rightPrTag, '02')], followUp), false, 'explicit pr=<N> rejected when prNumber is omitted');
     for (const [name, comment] of Object.entries({
       'a short commit': post(legacyTag.replace(over, over.slice(0, 12)), '02'), 'an example': post(legacyTag.replace(over, 'SHA'), '02'),
       'another account': { ...post(prWideTag, '02'), user: { login: 'someone' } }, 'another action': post(legacyTag.replace('allow_size', 'allow'), '02'), 'a clear': post('Chair Gate: cleared\n\n' + chairTag('clear', 1, over), '02'),
       'a line below it': post(prWideTag + '\nNot yet.', '02'), 'words beside it': post('Not this: ' + prWideTag, '02'), 'a quote': post('> ' + prWideTag, '02'), 'an indented example': post('    ' + prWideTag, '02'),
       'a code fence': post('```\n' + prWideTag, '02'), 'a comment that is still open': post('<!-- notes\n' + prWideTag, '02'),
-    })) assert.equal(chairAllowsSize([comment], over), false, name);
-    assert.equal(chairAllowsSize([], over), false);
+    })) assert.equal(chairAllowsSize([comment], over, 7), false, name);
+    assert.equal(chairAllowsSize([], over, 7), false);
     // It allows the size and nothing else, and an explicit Chair hold still stops the PR.
     assert.ok(size(followUp, { comments: [post(prWideTag, '02'), ...rounds, fix(3)] }).ok, 'Round 3 FIX FIRST is telemetry only');
     assert.deepEqual(size(followUp, { comments: [post(prWideTag, '02'), post(chairTag('hold', 1, followUp), '03')] }).failed, ['review rounds']);

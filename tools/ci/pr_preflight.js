@@ -137,7 +137,7 @@ function preflight({ pr, issue, sha: expected }, { cwd = ROOT, gh, lint } = {}) 
     if (added <= WARN_SOURCE) return `${added} added source lines, and the cap is ${MAX_SOURCE}`;
     if (added <= MAX_SOURCE) return `WARN: ${added} added source lines, over the ${WARN_SOURCE} line warning threshold (cap is ${MAX_SOURCE})`;
     const comments = api(`repos/${REPO}/issues/${pr}/comments?per_page=100`, ['--paginate', '--slurp']).flat();
-    need(require('../pc/review_verdict').chairAllowsSize(comments, head), `${added} added source lines, over the ${MAX_SOURCE} line cap (R603). Split the PR. ` +
+    need(require('../pc/review_verdict').chairAllowsSize(comments, head, pr), `${added} added source lines, over the ${MAX_SOURCE} line cap (R603). Split the PR. ` +
       `Or the Board Chair allows this PR with a PR comment that ends in <!-- vs-chair action=allow_size -->`);
     return `${added} added source lines, over the ${MAX_SOURCE} line cap, and the Board Chair allows this PR`;
   });

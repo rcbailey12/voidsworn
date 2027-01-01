@@ -1279,7 +1279,7 @@ for (const args of [carry, { ...merge, receipt }]) {
       ['a PR where the last block is gone', seats(2, pass(1), fix(1), pass(2, 'Astra')), ['neon'], /looks once more at this head/],
       ['a PR that both passed at the head', seats(2, pass(2), pass(2, 'Astra')), [], /^Passed at this head by codex and neon\.$/],
       ['a PR that one seat passed at the head', seats(1, pass(1)), [], /^Passed at this head by neon\. That is enough for one-seat work/],
-      ['a PR at the Chair gate', seats(4, ...three), [], /Nobody looks again until the Board Chair/],
+      ['a PR after 3 FIX FIRST rounds without Chair clear', seats(4, ...three), ['codex', 'neon'], /^R4: only a seat that blocks/],
       ['a PR past the Chair gate', seats(4, ...three, clear(3)), ['codex', 'neon'], /^R4: only a seat that blocks/],
       ['a PR the Chair holds', seats(1, said(chairTag('hold', 1))), [], /Nobody looks again until the Board Chair.*Also held by chair HOLD/],
       ['a PR the Board holds', seats(1, pass(1), said('Board: VETO')), [], /^Held by board VETO, and only its own word lifts that\.$/],
@@ -1546,6 +1546,12 @@ for (const args of [carry, { ...merge, receipt }]) {
   const CHAIRED = ['Board Chair: cleared for R5, but please delay the merge.', 'Board Chair: cleared for R5.\nBut please delay the merge.', 'Board Chair: cleared for R5, but please delay\nthe merge.', 'Board Chair: override, proceed to R5, but delay the merge.'];
   const round4 = state => ({ ...said('Astra blind review R4: FIX FIRST at ' + at(3)), state, commit_id: at(3), submitted_at: '2026-12-25T10:00:00Z' });
   for (const state of ['PENDING', 'DISMISSED']) batch('a round 4 review that is ' + state + ' stops nothing', (w, pr) => pr.reviews.push(round4(state)), [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) });
+  // Issue 5347 (Bundle A3a): Round 3/4 FIX FIRST on prior heads does not block postBatch once fresh passes arrive on the new head (no ritual action=clear needed).
+  for (const [name, change] of [
+    ['round 3 FIX FIRST on prior heads with fresh passes on head', says('Astra blind review R1: FIX FIRST at ' + at(4), 'Astra blind review R2: FIX FIRST at ' + at(3), 'Astra blind review R3: FIX FIRST at ' + at(3), neon, astra)],
+    ['round 4 FIX FIRST on prior head with fresh passes on head', says('Astra blind review R4: FIX FIRST at ' + at(3), neon, astra)],
+    ['round 4 review FIX FIRST on prior head with fresh passes on head', (w, pr) => { pr.reviews.push(round4('COMMENTED')); pr.comments = [neon, astra].map(text => ({ ...said(text), created_at: '2026-12-25T11:00:00Z' })); }],
+  ]) batch(name + ' lands without ritual Chair clear', change, [1, 2], /^Batch merged: 1, 2/, { writes: lands([1, 2]) });
   for (const [name, change, want, options] of [
     ['a shared file', (w, pr) => pr.files.push({ filename: 'godot/f1.gd' }), /^threw Batch refused.*\n- godot\/f1\.gd is changed by PRs 1 and 2$/],
     ['a file one PR renames away', (w, pr) => pr.files.push({ filename: 'godot/new.gd', previous_filename: 'godot/f1.gd' }), /godot\/f1\.gd is changed by PRs 1 and 2$/],
@@ -1555,20 +1561,13 @@ for (const args of [carry, { ...merge, receipt }]) {
     ['red checks', (w, pr) => { pr.checks = 'failure'; }, /PR 2: All checks is red/], ['pending checks', (w, pr) => { pr.checks = null; }, /PR 2: All checks is pending/],
     ['no review', says(), /PR 2: Tier 2 needs CODE PASS from two.*Found: none/], ['one review', says(neon), /Found: neon\./], ['a review by the author', says(neon, 'Opus blind review R1: CODE PASS at ' + at(2)), /Found: neon\./],
     ['a stale review', says(neon, astra.replace(at(2), at(3))), /Found: neon\./], ['a standing FIX FIRST', says(neon, astra, 'Astra blind review R2: FIX FIRST at ' + at(2)), /PR 2: A review still holds this PR: codex FIX FIRST/],
-    ['round 3 with no Chair ruling', says('Astra blind review R3: FIX FIRST at ' + at(3), neon, astra), /PR 2: round 3 ended in FIX FIRST and the Board Chair has not ruled/],
     ...['hold reviewer=neon', 'hold reviewer=artoo', 'chair action=hold round=1'].map(tag => ['the tag vs-' + tag, says(neon, astra, `Looks fine.\n\n<!-- vs-${tag} at=${at(3)} -->`), tag.startsWith('chair') ? /PR 2: the Board Chair holds it with a vs-chair tag \(R597\)$/ : new RegExp('PR 2: A review still holds this PR: ' + (tag.endsWith('neon') ? 'neon' : 'board') + ' HOLD$')]),
-    // Astra on 4757: round 3 failed at this head, both seats passed it since, and the clear names an older commit. Then the same with the head.
-    ['round 3 and a Chair clear of an older commit', says('Astra blind review R3: FIX FIRST at ' + at(2), neon, astra, `Chair Gate: cleared\n\n<!-- vs-chair action=clear round=3 at=${at(3)} -->`), /PR 2: round 3 ended in FIX FIRST and the Board Chair has not ruled/],
-    ['round 3 and a Chair clear of round 2', says('Astra blind review R3: FIX FIRST at ' + at(2), neon, astra, `Chair Gate: cleared\n\n<!-- vs-chair action=clear round=2 at=${at(2)} -->`), /PR 2: round 3 ended in FIX FIRST and the Board Chair has not ruled/],
     ['a Chair hold of round 3 and a clear of round 1', says(neon, astra, `<!-- vs-chair action=hold round=3 at=${at(2)} -->`, `Chair Gate: cleared\n\n<!-- vs-chair action=clear round=1 at=${at(2)} -->`), /PR 2: the Board Chair holds it with a vs-chair tag \(R597\)$/],
-    // Astra on 4757, round 2: a leftover pass tag moved the stop to its own commit, and two rulings with a condition in them.
-    ['round 3 and a Chair clear of the commit in a leftover tag', says(`Astra blind review R3: FIX FIRST at ${at(3)}\n\n<!-- vs-verdict reviewer=astra round=2 verdict=CODE_PASS at=${at(4)} -->`, neon, astra, `Chair Gate: cleared\n\n<!-- vs-chair action=clear round=3 at=${at(4)} -->`), /PR 2: round 3 ended in FIX FIRST and the Board Chair has not ruled/],
-    ...['(R4 only if tests pass)', '(R4 pending test results)', '(R4 _pending_)', '(R4 __HOLD__)'].map(words => ['round 3 and the ruling "cleared ' + words + '"', says('Astra blind review R3: FIX FIRST at ' + at(3), neon, astra, `Chair Gate: cleared ${words}\n\n<!-- vs-chair action=clear round=3 at=${at(3)} -->`), /PR 2: (?:A review still holds this PR: board|round 3 ended in FIX FIRST and the Board Chair has not ruled)/]),
+    ['a Chair hold of round 3 and a clear of an older commit', says(neon, astra, `<!-- vs-chair action=hold round=3 at=${at(2)} -->`, `Chair Gate: cleared\n\n<!-- vs-chair action=clear round=3 at=${at(3)} -->`), /PR 2: the Board Chair holds it with a vs-chair tag \(R597\)$/],
+    ...['(R4 only if tests pass)', '(R4 pending test results)', '(R4 _pending_)', '(R4 __HOLD__)'].map(words => ['round 3 and the ruling "cleared ' + words + '"', says('Astra blind review R3: FIX FIRST at ' + at(3), neon, astra, `Chair Gate: cleared ${words}\n\n<!-- vs-chair action=clear round=3 at=${at(3)} -->`), /PR 2: A review still holds this PR: board/]),
     // Neon on 4757: nine first lines that take the pass back, or give it to two commits, over a valid tag.
     ...[' - FIX FIRST', ', FIX FIRST', ' (DO NOT MERGE)', ' (HOLD)', ' (conditional on fixing crash)', ': no longer a pass', ' - VETO', '|FIX FIRST', ', or ' + at(3)].map(tail => ['a tagged pass with a first line that ends in "' + tail + '"', says(astra, `Neon blind review R2: CODE PASS at ${at(2)}${tail}\n\n<!-- vs-verdict reviewer=neon round=2 verdict=CODE_PASS at=${at(2)} -->`), /PR 2: A review still holds this PR: /]),
     ...[', ' + at(3), ' (' + at(3) + ')'].map(tail => ['a tagged pass that also names a second commit: "' + tail + '"', says(astra, `Neon blind review R2: CODE PASS at ${at(2)}${tail}\n\n<!-- vs-verdict reviewer=neon round=2 verdict=CODE_PASS at=${at(2)} -->`), /PR 2: Tier 2 needs CODE PASS from two.*Found: codex\./]),
-    ['round 4 with no Chair ruling', says('Astra blind review R4: FIX FIRST at ' + at(3), neon, astra), /PR 2: round 4 ended in FIX FIRST/],
-    ['a round 4 review with no Chair ruling', (w, pr) => pr.reviews.push(round4('COMMENTED')), /PR 2: round 4 ended in FIX FIRST/],
     ['a Board request for changes', (w, pr) => pr.reviews.push({ user, state: 'CHANGES_REQUESTED' }), /PR 2: the Board has requested changes/],
     ['a comment edited into a hold after the pass reviews', (w, pr) => { pr.comments = [{ ...said('Astra blind review R1: FIX FIRST at ' + at(2)), created_at: '2026-12-25T10:00:00Z', updated_at: '2026-12-25T12:00:00Z' }]; pr.reviews = [neon, astra].map(text => ({ ...said(text), state: 'COMMENTED', commit_id: at(2), submitted_at: '2026-12-25T11:00:00Z' })); }, /PR 2: A review still holds this PR: codex FIX FIRST$/],
     ['a FIX FIRST review after two pass comments', (w, pr) => pr.reviews.push({ ...said('Astra blind review R2: FIX FIRST at ' + at(2)), state: 'COMMENTED', commit_id: at(2), submitted_at: '2026-12-25T10:00:00Z' }), /PR 2: A review still holds this PR: codex FIX FIRST$/], ['a pass edited to withdrawn', says(neon, astra + '\n\nWithdrawn.'), /PR 2: A review still holds this PR: codex WITHDRAWN$/],
@@ -1828,14 +1827,15 @@ for (const args of [carry, { ...merge, receipt }]) {
   const [{ ts, ...entry }] = lines(log);
   same('the friction line of a batch', entry, { agent: 'tool', seat: 'tool', friction_type: 'other', minutes_lost: 2, root_cause: 'the batch was refused', one_line_fix: 'fix the named PRs' });
 
-  // R603 (Bundle A3a, issue 5347): the tag that allows a size is PR-wide (surviving follow-up fix pushes) and is no hold, no clear and no verdict to any reader.
-  const tag = `<!-- vs-chair action=allow_size at=${SHA} -->`, prWide = '<!-- vs-chair action=allow_size -->', says = body => ({ user: { login: 'rcbailey12' }, created_at: '2026-12-27T00:00:00Z', body });
-  for (const body of [tag, 'Size allowed: one generated table.\n\n' + tag, prWide, 'Size allowed PR-wide.\n\n' + prWide]) {
-    same('the size tag: ' + JSON.stringify(body.slice(0, 30)), [chairAllowsSize([says(body)], SHA), chairAllowsSize([says(body)], at(2)), [...verdictsAt([says(body)], SHA)], [...looseAt([says(body)], [SHA])], round4ChairGate([says(body)]).blocked], [true, true, [], [], false]);
+  // R603 (Bundle A3a, issue 5347): the tag that allows a size is PR-wide (surviving follow-up fix pushes), strictly checks pr=<N> when present, and is no hold, no clear and no verdict to any reader.
+  const tag = `<!-- vs-chair action=allow_size at=${SHA} -->`, prWide = '<!-- vs-chair action=allow_size -->', prRight = '<!-- vs-chair action=allow_size pr=5351 -->', prWrong = '<!-- vs-chair action=allow_size pr=999 -->', says = body => ({ user: { login: 'rcbailey12' }, created_at: '2026-12-27T00:00:00Z', body });
+  for (const body of [tag, 'Size allowed: one generated table.\n\n' + tag, prWide, 'Size allowed PR-wide.\n\n' + prWide, prRight]) {
+    same('the size tag: ' + JSON.stringify(body.slice(0, 30)), [chairAllowsSize([says(body)], SHA, 5351), chairAllowsSize([says(body)], at(2), 5351), [...verdictsAt([says(body)], SHA)], [...looseAt([says(body)], [SHA])], round4ChairGate([says(body)]).blocked], [true, true, [], [], false]);
     const three = [1, 2, 3].map(n => says(`Astra blind review R${n}: FIX FIRST at ${at(n)}`));
     same('the size tag clears no round', round4ChairGate([...three, says(body)]).blocked, true);
     same('the size tag leaves a pass alone', [...verdictsAt([says('Neon blind review R1: CODE PASS at ' + SHA), says(body)], SHA)], [['neon', 'CODE PASS']]);
   }
+  same('the size tag rejects mismatched pr=999 on PR 5351 and missing prNumber', [chairAllowsSize([says(prWrong)], SHA, 5351), chairAllowsSize([says(prRight)], SHA)], [false, false]);
   }
 }
 

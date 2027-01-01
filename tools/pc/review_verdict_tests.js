@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { postVerdict, chairAllowsSize, round4ChairGate } = require('./review_verdict');
+const { postVerdict, chairAllowsSize, round4ChairGate, dispatchSeats } = require('./review_verdict');
 
 const repo = 'rcbailey12/voidsworn';
 const prefix = `repos/${repo}`;
@@ -175,31 +175,43 @@ for (const heads of [[next], [sha, next], [sha, sha, next], [sha, sha, sha, next
   assert.deepEqual(f.calls, []);
 }
 
-// Bundle A3a (issue 5347): PR-wide Chair size waivers survive follow-up fix pushes, and round4ChairGate stays backwards compatible.
+// Bundle A3a (issue 5347): PR-wide Chair size waivers survive follow-up fix pushes, pr=<N> validates strictly against the PR number,
+// round4ChairGate stays backwards compatible, and dispatchSeats does not block on Round 3+ without an explicit Chair hold.
 {
   const ownerPost = (body, at = '2026-12-27T00:00:00Z') => ({ user: { login: 'rcbailey12' }, created_at: at, body });
   const bare = ownerPost('Size waived for PR.\n\n<!-- vs-chair action=allow_size -->');
   const legacy = ownerPost(`Size waived at first head.\n\n<!-- vs-chair action=allow_size at=${sha} -->`);
-  const prScoped = ownerPost('Size waived for PR 42.\n\n<!-- vs-chair action=allow_size pr=42 -->');
-  assert.equal(chairAllowsSize([bare], sha), true, 'PR-wide allow_size matches initial head');
-  assert.equal(chairAllowsSize([bare], next), true, 'PR-wide allow_size survives new head SHA');
-  assert.equal(chairAllowsSize([legacy], sha), true, 'legacy at=<SHA> allow_size matches original head');
-  assert.equal(chairAllowsSize([legacy], next), true, 'legacy at=<SHA> allow_size stays valid after follow-up fix push');
-  assert.equal(chairAllowsSize([prScoped], next), true, 'pr=<N> allow_size stays valid after follow-up fix push');
+  const prScoped = ownerPost('Size waived for PR 5351.\n\n<!-- vs-chair action=allow_size pr=5351 -->');
+  const wrongPr = ownerPost('Size waived for PR 999.\n\n<!-- vs-chair action=allow_size pr=999 -->');
+  assert.equal(chairAllowsSize([bare], sha, 5351), true, 'PR-wide allow_size matches initial head');
+  assert.equal(chairAllowsSize([bare], next, 5351), true, 'PR-wide allow_size survives new head SHA');
+  assert.equal(chairAllowsSize([bare], next), true, 'PR-wide allow_size works when prNumber is omitted');
+  assert.equal(chairAllowsSize([legacy], sha, 5351), true, 'legacy at=<SHA> allow_size matches original head');
+  assert.equal(chairAllowsSize([legacy], next, 5351), true, 'legacy at=<SHA> allow_size stays valid after follow-up fix push');
+  assert.equal(chairAllowsSize([prScoped], next, 5351), true, 'pr=5351 allow_size matches PR 5351 after follow-up fix push');
+  assert.equal(chairAllowsSize([prScoped], next, '5351'), true, 'pr=5351 allow_size matches string PR 5351');
+  assert.equal(chairAllowsSize([wrongPr], next, 5351), false, 'pr=999 allow_size must be rejected on PR 5351');
+  assert.equal(chairAllowsSize([prScoped], next), false, 'explicit pr=<N> must be rejected when prNumber is missing');
+  assert.equal(chairAllowsSize([prScoped], next, 'not-a-pr'), false, 'explicit pr=<N> must be rejected when prNumber is invalid');
   for (const bad of [
     ownerPost('<!-- vs-chair action=allow_size at=1234567890ab -->'),
     ownerPost('<!-- vs-chair action=allow_size at=SHA -->'),
+    ownerPost('<!-- vs-chair action=allow_size pr=0 -->'),
     ownerPost('```\n<!-- vs-chair action=allow_size -->\n```'),
     ownerPost('> <!-- vs-chair action=allow_size -->'),
     { user: { login: 'stranger' }, created_at: '2026-12-27T00:00:00Z', body: '<!-- vs-chair action=allow_size -->' },
   ]) {
-    assert.equal(chairAllowsSize([bad], next), false, 'invalid allow_size tag must be rejected');
+    assert.equal(chairAllowsSize([bad], next, 5351), false, 'invalid allow_size tag must be rejected');
   }
   const r3 = [1, 2, 3].map(n => ownerPost(`Astra blind review R${n}: FIX FIRST at ${String(n).repeat(40)}`, `2026-12-27T0${n}:00:00Z`));
   const gateR3 = round4ChairGate(r3, [], next);
   assert.deepEqual([gateR3.round, gateR3.failing, gateR3.held, gateR3.blocked], [3, true, false, true], 'round4ChairGate stays backwards compatible');
+  const dispR3 = dispatchSeats({ comments: r3, sha: next, ref: 'neon/issue-5347', pr: 5351 });
+  assert.deepEqual(dispR3.seats, ['codex'], 'dispatchSeats dispatches the fixing seat after Round 3+ without ritual Chair clear');
   const gateHold = round4ChairGate([ownerPost(`Wait.\n\n<!-- vs-chair action=hold round=1 at=${next} -->`)], [], next);
   assert.deepEqual([gateHold.held, gateHold.blocked], [true, true], 'explicit vs-chair action=hold stays honored');
+  const dispHold = dispatchSeats({ comments: [...r3, ownerPost(`Wait.\n\n<!-- vs-chair action=hold round=3 at=${next} -->`, '2026-12-27T05:00:00Z')], sha: next, ref: 'neon/issue-5347', pr: 5351 });
+  assert.deepEqual(dispHold.seats, [], 'explicit vs-chair action=hold still blocks dispatchSeats');
 }
 
 console.log('PASS review verdict smoke (Neon PASS and FIX FIRST, approvals, pending checks, holds, stale head, PR-wide allow_size, round4ChairGate, API errors)');
