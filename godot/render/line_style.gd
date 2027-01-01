@@ -191,6 +191,30 @@ const vec3 LS_BOLT_CORONA = vec3(%s, %s, %s);
 	ROLE["bolt_skirt"].r, ROLE["bolt_skirt"].g, ROLE["bolt_skirt"].b,
 	ROLE["bolt_corona"].r, ROLE["bolt_corona"].g, ROLE["bolt_corona"].b]
 
+# Issue 5370: dark charcoal-navy outer casing for alpha-blended board lines (board_ring, board_fill, line_strip) so
+# bright nebula/cloud battle backdrops never wash out tactical hex outlines or move paths. Kept separate from GLSL
+# above so prebaked line_quad/line_mark/line_dot shaders keep 100% parity with shader_prebake_4101_check.gd.
+const CASING_COL := Color(0.015, 0.022, 0.040, 1.0)
+const CASING_BAND := 0.22
+const CASING_ALPHA := 0.72
+const CASING_MAX_A := 0.82
+const CASING_GLSL := """
+// Issue 5370: dark outer casing for board lines over bright nebula backdrops (blend_mix)
+const vec3 LS_CASING_COL = vec3(0.015, 0.022, 0.040);
+const float LS_CASING_BAND = 0.22;
+const float LS_CASING_ALPHA = 0.72;
+const float LS_CASING_MAX_A = 0.82;
+vec4 ls_casing_blend(vec3 core_col, float core_cov, float outer_cov, float strength, float cut_alpha) {
+	float s = clamp(strength, 0.0, 1.0);
+	float a_core = clamp(core_cov * s * cut_alpha, 0.0, 1.0);
+	float case_s = clamp(s * LS_CASING_ALPHA + 0.18 * smoothstep(0.05, 0.30, s), 0.0, LS_CASING_MAX_A);
+	float a_case = clamp(outer_cov * case_s * cut_alpha, 0.0, 1.0);
+	float out_a = a_core + a_case * (1.0 - a_core);
+	vec3 out_rgb = (core_col * a_core + LS_CASING_COL * a_case * (1.0 - a_core)) / max(out_a, 0.0001);
+	return vec4(out_rgb, out_a);
+}
+"""
+
 # Issue 3081 / 4101: pre-authored .gdshader + .tres ShaderMaterial wrappers so Vulkan export bakes .vulkan.cache blobs.
 const STRIP_MAT := preload("res://render/shaders/line_strip.tres")
 const QUAD_MAT := preload("res://render/shaders/line_quad.tres")

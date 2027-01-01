@@ -150,6 +150,7 @@ class GeometryCancel:
 static func clear_static() -> void:
 	_hull_geometry.clear()
 	_render_partitions.clear()
+	_sss_configured = false
 
 
 # Shared by live hulls, wreck backs and slag. Stable embers, never lit compartments.
@@ -635,7 +636,7 @@ static func damage_material(src: Material, frame: Transform3D, mouths: Dictionar
 		src = src.get_meta("fx_hull_source")
 	if src == null:
 		src = StandardMaterial3D.new()
-	var base: ShaderMaterial = src if src is ShaderMaterial else _exterior(src)
+	var base: ShaderMaterial = src if src is ShaderMaterial else _exterior(src, false, not fixed_wreck)
 	var mat := ShaderMaterial.new()
 	# The fog policy has already marked the painted source by the time this
 	# adapter is drawn. Compile with that mode on the first assignment.
@@ -1282,10 +1283,24 @@ static func feature_suffix(mask: int) -> String:
 	return "" if s.is_empty() else "_" + s
 
 
-static func feature_mask(m: BaseMaterial3D, living := {}) -> int:
+static func _effective_rim(m: BaseMaterial3D, allow_live := true) -> Vector2:
+	if m == null:
+		return Vector2.ZERO
+	var rim := m.rim if m.rim_enabled else 0.0
+	var tint := m.rim_tint
+	if allow_live:
+		var floor_pair := SURFACE.rim_floor_for(m)
+		if floor_pair.size() >= 2:
+			rim = maxf(rim, float(floor_pair[0]))
+			tint = maxf(tint, float(floor_pair[1]))
+	return Vector2(rim, tint)
+
+
+static func feature_mask(m: BaseMaterial3D, living := {}, allow_live := true) -> int:
 	if m == null: return FEAT_NONE
 	var coat: float = float(living["hull_coat"]) if living.has("hull_coat") else (m.clearcoat if m.clearcoat_enabled else 0.0)
-	return (FEAT_RIM if m.rim_enabled and m.rim > 0.0 else 0) | (FEAT_COAT if coat > 0.0 else 0) \
+	var eff_rim := _effective_rim(m, allow_live).x
+	return (FEAT_RIM if eff_rim > 0.0 else 0) | (FEAT_COAT if coat > 0.0 else 0) \
 		| (FEAT_BACK if m.backlight_enabled and _has_color(m.backlight) else 0) | (FEAT_ANISO if m.anisotropy_enabled and m.anisotropy > 0.0 else 0)
 
 
@@ -1326,6 +1341,34 @@ static func intact_code(bent: bool, feat := FEAT_NONE) -> String:
 # An intact skin also takes fx_power, as the damage shader does for hull and parts alike, so the copy a wreck piece wears goes dark
 # (fx_death.gd _wreck_power_off looks for that uniform). Any other surface, and every surface with the trial off, gets its text back.
 const STAGE_POWER := "uniform float fx_power = 1.0;\n"
+static var _sss_configured: bool = false   # not GPU: process-local flag
+
+
+static func _ensure_sss_settings() -> void:
+	if _sss_configured:
+		return
+	_sss_configured = true
+	if DisplayServer.get_name() == "headless":
+		return
+	if RenderingServer.get_current_rendering_method() != "forward_plus":
+		return
+	RenderingServer.sub_surface_scattering_set_quality(RenderingServer.SUB_SURFACE_SCATTERING_QUALITY_HIGH)
+	RenderingServer.sub_surface_scattering_set_scale(0.35, 0.01)
+
+
+static func _masked_sss_code(code: String, faction: String, intact: bool) -> String:
+	var body: String = str(SURFACE.SSS_GLSL.get(faction, ""))
+	if body.is_empty():
+		return code
+	var need_power := intact and not code.contains(STAGE_POWER)
+	code = SHD.patch(code, SURFACE.SURFACE_GLSL, SURFACE.SURFACE_GLSL + SURFACE.SSS_UNIFORM + (STAGE_POWER if need_power else ""))
+	code = SHD.patch(code, STAGE_MARK, STAGE_MARK + body)
+	var em_power := "\tEMISSION *= clamp(fx_power, 0.0, 1.0);\n"
+	if intact and not code.contains(em_power):
+		code = SHD.patch(code, "* hull_emission_energy;\n", "* hull_emission_energy;\n" + em_power)
+	return code
+
+
 static func _stage_code(code: String, m: BaseMaterial3D, intact: bool) -> String:
 	if not (SURFACE.stage1() and SURFACE.enabled() and SURFACE.qualifies(m)):
 		return code
@@ -1356,7 +1399,7 @@ static func _packed(m: BaseMaterial3D) -> bool:
 	return m.roughness_texture == m.metallic_texture and m.roughness_texture == m.ao_texture
 
 
-static func _exterior(src: Material, intact := false) -> ShaderMaterial:
+static func _exterior(src: Material, intact := false, allow_live := true) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	var m := src as BaseMaterial3D
 	# The glTF importer gives an alphaMode BLEND material TRANSPARENCY_ALPHA_DEPTH_PRE_PASS,
@@ -1366,22 +1409,34 @@ static func _exterior(src: Material, intact := false) -> ShaderMaterial:
 	# Issue 4355 / 4979: compute living surface params first so effective hull_coat drives compile-time feature selection.
 	var detail_mean: float = float(GRAIN_MEANS.get(m.detail_albedo.resource_path, -1.0)) if m != null and m.detail_albedo != null else -1.0
 	var living: Dictionary = SURFACE.params(m, detail_mean) if m != null else {}
-	var feat := feature_mask(m, living)
+	var feat := feature_mask(m, living, allow_live)
 	var ext_code := intact_code(has_bent_normal, feat) if intact else exterior_code(see_through, has_bent_normal, feat)
 	var ext_label := ("hull_surface_intact_bent" if has_bent_normal else "hull_surface_intact") if intact else (
 		("exterior_alpha_bent_normal" if see_through else "exterior_bent_normal") if has_bent_normal else (
 		"exterior_alpha" if see_through else "exterior"))
 	ext_label += feature_suffix(feat)
-	var staged := _stage_code(ext_code, m, intact)   # issue 4843
-	if staged != ext_code:
-		ext_code = staged
-		ext_label += "_stage1_" + str(m.get_meta("look_hull", ""))
+	# Issue 5370: standalone Forward+ masked PBR-SSS for Chorus and Glasswrights ONLY, decoupled from VS_STAGE1_LIGHT.
+	var sss_fac := SURFACE.sss_faction(m) if allow_live else ""
+	var sss_path := SURFACE.sss_mask_path(m) if not sss_fac.is_empty() else ""
+	var sss_tex: Texture2D = SURFACE.load_sss_mask(sss_path) if not sss_path.is_empty() else null
+	if not (sss_tex != null and sss_fac == "chorus"):
+		var staged := _stage_code(ext_code, m, intact)   # issue 4843
+		if staged != ext_code:
+			ext_code = staged
+			ext_label += "_stage1_" + str(m.get_meta("look_hull", ""))
+	if sss_tex != null:
+		ext_code = _masked_sss_code(ext_code, sss_fac, intact)
+		ext_label += "_sss_" + sss_fac
+		_ensure_sss_settings()
 	mat.shader = shared_shader(ext_code, ext_label)
+	if sss_tex != null:
+		mat.set_shader_parameter("sss_mask", sss_tex)
 	if m == null: return mat
+	var eff_rim := _effective_rim(m, allow_live)
 	for pair in [["albedo", m.albedo_color], ["uv_scale", m.uv1_scale], ["uv_offset", m.uv1_offset],
 		["roughness", m.roughness], ["metallic", m.metallic], ["specular", m.metallic_specular],
 		["normal_scale", m.normal_scale], ["has_normal", m.normal_enabled], ["has_orm", m is ORMMaterial3D],
-		["vertex_color", m.vertex_color_use_as_albedo], ["rim", m.rim if m.rim_enabled else 0.0], ["rim_tint", m.rim_tint],
+		["vertex_color", m.vertex_color_use_as_albedo], ["rim", eff_rim.x], ["rim_tint", eff_rim.y],
 		["ao_light", m.ao_light_affect], ["emission_multiply", m.emission_operator == BaseMaterial3D.EMISSION_OP_MULTIPLY]]:
 		mat.set_shader_parameter("hull_" + pair[0], pair[1])
 	mat.set_shader_parameter("hull_emission_color", m.emission if m.emission_enabled else Color.BLACK)
