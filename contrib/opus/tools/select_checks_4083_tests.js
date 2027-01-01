@@ -98,6 +98,32 @@ for (const name of INVARIANT_ANCHORS.find(a => a.id === 'fx_shaders_bank').check
 }
 console.log('PASS issue 4620: documents, the profile helper and ' + INVARIANT_ANCHORS.length + ' anchors select the checks that read them');
 
+// Issue 5325: every live GA1/C13 file loaded by test_phase0_kit_plumbing.py selects phase0_kit_plumbing_tests.
+const phase0Row = 'phase0_kit_plumbing_tests';
+const phase0Inputs = [
+  'tools/blender/kits/shared/shard_pack.py',
+  'tools/blender/kits/shared/geometry_guards.py',
+  'tools/blender/kits/shared/pbr_layer0.py',
+  'tools/blender/kits/shared/test_phase0_kit_plumbing.py',
+  'tools/ci/phase0_kit_plumbing_tests.js',
+  'tools/blender/build_sheets/ships/ithar_GA1.py',
+  'tools/blender/kits/ithar/stack.py',
+  'tools/blender/kits/ithar/blown_body.py',
+  'tools/blender/kits/chorus/stack.py',
+  'tools/blender/build_sheets/ships/chorus_C13.py',
+  'tools/blender/kits/chorus/body.py',
+  'tools/blender/kits/chorus/plates.py',
+  'tools/blender/kits/chorus/armour_variants.py',
+];
+for (const file of phase0Inputs) {
+  assert(fs.existsSync(path.join(root, file)), 'missing phase0 input: ' + file);
+  assert(!select([file]).skipRows.includes(phase0Row), 'select(): ' + file + ' must run ' + phase0Row);
+  const plan = plan4620(file);
+  assert(plan.run_standing && !plan.skip_rows.split(',').includes(phase0Row), 'hostedPlan(): ' + file + ' must run ' + phase0Row);
+}
+assert(select(['docs/RYANS_BAR.md']).skipRows.includes(phase0Row), 'an unrelated doc skips ' + phase0Row);
+console.log('PASS issue 5325: all ' + phase0Inputs.length + ' phase0_kit_plumbing_tests inputs (including Chorus C13 kit files) select ' + phase0Row);
+
 // Issue 4735: the five narrower plans. Each law below takes a selector and states what it must do from facts that are not the
 // selector's own: a written list, the files in Git, or a plain search of the sources. The faults at the end are planted in a
 // copy of the selector, and the named law must fail on each one. An unchanged copy goes first and must pass every law.

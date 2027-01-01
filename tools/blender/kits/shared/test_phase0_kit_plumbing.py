@@ -641,11 +641,33 @@ class TestShardPack(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sp.write_shards(d, [dict(base, name="m1", part_id="dup"), dict(base, name="m2", part_id="dup")])
 
-            # Refuse float16 for UV and any bake coordinate
+            # Refuse float16 for UV and any bake coordinate (including Blender default UVMap, uvs, lightmap_uvs, bake_u/v)
             with self.assertRaises(ValueError):
                 sp.write_shards(d, [dict(base, UV=sp.field_spec(np.zeros((3, 2), dtype=np.float16), "POINT", "float16"))])
-            with self.assertRaises(ValueError):
-                sp.write_shards(d, [dict(base, attrs={"bake_uv": sp.field_spec(np.zeros((3, 2), dtype=np.float16), "POINT", "float16")})])
+            for uv_attr in (
+                "UVMap", "UVMap.001", "uvmap", "uv", "uvs", "UVs", "UV0", "UV1",
+                "lightmap_uvs", "lightmap", "bake_u", "bake_v", "bake_uv", "bake_coord",
+                "texcoord0", "tex_coord", "atlas_uv", "mainUV",
+            ):
+                with self.assertRaises(ValueError, msg=f"float16 UV/bake attr {uv_attr!r} must be rejected"):
+                    sp.write_shards(d, [dict(base, attrs={uv_attr: sp.field_spec(np.zeros((3, 2), dtype=np.float16), "POINT", "float16")})])
+            # Same names declared as float32 MUST succeed.
+            f32_uv_attrs = {
+                k: sp.field_spec(np.zeros((3, 2), dtype=np.float32), "POINT", "float32")
+                for k in ("UVMap", "uvs", "lightmap_uvs", "bake_u", "uv", "UV0")
+            }
+            with tempfile.TemporaryDirectory() as d_f32:
+                c_uv32 = sp.write_shards(d_f32, [dict(base, attrs=f32_uv_attrs)])
+                self.assertTrue(sp.verify_contract(d_f32, c_uv32)["ok"])
+            # Non-UV attributes (including words containing 'uv' substring like maneuver_weight/louvre_mask and bake_ao)
+            # MUST still be allowed as float16.
+            non_uv_f16 = {
+                k: sp.field_spec(np.zeros(3, dtype=np.float16), "POINT", "float16")
+                for k in ("gw_across", "maneuver_weight", "louvre_mask", "bake_ao", "roughness")
+            }
+            with tempfile.TemporaryDirectory() as d_nonuv:
+                c_nonuv = sp.write_shards(d_nonuv, [dict(base, attrs=non_uv_f16)])
+                self.assertTrue(sp.verify_contract(d_nonuv, c_nonuv)["ok"])
             with self.assertRaises(ValueError):
                 sp.write_shards(d, [dict(base, attrs={"custom_c": sp.field_spec(np.zeros((3, 2), dtype=np.float16), "POINT", "float16", bake_coord=True)})])
 
@@ -1337,6 +1359,87 @@ class TestGeometryGuards(unittest.TestCase):
         with self.assertRaises(ValueError):
             guards.check_no_blown_pixels(img, max_val=235, capture_kind="painted")
 
+    def test_geometry_guards_reject_non_finite_bad_indices_and_empty_scopes(self):
+        v_tri = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64)
+        v_inner_close = v_tri + np.array([0.0, 0.0, 0.001], dtype=np.float64)
+        f_tri = np.array([[0, 1, 2]], dtype=np.int64)
+        # Baseline close pair fails separation cleanly.
+        self.assertFalse(guards.check_surface_separation(v_tri, f_tri, v_inner_close, f_tri, min_dt=0.015, tag="sep")["ok"])
+
+        # 1) NaN and Inf vertices MUST be rejected in check_surface_separation and sampled_hint (single + all-NaN).
+        for bad_val in (np.nan, np.inf, -np.inf):
+            v_one_bad = v_inner_close.copy()
+            v_one_bad[1, 2] = bad_val
+            v_all_bad = np.full_like(v_inner_close, bad_val)
+            for vo_t, vi_t in ((v_tri, v_one_bad), (v_tri, v_all_bad), (v_one_bad, v_inner_close)):
+                with self.assertRaises(ValueError):
+                    guards.check_surface_separation(vo_t, f_tri, vi_t, f_tri, min_dt=0.015, tag="sep")
+                with self.assertRaises(ValueError):
+                    guards.check_surface_separation_sampled_hint(vo_t, f_tri, vi_t, f_tri, min_dt=0.015, tag="sep")
+
+            # 2) NaN and Inf vertices MUST be rejected in check_aspect_ratios, check_quad_fold,
+            #    check_rolled_rim_dihedrals, and check_mirror_symmetry (never ok=True with metric=nan!).
+            v_ar_bad = v_tri.copy()
+            v_ar_bad[0, 1] = bad_val
+            with self.assertRaises(ValueError):
+                guards.check_aspect_ratios(v_ar_bad, f_tri)
+            v_q_bad = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, bad_val]], dtype=np.float64)
+            with self.assertRaises(ValueError):
+                guards.check_quad_fold(v_q_bad, [[0, 1, 2, 3]], max_deg=1.0)
+            v_rim_bad = np.array([[0, 0, 0], [1, 0, 0], [0.5, 1, 0], [0.5, -1, bad_val]], dtype=np.float64)
+            with self.assertRaises(ValueError):
+                guards.check_rolled_rim_dihedrals(v_rim_bad, [[0, 1, 2], [1, 0, 3]], max_deg=58.0, tag="rim")
+            with self.assertRaises(ValueError):
+                guards.check_mirror_symmetry(v_ar_bad, v_tri, tag="flanks")
+            with self.assertRaises(ValueError):
+                guards.check_mirror_symmetry(v_tri, v_ar_bad, tag="flanks")
+
+        # 3) Float faces, bool faces, negative indices, and out-of-range indices MUST be rejected across all guards.
+        bad_tri_faces = (
+            np.array([[0.9, 1.9, 2.2]], dtype=np.float64),
+            np.array([[0.0, 1.0, 2.0]], dtype=np.float32),
+            np.array([[-3, -2, -1]], dtype=np.int64),
+            np.array([[0, 1, 3]], dtype=np.int64),
+            np.array([[True, False, True]], dtype=np.bool_),
+        )
+        v_outer = v_tri + np.array([0.0, 0.0, 0.05], dtype=np.float64)
+        for bad_f in bad_tri_faces:
+            with self.assertRaises(ValueError):
+                guards.check_surface_separation(v_outer, bad_f, v_tri, f_tri, min_dt=0.015, tag="sep")
+            with self.assertRaises(ValueError):
+                guards.check_surface_separation(v_outer, f_tri, v_tri, bad_f, min_dt=0.015, tag="sep")
+            with self.assertRaises(ValueError):
+                guards.check_surface_separation_sampled_hint(v_outer, bad_f, v_tri, f_tri, min_dt=0.015, tag="sep")
+            with self.assertRaises(ValueError):
+                guards.check_surface_separation_sampled_hint(v_outer, f_tri, v_tri, bad_f, min_dt=0.015, tag="sep")
+            with self.assertRaises(ValueError):
+                guards.check_aspect_ratios(v_tri, bad_f)
+            with self.assertRaises(ValueError):
+                guards.check_rolled_rim_dihedrals(v_tri, bad_f, max_deg=58.0, tag="rim")
+
+        v_quad = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], dtype=np.float64)
+        for bad_q in (
+            np.array([[0.9, 1.9, 2.2, 3.1]], dtype=np.float64),
+            np.array([[-4, -3, -2, -1]], dtype=np.int64),
+            np.array([[0, 1, 2, 4]], dtype=np.int64),
+            np.array([[True, False, True, False]], dtype=np.bool_),
+        ):
+            with self.assertRaises(ValueError):
+                guards.check_quad_fold(v_quad, bad_q, max_deg=1.0)
+
+        # 4) Non-blocking vacuous-scope protection: mistyped tag or all-False mask selecting 0 faces MUST NOT pass!
+        v_hinge = np.array([[0, 0, 0], [1, 0, 0], [0.5, 1, 0], [0.5, -1, 0]], dtype=np.float64)
+        f_hinge = np.array([[0, 1, 2], [1, 0, 3]], dtype=np.int64)
+        with self.assertRaises(ValueError):
+            guards.check_rolled_rim_dihedrals(v_hinge, f_hinge, max_deg=58.0, tag="typo_rim", face_tags=["rim", "rim"])
+        with self.assertRaises(ValueError):
+            guards.check_rolled_rim_dihedrals(v_hinge, f_hinge, max_deg=58.0, face_mask=[False, False])
+        with self.assertRaises(ValueError):
+            guards.check_surface_separation(
+                v_outer, f_tri, v_tri, f_tri, min_dt=0.015,
+                tag="typo_layer", outer_tags=["hull"], inner_tags=["hull"],
+            )
+
 
 class TestPbrLayer0AndRealSamples(unittest.TestCase):
     def test_crown_normals_object_space_and_tagged_pearl_loops_only(self):
@@ -1594,6 +1697,66 @@ class TestPbrLayer0AndRealSamples(unittest.TestCase):
             c = sp.write_shards(d, [mesh])
             loaded_attrs = {k: v["data"] for k, v in sp.load_shards(d, c)[0]["attrs"].items()}
             self.assertTrue(pbr.validate_chorus_masks(loaded_attrs, V=V_base, osteoderm_ids=ids)["ok"])
+
+    def test_chorus_masks_and_move_check_reject_non_finite_values(self):
+        u = np.array([0.0, 0.25, 0.5, 0.75, 1.0], dtype=np.float64)
+        v = np.array([-1.0, -0.5, 0.0, 0.5, 1.0], dtype=np.float64)
+        ids = np.array([0, 0, 1, 1, 2], dtype=np.int32)
+        # 1) NaN and Inf inputs to build_chorus_masks(pack_u8=True and pack_u8=False) MUST raise ValueError
+        #    before uint8 casting (never silently turn NaN into 0 with RuntimeWarning).
+        for bad_val in (np.nan, np.inf, -np.inf):
+            u_bad = u.copy()
+            u_bad[2] = bad_val
+            v_bad = v.copy()
+            v_bad[1] = bad_val
+            opt_bad = np.array([0.0, bad_val, 0.5, 0.5, 1.0], dtype=np.float64)
+            for pack_u8 in (True, False):
+                with self.assertRaises(ValueError):
+                    pbr.build_chorus_masks(u_bad, v, ids, pack_u8=pack_u8)
+                with self.assertRaises(ValueError):
+                    pbr.build_chorus_masks(u, v_bad, ids, pack_u8=pack_u8)
+                for kw in ("plate_mask", "pore_mask", "bio_mask", "sac_skin_mask", "sac_mouth_mask"):
+                    with self.assertRaises(ValueError):
+                        pbr.build_chorus_masks(u, v, ids, pack_u8=pack_u8, **{kw: opt_bad})
+            with self.assertRaises(ValueError):
+                pbr.build_chorus_masks(u, v, ids, seam_width=bad_val, pack_u8=True)
+
+        # 2) All-NaN or partial-NaN/Inf rebuild in check_chorus_translation_invariance MUST fail (never ok=True, metric=0.0).
+        pts = np.column_stack([u, v, np.zeros_like(u)])
+        good_masks = pbr.build_chorus_masks(u, v, ids, pack_u8=False)
+
+        def _nan_after_move_builder(p):
+            out = {k: arr.copy() for k, arr in good_masks.items()}
+            if abs(float(p[0, 0]) - float(pts[0, 0])) > 1e-9:
+                out["scute_ridge"] = np.full(len(p), np.nan, dtype=np.float32)
+            return out
+
+        mv_nan = pbr.check_chorus_translation_invariance(pts, _nan_after_move_builder)
+        self.assertFalse(mv_nan["ok"], mv_nan)
+        self.assertFalse(math.isfinite(mv_nan["metric"]))
+        self.assertIn("scute_ridge", mv_nan["details"]["shifted_keys"])
+        self.assertIn("scute_ridge", mv_nan["details"]["non_finite_keys"])
+        val_nan = pbr.validate_chorus_masks(good_masks, V=pts, osteoderm_ids=ids, plate_builder=_nan_after_move_builder)
+        self.assertFalse(val_nan["ok"], val_nan)
+
+        def _inf_after_move_builder(p):
+            out = {k: arr.copy() for k, arr in good_masks.items()}
+            if abs(float(p[0, 0]) - float(pts[0, 0])) > 1e-9:
+                out["scute_damp"][0] = np.inf
+            return out
+
+        mv_inf = pbr.check_chorus_translation_invariance(pts, _inf_after_move_builder)
+        self.assertFalse(mv_inf["ok"], mv_inf)
+        self.assertIn("scute_damp", mv_inf["details"]["shifted_keys"])
+
+        def _nan_baseline_builder(p):
+            out = {k: arr.copy() for k, arr in good_masks.items()}
+            out["scute_ridge"] = np.full(len(p), np.nan, dtype=np.float32)
+            return out
+
+        mv_base_nan = pbr.check_chorus_translation_invariance(pts, _nan_baseline_builder)
+        self.assertFalse(mv_base_nan["ok"], mv_base_nan)
+        self.assertIn("scute_ridge", mv_base_nan["details"]["non_finite_keys"])
 
 
 def _write_cross_python_bundle(bundle_dir):

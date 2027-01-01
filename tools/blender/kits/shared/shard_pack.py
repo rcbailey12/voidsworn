@@ -24,7 +24,18 @@ MANIFEST_SCHEMA = "voidsworn.shard_pack.manifest.v2"
 MANIFEST_SUFFIX = "shard_pack_manifest.json"
 _ZIP_DATE = (2026, 1, 1, 0, 0, 0)
 _ALLOWED_DTYPE_NAMES = ("bool", "uint8", "int16", "int32", "float16", "float32")
-_UV_BAKE_RE = re.compile(r"(?:^|_)(?:uv|uv\d+|texcoord\d*|bake_uv|bake_coord|atlas_uv)(?:_|$)", re.IGNORECASE)
+_CAMEL_SPLIT_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]{2,})")
+_UV_DIRECT_TOKENS = frozenset({
+    "uv", "uvs", "uvmap", "uvmaps", "uvcoord", "uvcoords", "uvset", "uvsets",
+    "texcoord", "texcoords", "lightmap", "lightmaps", "lightmapuv", "lightmapuvs",
+    "bakeuv", "bakeuvs", "bakecoord", "bakecoords",
+})
+_BAKE_CONTEXT_TOKENS = frozenset({"bake", "baked"})
+_BAKE_COORD_TOKENS = frozenset({
+    "u", "v", "uv", "uvs", "st", "xy", "coord", "coords", "map", "maps", "atlas", "pos", "space",
+})
+_TEX_CONTEXT_TOKENS = frozenset({"tex", "texture", "atlas", "lm", "light"})
+_TEX_COORD_TOKENS = frozenset({"u", "v", "uv", "uvs", "st", "coord", "coords"})
 
 
 def _need_np():
@@ -42,10 +53,34 @@ def _canonical_dtype_name(dt):
     return name
 
 
+def _attr_name_stems(name):
+    stems = set()
+    for chunk in re.split(r"[^A-Za-z0-9]+", str(name)):
+        if not chunk:
+            continue
+        for tok in _CAMEL_SPLIT_RE.split(chunk):
+            low = tok.lower()
+            if low:
+                stems.add(low)
+                stripped = re.sub(r"\d+$", "", low)
+                if stripped:
+                    stems.add(stripped)
+    return stems
+
+
 def _is_uv_or_bake_coord(name, spec=None):
     if isinstance(spec, dict) and (spec.get("is_uv") or spec.get("bake_coord")):
         return True
-    return bool(_UV_BAKE_RE.search(str(name)))
+    stems = _attr_name_stems(name)
+    if stems & _UV_DIRECT_TOKENS:
+        return True
+    if any(s.startswith(("uvmap", "texcoord")) for s in stems):
+        return True
+    if (stems & _BAKE_CONTEXT_TOKENS) and (stems & _BAKE_COORD_TOKENS):
+        return True
+    if (stems & _TEX_CONTEXT_TOKENS) and (stems & _TEX_COORD_TOKENS):
+        return True
+    return False
 
 
 def _expected_domain_count(domain, n_verts, n_faces):

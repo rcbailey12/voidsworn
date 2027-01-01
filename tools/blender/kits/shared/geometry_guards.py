@@ -18,6 +18,57 @@ def _result(ok, metric, limit, **details):
     return {"ok": bool(ok), "metric": metric, "limit": limit, "details": details}
 
 
+def _validate_finite_scalar(val, label, *, min_val=None, strict_min=False):
+    try:
+        num = float(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} must be a finite number, got {val!r}") from exc
+    if not np.isfinite(num):
+        raise ValueError(f"{label} must be finite, got {val!r}")
+    if min_val is not None:
+        if strict_min and num <= min_val:
+            raise ValueError(f"{label} must be > {min_val}, got {num}")
+        if not strict_min and num < min_val:
+            raise ValueError(f"{label} must be >= {min_val}, got {num}")
+    return num
+
+
+def _validate_vertices(V, label="V"):
+    raw = np.asarray(V)
+    if np.issubdtype(raw.dtype, np.bool_):
+        raise ValueError(f"Expected numeric {label}, got bool")
+    if raw.size == 0:
+        if (raw.ndim == 2 and raw.shape[1] == 3) or raw.ndim == 1:
+            return np.empty((0, 3), dtype=np.float64)
+        raise ValueError(f"Expected finite {label} shape (N, 3), got {raw.shape}")
+    if not (np.issubdtype(raw.dtype, np.floating) or np.issubdtype(raw.dtype, np.integer)):
+        raise ValueError(f"Expected numeric {label}, got dtype {raw.dtype}")
+    arr = raw.astype(np.float64, copy=False)
+    if arr.ndim != 2 or arr.shape[1] != 3:
+        raise ValueError(f"Expected finite {label} shape (N, 3), got {arr.shape}")
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(f"{label} contains non-finite (NaN or Inf) coordinates")
+    return arr
+
+
+def _validate_index_array(F, n_verts, *, cols=3, label="F"):
+    raw = np.asarray(F)
+    if np.issubdtype(raw.dtype, np.bool_):
+        raise ValueError(f"Expected integer {label} indices, got bool")
+    if raw.size == 0:
+        if (raw.ndim == 2 and raw.shape[1] == cols) or raw.ndim == 1:
+            return np.empty((0, cols), dtype=np.int64)
+        raise ValueError(f"Expected {label} shape (M, {cols}), got {raw.shape}")
+    if not np.issubdtype(raw.dtype, np.integer):
+        raise ValueError(f"Expected integer {label} indices, got dtype {raw.dtype}")
+    arr = raw.astype(np.int64, copy=False)
+    if arr.ndim != 2 or arr.shape[1] != cols:
+        raise ValueError(f"Expected {label} shape (M, {cols}), got {arr.shape}")
+    if int(arr.min()) < 0 or int(arr.max()) >= int(n_verts):
+        raise ValueError(f"{label} indices out of range [0, {n_verts})")
+    return arr
+
+
 def _tri_normals(V, F):
     v0, v1, v2 = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
     e1 = v1 - v0
@@ -35,27 +86,35 @@ def _tri_normals(V, F):
     return normals, 0.5 * lens_n, valid
 
 
-def _require_face_scope(n_faces, *, face_mask=None, tag=None, face_tags=None, caller="check"):
+def _require_face_scope(n_faces, *, face_mask=None, tag=None, face_tags=None, caller="check", item_name="faces"):
     if face_mask is not None:
         mask = np.asarray(face_mask)
         if mask.dtype == np.bool_:
             if mask.ndim != 1 or len(mask) != n_faces:
-                raise ValueError(f"{caller}: boolean face_mask length {mask.shape} != face count {n_faces}")
-            return np.flatnonzero(mask), {"scope": "face_mask", "tag": tag}
-        if np.issubdtype(mask.dtype, np.integer):
+                raise ValueError(f"{caller}: boolean face_mask length {mask.shape} != {item_name} count {n_faces}")
+            idx = np.flatnonzero(mask)
+        elif np.issubdtype(mask.dtype, np.integer):
             idx = mask.ravel().astype(np.int64)
             if len(idx) and (int(idx.min()) < 0 or int(idx.max()) >= n_faces):
-                raise ValueError(f"{caller}: face_mask index out of range for {n_faces} faces")
-            return idx, {"scope": "face_mask", "tag": tag}
-        raise ValueError(f"{caller}: face_mask must be boolean or integer indices")
+                raise ValueError(f"{caller}: face_mask index out of range for {n_faces} {item_name}")
+        else:
+            raise ValueError(f"{caller}: face_mask must be boolean or integer indices")
+        if len(idx) == 0:
+            raise ValueError(f"{caller}: face_mask selected 0 {item_name} (refusing vacuous pass)")
+        return idx, {"scope": "face_mask", "tag": tag}
     if tag is not None:
         if isinstance(tag, str) and not tag.strip():
             raise ValueError(f"{caller}: tag must be non-empty")
         if face_tags is not None:
             tags = np.asarray(face_tags)
             if tags.ndim != 1 or len(tags) != n_faces:
-                raise ValueError(f"{caller}: face_tags length {tags.shape} != face count {n_faces}")
-            return np.flatnonzero(tags == tag), {"scope": "face_tags", "tag": str(tag)}
+                raise ValueError(f"{caller}: face_tags length {tags.shape} != {item_name} count {n_faces}")
+            idx = np.flatnonzero(tags == tag)
+            if len(idx) == 0:
+                raise ValueError(f"{caller}: tag {tag!r} matched 0 {item_name} in face_tags (refusing vacuous pass)")
+            return idx, {"scope": "face_tags", "tag": str(tag)}
+        if n_faces == 0:
+            raise ValueError(f"{caller}: tag {tag!r} has 0 {item_name} to check (refusing vacuous pass)")
         return np.arange(n_faces, dtype=np.int64), {"scope": "tagged_surface", "tag": str(tag)}
     raise ValueError(f"{caller}: explicit face_mask or tag is required (no silent whole-ship default)")
 
@@ -63,24 +122,23 @@ def _require_face_scope(n_faces, *, face_mask=None, tag=None, face_tags=None, ca
 def check_aspect_ratios(V, F, max_ar=15.0, warn_ar=12.0):
     """Check triangle aspect ratios (longest_edge / shortest_altitude); reject > max_ar."""
     _need_np()
-    V = np.asarray(V, dtype=np.float64)
-    raw_f = np.asarray(F)
-    if raw_f.size > 0 and (np.issubdtype(raw_f.dtype, np.bool_) or not np.issubdtype(raw_f.dtype, np.integer)):
-        raise ValueError(f"Expected integer face indices F, got dtype {raw_f.dtype}")
-    F = raw_f.astype(np.int64, copy=False).reshape(-1, 3) if raw_f.size == 0 else raw_f.astype(np.int64, copy=False)
+    max_ar = _validate_finite_scalar(max_ar, "max_ar", min_val=0.0, strict_min=True)
+    warn_ar = _validate_finite_scalar(warn_ar, "warn_ar", min_val=0.0, strict_min=True)
+    V = _validate_vertices(V, "V")
+    F = _validate_index_array(F, len(V), cols=3, label="F")
     if len(F) == 0:
-        return _result(True, 0.0, float(max_ar), warn_ar=float(warn_ar), warn_count=0, fail_count=0, degenerate_count=0, tri_count=0)
+        return _result(True, 0.0, max_ar, warn_ar=warn_ar, warn_count=0, fail_count=0, degenerate_count=0, tri_count=0)
     p0, p1, p2 = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
     e1, e2, e3 = p1 - p0, p2 - p0, p2 - p1
     lmax = np.maximum(np.maximum(np.linalg.norm(e1, axis=1), np.linalg.norm(e3, axis=1)), np.linalg.norm(e2, axis=1))
     safe_l = np.where(lmax > 0.0, lmax, 1.0)
     rel_area = 0.5 * np.linalg.norm(np.cross(e1 / safe_l[:, None], e2 / safe_l[:, None]), axis=1)
-    degen = (lmax <= 0.0) | (rel_area <= 1e-12)
+    degen = (lmax <= 0.0) | (rel_area <= 1e-12) | (~np.isfinite(lmax)) | (~np.isfinite(rel_area))
     ar = np.where(degen, np.inf, 1.0 / np.where(degen, 1.0, 2.0 * rel_area))
     fail_n = int(np.sum(ar > max_ar))
     return _result(
-        fail_n == 0 and not np.any(degen), float(np.max(ar)), float(max_ar),
-        warn_ar=float(warn_ar), warn_count=int(np.sum(ar > warn_ar)),
+        fail_n == 0 and not np.any(degen), float(np.max(ar)), max_ar,
+        warn_ar=warn_ar, warn_count=int(np.sum(ar > warn_ar)),
         fail_count=fail_n, degenerate_count=int(np.sum(degen)), tri_count=int(len(F)),
     )
 
@@ -88,15 +146,8 @@ def check_aspect_ratios(V, F, max_ar=15.0, warn_ar=12.0):
 def check_closed_solid(V, F):
     """Strict closed-solid topology check: 0 boundary edges, 0 non-manifold edges, consistent winding, positive signed volume."""
     _need_np()
-    V = np.asarray(V, dtype=np.float64)
-    raw_f = np.asarray(F)
-    if raw_f.size > 0 and (np.issubdtype(raw_f.dtype, np.bool_) or not np.issubdtype(raw_f.dtype, np.integer)):
-        raise ValueError(f"Expected integer face indices F, got dtype {raw_f.dtype}")
-    F = raw_f.astype(np.int64, copy=False).reshape(-1, 3) if raw_f.size == 0 else raw_f.astype(np.int64, copy=False)
-    if V.ndim != 2 or V.shape[1] != 3 or not np.all(np.isfinite(V)):
-        raise ValueError(f"Expected finite V shape (N, 3), got {V.shape}")
-    if F.ndim != 2 or F.shape[1] != 3:
-        raise ValueError(f"Expected F shape (M, 3), got {F.shape}")
+    V = _validate_vertices(V, "V")
+    F = _validate_index_array(F, len(V), cols=3, label="F")
     if len(F) < 4:
         return _result(
             False, 0.0, ">0",
@@ -104,8 +155,6 @@ def check_closed_solid(V, F):
             inconsistent_winding_edge_count=0, degenerate_face_count=0,
             signed_volume=0.0, tri_count=int(len(F)),
         )
-    if int(F.min()) < 0 or int(F.max()) >= len(V):
-        raise ValueError(f"Face indices out of range for {len(V)} vertices")
 
     v0, v1, v2 = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
     c = V.mean(axis=0)
@@ -154,12 +203,11 @@ def check_closed_solid(V, F):
 def check_quad_fold(V, quads, max_deg=1.0):
     """Auto-Fail #6 bend-miter planar quad fold guard; reject fold dihedral > max_deg."""
     _need_np()
-    V = np.asarray(V, dtype=np.float64)
-    Q = np.asarray(quads, dtype=np.int64)
+    max_deg = _validate_finite_scalar(max_deg, "max_deg", min_val=0.0)
+    V = _validate_vertices(V, "V")
+    Q = _validate_index_array(quads, len(V), cols=4, label="quads")
     if len(Q) == 0:
-        return _result(True, 0.0, float(max_deg), fail_count=0, quad_count=0, degenerate_count=0)
-    if Q.ndim != 2 or Q.shape[1] != 4:
-        raise ValueError(f"Expected quads shape (Q, 4), got {Q.shape}")
+        return _result(True, 0.0, max_deg, fail_count=0, quad_count=0, degenerate_count=0)
 
     def _diag_deg(t0, t1):
         n0, _, ok0 = _tri_normals(V, t0)
@@ -174,7 +222,7 @@ def check_quad_fold(V, quads, max_deg=1.0):
     degen = b02 | b13
     fail_n = int(np.sum(fold > max_deg))
     return _result(
-        fail_n == 0 and not np.any(degen), float(np.max(fold)), float(max_deg),
+        fail_n == 0 and not np.any(degen), float(np.max(fold)), max_deg,
         fail_count=fail_n, quad_count=int(len(Q)), degenerate_count=int(np.sum(degen)),
     )
 
@@ -182,11 +230,9 @@ def check_quad_fold(V, quads, max_deg=1.0):
 def check_rolled_rim_dihedrals(V, F, max_deg=58.0, *, face_mask=None, tag=None, face_tags=None):
     """Scoped sharp-edge / rolled-rim exterior dihedral guard across shared edges of tagged/masked faces only."""
     _need_np()
-    V = np.asarray(V, dtype=np.float64)
-    raw_f = np.asarray(F)
-    if raw_f.size > 0 and (np.issubdtype(raw_f.dtype, np.bool_) or not np.issubdtype(raw_f.dtype, np.integer)):
-        raise ValueError(f"Expected integer face indices F, got dtype {raw_f.dtype}")
-    F = raw_f.astype(np.int64, copy=False).reshape(-1, 3) if raw_f.size == 0 else raw_f.astype(np.int64, copy=False)
+    max_deg = _validate_finite_scalar(max_deg, "max_deg", min_val=0.0)
+    V = _validate_vertices(V, "V")
+    F = _validate_index_array(F, len(V), cols=3, label="F")
     sel, scope_info = _require_face_scope(
         len(F), face_mask=face_mask, tag=tag, face_tags=face_tags, caller="check_rolled_rim_dihedrals",
     )
@@ -262,35 +308,40 @@ def check_mirror_symmetry(
 ):
     """Scoped Y-mirror symmetry guard requiring an explicit mask or tag (no silent whole-ship default)."""
     _need_np()
-    vp = np.asarray(V_port, dtype=np.float64).reshape(-1, 3)
-    vs = np.asarray(V_stbd, dtype=np.float64).reshape(-1, 3)
+    tol = _validate_finite_scalar(tol, "tol", min_val=0.0)
+    vp = _validate_vertices(V_port, "V_port")
+    vs = _validate_vertices(V_stbd, "V_stbd")
     scope_info = {}
     if mask_port is not None or mask_stbd is not None:
         if mask_port is None or mask_stbd is None:
             raise ValueError("check_mirror_symmetry: provide both mask_port and mask_stbd")
-        vp = vp[np.asarray(mask_port)]
-        vs = vs[np.asarray(mask_stbd)]
+        sel_p, _ = _require_face_scope(len(vp), face_mask=mask_port, tag=tag, caller="check_mirror_symmetry(port)", item_name="vertices")
+        sel_s, _ = _require_face_scope(len(vs), face_mask=mask_stbd, tag=tag, caller="check_mirror_symmetry(stbd)", item_name="vertices")
+        vp, vs = vp[sel_p], vs[sel_s]
         scope_info = {"scope": "mask_pair", "tag": tag}
     elif tags_port is not None or tags_stbd is not None:
         if tag is None or tags_port is None or tags_stbd is None:
             raise ValueError("check_mirror_symmetry: provide tag, tags_port, and tags_stbd together")
-        vp = vp[np.asarray(tags_port) == tag]
-        vs = vs[np.asarray(tags_stbd) == tag]
+        sel_p, _ = _require_face_scope(len(vp), tag=tag, face_tags=tags_port, caller="check_mirror_symmetry(port)", item_name="vertices")
+        sel_s, _ = _require_face_scope(len(vs), tag=tag, face_tags=tags_stbd, caller="check_mirror_symmetry(stbd)", item_name="vertices")
+        vp, vs = vp[sel_p], vs[sel_s]
         scope_info = {"scope": "tags", "tag": str(tag)}
     elif face_mask is not None:
-        fm = np.asarray(face_mask)
-        vp = vp[fm]
-        vs = vs[fm]
+        sel_p, _ = _require_face_scope(len(vp), face_mask=face_mask, tag=tag, caller="check_mirror_symmetry(port)", item_name="vertices")
+        sel_s, _ = _require_face_scope(len(vs), face_mask=face_mask, tag=tag, caller="check_mirror_symmetry(stbd)", item_name="vertices")
+        vp, vs = vp[sel_p], vs[sel_s]
         scope_info = {"scope": "face_mask", "tag": tag}
     elif tag is not None:
         if isinstance(tag, str) and not tag.strip():
             raise ValueError("check_mirror_symmetry: tag must be non-empty")
+        if len(vp) == 0 and len(vs) == 0:
+            raise ValueError(f"check_mirror_symmetry: tag {tag!r} has 0 vertices to check (refusing vacuous pass)")
         scope_info = {"scope": "tagged_surface", "tag": str(tag)}
     else:
         raise ValueError("check_mirror_symmetry: explicit mask_port/mask_stbd, face_mask, or tag is required (no silent whole-ship default)")
 
     if len(vp) != len(vs):
-        return _result(False, float("inf"), float(tol), port_count=int(len(vp)), stbd_count=int(len(vs)), mode="count_mismatch", **scope_info)
+        return _result(False, float("inf"), tol, port_count=int(len(vp)), stbd_count=int(len(vs)), mode="count_mismatch", **scope_info)
     if len(vp) == 0:
         return _result(True, 0.0, float(tol), port_count=0, stbd_count=0, mode="empty", **scope_info)
     vm = vs.copy()
@@ -637,10 +688,11 @@ def check_surface_separation(
 ):
     """Exact AABB-culled triangle-triangle intersection and edge/triangle clearance guard with bounded memory."""
     _need_np()
-    Vo = np.asarray(V_outer, dtype=np.float64).reshape(-1, 3)
-    Fo = np.asarray(F_outer, dtype=np.int64).reshape(-1, 3)
-    Vi = np.asarray(V_inner, dtype=np.float64).reshape(-1, 3)
-    Fi = np.asarray(F_inner, dtype=np.int64).reshape(-1, 3)
+    min_dt = _validate_finite_scalar(min_dt, "min_dt", min_val=0.0)
+    Vo = _validate_vertices(V_outer, "V_outer")
+    Fo = _validate_index_array(F_outer, len(Vo), cols=3, label="F_outer")
+    Vi = _validate_vertices(V_inner, "V_inner")
+    Fi = _validate_index_array(F_inner, len(Vi), cols=3, label="F_inner")
 
     if outer_mask is not None or inner_mask is not None:
         if outer_mask is None or inner_mask is None:
@@ -656,11 +708,15 @@ def check_surface_separation(
         scope_info = {"scope": "face_tags", "tag": str(tag)}
     elif face_mask is not None:
         sel_o, _ = _require_face_scope(len(Fo), face_mask=face_mask, tag=tag, caller="check_surface_separation")
+        if len(Fi) == 0:
+            raise ValueError("check_surface_separation: F_inner has 0 faces (refusing vacuous pass)")
         sel_i = np.arange(len(Fi), dtype=np.int64)
         scope_info = {"scope": "face_mask", "tag": tag}
     elif tag is not None:
         if isinstance(tag, str) and not tag.strip():
             raise ValueError("check_surface_separation: tag must be non-empty")
+        if len(Fo) == 0 or len(Fi) == 0:
+            raise ValueError(f"check_surface_separation: tag {tag!r} has 0 faces to check (refusing vacuous pass)")
         sel_o = np.arange(len(Fo), dtype=np.int64)
         sel_i = np.arange(len(Fi), dtype=np.int64)
         scope_info = {"scope": "tagged_surface", "tag": str(tag)}
@@ -669,12 +725,6 @@ def check_surface_separation(
 
     Fo_s = Fo[sel_o]
     Fi_s = Fi[sel_i]
-    if len(Fo_s) == 0 or len(Fi_s) == 0:
-        return _result(
-            True, float("inf"), float(min_dt),
-            violation_count=0, intersection_count=0, candidate_pairs=0,
-            outer_tris=int(len(Fo_s)), inner_tris=int(len(Fi_s)), **scope_info,
-        )
 
     to = Vo[Fo_s]
     ti = Vi[Fi_s]
@@ -698,6 +748,8 @@ def check_surface_separation(
     chunk = max(int(pair_chunk), 1)
     for oi, ii in _aabb_sweep_candidates(lo_o, hi_o, lo_i, hi_i, pass1_pad, max_chunk=chunk):
         dists, hits = _eval_pair_chunk(Vo, Fo_s, Vi, Fi_s, oi, ii)
+        if not np.all(np.isfinite(dists)):
+            raise ValueError("check_surface_separation produced non-finite triangle distance")
         cand_n += len(oi)
         inter_n += int(np.sum(hits))
         viol_n += int(np.sum((dists < min_dt) | hits))
@@ -741,14 +793,18 @@ def check_surface_separation(
             max_chunk=chunk, dynamic_bound=best_box, exact_aabb_sphere=True,
         ):
             dists, _ = _eval_pair_chunk(Vo, Fo_s, Vi, Fi_s, oi, ii)
+            if not np.all(np.isfinite(dists)):
+                raise ValueError("check_surface_separation produced non-finite triangle distance")
             cand_n += len(oi)
             cmin = float(np.min(dists))
             if cmin < best_box[0]:
                 best_box[0] = cmin
         min_d = best_box[0]
 
+    if not np.isfinite(min_d):
+        raise ValueError("check_surface_separation produced non-finite minimum distance")
     return _result(
-        viol_n == 0 and inter_n == 0, float(min_d), float(min_dt),
+        viol_n == 0 and inter_n == 0, float(min_d), min_dt,
         violation_count=viol_n, intersection_count=inter_n, candidate_pairs=cand_n,
         outer_tris=int(len(Fo_s)), inner_tris=int(len(Fi_s)),
         pair_chunk=chunk, **scope_info,
@@ -777,10 +833,11 @@ def check_surface_separation_sampled_hint(
 ):
     """Fast approximate vertex+centroid sampled hint only (NOT exact; crossing edges can pass; use check_surface_separation for gates)."""
     _need_np()
-    Vo = np.asarray(V_outer, dtype=np.float64).reshape(-1, 3)
-    Fo = np.asarray(F_outer, dtype=np.int64).reshape(-1, 3)
-    Vi = np.asarray(V_inner, dtype=np.float64).reshape(-1, 3)
-    Fi = np.asarray(F_inner, dtype=np.int64).reshape(-1, 3)
+    min_dt = _validate_finite_scalar(min_dt, "min_dt", min_val=0.0)
+    Vo = _validate_vertices(V_outer, "V_outer")
+    Fo = _validate_index_array(F_outer, len(Vo), cols=3, label="F_outer")
+    Vi = _validate_vertices(V_inner, "V_inner")
+    Fi = _validate_index_array(F_inner, len(Vi), cols=3, label="F_inner")
     if outer_mask is not None or inner_mask is not None:
         if outer_mask is None or inner_mask is None:
             raise ValueError("check_surface_separation_sampled_hint: provide both outer_mask and inner_mask")
@@ -789,23 +846,29 @@ def check_surface_separation_sampled_hint(
         Fo, Fi = Fo[sel_o], Fi[sel_i]
     elif face_mask is not None:
         sel_o, _ = _require_face_scope(len(Fo), face_mask=face_mask, tag=tag, caller="sampled_hint")
+        if len(Fi) == 0:
+            raise ValueError("check_surface_separation_sampled_hint: F_inner has 0 faces (refusing vacuous pass)")
         Fo = Fo[sel_o]
     elif tag is None or (isinstance(tag, str) and not tag.strip()):
         raise ValueError("check_surface_separation_sampled_hint: explicit mask or tag is required")
-    if len(Fo) == 0 or len(Fi) == 0:
-        return _result(True, float("inf"), float(min_dt), violation_count=0, sample_count=0, hint_only=True)
+    elif len(Fo) == 0 or len(Fi) == 0:
+        raise ValueError(f"check_surface_separation_sampled_hint: tag {tag!r} has 0 faces to check (refusing vacuous pass)")
     vo_pts = np.vstack([Vo[np.unique(Fo)], Vo[Fo].mean(axis=1)])
     vi_pts = np.vstack([Vi[np.unique(Fi)], Vi[Fi].mean(axis=1)])
     d_o = _point_to_tris_min_dist_bounded(vo_pts, Vi, Fi)
     d_i = _point_to_tris_min_dist_bounded(vi_pts, Vo, Fo)
     all_d = np.concatenate([d_o, d_i])
+    if not np.all(np.isfinite(all_d)):
+        raise ValueError("check_surface_separation_sampled_hint produced non-finite distance")
     viol = int(np.sum(all_d < min_dt))
-    return _result(viol == 0, float(np.min(all_d)), float(min_dt), violation_count=viol, sample_count=int(len(all_d)), hint_only=True)
+    return _result(viol == 0, float(np.min(all_d)), min_dt, violation_count=viol, sample_count=int(len(all_d)), hint_only=True)
 
 
 def check_calm_fraction(areas, calm_mask, min_frac=0.0, max_frac=1.0):
     """Report-only calm resting surface telemetry (art guidance only; never hard-fails)."""
     _need_np()
+    min_frac = _validate_finite_scalar(min_frac, "min_frac", min_val=0.0)
+    max_frac = _validate_finite_scalar(max_frac, "max_frac", min_val=0.0)
     a, m = np.asarray(areas, dtype=np.float64).ravel(), np.asarray(calm_mask).ravel()
     if len(a) != len(m):
         raise ValueError(f"areas ({len(a)}) and calm_mask ({len(m)}) length mismatch")
@@ -813,44 +876,53 @@ def check_calm_fraction(areas, calm_mask, min_frac=0.0, max_frac=1.0):
         raise ValueError("Require 0.0 <= min_frac <= max_frac <= 1.0")
     if np.any(a < 0.0) or not np.all(np.isfinite(a)):
         raise ValueError("areas must be finite and non-negative")
+    if m.dtype != np.bool_:
+        m_f = m.astype(np.float64)
+        if not np.all(np.isfinite(m_f)):
+            raise ValueError("calm_mask must contain finite values")
+    else:
+        m_f = None
     total = float(np.sum(a))
     if total <= 0.0:
         return _result(
-            True, 0.0, [float(min_frac), float(max_frac)],
+            True, 0.0, [min_frac, max_frac],
             report_only=True, in_guidance_band=False, calm_area=0.0, total_area=total,
-            min_frac=float(min_frac), max_frac=float(max_frac),
+            min_frac=min_frac, max_frac=max_frac,
         )
-    weights = m.astype(np.float64) if m.dtype == np.bool_ else np.clip(m.astype(np.float64), 0.0, 1.0)
+    weights = m.astype(np.float64) if m.dtype == np.bool_ else np.clip(m_f, 0.0, 1.0)
     calm = float(np.sum(a * weights))
     frac = calm / total
     in_band = bool(min_frac <= frac <= max_frac)
     return _result(
-        True, frac, [float(min_frac), float(max_frac)],
+        True, frac, [min_frac, max_frac],
         report_only=True, in_guidance_band=in_band, calm_area=calm, total_area=total,
-        min_frac=float(min_frac), max_frac=float(max_frac),
+        min_frac=min_frac, max_frac=max_frac,
     )
 
 
 def check_no_blown_pixels(rgb_u8, max_val=235, *, capture_kind="clay"):
     """Clay captures only: 0 px > max_val (235) highlight clipping guard (painted emission uses faction limits)."""
     _need_np()
+    max_val_f = _validate_finite_scalar(max_val, "max_val", min_val=0.0)
     if capture_kind != "clay":
         raise ValueError(
             f"check_no_blown_pixels is for clay captures only (got capture_kind={capture_kind!r}); "
             "painted emission is judged by faction emission limits"
         )
     arr = np.asarray(rgb_u8)
+    if np.issubdtype(arr.dtype, np.floating) and not np.all(np.isfinite(arr)):
+        raise ValueError("check_no_blown_pixels received non-finite pixel values")
     if arr.size == 0:
         return _result(
-            True, 0, int(max_val), blown_pixels=0, total_pixels=0, blown_fraction=0.0,
+            True, 0, int(max_val_f), blown_pixels=0, total_pixels=0, blown_fraction=0.0,
             scope="clay_captures_only", capture_kind="clay",
         )
     has_ch = arr.ndim >= 2 and arr.shape[-1] in (3, 4)
     rgb = arr[..., :3] if has_ch else arr
-    blown = np.any(rgb > max_val, axis=-1) if has_ch else (rgb > max_val)
+    blown = np.any(rgb > max_val_f, axis=-1) if has_ch else (rgb > max_val_f)
     total, blown_n = int(blown.size), int(np.sum(blown))
     return _result(
-        blown_n == 0, int(np.max(rgb)), int(max_val),
+        blown_n == 0, int(np.max(rgb)), int(max_val_f),
         blown_pixels=blown_n, total_pixels=total, blown_fraction=float(blown_n / total) if total else 0.0,
         scope="clay_captures_only", capture_kind="clay",
     )

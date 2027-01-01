@@ -390,31 +390,47 @@ def build_chorus_masks(
 ):
     """Build all 10 per-osteoderm Chorus Layer 0 PBR masks matching tools/blender/kits/chorus/stack.py."""
     _need_np()
-    # Compute intermediate masks in float64 for NumPy 1.26 / 2.x (NEP 50) cross-version bit parity.
-    u = np.clip(np.asarray(local_u, dtype=np.float64).ravel(), 0.0, 1.0)
-    v = np.clip(np.asarray(local_v, dtype=np.float64).ravel(), -1.0, 1.0)
-    ids = np.asarray(osteoderm_ids, dtype=np.int32).ravel()
-    m = len(u)
-    if len(v) != m or len(ids) != m:
+    # Validate all inputs for finiteness BEFORE clipping or uint8 casting so NaN/Inf is never hidden.
+    seam_width_f = float(seam_width)
+    if not np.isfinite(seam_width_f) or seam_width_f <= 0.0:
+        raise ValueError(f"build_chorus_masks: seam_width must be finite and > 0, got {seam_width!r}")
+    raw_u = np.asarray(local_u, dtype=np.float64).ravel()
+    raw_v = np.asarray(local_v, dtype=np.float64).ravel()
+    if not np.all(np.isfinite(raw_u)):
+        raise ValueError("build_chorus_masks: local_u contains non-finite (NaN/Inf) values")
+    if not np.all(np.isfinite(raw_v)):
+        raise ValueError("build_chorus_masks: local_v contains non-finite (NaN/Inf) values")
+    raw_ids = np.asarray(osteoderm_ids).ravel()
+    if np.issubdtype(raw_ids.dtype, np.bool_) or (raw_ids.size > 0 and not np.issubdtype(raw_ids.dtype, np.integer)):
+        raise ValueError(f"build_chorus_masks: osteoderm_ids must be integers, got dtype {raw_ids.dtype}")
+    ids = raw_ids.astype(np.int32, copy=False)
+    m = len(raw_u)
+    if len(raw_v) != m or len(ids) != m:
         raise ValueError("local_u, local_v, and osteoderm_ids must have equal length")
 
-    def _opt_mask(val, default):
+    # Compute intermediate masks in float64 for NumPy 1.26 / 2.x (NEP 50) cross-version bit parity.
+    u = np.clip(raw_u, 0.0, 1.0)
+    v = np.clip(raw_v, -1.0, 1.0)
+
+    def _opt_mask(val, default, label):
         if val is None:
             return default
         arr = np.broadcast_to(np.asarray(val, dtype=np.float64), (m,)).copy()
+        if not np.all(np.isfinite(arr)):
+            raise ValueError(f"build_chorus_masks: {label} contains non-finite (NaN/Inf) values")
         return np.clip(arr, 0.0, 1.0)
 
-    plate = (ids >= 0).astype(np.float64) if plate_mask is None else _opt_mask(plate_mask, None)
-    pore = _opt_mask(pore_mask, np.zeros(m, dtype=np.float64))
+    plate = (ids >= 0).astype(np.float64) if plate_mask is None else _opt_mask(plate_mask, None, "plate_mask")
+    pore = _opt_mask(pore_mask, np.zeros(m, dtype=np.float64), "pore_mask")
     keel = np.exp(-((v / 0.35) ** 2)) * np.clip(u / 0.30, 0.0, 1.0)
     ridge = np.clip(np.maximum(keel, 0.85 * _smoothstep(0.84, 0.99, u)) * plate, 0.0, 1.0)
-    root_trough = 1.0 - _smoothstep(0.0, seam_width, u)
-    edge_trough = _smoothstep(1.0 - seam_width, 1.0, np.abs(v))
+    root_trough = 1.0 - _smoothstep(0.0, seam_width_f, u)
+    edge_trough = _smoothstep(1.0 - seam_width_f, 1.0, np.abs(v))
     seam = np.clip(np.maximum(root_trough, 0.70 * edge_trough) * plate + (1.0 - plate) * 0.15, 0.0, 1.0)
     damp = np.clip(0.12 + 0.78 * np.maximum(seam, pore), 0.0, 1.0)
-    bio = _opt_mask(bio_mask, np.zeros(m, dtype=np.float64))
-    sac_skin = _opt_mask(sac_skin_mask, np.zeros(m, dtype=np.float64))
-    sac_mouth = _opt_mask(sac_mouth_mask, np.zeros(m, dtype=np.float64))
+    bio = _opt_mask(bio_mask, np.zeros(m, dtype=np.float64), "bio_mask")
+    sac_skin = _opt_mask(sac_skin_mask, np.zeros(m, dtype=np.float64), "sac_skin_mask")
+    sac_mouth = _opt_mask(sac_mouth_mask, np.zeros(m, dtype=np.float64), "sac_mouth_mask")
 
     raw = {
         "scute_progress": u.astype(np.float32),
@@ -428,6 +444,9 @@ def build_chorus_masks(
         "scute_sac_skin": sac_skin.astype(np.float32),
         "scute_sac_mouth": sac_mouth.astype(np.float32),
     }
+    for k, arr in raw.items():
+        if not np.all(np.isfinite(arr)):
+            raise ValueError(f"build_chorus_masks: computed mask {k!r} contains non-finite values")
     if not pack_u8:
         return raw
     return {k: np.round(np.clip(arr.astype(np.float64), 0.0, 1.0) * 255.0).astype(np.uint8) for k, arr in raw.items()}
@@ -449,18 +468,37 @@ def unpack_chorus_masks(packed):
 def check_chorus_translation_invariance(V, plate_builder, *, deltas=(0.37, -0.73), tol=1e-4, keys=CHORUS_MASK_KEYS):
     """Slide a Chorus plate along X by delta, rebuild via plate_builder, and verify local fields do not change."""
     _need_np()
+    tol_f = float(tol)
+    if not np.isfinite(tol_f) or tol_f < 0.0:
+        raise ValueError(f"check_chorus_translation_invariance: tol must be finite and >= 0, got {tol!r}")
     pts = np.asarray(V, dtype=np.float64).reshape(-1, 3)
+    if not np.all(np.isfinite(pts)):
+        raise ValueError("check_chorus_translation_invariance: V contains non-finite (NaN/Inf) coordinates")
     if len(pts) == 0:
-        return {"ok": True, "metric": 0.0, "limit": float(tol), "details": {"shifted_keys": []}}
+        return {"ok": True, "metric": 0.0, "limit": tol_f, "details": {"shifted_keys": []}}
     base = unpack_chorus_masks(plate_builder(pts.copy()))
     missing = [k for k in keys if k not in base]
     if missing:
         return {
-            "ok": False, "metric": float("inf"), "limit": float(tol),
+            "ok": False, "metric": float("inf"), "limit": tol_f,
             "details": {"errors": [f"plate_builder missing required mask {k}" for k in missing]},
+        }
+    non_finite_base = [
+        k for k in keys if not np.all(np.isfinite(np.asarray(base[k], dtype=np.float64)))
+    ]
+    if non_finite_base:
+        return {
+            "ok": False, "metric": float("inf"), "limit": tol_f,
+            "details": {
+                "deltas": list(deltas),
+                "shifted_keys": sorted(non_finite_base),
+                "non_finite_keys": sorted(non_finite_base),
+                "errors": [f"baseline mask {k} contains non-finite values" for k in sorted(non_finite_base)],
+            },
         }
     max_diff = 0.0
     shifted = {}
+    non_finite = set()
     for dx in deltas:
         moved_pts = pts.copy()
         moved_pts[:, 0] += float(dx)
@@ -470,16 +508,36 @@ def check_chorus_translation_invariance(V, plate_builder, *, deltas=(0.37, -0.73
                 shifted[k] = float("inf")
                 max_diff = float("inf")
                 continue
-            d = float(np.max(np.abs(np.asarray(moved[k], dtype=np.float64) - np.asarray(base[k], dtype=np.float64))))
+            a_base = np.asarray(base[k], dtype=np.float64)
+            a_moved = np.asarray(moved[k], dtype=np.float64)
+            if a_moved.shape != a_base.shape:
+                shifted[k] = float("inf")
+                max_diff = float("inf")
+                continue
+            if not np.all(np.isfinite(a_moved)):
+                non_finite.add(k)
+                shifted[k] = float("inf")
+                max_diff = float("inf")
+                continue
+            d = float(np.max(np.abs(a_moved - a_base)))
+            if not np.isfinite(d):
+                non_finite.add(k)
+                shifted[k] = float("inf")
+                max_diff = float("inf")
+                continue
             if d > max_diff:
                 max_diff = d
-            if d > tol:
+            if d > tol_f:
                 shifted[k] = max(shifted.get(k, 0.0), d)
+    details = {"deltas": list(deltas), "shifted_keys": sorted(shifted.keys()), "key_max_diffs": shifted}
+    if non_finite:
+        details["non_finite_keys"] = sorted(non_finite)
+        details["errors"] = [f"moved mask {k} contains non-finite values" for k in sorted(non_finite)]
     return {
-        "ok": len(shifted) == 0 and max_diff <= tol,
+        "ok": len(shifted) == 0 and len(non_finite) == 0 and np.isfinite(max_diff) and max_diff <= tol_f,
         "metric": float(max_diff),
-        "limit": float(tol),
-        "details": {"deltas": list(deltas), "shifted_keys": sorted(shifted.keys()), "key_max_diffs": shifted},
+        "limit": tol_f,
+        "details": details,
     }
 
 
