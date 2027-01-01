@@ -872,5 +872,34 @@
 "wep_sunward_pd_1.ogg",
 "wep_sunward_pd_2.ogg",
 "wep_sunward_pd_3.ogg"
+],
+"pd_release_directorate_2c": [
+"mer_pd_2c_t1.ogg",
+"mer_pd_2c_t2.ogg",
+"mer_pd_2c_t3.ogg",
+"mer_pd_2c_t4.ogg"
+],
+"pd_release_hullbreaker_2c": [
+"ash_pd_2c_t1.ogg",
+"ash_pd_2c_t2.ogg",
+"ash_pd_2c_t3.ogg",
+"ash_pd_2c_t4.ogg"
+],
+"pd_release_chorus_2c": [
+"cho_pd_2c_t1.ogg",
+"cho_pd_2c_t2.ogg",
+"cho_pd_2c_t3.ogg",
+"cho_pd_2c_t4.ogg"
+],
+"pd_release_glasswright_2c": [
+"gla_pd_2c_t1.ogg",
+"gla_pd_2c_t2.ogg",
+"gla_pd_2c_t3.ogg",
+"gla_pd_2c_t4.ogg"
+],
+"pd_release_eclipse_2c": [
+"ecl_pd_2c_t1.ogg",
+"ecl_pd_2c_t2.ogg",
+"ecl_pd_2c_t3.ogg"
 ]
 }

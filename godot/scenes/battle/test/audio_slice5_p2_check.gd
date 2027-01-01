@@ -94,7 +94,7 @@ func _run() -> void:
 	b.sfx.free()
 	b.get_parent().free()
 	await _dark_ships()
-	await _sunward_pd_intercepts()
+	await _passive_pd_intercepts()
 	_check(finished == SECTIONS, "every section ran to its end (%d of %d)" % [finished, SECTIONS])
 	print("audio_slice5_p2_check: %s" % ("PASS" if failures == 0 else "FAIL (%d)" % failures))
 	quit(1 if failures else 0)
@@ -385,9 +385,9 @@ func _dark_ships() -> void:
 	finished += 1
 
 
-# ---------------------------------------------------------------- 4 (Issue 5329: P5-03 Sunward passive escort PD)
+# ---------------------------------------------------------------- 4 (Issues 5329/5336: 6-faction passive escort PD)
 
-func _sunward_pd_intercepts() -> void:
+func _passive_pd_intercepts() -> void:
 	var b := Bare.new()
 	root.add_child(b)
 	b.V = {"round": 1, "units": []}
@@ -404,16 +404,25 @@ func _sunward_pd_intercepts() -> void:
 	fx.pd_intercept_fired.connect(b._on_pd_intercept_fired)
 	var heard: Array[Dictionary] = []
 	b.sfx.cue_started.connect(func(cue: String, o: Dictionary) -> void:
-		heard.append({"cue": cue, "gap_key": str(o.get("gap_key", "")), "pos": o.get("pos"), "t": fx.now}))
-	var add_ship := func(id: String, fac: String, at: Vector3, hp := 40.0, dead_vu := false, dead_fx := false, in_vu := true) -> void:
+		var streams: Array = []
+		var voices: Array = b.sfx.by_cue.get(cue, [])
+		if not voices.is_empty():
+			var last_v: Dictionary = voices[voices.size() - 1]
+			for p in (last_v["players"] as Array):
+				streams.append(p.stream)
+		heard.append({"cue": cue, "gap_key": str(o.get("gap_key", "")), "variant": str(o.get("variant", "")),
+			"pos": o.get("pos"), "t": fx.now, "streams": streams}))
+	var add_ship := func(id: String, fac: String, at: Vector3, hp := 40.0, dead_vu := false, dead_fx := false, in_vu := true, fled_vu := false, vu_fac := "") -> void:
 		var sv := _hull(b, at, 14.0)
 		var box := BoxMesh.new()
 		box.size = Vector3(14.0, 2.5, 4.2)
 		(sv.meshes[0] as MeshInstance3D).mesh = box
 		b.views[id] = sv
 		if in_vu:
-			b.VU[id] = {"id": id, "name": id, "side": "enemy" if fac == "hullbreakers" else "player", "fac": fac,
-				"cls": "Frigate", "size": 0.7, "squadron": false, "flagship": false, "hp": hp, "maxHp": 40.0, "dead": dead_vu}
+			var rec_fac: String = fac if vu_fac == "" else ("" if vu_fac == "__EMPTY__" else vu_fac)
+			b.VU[id] = {"id": id, "name": id, "side": "enemy" if id == "raider" else "player", "fac": rec_fac,
+				"cls": "Frigate", "size": 0.7, "squadron": false, "flagship": false, "hp": hp, "maxHp": 40.0,
+				"dead": dead_vu, "fled": fled_vu}
 		var info := {"cls": "Frigate", "size": 0.7, "meshes": sv.meshes, "shielded": false}
 		if in_vu:
 			info["faction"] = fac
@@ -425,8 +434,16 @@ func _sunward_pd_intercepts() -> void:
 	add_ship.call("sun1", "sunward", Vector3(35.0, 0.0, 22.0))
 	add_ship.call("sun2", "sunward", Vector3(35.0, 0.0, -22.0))
 	add_ship.call("merid", "meridian", Vector3(35.0, 0.0, 44.0))
+	add_ship.call("ash1", "hullbreakers", Vector3(45.0, 0.0, 22.0))
+	add_ship.call("cho1", "chorus", Vector3(45.0, 0.0, -22.0))
+	add_ship.call("gla1", "glasswrights", Vector3(25.0, 0.0, 22.0))
+	add_ship.call("ecl1", "eclipse", Vector3(25.0, 0.0, -22.0))
+	add_ship.call("ecl_stem", "eclipse", Vector3(25.0, 0.0, 44.0), 40.0, false, false, true, false, "deathless")
 	add_ship.call("dead_fx", "sunward", Vector3(35.0, 0.0, -44.0), 0.0, true, true)
-	add_ship.call("dead_vu", "sunward", Vector3(35.0, 0.0, -66.0), 0.0, true, false)
+	add_ship.call("dead_vu", "meridian", Vector3(35.0, 0.0, -66.0), 0.0, true, false)
+	add_ship.call("fled_vu", "chorus", Vector3(45.0, 0.0, -44.0), 40.0, false, false, true, true)
+	add_ship.call("zero_hp", "eclipse", Vector3(25.0, 0.0, -44.0), 0.0, false, false, true, false)
+	add_ship.call("no_fac", "sunward", Vector3(45.0, 0.0, 44.0), 40.0, false, false, true, false, "__EMPTY__")
 	add_ship.call("ghost", "sunward", Vector3(35.0, 0.0, 66.0), 40.0, false, false, false)
 
 	var run_volley := func(kind: String, wid: String, shots: Array, pd_by_shot: Dictionary, pd := 0, full_puffs := false) -> Dictionary:
@@ -453,21 +470,56 @@ func _sunward_pd_intercepts() -> void:
 			"intercepts": heard.filter(func(x: Dictionary) -> bool: return str(x["cue"]) == "evt_torp_intercept"),
 		}
 
-	# 1-defender intercept across 2 intercepted shots: once-per-defender release + intact evt_torp_intercept endpoint.
-	var r1: Dictionary = run_volley.call("torp", "htorp", [false, false], {0: "sun1", 1: "sun1"}, 2)
-	var pd1: Array = r1["pd"]
-	var int1: Array = r1["intercepts"]
-	_check(pd1.size() == 1 and str(pd1[0]["gap_key"]) == "sun1" and (pd1[0]["pos"] as Vector3).is_finite()
-		and not int1.is_empty() and float(pd1[0]["t"]) <= float(int1[0]["t"]),
-		"5329 1 Sunward defender plays 1 pd_spark_release at/before evt_torp_intercept (pd=%d, int=%d)" % [pd1.size(), int1.size()])
+	# All 6 factions (plus legacy stem in VU): 1 defender across 2 intercepted rocket shots plays 1 faction-routed
+	# pd_spark_release at/before evt_torp_intercept using exclusively that faction's clip set.
+	var faction_cases: Array = [
+		["sun1", "sunward", "voidsworn", "wep_sunward_pd"],
+		["merid", "meridian", "hegemony", "pd_release_directorate_2c"],
+		["ash1", "hullbreakers", "corsair", "pd_release_hullbreaker_2c"],
+		["cho1", "chorus", "chorus", "pd_release_chorus_2c"],
+		["gla1", "glasswrights", "ithar", "pd_release_glasswright_2c"],
+		["ecl1", "eclipse", "deathless", "pd_release_eclipse_2c"],
+		["ecl_stem", "deathless", "deathless", "pd_release_eclipse_2c"],
+	]
+	for spec_v in faction_cases:
+		var spec: Array = spec_v
+		var def_id: String = str(spec[0])
+		var fac: String = str(spec[1])
+		var stem: String = str(spec[2])
+		var clip_set: String = str(spec[3])
+		var rf: Dictionary = run_volley.call("torp", "htorp", [false, false], {0: def_id, 1: def_id}, 2)
+		var pdf: Array = rf["pd"]
+		var intf: Array = rf["intercepts"]
+		var streams_f: Array = (pdf[0] as Dictionary).get("streams", []) if pdf.size() == 1 else []
+		var expected_takes: Array = b.sfx.clips.get(clip_set, [])
+		_check(pdf.size() == 1 and str(pdf[0]["gap_key"]) == def_id and str(pdf[0]["variant"]) == stem
+			and (pdf[0]["pos"] as Vector3).is_finite() and streams_f.size() == 1 and expected_takes.has(streams_f[0])
+			and not intf.is_empty() and float(pdf[0]["t"]) <= float(intf[0]["t"]),
+			"5336 %s defender (%s) plays 1 %s pd_spark_release from %s at/before evt_torp_intercept (pd=%d, int=%d)" % [
+				fac, def_id, stem, clip_set, pdf.size(), intf.size()])
 
-	# 2-defender intercept: 2 distinct releases with distinct defender IDs.
+	# 2-defender intercepts: same-faction (Sunward x2) and cross-faction (Meridian + Eclipse) play 2 distinct releases.
 	var r2: Dictionary = run_volley.call("torp", "htorp", [false, false], {0: "sun1", 1: "sun2"}, 2)
 	var pd2: Array = r2["pd"]
 	var keys2: Array = pd2.map(func(x: Dictionary) -> String: return str(x["gap_key"]))
 	keys2.sort()
 	_check(pd2.size() == 2 and keys2 == ["sun1", "sun2"] and not (r2["intercepts"] as Array).is_empty(),
 		"5329 2 Sunward defenders play 2 distinct pd_spark_release cues (%s)" % str(keys2))
+
+	var r2m: Dictionary = run_volley.call("torp", "htorp", [false, false], {0: "merid", 1: "ecl1"}, 2)
+	var pd2m: Array = r2m["pd"]
+	var by_key: Dictionary = {}
+	for ev in pd2m:
+		by_key[str((ev as Dictionary)["gap_key"])] = ev
+	var mer_ev: Dictionary = by_key.get("merid", {})
+	var ecl_ev: Dictionary = by_key.get("ecl1", {})
+	var mer_st: Array = mer_ev.get("streams", [])
+	var ecl_st: Array = ecl_ev.get("streams", [])
+	_check(pd2m.size() == 2 and str(mer_ev.get("variant", "")) == "hegemony" and str(ecl_ev.get("variant", "")) == "deathless"
+		and mer_st.size() == 1 and (b.sfx.clips.get("pd_release_directorate_2c", []) as Array).has(mer_st[0])
+		and ecl_st.size() == 1 and (b.sfx.clips.get("pd_release_eclipse_2c", []) as Array).has(ecl_st[0])
+		and not (r2m["intercepts"] as Array).is_empty(),
+		"5336 2 mixed-faction defenders (merid + ecl1) play 2 distinct faction-routed pd_spark_release cues")
 
 	# Screen-only / empty-ID stops: 0 releases, intact endpoint.
 	var r3a: Dictionary = run_volley.call("torp", "htorp", [false], {}, 1)
@@ -476,27 +528,43 @@ func _sunward_pd_intercepts() -> void:
 		and (r3b["pd"] as Array).is_empty() and not (r3b["intercepts"] as Array).is_empty(),
 		"5329 screen-only / empty-ID stops play 0 pd_spark_release while keeping evt_torp_intercept")
 
-	# Negatives: non-Sunward, absent-from-VU (no fx_ship default-to-Sunward fallback), dead (FX & VU), zero puff budget,
-	# non-rocket torpedo, active flak, craft death (fx.pd_flak), and stale generation.
-	var r_merid: Dictionary = run_volley.call("torp", "htorp", [false], {0: "merid"}, 1)
+	# Negatives: absent-from-VU, dead (FX & VU), fled, hp<=0, empty fac, zero puff budget,
+	# non-rocket torpedo, active flak, invalid pos/time/id, craft death (fx.pd_flak), and stale generation.
 	var r_ghost: Dictionary = run_volley.call("torp", "htorp", [false], {0: "ghost"}, 1)
 	var r_dead_fx: Dictionary = run_volley.call("torp", "htorp", [false], {0: "dead_fx"}, 1)
 	var r_dead_vu: Dictionary = run_volley.call("torp", "htorp", [false], {0: "dead_vu"}, 1)
-	var r_budget: Dictionary = run_volley.call("torp", "htorp", [false], {0: "sun1"}, 1, true)
-	var r_star: Dictionary = run_volley.call("torp", "startorp", [false], {0: "sun1"}, 1)
+	var r_fled: Dictionary = run_volley.call("torp", "htorp", [false], {0: "fled_vu"}, 1)
+	var r_zero_hp: Dictionary = run_volley.call("torp", "htorp", [false], {0: "zero_hp"}, 1)
+	var r_no_fac: Dictionary = run_volley.call("torp", "htorp", [false], {0: "no_fac"}, 1)
+	var r_budget: Dictionary = run_volley.call("torp", "htorp", [false], {0: "merid"}, 1, true)
+	var r_star: Dictionary = run_volley.call("torp", "startorp", [false], {0: "gla1"}, 1)
 	var r_flak: Dictionary = run_volley.call("flak", "flak", [false, false], {}, 0)
-	_check((r_merid["pd"] as Array).is_empty() and (r_ghost["pd"] as Array).is_empty()
-		and (r_dead_fx["pd"] as Array).is_empty() and (r_dead_vu["pd"] as Array).is_empty()
+	_check((r_ghost["pd"] as Array).is_empty() and (r_dead_fx["pd"] as Array).is_empty()
+		and (r_dead_vu["pd"] as Array).is_empty() and (r_fled["pd"] as Array).is_empty()
+		and (r_zero_hp["pd"] as Array).is_empty() and (r_no_fac["pd"] as Array).is_empty()
 		and (r_budget["pd"] as Array).is_empty() and (r_star["pd"] as Array).is_empty()
 		and (r_flak["pd"] as Array).is_empty(),
-		"5329 non-Sunward, absent-VU, dead, zero-puff-budget, non-rocket and active-flak produce 0 pd_spark_release")
+		"5336 absent-VU, dead, fled, hp<=0, empty-fac, zero-puff-budget, non-rocket and active-flak produce 0 pd_spark_release")
 
-	# Craft-death PD call path (battle.gd:6977 calls gfx.pd_flak directly): 0 releases.
+	# Direct guard checks: empty defender_id, non-finite muzzle, non-finite release_at.
+	b.sfx.stop_all()
+	heard.clear()
+	fx._later.clear()
+	b._on_pd_intercept_fired("", Vector3.ZERO, fx.now)
+	b._on_pd_intercept_fired("merid", Vector3(NAN, 0.0, 0.0), fx.now)
+	b._on_pd_intercept_fired("merid", Vector3.INF, fx.now)
+	b._on_pd_intercept_fired("merid", Vector3.ZERO, NAN)
+	b._on_pd_intercept_fired("merid", Vector3.ZERO, INF)
+	fx.step(0.05)
+	_check(heard.filter(func(x: Dictionary) -> bool: return str(x["cue"]) == "pd_spark_release").is_empty(),
+		"5336 empty defender_id or non-finite muzzle/release_at produces 0 pd_spark_release")
+
+	# Craft-death PD call path (battle.gd calls gfx.pd_flak directly): 0 releases.
 	b.sfx.stop_all()
 	heard.clear()
 	fx._later.clear()
 	fx.dstate["pd_puff_ends"] = []
-	fx.pd_flak("sun1", Vector3.ZERO)
+	fx.pd_flak("merid", Vector3.ZERO)
 	fx.step(0.05)
 	fx.step(0.05)
 	_check(heard.filter(func(x: Dictionary) -> bool: return str(x["cue"]) == "pd_spark_release").is_empty(),
@@ -511,7 +579,7 @@ func _sunward_pd_intercepts() -> void:
 	fx.dstate["proj"] = []
 	fx.dstate["pd_puff_ends"] = []
 	var r_stale: Dictionary = fx.volley("raider", "torp", "target", {
-		"weapon_id": "htorp", "shots": [false], "hits": [], "quad": 0, "pd": 1, "pd_by_shot": {0: "sun1"},
+		"weapon_id": "htorp", "shots": [false], "hits": [], "quad": 0, "pd": 1, "pd_by_shot": {0: "merid"},
 	})
 	b._audio_gen += 1
 	var stale_end: float = fx.now + maxf(float(r_stale.get("done", 0.0)), 1.2) + 0.25

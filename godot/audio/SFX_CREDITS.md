@@ -156,3 +156,13 @@ Sunward passive escort point-defense (issue 5329, P5-03, Dec 31 2026): `wep_sunw
 `sun_pd_r2_t4` (28 credits charged), approved by Ryan (`P503-1A-AND-ELEVENLABS-SFX-ALL-IN-2C-LOCKED`). The 4 takes are
 mastered to 44.1 kHz mono Ogg Vorbis (`<= -1.0 dBTP`). `evt_torp_intercept_f2_0.ogg` and `wep_flak_airburst` remain
 untouched.
+
+Five-faction passive escort point-defense parity (issue 5336, SFX-2C-SLICE3B, Dec 31 2026): 19 takes across 5 rotating
+clip sets wired as `replace: true` variants on `pd_spark_release` (`pd_release_directorate_2c` from `mer_pd_2c_t1.ogg` to
+`t4.ogg` for `hegemony`, `pd_release_hullbreaker_2c` from `ash_pd_2c_t1.ogg` to `t4.ogg` for `corsair`,
+`pd_release_chorus_2c` from `cho_pd_2c_t1.ogg` to `t4.ogg` for `chorus`, `pd_release_glasswright_2c` from
+`gla_pd_2c_t1.ogg` to `t4.ogg` for `ithar`, and `pd_release_eclipse_2c` from `ecl_pd_2c_t1.ogg` to `t3.ogg` for
+`deathless`) were generated with ElevenLabs (`eleven_text_to_sound_v3`, paid-account commercial SFX terms, no attribution
+required) and approved by Ryan (`RYAN_DECISION: ELEVENLABS-85-ROLES-1A-APPROVED-AND-LYRIA4-SHORT-PROMPTS`). All 19 takes
+are mastered to 44.1 kHz mono Ogg Vorbis (`<= -1.0 dBTP`, onset `<= 0.07 ms`). Base `wep_sunward_pd_0.ogg` to
+`wep_sunward_pd_3.ogg`, `evt_torp_intercept_f2_0.ogg`, and `wep_flak_airburst` remain untouched.
