@@ -337,8 +337,8 @@ if (duet) {
     ['fx-only', ['godot/fx/fx_weapons.gd'], false, s => tools.every(r => s.includes(r)) && !s.includes('naming_lint_game')],
     ['tables', ['godot/rules/data/tables.json'], true, s => tools.every(r => s.includes(r))],
     ['tools/pc', ['tools/pc/runner.ps1'], false, s => !tools.some(r => s.includes(r))],
-    ['workflow', ['.github/workflows/checks.yml', 'godot/fx/fx.gd'], true, s => s.join() === sel.BROWSER_ROWS.join()],
-    ['browser rules', ['core.js'], false, s => !sel.BROWSER_ROWS.some(r => s.includes(r))],
+    ['workflow', ['.github/workflows/checks.yml', 'godot/fx/fx.gd'], true, s => s.length === 0],
+    ['browser rules', ['core.js'], false, s => !s.includes('naming_lint_game')],
   ];
   for (const [what, paths, rules, rows] of fixtures) {
     const got = sel.select(paths);
@@ -347,8 +347,9 @@ if (duet) {
   }
   const { buildChecks, selectionSkips } = require('./run_all_checks');
   const rows = buildChecks();
-  for (const row of sel.BROWSER_ROWS) assert.ok(rows.some(r => r.name === row && !r.gate), row);
-  assert.equal(selectionSkips(rows, sel.BROWSER_ROWS.join()).size, sel.BROWSER_ROWS.length);
+  const selectable = sel.ROW_GROUPS.flatMap(g => g.rows);
+  for (const row of selectable) assert.ok(rows.some(r => r.name === row && !r.gate), row);
+  assert.equal(selectionSkips(rows, selectable.join()).size, selectable.length);
 }
 
 // Issue 2755 (Artoo on PR 2783): the late-PR gate step runs only when the changes job passed, so a failed planner is

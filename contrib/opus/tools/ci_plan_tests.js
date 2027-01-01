@@ -10,7 +10,7 @@ const { JOBS, BATCH_ON, BATCH_MAX, TIER_2_MAX, batchIn, checkPlan, gameChecks, m
 const { isDoc } = require('../../../tools/ci/docs_only');
 const { buildChecks, standingShards, selectionSkips, LINUX_CI_WINDOWS_HARNESS_SKIPS } = require('./run_all_checks');
 const { prepareTexts, runBlock } = require('./workflow_patch_fixture');
-const { BROWSER_ROWS, ROW_GROUPS, checksForShard } = require('../../../tools/ci/select_checks');
+const { ROW_GROUPS, checksForShard } = require('../../../tools/ci/select_checks');
 const { listText } = require('../../../tools/ci/godot_registry');
 
 const root = path.resolve(__dirname, '../../..');
@@ -23,7 +23,6 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-plan-2787-'));
 const allShards = '[1,2,3,4,5,6,7,8]';
 // fast_selection_test pins the exact ordered inventory independently of both CLIs.
 const skippedExcept = (...running) => ROW_GROUPS.filter(g => !running.includes(g.what)).flatMap(g => g.rows).join(',');
-const browserRows = BROWSER_ROWS.join(',');
 const python = process.platform === 'win32' ? 'python' : 'python3';
 const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git/bin/bash.exe') : 'bash';
 const hashScript = 'tools/recipe/sheet_fixture_hash.py';
@@ -82,7 +81,7 @@ function samples() {
       run_standing: 'true', run_parity: String(rules), run_rules_safety: String(rules), run_game: String(game),
       run_a16: String(a16), require_fresh_a16: String(label === 'kit'),
       run_campaign_reads: String(game && !rules), game_mode: mode, game_shards: shards,
-      game_core_shard: String(core), game_shard_count: String(mode.startsWith('area:') ? JSON.parse(shards).length : 8), skip_rows: skip + ',' + browserRows,
+      game_core_shard: String(core), game_shard_count: String(mode.startsWith('area:') ? JSON.parse(shards).length : 8), skip_rows: skip,
     }, label);
     console.log(`PASS ${label}: standing=${actual.run_standing} parity=${actual.run_parity} safety=${actual.run_rules_safety} ` +
       `game=${actual.run_game} a16=${actual.run_a16} reads=${actual.run_campaign_reads} shards=${shards} core=${core} skip_rows=${skip}`);
@@ -92,8 +91,6 @@ function samples() {
   assert.equal(forced.game_shards, allShards);
   assert.equal(forced.run_parity, 'false', 'override forces all game shards, not unrelated rules jobs');
   assert.equal(forced.run_a16, 'false', 'full game shards alone do not force A16');
-  const browser = runPlan(['--sample', write('paths', 'battle.js\n')]).values;
-  assert.ok(!browser.skip_rows.split(',').some(row => BROWSER_ROWS.includes(row)));
   const docs = runPlan(['--sample', write('paths', 'docs/notes.md\n')], { env: { CI_PREPARE: '1' } }).values;
   assert.equal(docs.run_prepare, 'true', 'docs-only branch still needs the source tree');
   assert.equal(docs.run_godot_prepare, 'false', 'docs-only branch does not need a Godot import');
@@ -197,7 +194,7 @@ function toolPlans() {
     for (const row of checks.filter(c => c.gate)) assert.ok(!skipped.has(row.name), row.name);
   }
   const scars = plan(['godot/portraits/nemesis/scars/scars.json']).skip_rows.split(',');
-  assert.ok(scars.includes('r1_tests') && !scars.includes('nemesis_122_tests') && !scars.includes('naming_lint_game'));
+  assert.ok(scars.includes('ship_job_tests') && !scars.includes('nemesis_122_tests') && !scars.includes('naming_lint_game'));
   console.log('PASS tool plans, Godot exceptions, scar coverage and docs standing budget');
 }
 
@@ -397,7 +394,7 @@ function mainPushes({ pin, pushes, batch, six, mainDocs, mainRules, mainA16, mai
   const plan = (sha, runs, extra = {}) => runChanges({ ...mainEnv, CI_PREPARE: '1', GITHUB_SHA: sha, ...runs, ...extra });
   const planned = (sha, green, extra) => plan(sha, greenAt(green), extra).values;
   const shape = p => [p.run_standing, p.run_game, p.run_a16, p.run_parity, p.run_rules_safety, p.run_godot_prepare, p.game_mode, p.game_shards, p.skip_rows];
-  const slim = (...groups) => skippedExcept(...groups) + ',' + browserRows;
+  const slim = (...groups) => skippedExcept(...groups);
   const t = 'true', f = 'false';
   for (const [file, ...want] of [
     ['docs/notes.md', t, f, f, f, f, f, 'none', '[]', slim('retired_names_lint')],
@@ -407,7 +404,7 @@ function mainPushes({ pin, pushes, batch, six, mainDocs, mainRules, mainA16, mai
     ['godot/audio/cues.json', t, t, f, f, f, t, 'area:4', '[1]', slim('naming lint')],
     ['godot/ui/battle/hud.gd', t, t, f, f, f, t, 'area:2,6', '[1,2,3,4,5]', slim('GPU slots', 'naming lint')],
     ['godot/rules/rules.gd', t, t, f, t, t, t, 'full', allShards, slim('GPU slots', 'ship export tests', 'ship job tests', 'naming lint')],
-    ['tools/ci/plan.js', t, t, t, t, t, t, 'full', allShards, browserRows],
+    ['tools/ci/plan.js', t, t, t, t, t, t, 'full', allShards, ''],
   ]) {
     land(pushes[file]);
     assert.deepEqual(shape(planned(pushes[file], pin)), want, 'main push of ' + file);
@@ -822,7 +819,7 @@ cp.execFileSync = (command, ...args) => command === 'gh' ? ${JSON.stringify(JSON
     assert.equal(full.pr_head_sha, changed);
     assert.equal(full.run_game, 'true');
     assert.equal(full.game_shards, allShards, 'the candidate CI edit must trigger full checks');
-    assert.equal(full.skip_rows, browserRows);
+    assert.equal(full.skip_rows, '');
     const runVerify = (results, status = 0) => runPlan(['--verify'], { cwd: tmp, script: verifyScript, status,
       env: { ...changedEnv, RESULTS: JSON.stringify(results) } }).log;
     const complete = resultsFor(full);

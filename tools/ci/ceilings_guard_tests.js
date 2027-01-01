@@ -29,7 +29,7 @@ function fixtures() {
     [laws]: "const RAW_SCREENS = new Set(['a.gd']);\nconst SIGNALS = { 'b.gd': 'pressed' };",
     [big]: JSON.stringify({ limitBytes: 20, exemptPrefixes: ['art/'], files: { 'a.png': 50 } }),
     [fx]: JSON.stringify([{ file: 'a.gd', function: 'draw', shapes: { noise: 3 } }]),
-    [checks]: JSON.stringify({ checksCeiling: 4, namingHardHits: 0, knownFindingsFailures: ['A'] }),
+    [checks]: JSON.stringify({ namingHardHits: 2 }),
   };
   try {
     git('init', '-q', '-b', 'main');
@@ -76,9 +76,11 @@ function fixtures() {
       [fx, ':3', ':2'],
       [fx, ':3', ':4', 'noise'],
       [fx, 'draw', 'paint', 'paint'],
-      [checks, ':4', ':5', 'checksCeiling'],
-      [checks, '"checksCeiling":4,', '', 'invalid ceiling checksCeiling'],
-      [checks, '"A"', '"B"', 'knownFindingsFailures'],
+      [checks, ':2', ':1'],
+      [checks, ':2', ':3', 'namingHardHits'],
+      [checks, '"namingHardHits":2', '', 'invalid ceiling namingHardHits'],
+      [checks, ':2', ':"2"', 'invalid ceiling namingHardHits'],
+      [checks, ':2', ':-1', 'invalid ceiling namingHardHits'],
     ]) {
       assert.ok(seed[file].includes(before));
       write(file, seed[file].replace(before, after));

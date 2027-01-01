@@ -81,10 +81,8 @@ const WANT = {
   t529_roles_strike: 'matriarch:B:0:0', t529_roles_screen: 'razormaw:B:0:0', t529_roles_mend: 'mending:B:0:0', t529_roles_change: 'voice:B:0:0',
   t529_spawned: 'matriarch:A:1:1', t529_nostop: 'matriarch:cap:1', t529_scent: 'razormaw:A:1:1'
 };
-// Issue 361: one dated waiting list for the whole tree lane, shared with tree_table_walk_test.js.
-// This check only enforces the other half: a row on that list must have no TREE_FX entry.
-const { WAITING } = require('./tree_table_walk_test.js');
-const INERT = Object.keys(WAITING);
+// Issue 5357: tree_table_walk_test.js was retired with the frozen browser suite; no waiting rows remain.
+const INERT = [];
 let bad = 0;
 const scen = saved.json(saved.SCENARIOS);
 const battles = saved.manifest().battles;

@@ -110,8 +110,6 @@ function budgets(file, text) {
   }
   if (file === CHECKS) {
     put('namingHardHits', data.namingHardHits);
-    put('checksCeiling', data.checksCeiling);
-    allow('knownFindingsFailures.', data.knownFindingsFailures);
   }
   if (file === FX) {
     if (!Array.isArray(data)) throw new Error('expected FX list');

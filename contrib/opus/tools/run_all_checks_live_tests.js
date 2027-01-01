@@ -19,7 +19,7 @@ const write = (file, text) => {
 };
 write(runner, fs.readFileSync(path.join(__dirname, 'run_all_checks.js')));
 write(path.join(path.dirname(runner), 'checks_baseline.json'), JSON.stringify({
-  knownFindingsFailures: ['DEMO-1'], checksCeiling: 0, namingHardHits: 0,
+  namingHardHits: 0,
 }));
 const failName = 'a_fixture_fail_tests';
 const failFile = path.join(path.dirname(runner), failName + '.js');
@@ -49,17 +49,13 @@ const platformShim = path.join(root, 'platform-shim.js');
 write(platformShim, "require('os');\nObject.defineProperty(process, 'platform', { value: process.env.CHECKS962_PLATFORM });\n");
 const onPlatform = platform => ({ CHECKS962_PLATFORM: platform,
   NODE_OPTIONS: '--require ' + JSON.stringify(platformShim.replace(/\\/g, '/')) });
-// Supply tiny successful rows and a known finding for the CLI's explicitly registered checks too.
+// Supply tiny successful rows for the CLI's explicitly registered checks too.
 // Discovery comes from the copied runner, so no real suite or Windows matrix runs here.
 for (const c of require(runner).buildChecks()) {
   const file = path.join(root, c.file);
   if (fs.existsSync(file)) continue;
-  if (c.kind === 'findings') {
-    write(file, "console.log('FAIL DEMO-1 planted finding\\n1 tests, 0 pass, 1 fail');\nprocess.exitCode = 1;\n");
-    continue;
-  }
   write(file, 'console.log(' + JSON.stringify([
-    'SUMMARY: 0 FAIL, 0 CHECK', 'naming_lint_game: 0 hard, 0 word',
+    'naming_lint_game: 0 hard, 0 word',
     'PASS: fixture row',
   ].join('\n')) + ');\n');
 }
@@ -83,7 +79,6 @@ const report = JSON.parse(fs.readFileSync(path.join(root, 'checks_report.json'),
 assert.deepEqual(report.filter(r => r.result === 'FAIL').map(r => r.check), [failName], full.output);
 assert.equal(report[0].exitCode, 7);
 assert.equal(report[0].output, lines.join('\n') + '\nFAIL: fixture reason\n');
-assert(report.some(r => r.result === 'KNOWN'), full.output);
 for (const row of report) {
   const live = row.result + ': ' + row.check + ' (' + row.seconds.toFixed(2) + ' s) | ' + row.detail;
   assert(full.output.includes(live), live);
@@ -105,7 +100,8 @@ assert.equal(fast.status, 0, fast.output);
 const fastReport = JSON.parse(fs.readFileSync(path.join(root, 'checks_report.json'), 'utf8'));
 for (const row of fastReport) assert(fast.output.includes(row.result + ': ' + row.check + ' (' + row.seconds.toFixed(2) + ' s) | ' + row.detail));
 assert(fastReport.some(r => r.check === failName && r.result === 'SKIP' && r.detail === 'SKIP: fast'));
-assert(fastReport.some(r => r.check === 'tree_handoff_test' && r.result === 'PASS'));
+assert(fastReport.some(r => r.check === 'tree_last_rows_test' && r.result === 'PASS'));
+assert(!fastReport.some(r => r.check === 'tree_handoff_test'));
 assert(!fastReport.some(r => r.check === 'nem_assign_enum'));
 assert.equal(run(['--only', 'missing_fixture']).status, 1);
 assert(require(runner).buildChecks().some(c => c.file === '.claude/hooks/guard.test.cjs'));
@@ -141,9 +137,8 @@ if (process.platform === 'win32') {
   assert.equal(checked.status, 0, checked.output);
 }
 const accepted = JSON.parse(fs.readFileSync(path.join(root, 'checks_report.json'), 'utf8'));
-assert(accepted.every(row => ['PASS', 'KNOWN'].includes(row.result)));
+assert(accepted.every(row => row.result === 'PASS'));
 assert(accepted.some(row => row.result === 'PASS'));
-assert(accepted.some(row => row.result === 'KNOWN' && row.detail.includes('DEMO-1')));
 
 // Pin the tiny unsharded checkout. Only the PR registers the new explicit row.
 const git = (...args) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
@@ -265,15 +260,6 @@ for (const [platform, ci, result] of [['linux', true, 'SKIP'], ['linux', false, 
   }
 }
 console.log('PASS: harness fixtures skip on Linux CI only, and stay unwaived in the standing proof');
-
-const optional = require(runner).buildChecks().find(c => c.kind === 'optional');
-write(path.join(root, optional.file), "console.error('Cannot find module: planted dependency'); process.exitCode = 1;\n");
-const localMissing = run(['--only', optional.name]);
-assert.equal(localMissing.status, 0, localMissing.output);
-assert.match(localMissing.output, /SKIP: fixture_check/);
-const ciMissing = run(['--only', optional.name], false, true);
-assert.equal(ciMissing.status, 1, ciMissing.output);
-assert.match(ciMissing.output, /FAIL: check could not run in CI: SKIP: Cannot find module/);
 
 write(failFile, "console.log('PASS: static fixture'); console.log('SKIP fixture: no pwsh');\n");
 const localSkip = run(['--only', failName]);
