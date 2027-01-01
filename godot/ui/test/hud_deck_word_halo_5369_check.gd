@@ -103,6 +103,8 @@ func _run() -> void:
 
 	# 2. Every unbacked right-deck label (ROUND, to act, Turn, Fire, Brace, Command) is enclosed by a halo rect.
 	var rects: Array[Rect2] = h.deck_word_halo_rects()
+	_check(h._deck_word_halo_rects == rects,
+		"DeckWordHalo cached rects stay synced via _sync_deck_word_halo without draw-time recompute")
 	var seen_labels := {}
 	var uncovered := PackedStringArray()
 	for it_v in h.ledger.items:

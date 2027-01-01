@@ -736,7 +736,7 @@ func _impact(look: String, w: int, crit: bool, target: String) -> Array:
 
 
 func _crits() -> void:
-	for row in [["torp", 3, 4, 6], ["star", 3, 4, 6], ["rockets", 2, 4, 6], ["macro", 3, 1, 3], ["gauss", 2, 1, 3]]:
+	for row in [["torp", 3, 4, 6], ["star", 3, 4, 6], ["rockets", 2, 4, 6], ["macro", 3, 2, 3], ["gauss", 2, 2, 3]]:
 		for target: String in ["sunward", "chorus"]:
 			for crit in [false, true]:
 				var stops := _impact(row[0], row[1], crit, target)

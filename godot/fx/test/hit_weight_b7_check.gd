@@ -285,13 +285,13 @@ func _heavy() -> void:
 			_hit(fx, ship, row[0], 2, at + 0.36)
 			return at, 0.55)
 		var jolts := _of(got.shakes, 0.24)
-		_check(jolts == [[0.0, 0.24], [0.36, 0.24]] and got.stops == [[0.0, 1], [0.36, 1]],
+		_check(jolts == [[0.0, 0.24], [0.36, 0.24]] and got.stops == [[0.0, 2], [0.36, 2]],
 			"six heavy %s shells in 0.25 s ask %s for one jolt and one stop, and one 0.36 s in asks again (%s, %s)" % [row[0], row[1], jolts, got.stops])
 	var one := _modes("a heavy shell", func(fx: RecFX) -> float:
 		var at: float = fx.now + 0.05
 		_hit(fx, _ship(fx, "sunward"), "macro", 2, at)
 		return at)
-	_check(one.punches == [[0.0, 0.004]] and one.stops == [[0.0, 1]], "a heavy shell keeps its 0.4 percent punch and its one frame (%s, %s)" % [one.punches, one.stops])
+	_check(one.punches == [[0.0, 0.004]] and one.stops == [[0.0, 2]], "a heavy shell keeps its 0.4 percent punch and its two frames (%s, %s)" % [one.punches, one.stops])
 	# what is no heavy penetration gets no jolt: a light gun, and a heavy shell the shield takes
 	for row: Array in [["auto", 1, false], ["macro", 2, true]]:
 		var got := _once(func(fx: RecFX) -> float:
@@ -334,8 +334,8 @@ func _guns() -> void:
 	for id: String in GUNS:
 		var got := _fire(id)
 		moved[id] = got.moved
-		_check(_landed(got.shakes) == GUNS[id][1] and _landed(got.stops) == ([1.0] if GUNS[id][2] else []) and _landed(got.punches) == ([0.004] if GUNS[id][2] else []),
-			"one real %s hit shakes %s, %s (%s, %s, %s)" % [id, GUNS[id][1], "with one frame held and a 0.4 percent punch" if GUNS[id][2] else "with no stop",
+		_check(_landed(got.shakes) == GUNS[id][1] and _landed(got.stops) == ([2.0] if GUNS[id][2] else []) and _landed(got.punches) == ([0.004] if GUNS[id][2] else []),
+			"one real %s hit shakes %s, %s (%s, %s, %s)" % [id, GUNS[id][1], "with two frames held and a 0.4 percent punch" if GUNS[id][2] else "with no stop",
 				_landed(got.shakes), _landed(got.stops), _landed(got.punches)])
 	_check(moved["hbattery"] > moved["battery"] * 4.0, "a heavy battery moves the view far more than an ordinary one (%.5f over %.5f)" % [moved["hbattery"], moved["battery"]])
 	# whole volleys: the ordinary battery stops the clock and never jolts, the heavy one jolts exactly when it stops

@@ -288,7 +288,12 @@ func _recoil() -> void:
 	_check(not lr.fires.is_empty() and int(lr.muzzles[0].tur) == 0, "the autocannon fires from its turret")
 	if lr.fires.is_empty():
 		return
-	_advance(float(lr.fires[0]) + 0.045)
+	# Sample on the effect clock so an earlier hbattery hit-stop cannot shift the recoil peak window.
+	var lr_sample: float = fx.now + float(lr.fires[0]) + 0.045
+	for _i in 240:
+		if fx.now >= lr_sample:
+			break
+		fx.step(1.0 / 120.0)
 	var kick := gun_mesh.position.z
 	_check(kick > 0.02 and kick < barrel_peak, "the light gun's own-named barrel mesh kicks back, shorter (%.3f, heavy %.3f)" % [kick, barrel_peak])
 	_check(is_equal_approx(lm.position.z, -2.0), "the light kick leaves its muzzle socket still, so the next shot leaves the turned muzzle (%.3f)" % lm.position.z)

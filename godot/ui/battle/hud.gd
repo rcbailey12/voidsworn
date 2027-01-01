@@ -889,10 +889,7 @@ func _sync_deck_word_halo() -> void:
 
 
 func _draw_deck_word_halo() -> void:
-	if _deck_word_halo == null or not is_instance_valid(_deck_word_halo):
-		return
-	_deck_word_halo_rects = deck_word_halo_rects()
-	if _deck_word_halo_rects.is_empty():
+	if _deck_word_halo == null or not is_instance_valid(_deck_word_halo) or _deck_word_halo_rects.is_empty():
 		return
 	if _deck_word_halo_box == null or not is_equal_approx(_deck_word_halo_k, k):
 		_deck_word_halo_k = k
