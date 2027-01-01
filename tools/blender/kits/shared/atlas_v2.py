@@ -586,6 +586,8 @@ class _Merge:
 def merge_slivers(net, res, scale=None, sharp_edges=None):
     """Step 4, in place on net. scale: {kind: density factor}. A thin break-only island may join a full-size neighbour and
     then takes its density: at BREAK_SCALE it would save fewer pixels than its own gutter costs. Returns the counts."""
+    _validate_finite(net.xyz, 'net.xyz')
+    _validate_finite(net.uv, 'net.uv')
     work = _Merge(net, res, scale or {}, sharp_edges=sharp_edges)
     first = {k: work.width(k) for k in work.members}
     thin = sorted((k for k in first if first[k] < SLIVER), key=lambda k: (first[k], k))
@@ -630,6 +632,7 @@ def raster(uv, label, shape, clash=None):
 def split_folds(net, island, res):
     """smart_project can lay a folded surface over itself (0.5 percent of deathless_E11's hull), so two faces would share
     paint. Each smaller one becomes its own island, which step 4 then unfolds beside its neighbour. Returns how many."""
+    _validate_finite(net.uv, 'net.uv')
     clash = set()
     raster(net.uv[net.tri], net.face[net.tri[:, 0]], (res, res), clash)
     size = abs(net.areas())
@@ -726,7 +729,7 @@ def _tri_pairs_overlap_mask(t1, t2, eps=1e-9):
     return ~apart
 
 
-def _count_tri_overlaps(tri_uv, eps=1e-9):
+def _count_tri_overlaps(tri_uv, eps=EPS):
     """Count strictly overlapping 2D triangle pairs within tri_uv (catches intra-island folds like ABC/ACB)."""
     tri_uv = np.asarray(tri_uv, dtype=np.float64).reshape(-1, 3, 2)
     m = len(tri_uv)
@@ -772,7 +775,7 @@ def _count_tri_overlaps(tri_uv, eps=1e-9):
     return int(_tri_pairs_overlap_mask(tris[pair_arr[:, 0]], tris[pair_arr[:, 1]], eps=eps).sum())
 
 
-def _count_inter_tri_overlaps(tri_a, tri_b, eps=1e-9):
+def _count_inter_tri_overlaps(tri_a, tri_b, eps=EPS):
     """Count strictly overlapping 2D triangle pairs between two distinct triangle sets."""
     tri_a = np.asarray(tri_a, dtype=np.float64).reshape(-1, 3, 2)
     tri_b = np.asarray(tri_b, dtype=np.float64).reshape(-1, 3, 2)
@@ -809,6 +812,7 @@ def _chart_overlapping_faces(tri_uv, tri_faces, eps=1e-9):
     hi = tri_uv.max(axis=1)
     gmin = lo.min(axis=0)
     span = np.maximum(hi.max(axis=0) - gmin, 1e-12)
+    tol = max(float(eps), float(span.max()) * 1e-9)
     grid = min(64, max(4, int(math.sqrt(m))))
     c0 = np.clip(np.floor((lo - gmin) / span * grid).astype(np.int64), 0, grid - 1)
     c1 = np.clip(np.floor((hi - gmin) / span * grid).astype(np.int64), 0, grid - 1)
@@ -828,36 +832,71 @@ def _chart_overlapping_faces(tri_uv, tri_faces, eps=1e-9):
             continue
         for a in range(k):
             ia = cell[a]
-            fa = int(tri_faces[ia])
             la0, la1 = float(lo[ia, 0]), float(lo[ia, 1])
             ha0, ha1 = float(hi[ia, 0]), float(hi[ia, 1])
             for b in range(a + 1, k):
                 ib = cell[b]
-                if fa == int(tri_faces[ib]):
-                    continue
-                if lo[ib, 0] < ha0 - eps and hi[ib, 0] > la0 + eps and lo[ib, 1] < ha1 - eps and hi[ib, 1] > la1 + eps:
+                if lo[ib, 0] < ha0 - tol and hi[ib, 0] > la0 + tol and lo[ib, 1] < ha1 - tol and hi[ib, 1] > la1 + tol:
                     pairs.add((ia, ib) if ia < ib else (ib, ia))
     if not pairs:
         return bad
     pair_arr = np.array(sorted(pairs), dtype=np.int64)
-    t1 = tri_uv[pair_arr[:, 0]]
-    t2 = tri_uv[pair_arr[:, 1]]
-    apart = np.zeros(len(pair_arr), dtype=bool)
-    for sides in (t1, t2):
-        d = np.roll(sides, -1, axis=1) - sides
-        axis = np.stack((-d[..., 1], d[..., 0]), axis=-1)
-        axis /= np.maximum(np.linalg.norm(axis, axis=-1, keepdims=True), 1e-30)
-        p1 = np.einsum('kax,kvx->kav', axis, t1)
-        p2 = np.einsum('kax,kvx->kav', axis, t2)
-        gap = np.maximum(p2.min(axis=2) - p1.max(axis=2), p1.min(axis=2) - p2.max(axis=2))
-        apart |= (gap >= -eps).any(axis=1)
-    for idx_pair in np.flatnonzero(~apart):
+    clashing = _tri_pairs_overlap_mask(tri_uv[pair_arr[:, 0]], tri_uv[pair_arr[:, 1]], eps=tol)
+    for idx_pair in np.flatnonzero(clashing):
         ia, ib = int(pair_arr[idx_pair, 0]), int(pair_arr[idx_pair, 1])
         fa, fb = int(tri_faces[ia]), int(tri_faces[ib])
         if fa in bad or fb in bad:
             continue
         bad.add(fa if (signed[ia], -fa) < (signed[ib], -fb) else fb)
     return bad
+
+
+def _project_single_face_clean(net, f, face_normal, face_tris=None):
+    """Project one face onto a fold-free 2D frame; uses exact isometric 2-triangle unfold
+    when a warped non-planar quad folds on its Newell plane."""
+    lids = np.arange(net.start[f], net.start[f] + net.total[f])
+    pts = net.xyz[net.vert[lids]]
+    t_axis, b_axis = _tangent_basis(face_normal)
+    puv = np.column_stack((pts @ t_axis, pts @ b_axis))
+    puv -= puv.min(axis=0)
+    net.uv[lids] = puv
+    if net.total[f] != 4:
+        return
+    t_idx = face_tris[f] if face_tris is not None else np.flatnonzero(net.face[net.tri[:, 0]] == f).tolist()
+    if len(t_idx) != 2:
+        return
+    tri_arr = net.tri[t_idx]
+    tri_uv = net.uv[tri_arr]
+    e1 = tri_uv[:, 1] - tri_uv[:, 0]
+    e2 = tri_uv[:, 2] - tri_uv[:, 0]
+    signed = (e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) * 0.5
+    if (signed > 1e-15).all() and _count_tri_overlaps(tri_uv, eps=1e-9) == 0:
+        return
+    # Exact isometric diagonal unfold across the shared diagonal of the two quad triangles.
+    t0, t1 = [int(x) for x in tri_arr[0]], [int(x) for x in tri_arr[1]]
+    shared = [x for x in t0 if x in t1]
+    if len(shared) != 2:
+        return
+    d0, d1 = shared[0], shared[1]
+    p0 = net.xyz[net.vert[d0]]
+    p1 = net.xyz[net.vert[d1]]
+    edge = p1 - p0
+    elen = float(np.linalg.norm(edge))
+    if elen <= 1e-15:
+        return
+    ex = edge / elen
+    out_uv = {d0: np.array([0.0, 0.0]), d1: np.array([elen, 0.0])}
+    for tri in (t0, t1):
+        w = next(x for x in tri if x != d0 and x != d1)
+        pw = net.xyz[net.vert[w]] - p0
+        x = float(np.dot(pw, ex))
+        y = math.sqrt(max(float(np.dot(pw, pw)) - x * x, 0.0))
+        i0 = tri.index(d0)
+        sign = 1.0 if tri[(i0 + 1) % 3] == d1 else -1.0
+        out_uv[w] = np.array([x, sign * y])
+    arr = np.array([out_uv[int(c)] for c in lids], dtype=np.float64)
+    arr -= arr.min(axis=0)
+    net.uv[lids] = arr
 
 
 def _tangent_basis(normal):
@@ -986,7 +1025,7 @@ def develop_charts(
         seen.add(sig)
         src = (uv[A] - x) @ frame(u_vec) / u_sq
         dst = (uv[B] - y) @ frame(v_vec) / v_sq
-        if src[:, 1].min() < -1e-6 or dst[:, 1].max() > 1e-6:
+        if src[:, 1].min() < -1e-9 or dst[:, 1].max() > 1e-9:
             continue
         laid = src @ frame(v_vec).T + y
         if cost(np.vstack((laid, uv[B]))) > max_cost_ratio * (cost(uv[A]) + cost(uv[B])):
@@ -1131,31 +1170,32 @@ def merge_charts_net(
         group = members[root]
         if not group:
             continue
+        if len(group) == 1:
+            _project_single_face_clean(net, group[0], unit_n[group[0]], face_tris=face_tris)
+            charts.append(group)
+            continue
         t_axis, b_axis = _tangent_basis(sum_n[root])
         loop_ids = np.concatenate([np.arange(net.start[f], net.start[f] + net.total[f]) for f in group])
         pts = net.xyz[net.vert[loop_ids]]
         proj = np.column_stack((pts @ t_axis, pts @ b_axis))
         proj -= proj.min(axis=0)
         net.uv[loop_ids] = proj
-        if len(group) > 1:
-            t_indices = [ti for f in group for ti in face_tris[f]]
-            if t_indices:
-                tri_arr = net.tri[t_indices]
-                tri_faces = net.face[tri_arr[:, 0]]
-                peeled = _chart_overlapping_faces(net.uv[tri_arr], tri_faces)
-                if peeled:
-                    kept = [f for f in group if f not in peeled]
-                    if kept:
-                        charts.append(kept)
-                    for pf in sorted(peeled):
-                        pt_axis, pb_axis = _tangent_basis(unit_n[pf])
-                        pl = np.arange(net.start[pf], net.start[pf] + net.total[pf])
-                        pp = net.xyz[net.vert[pl]]
-                        puv = np.column_stack((pp @ pt_axis, pp @ pb_axis))
-                        puv -= puv.min(axis=0)
-                        net.uv[pl] = puv
-                        charts.append([pf])
-                    continue
+        t_indices = [ti for f in group for ti in face_tris[f]]
+        if t_indices:
+            tri_arr = net.tri[t_indices]
+            tri_faces = net.face[tri_arr[:, 0]]
+            peeled = _chart_overlapping_faces(net.uv[tri_arr], tri_faces)
+            if peeled:
+                kept = [f for f in group if f not in peeled]
+                if len(kept) == 1:
+                    _project_single_face_clean(net, kept[0], unit_n[kept[0]], face_tris=face_tris)
+                    charts.append(kept)
+                elif kept:
+                    charts.append(kept)
+                for pf in sorted(peeled):
+                    _project_single_face_clean(net, pf, unit_n[pf], face_tris=face_tris)
+                    charts.append([pf])
+                continue
         charts.append(group)
 
     # Space projected charts onto disjoint cells so distinct charts never alias in net.islands().
@@ -1533,12 +1573,12 @@ def measure_uv_layout(net, tex_size=FULL, scale_by_kind=None, verify_raster=Fals
     intra_overlap_count = 0
     for g in isl_tri_groups.values():
         if len(g) > 1:
-            intra_overlap_count += _count_tri_overlaps(tri_uv[g], eps=1e-9)
+            intra_overlap_count += _count_tri_overlaps(tri_uv[g], eps=EPS)
     inter_tri_overlap_count = 0
     for a, b in overlap_pairs:
         ga, gb = isl_tri_groups.get(a), isl_tri_groups.get(b)
         if ga is not None and gb is not None:
-            inter_tri_overlap_count += _count_inter_tri_overlaps(tri_uv[ga], tri_uv[gb], eps=1e-9)
+            inter_tri_overlap_count += _count_inter_tri_overlaps(tri_uv[ga], tri_uv[gb], eps=EPS)
     tri_overlap_count = int(intra_overlap_count + inter_tri_overlap_count)
     overlap_count = int(bbox_overlap_count + intra_overlap_count)
 
@@ -1587,6 +1627,56 @@ def measure_uv_layout(net, tex_size=FULL, scale_by_kind=None, verify_raster=Fals
     return out
 
 
+def _peel_non_authored_folds(net, authored, eps=EPS):
+    """Peel any intra-island folded or overlapping triangles out of non-authored islands
+    into clean per-face projections on disjoint UV offsets. Returns count of peeled faces."""
+    if not len(net.tri):
+        return 0
+    island = net.islands()
+    keys, inv = np.unique(island, return_inverse=True)
+    n_islands = len(keys)
+    is_authored = np.zeros(n_islands, dtype=bool)
+    np.logical_or.at(is_authored, inv, authored)
+    uv_q = net.uv.astype(np.float32).astype(np.float64)
+    tri_isl = inv[net.face[net.tri[:, 0]]]
+    isl_tri_groups = {int(tri_isl[g[0]]): g for g in _groups(tri_isl)}
+    to_peel = []
+    for k, g in isl_tri_groups.items():
+        if is_authored[k] or len(g) <= 1:
+            continue
+        tri_arr = net.tri[g]
+        tri_uv = uv_q[tri_arr]
+        if _count_tri_overlaps(tri_uv, eps=eps) == 0:
+            continue
+        tri_faces = net.face[tri_arr[:, 0]]
+        peeled = _chart_overlapping_faces(tri_uv, tri_faces, eps=eps)
+        if not peeled:
+            # Fallback if all triangles had flipped signs vs each other: peel higher-index faces.
+            unique_f = sorted({int(f) for f in tri_faces.tolist()})
+            peeled = set(unique_f[1:]) if len(unique_f) > 1 else set(unique_f)
+        to_peel.extend(sorted(peeled))
+    if not to_peel:
+        return 0
+    unit_n, _ = _net_face_normals(net)
+    face_tris = [[] for _ in range(len(net.total))]
+    for t_idx, tri in enumerate(net.tri.tolist()):
+        face_tris[int(net.face[tri[0]])].append(t_idx)
+    base_x = float(net.uv[:, 0].max()) + 4.0
+    max_span = 1.0
+    peeled_loops = []
+    for pf in to_peel:
+        _project_single_face_clean(net, pf, unit_n[pf], face_tris=face_tris)
+        lids = np.arange(net.start[pf], net.start[pf] + net.total[pf])
+        peeled_loops.append(lids)
+        max_span = max(max_span, float(np.ptp(net.uv[lids], axis=0).max()))
+    stride = max_span * 1.5 + 1.0
+    cols = max(1, int(math.ceil(math.sqrt(len(peeled_loops)))))
+    for idx, lids in enumerate(peeled_loops):
+        lo = net.uv[lids].min(axis=0)
+        net.uv[lids] = (net.uv[lids] - lo) + np.array([base_x + (idx % cols) * stride, (idx // cols) * stride])
+    return len(to_peel)
+
+
 def pack_net(
     net,
     tex_size=FULL,
@@ -1600,6 +1690,7 @@ def pack_net(
     binary_steps=20,
     verify_raster=False,
     allow_invalid_authored=False,
+    _peel_depth=0,
 ):
     """Pack all UV islands of net into [0, 1] x [0, 1] with uniform physical texel density,
     multi-angle minimum-bbox orientation, strict post-float32 pixel gutters, and authored_uv
@@ -1662,7 +1753,7 @@ def pack_net(
         uv_pre_f32 = net.uv.astype(np.float32).astype(np.float64)
         for k in np.flatnonzero(is_authored):
             sel = tri_isl_pre == k
-            if int(sel.sum()) > 1 and _count_tri_overlaps(uv_pre_f32[net.tri[sel]], eps=1e-9) > 0:
+            if int(sel.sum()) > 1 and _count_tri_overlaps(uv_pre_f32[net.tri[sel]], eps=EPS) > 0:
                 raise ValueError(f'authored UV island {int(keys[k])} has self-overlapping or folded triangles')
 
     # Flip negative-area non-authored islands so all packed charts have positive orientation.
@@ -1839,6 +1930,24 @@ def pack_net(
     if not (np.isfinite(net.uv).all() and net.uv.min() >= 0.0 and net.uv.max() <= 1.0):
         raise ValueError('packed UVs out of [0, 1] bounds')
     tel = measure_uv_layout(net, tex_size=tex_size, scale_by_kind=scale_by_kind, verify_raster=verify_raster)
+    if tel['intra_overlap_count'] > 0 and _peel_depth < 3:
+        peeled = _peel_non_authored_folds(net, authored, eps=EPS)
+        if peeled > 0:
+            return pack_net(
+                net,
+                tex_size=tex_size,
+                gutter_px=gutter_px,
+                border_px=border_px,
+                scale_by_kind=scale_by_kind,
+                angle_step_deg=angle_step_deg,
+                authored_faces=authored_faces,
+                authored_mode=authored_mode,
+                reserve_strip=reserve_strip,
+                binary_steps=binary_steps,
+                verify_raster=verify_raster,
+                allow_invalid_authored=allow_invalid_authored,
+                _peel_depth=_peel_depth + 1,
+            )
     if not allow_invalid_authored:
         if tel['overlap_count'] > 0 or tel['tri_overlap_count'] > 0:
             raise ValueError(

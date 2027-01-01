@@ -798,11 +798,76 @@ class NonFiniteValidationTests(unittest.TestCase):
                     A.merge_charts_net(net)
                 with self.assertRaisesRegex(ValueError, 'non-finite'):
                     A.develop_charts(net)
-        # Non-finite authored_uv must also raise upfront
+                with self.assertRaisesRegex(ValueError, 'non-finite'):
+                    A.merge_slivers(net, 1024)
+        # Non-finite authored_uv and Net.uv in merge_slivers must also raise upfront
         bad_uv = good_uv.copy()
         bad_uv[0, 1] = np.nan
         with self.assertRaisesRegex(ValueError, 'non-finite'):
             A.pack_uv_charts(base_xyz, tris, authored_uv=bad_uv, preserve_authored_uv=True)
+        bad_uv_net = A.Net([3], tris.ravel(), base_xyz, bad_uv.copy())
+        with self.assertRaisesRegex(ValueError, 'non-finite'):
+            A.merge_slivers(bad_uv_net, 1024)
+        with self.assertRaisesRegex(ValueError, 'non-finite'):
+            A.split_folds(bad_uv_net, np.zeros(1, dtype=np.int64), 1024)
+
+
+class Float32AndWarpedQuadRegressionTests(unittest.TestCase):
+    def test_t_junction_90_angle_rotation_sweep_zero_false_overlaps(self):
+        base_xyz = np.array([
+            (0, 0, 0), (2, 0, 0), (2, 1, 0), (0, 1, 0),
+            (1, 1, 0), (2, 2, 0), (1, 2, 0), (0, 2, 0),
+            (3, 0, 0), (3, 1, 0), (3, 2, 0),
+        ], dtype=np.float64)
+        faces = [
+            [0, 1, 2, 3],
+            [3, 4, 6, 7],
+            [4, 2, 5, 6],
+            [1, 8, 9, 2],
+            [2, 9, 10, 5],
+        ]
+        for deg in range(90):
+            a = math.radians(deg)
+            c, s = math.cos(a), math.sin(a)
+            rot = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+            xyz = base_xyz @ rot.T
+            with self.subTest(deg=deg):
+                res = A.pack_uv_charts(xyz, faces, tex_size=4096, gutter_px=16)
+                tel = res['telemetry']
+                self.assertEqual(tel['overlap_count'], 0)
+                self.assertEqual(tel['tri_overlap_count'], 0)
+                self.assertTrue(np.isfinite(res['uv']).all())
+
+    def test_irregular_warped_8x8_quad_grids_40_seeds_zero_crashes_zero_overlaps(self):
+        n = 8
+        stride = n + 1
+        faces = [
+            [i * stride + j, (i + 1) * stride + j, (i + 1) * stride + j + 1, i * stride + j + 1]
+            for i in range(n)
+            for j in range(n)
+        ]
+        for noise in (0.02, 0.05, 0.10):
+            for seed in range(40):
+                rng = np.random.default_rng(1000 * int(round(noise * 100)) + seed)
+                xs = np.linspace(0.0, 1.0, stride)
+                ys = np.linspace(0.0, 1.0, stride)
+                gx, gy = np.meshgrid(xs, ys, indexing='ij')
+                # Irregular interior XY jitter (strictly keeping grid order) + Z height noise
+                jx = rng.uniform(-0.03, 0.03, size=gx.shape)
+                jy = rng.uniform(-0.03, 0.03, size=gy.shape)
+                jx[0, :] = jx[-1, :] = 0.0
+                jy[:, 0] = jy[:, -1] = 0.0
+                gz = rng.normal(0.0, noise, size=gx.shape)
+                xyz = np.column_stack(((gx + jx).ravel(), (gy + jy).ravel(), gz.ravel()))
+                with self.subTest(noise=noise, seed=seed):
+                    res = A.pack_uv_charts(xyz, faces, tex_size=2048, gutter_px=16)
+                    tel = res['telemetry']
+                    self.assertEqual(tel['overlap_count'], 0)
+                    self.assertEqual(tel['tri_overlap_count'], 0)
+                    if tel['min_gutter_px'] is not None:
+                        self.assertGreaterEqual(tel['min_gutter_px'], 16.0)
+                    self.assertTrue(np.isfinite(res['uv']).all())
+                    self.assertTrue(((res['uv'] > 0.0) & (res['uv'] < 1.0)).all())
 
 
 class DeterminismAndPropertyTests(unittest.TestCase):
