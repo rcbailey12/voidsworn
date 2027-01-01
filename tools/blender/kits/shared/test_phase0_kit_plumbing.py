@@ -11,6 +11,7 @@ import tempfile
 import types
 import unittest
 from unittest.mock import patch
+import warnings
 import zipfile
 
 import numpy as np
@@ -603,6 +604,22 @@ class TestShardPack(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     sp.write_shards(d, [dict(base, attrs={"x": sp.field_spec(a_bad, "POINT", "float32")})])
 
+            # Float64 -> float32 overflow (1e39) in transform, V, and mirror_mesh MUST raise ValueError with ZERO RuntimeWarning.
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", RuntimeWarning)
+                tf_over = np.eye(4, dtype=np.float64)
+                tf_over[0, 3] = 1e39
+                with self.assertRaises(ValueError):
+                    sp.write_shards(d, [dict(base, transform=tf_over)])
+                v_over = v.astype(np.float64)
+                v_over[1, 0] = 1e39
+                with self.assertRaises(ValueError):
+                    sp.write_shards(d, [dict(base, V=v_over)])
+                m_over = np.eye(4, dtype=np.float64)
+                m_over[0, 0] = 1e39
+                with self.assertRaises(ValueError):
+                    sp.mirror_mesh(base, matrix=m_over)
+
             # Non-integer face indices before casting (0.9, 1.9, 2.2 must fail) + negative + out-of-range + bool
             for bad_f in (
                 np.array([[0.9, 1.9, 2.2]], dtype=np.float64),
@@ -641,20 +658,27 @@ class TestShardPack(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sp.write_shards(d, [dict(base, name="m1", part_id="dup"), dict(base, name="m2", part_id="dup")])
 
-            # Refuse float16 for UV and any bake coordinate (including Blender default UVMap, uvs, lightmap_uvs, bake_u/v)
+            # Refuse float16 for UV and any bake coordinate (including UVmap, UVlayer, UVchannel, UVcoord, UVW, st,
+            # bake_coordinates, bakeCoordinates, Blender default UVMap, uvs, lightmap_uvs, bake_u/v)
             with self.assertRaises(ValueError):
                 sp.write_shards(d, [dict(base, UV=sp.field_spec(np.zeros((3, 2), dtype=np.float16), "POINT", "float16"))])
             for uv_attr in (
-                "UVMap", "UVMap.001", "uvmap", "uv", "uvs", "UVs", "UV0", "UV1",
-                "lightmap_uvs", "lightmap", "bake_u", "bake_v", "bake_uv", "bake_coord",
-                "texcoord0", "tex_coord", "atlas_uv", "mainUV",
+                "UVMap", "UVMap.001", "UVmap", "uvmap", "UVlayer", "UVchannel",
+                "UVcoord", "UVcoords", "UVW", "st", "ST0", "uv", "uvs", "UVs",
+                "UV0", "UV1", "uv_0", "uvset", "mainUVmap",
+                "lightmap_uvs", "lightmap", "bake_u", "bake_v", "bake_uv",
+                "bake_coord", "bake_coordinates", "bakeCoordinates",
+                "texcoord0", "tex_coord", "TEXCOORD_0", "atlas_uv", "mainUV",
             ):
                 with self.assertRaises(ValueError, msg=f"float16 UV/bake attr {uv_attr!r} must be rejected"):
                     sp.write_shards(d, [dict(base, attrs={uv_attr: sp.field_spec(np.zeros((3, 2), dtype=np.float16), "POINT", "float16")})])
             # Same names declared as float32 MUST succeed.
             f32_uv_attrs = {
                 k: sp.field_spec(np.zeros((3, 2), dtype=np.float32), "POINT", "float32")
-                for k in ("UVMap", "uvs", "lightmap_uvs", "bake_u", "uv", "UV0")
+                for k in (
+                    "UVMap", "UVmap", "UVlayer", "UVchannel", "UVcoord", "UVW", "st",
+                    "bake_coordinates", "bakeCoordinates", "uvs", "lightmap_uvs", "bake_u", "uv", "UV0",
+                )
             }
             with tempfile.TemporaryDirectory() as d_f32:
                 c_uv32 = sp.write_shards(d_f32, [dict(base, attrs=f32_uv_attrs)])
@@ -663,13 +687,53 @@ class TestShardPack(unittest.TestCase):
             # MUST still be allowed as float16.
             non_uv_f16 = {
                 k: sp.field_spec(np.zeros(3, dtype=np.float16), "POINT", "float16")
-                for k in ("gw_across", "maneuver_weight", "louvre_mask", "bake_ao", "roughness")
+                for k in ("gw_across", "maneuver_weight", "louvre_mask", "bake_ao", "roughness", "ao", "cavity")
             }
             with tempfile.TemporaryDirectory() as d_nonuv:
                 c_nonuv = sp.write_shards(d_nonuv, [dict(base, attrs=non_uv_f16)])
                 self.assertTrue(sp.verify_contract(d_nonuv, c_nonuv)["ok"])
             with self.assertRaises(ValueError):
                 sp.write_shards(d, [dict(base, attrs={"custom_c": sp.field_spec(np.zeros((3, 2), dtype=np.float16), "POINT", "float16", bake_coord=True)})])
+
+            # Explicit bake_coord=True and is_uv=True flags MUST survive BOTH mirror_mesh AND write_shards -> load_shards / load_shard,
+            # rejecting subsequent float16 compaction in every path.
+            custom_vals = np.array([[0.5002, 0.25], [0.75, 0.5002], [0.125, 0.875]], dtype=np.float32)
+            for flag_kw in ({"bake_coord": True}, {"is_uv": True}):
+                m_flagged = dict(
+                    base,
+                    attrs={"custom_c": sp.field_spec(custom_vals, "CORNER", "float32", **flag_kw)},
+                )
+                # (a) mirror_mesh preserves flag -> compacting to float16 is rejected by write_shards.
+                mir_f = sp.mirror_mesh(m_flagged, axis=1, new_name="ok_mir")
+                flag_key = next(iter(flag_kw.keys()))
+                self.assertTrue(mir_f["attrs"]["custom_c"].get(flag_key))
+                mir_compact = dict(mir_f, attrs={
+                    "custom_c": dict(
+                        mir_f["attrs"]["custom_c"],
+                        data=mir_f["attrs"]["custom_c"]["data"].astype(np.float16),
+                        dtype="float16",
+                    )
+                })
+                with self.assertRaises(ValueError):
+                    sp.write_shards(d, [mir_compact])
+
+                # (b) write_shards -> load_shards & load_shard preserve flag -> compacting to float16 is rejected.
+                with tempfile.TemporaryDirectory() as d_rt, tempfile.TemporaryDirectory() as d_rt2:
+                    c_rt = sp.write_shards(d_rt, [m_flagged])
+                    self.assertTrue(sp.verify_contract(d_rt, c_rt)["ok"])
+                    loaded_rt = sp.load_shards(d_rt, c_rt)
+                    self.assertTrue(loaded_rt[0]["attrs"]["custom_c"].get(flag_key))
+                    loaded_single = sp.load_shard(Path(d_rt) / c_rt["shards"][0]["file"])
+                    self.assertTrue(loaded_single[0]["attrs"]["custom_c"].get(flag_key))
+                    rt_compact = dict(loaded_rt[0], attrs={
+                        "custom_c": dict(
+                            loaded_rt[0]["attrs"]["custom_c"],
+                            data=loaded_rt[0]["attrs"]["custom_c"]["data"].astype(np.float16),
+                            dtype="float16",
+                        )
+                    })
+                    with self.assertRaises(ValueError):
+                        sp.write_shards(d_rt2, [rt_compact])
 
             # Out-of-range material_index and missing material_index with multiple slots
             with self.assertRaises(ValueError):
@@ -1227,6 +1291,21 @@ class TestGeometryGuards(unittest.TestCase):
         self.assertTrue(r_hidden["ok"], r_hidden)
         self.assertAlmostEqual(r_hidden["metric"], 0.022, places=6)
 
+        # Exact-boundary parallel triangles [(0,0,0),(7,0,0),(0,7,0)] separated by exact 0.015 MUST pass
+        # despite IEEE-754 scale-normalization rounding (0.014999999999999998), while 0.0149 and 0.015 - 1e-6 fail.
+        v_bnd = np.array([[0.0, 0.0, 0.0], [7.0, 0.0, 0.0], [0.0, 7.0, 0.0]], dtype=np.float64)
+        r_exact_bnd = guards.check_surface_separation(
+            v_bnd + np.array([0.0, 0.0, 0.015]), f_one, v_bnd, f_one, min_dt=0.015, tag="exact_boundary",
+        )
+        self._assert_receipt(r_exact_bnd)
+        self.assertTrue(r_exact_bnd["ok"], r_exact_bnd)
+        self.assertAlmostEqual(r_exact_bnd["metric"], 0.015, places=12)
+        for bad_sep in (0.0149, 0.015 - 1e-6):
+            r_below_bnd = guards.check_surface_separation(
+                v_bnd + np.array([0.0, 0.0, bad_sep]), f_one, v_bnd, f_one, min_dt=0.015, tag="below_boundary",
+            )
+            self.assertFalse(r_below_bnd["ok"], f"Separation {bad_sep} below 0.015 must fail: {r_below_bnd}")
+
     def test_surface_separation_and_geometry_guards_scale_invariance(self):
         # Exact crossing triangles from test_surface_separation_catches_crossing_edges_and_bounded_memory.
         v_cross_o = np.array([[-1.0, -0.2, 0.0], [1.0, 0.0, 0.0], [-1.0, 0.2, 0.0]], dtype=np.float64)
@@ -1427,7 +1506,32 @@ class TestGeometryGuards(unittest.TestCase):
             with self.assertRaises(ValueError):
                 guards.check_quad_fold(v_quad, bad_q, max_deg=1.0)
 
-        # 4) Non-blocking vacuous-scope protection: mistyped tag or all-False mask selecting 0 faces MUST NOT pass!
+        # 4) Vacuous empty inputs and empty scopes MUST raise ValueError (never return ok=True!).
+        empty_v = np.empty((0, 3), dtype=np.float64)
+        empty_f = np.empty((0, 3), dtype=np.int64)
+        empty_q = np.empty((0, 4), dtype=np.int64)
+        with self.assertRaises(ValueError):
+            guards.check_aspect_ratios(v_tri, empty_f)
+        with self.assertRaises(ValueError):
+            guards.check_aspect_ratios(empty_v, empty_f)
+        with self.assertRaises(ValueError):
+            guards.check_quad_fold(v_quad, empty_q, max_deg=1.0)
+        with self.assertRaises(ValueError):
+            guards.check_no_blown_pixels(np.empty((0, 0, 3), dtype=np.uint8), max_val=235)
+        with self.assertRaises(ValueError):
+            guards.check_no_blown_pixels(np.empty((0,), dtype=np.uint8), max_val=235)
+        with self.assertRaises(ValueError):
+            guards.check_calm_fraction([], [], 0.35, 0.50)
+        with self.assertRaises(ValueError):
+            guards.check_mirror_symmetry(empty_v, empty_v, tag="flanks")
+        with self.assertRaises(ValueError):
+            guards.check_rolled_rim_dihedrals(v_tri, empty_f, max_deg=58.0, tag="rim")
+        with self.assertRaises(ValueError):
+            guards.check_surface_separation(v_outer, empty_f, v_tri, f_tri, min_dt=0.015, tag="sep")
+        with self.assertRaises(ValueError):
+            guards.check_surface_separation_sampled_hint(v_outer, f_tri, v_tri, empty_f, min_dt=0.015, tag="sep")
+        self.assertFalse(guards.check_closed_solid(empty_v, empty_f)["ok"])
+
         v_hinge = np.array([[0, 0, 0], [1, 0, 0], [0.5, 1, 0], [0.5, -1, 0]], dtype=np.float64)
         f_hinge = np.array([[0, 1, 2], [1, 0, 3]], dtype=np.int64)
         with self.assertRaises(ValueError):
@@ -1757,6 +1861,14 @@ class TestPbrLayer0AndRealSamples(unittest.TestCase):
         mv_base_nan = pbr.check_chorus_translation_invariance(pts, _nan_baseline_builder)
         self.assertFalse(mv_base_nan["ok"], mv_base_nan)
         self.assertIn("scute_ridge", mv_base_nan["details"]["non_finite_keys"])
+
+        # 3) Empty V or empty/zero deltas in check_chorus_translation_invariance MUST raise ValueError (never pass vacuously).
+        with self.assertRaises(ValueError):
+            pbr.check_chorus_translation_invariance(np.empty((0, 3), dtype=np.float64), lambda _p: good_masks)
+        with self.assertRaises(ValueError):
+            pbr.check_chorus_translation_invariance(pts, lambda _p: good_masks, deltas=())
+        with self.assertRaises(ValueError):
+            pbr.check_chorus_translation_invariance(pts, lambda _p: good_masks, deltas=(0.0,))
 
 
 def _write_cross_python_bundle(bundle_dir):

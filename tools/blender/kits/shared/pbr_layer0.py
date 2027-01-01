@@ -475,22 +475,32 @@ def check_chorus_translation_invariance(V, plate_builder, *, deltas=(0.37, -0.73
     if not np.all(np.isfinite(pts)):
         raise ValueError("check_chorus_translation_invariance: V contains non-finite (NaN/Inf) coordinates")
     if len(pts) == 0:
-        return {"ok": True, "metric": 0.0, "limit": tol_f, "details": {"shifted_keys": []}}
+        raise ValueError("check_chorus_translation_invariance: V is empty (refusing vacuous pass)")
+    delta_list = [float(dx) for dx in deltas]
+    if len(delta_list) == 0:
+        raise ValueError("check_chorus_translation_invariance: deltas cannot be empty (refusing vacuous pass)")
+    if not all(np.isfinite(dx) for dx in delta_list):
+        raise ValueError("check_chorus_translation_invariance: deltas must be finite numbers")
+    if not any(abs(dx) > 0.0 for dx in delta_list):
+        raise ValueError("check_chorus_translation_invariance: deltas must include a non-zero shift")
+    key_list = list(keys)
+    if len(key_list) == 0:
+        raise ValueError("check_chorus_translation_invariance: keys cannot be empty (refusing vacuous pass)")
     base = unpack_chorus_masks(plate_builder(pts.copy()))
-    missing = [k for k in keys if k not in base]
+    missing = [k for k in key_list if k not in base]
     if missing:
         return {
             "ok": False, "metric": float("inf"), "limit": tol_f,
             "details": {"errors": [f"plate_builder missing required mask {k}" for k in missing]},
         }
     non_finite_base = [
-        k for k in keys if not np.all(np.isfinite(np.asarray(base[k], dtype=np.float64)))
+        k for k in key_list if not np.all(np.isfinite(np.asarray(base[k], dtype=np.float64)))
     ]
     if non_finite_base:
         return {
             "ok": False, "metric": float("inf"), "limit": tol_f,
             "details": {
-                "deltas": list(deltas),
+                "deltas": list(delta_list),
                 "shifted_keys": sorted(non_finite_base),
                 "non_finite_keys": sorted(non_finite_base),
                 "errors": [f"baseline mask {k} contains non-finite values" for k in sorted(non_finite_base)],
@@ -499,11 +509,11 @@ def check_chorus_translation_invariance(V, plate_builder, *, deltas=(0.37, -0.73
     max_diff = 0.0
     shifted = {}
     non_finite = set()
-    for dx in deltas:
+    for dx in delta_list:
         moved_pts = pts.copy()
-        moved_pts[:, 0] += float(dx)
+        moved_pts[:, 0] += dx
         moved = unpack_chorus_masks(plate_builder(moved_pts))
-        for k in keys:
+        for k in key_list:
             if k not in moved:
                 shifted[k] = float("inf")
                 max_diff = float("inf")
@@ -529,7 +539,7 @@ def check_chorus_translation_invariance(V, plate_builder, *, deltas=(0.37, -0.73
                 max_diff = d
             if d > tol_f:
                 shifted[k] = max(shifted.get(k, 0.0), d)
-    details = {"deltas": list(deltas), "shifted_keys": sorted(shifted.keys()), "key_max_diffs": shifted}
+    details = {"deltas": list(delta_list), "shifted_keys": sorted(shifted.keys()), "key_max_diffs": shifted}
     if non_finite:
         details["non_finite_keys"] = sorted(non_finite)
         details["errors"] = [f"moved mask {k} contains non-finite values" for k in sorted(non_finite)]

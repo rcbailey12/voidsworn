@@ -127,7 +127,7 @@ def check_aspect_ratios(V, F, max_ar=15.0, warn_ar=12.0):
     V = _validate_vertices(V, "V")
     F = _validate_index_array(F, len(V), cols=3, label="F")
     if len(F) == 0:
-        return _result(True, 0.0, max_ar, warn_ar=warn_ar, warn_count=0, fail_count=0, degenerate_count=0, tri_count=0)
+        raise ValueError("check_aspect_ratios: F has 0 faces (refusing vacuous pass)")
     p0, p1, p2 = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
     e1, e2, e3 = p1 - p0, p2 - p0, p2 - p1
     lmax = np.maximum(np.maximum(np.linalg.norm(e1, axis=1), np.linalg.norm(e3, axis=1)), np.linalg.norm(e2, axis=1))
@@ -207,7 +207,7 @@ def check_quad_fold(V, quads, max_deg=1.0):
     V = _validate_vertices(V, "V")
     Q = _validate_index_array(quads, len(V), cols=4, label="quads")
     if len(Q) == 0:
-        return _result(True, 0.0, max_deg, fail_count=0, quad_count=0, degenerate_count=0)
+        raise ValueError("check_quad_fold: quads has 0 quads (refusing vacuous pass)")
 
     def _diag_deg(t0, t1):
         n0, _, ok0 = _tri_normals(V, t0)
@@ -238,10 +238,7 @@ def check_rolled_rim_dihedrals(V, F, max_deg=58.0, *, face_mask=None, tag=None, 
     )
     F_sel = F[sel]
     if len(F_sel) == 0:
-        return _result(
-            True, 0.0, float(max_deg), fail_edge_count=0, interior_edge_count=0,
-            boundary_edge_count=0, non_manifold_edge_count=0, selected_face_count=0, **scope_info,
-        )
+        raise ValueError("check_rolled_rim_dihedrals: selected 0 faces (refusing vacuous pass)")
     normals, _, valid_tris = _tri_normals(V, F_sel)
     edges = np.vstack([np.sort(F_sel[:, [0, 1]], axis=1), np.sort(F_sel[:, [1, 2]], axis=1), np.sort(F_sel[:, [2, 0]], axis=1)])
     fids = np.tile(np.arange(len(F_sel), dtype=np.int64), 3)
@@ -343,7 +340,7 @@ def check_mirror_symmetry(
     if len(vp) != len(vs):
         return _result(False, float("inf"), tol, port_count=int(len(vp)), stbd_count=int(len(vs)), mode="count_mismatch", **scope_info)
     if len(vp) == 0:
-        return _result(True, 0.0, float(tol), port_count=0, stbd_count=0, mode="empty", **scope_info)
+        raise ValueError("check_mirror_symmetry: 0 vertices selected (refusing vacuous pass)")
     vm = vs.copy()
     vm[:, 1] *= -1.0
     direct = float(np.max(np.linalg.norm(vp - vm, axis=1)))
@@ -740,6 +737,8 @@ def check_surface_separation(
         0.0,
     )
     pass1_pad = float(min_dt) + max(1e-12 * scene_scale, 1e-12 * abs(float(min_dt)))
+    dt_eps = min(1e-6 * abs(float(min_dt)), max(1e-12 * abs(float(min_dt)), 1e-14 * scene_scale)) if min_dt > 0.0 else 0.0
+    dt_thresh = max(0.0, float(min_dt) - dt_eps)
 
     min_d = float("inf")
     viol_n = 0
@@ -752,7 +751,7 @@ def check_surface_separation(
             raise ValueError("check_surface_separation produced non-finite triangle distance")
         cand_n += len(oi)
         inter_n += int(np.sum(hits))
-        viol_n += int(np.sum((dists < min_dt) | hits))
+        viol_n += int(np.sum((dists < dt_thresh) | hits))
         cmin = float(np.min(dists))
         if cmin < min_d:
             min_d = cmin
@@ -860,7 +859,9 @@ def check_surface_separation_sampled_hint(
     all_d = np.concatenate([d_o, d_i])
     if not np.all(np.isfinite(all_d)):
         raise ValueError("check_surface_separation_sampled_hint produced non-finite distance")
-    viol = int(np.sum(all_d < min_dt))
+    dt_eps = 1e-12 * abs(float(min_dt)) if min_dt > 0.0 else 0.0
+    dt_thresh = max(0.0, float(min_dt) - dt_eps)
+    viol = int(np.sum(all_d < dt_thresh))
     return _result(viol == 0, float(np.min(all_d)), min_dt, violation_count=viol, sample_count=int(len(all_d)), hint_only=True)
 
 
@@ -872,6 +873,8 @@ def check_calm_fraction(areas, calm_mask, min_frac=0.0, max_frac=1.0):
     a, m = np.asarray(areas, dtype=np.float64).ravel(), np.asarray(calm_mask).ravel()
     if len(a) != len(m):
         raise ValueError(f"areas ({len(a)}) and calm_mask ({len(m)}) length mismatch")
+    if len(a) == 0:
+        raise ValueError("check_calm_fraction: areas and calm_mask cannot be empty (refusing vacuous pass)")
     if not (0.0 <= min_frac <= max_frac <= 1.0):
         raise ValueError("Require 0.0 <= min_frac <= max_frac <= 1.0")
     if np.any(a < 0.0) or not np.all(np.isfinite(a)):
@@ -910,13 +913,14 @@ def check_no_blown_pixels(rgb_u8, max_val=235, *, capture_kind="clay"):
             "painted emission is judged by faction emission limits"
         )
     arr = np.asarray(rgb_u8)
+    if np.issubdtype(arr.dtype, np.bool_) or not (
+        np.issubdtype(arr.dtype, np.integer) or np.issubdtype(arr.dtype, np.floating)
+    ):
+        raise ValueError(f"check_no_blown_pixels requires numeric pixel array, got dtype {arr.dtype}")
     if np.issubdtype(arr.dtype, np.floating) and not np.all(np.isfinite(arr)):
         raise ValueError("check_no_blown_pixels received non-finite pixel values")
     if arr.size == 0:
-        return _result(
-            True, 0, int(max_val_f), blown_pixels=0, total_pixels=0, blown_fraction=0.0,
-            scope="clay_captures_only", capture_kind="clay",
-        )
+        raise ValueError("check_no_blown_pixels: image array is empty (refusing vacuous pass)")
     has_ch = arr.ndim >= 2 and arr.shape[-1] in (3, 4)
     rgb = arr[..., :3] if has_ch else arr
     blown = np.any(rgb > max_val_f, axis=-1) if has_ch else (rgb > max_val_f)

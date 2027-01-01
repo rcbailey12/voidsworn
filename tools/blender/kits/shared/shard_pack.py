@@ -24,18 +24,25 @@ MANIFEST_SCHEMA = "voidsworn.shard_pack.manifest.v2"
 MANIFEST_SUFFIX = "shard_pack_manifest.json"
 _ZIP_DATE = (2026, 1, 1, 0, 0, 0)
 _ALLOWED_DTYPE_NAMES = ("bool", "uint8", "int16", "int32", "float16", "float32")
-_CAMEL_SPLIT_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]{2,})")
+_LOWER_TO_UPPER_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+_UPPER_RUN_SPLIT_RE = re.compile(r"(?<=[A-Z])(?=[A-Z][a-z]+)")
 _UV_DIRECT_TOKENS = frozenset({
-    "uv", "uvs", "uvmap", "uvmaps", "uvcoord", "uvcoords", "uvset", "uvsets",
+    "uv", "uvs", "uvw", "uvws", "st",
+    "uvmap", "uvmaps", "uvlayer", "uvlayers", "uvchannel", "uvchannels",
+    "uvcoord", "uvcoords", "uvcoordinate", "uvcoordinates", "uvset", "uvsets",
     "texcoord", "texcoords", "lightmap", "lightmaps", "lightmapuv", "lightmapuvs",
-    "bakeuv", "bakeuvs", "bakecoord", "bakecoords",
+    "bakeuv", "bakeuvs", "bakecoord", "bakecoords", "bakecoordinate", "bakecoordinates",
 })
 _BAKE_CONTEXT_TOKENS = frozenset({"bake", "baked"})
 _BAKE_COORD_TOKENS = frozenset({
-    "u", "v", "uv", "uvs", "st", "xy", "coord", "coords", "map", "maps", "atlas", "pos", "space",
+    "u", "v", "uv", "uvs", "uvw", "st", "xy",
+    "coord", "coords", "coordinate", "coordinates",
+    "texcoord", "texcoords", "map", "maps", "atlas", "pos", "space",
 })
 _TEX_CONTEXT_TOKENS = frozenset({"tex", "texture", "atlas", "lm", "light"})
-_TEX_COORD_TOKENS = frozenset({"u", "v", "uv", "uvs", "st", "coord", "coords"})
+_TEX_COORD_TOKENS = frozenset({
+    "u", "v", "uv", "uvs", "uvw", "st", "coord", "coords", "coordinate", "coordinates",
+})
 
 
 def _need_np():
@@ -58,8 +65,15 @@ def _attr_name_stems(name):
     for chunk in re.split(r"[^A-Za-z0-9]+", str(name)):
         if not chunk:
             continue
-        for tok in _CAMEL_SPLIT_RE.split(chunk):
-            low = tok.lower()
+        candidates = [chunk]
+        for sub in _LOWER_TO_UPPER_RE.split(chunk):
+            if sub:
+                candidates.append(sub)
+                for tok in _UPPER_RUN_SPLIT_RE.split(sub):
+                    if tok:
+                        candidates.append(tok)
+        for cand in candidates:
+            low = cand.lower()
             if low:
                 stems.add(low)
                 stripped = re.sub(r"\d+$", "", low)
@@ -74,7 +88,7 @@ def _is_uv_or_bake_coord(name, spec=None):
     stems = _attr_name_stems(name)
     if stems & _UV_DIRECT_TOKENS:
         return True
-    if any(s.startswith(("uvmap", "texcoord")) for s in stems):
+    if any(s.startswith(("uv", "texcoord")) for s in stems):
         return True
     if (stems & _BAKE_CONTEXT_TOKENS) and (stems & _BAKE_COORD_TOKENS):
         return True
@@ -93,7 +107,7 @@ def _expected_domain_count(domain, n_verts, n_faces):
     raise ValueError(f"Invalid field domain {domain!r}; expected one of {VALID_DOMAINS}")
 
 
-def field_spec(data, domain, dtype, *, bake_coord=False):
+def field_spec(data, domain, dtype, *, bake_coord=False, is_uv=False):
     """Build an explicit field descriptor carrying domain (POINT/FACE/CORNER) and exact dtype."""
     _need_np()
     if domain not in VALID_DOMAINS:
@@ -105,6 +119,41 @@ def field_spec(data, domain, dtype, *, bake_coord=False):
     out = {"data": arr, "domain": str(domain), "dtype": dt_name}
     if bake_coord:
         out["bake_coord"] = True
+    if is_uv:
+        out["is_uv"] = True
+    return out
+
+
+def _public_attr_spec(data, spec):
+    out = {
+        "data": data,
+        "domain": spec["domain"],
+        "dtype": spec["dtype"],
+    }
+    if spec.get("bake_coord"):
+        out["bake_coord"] = True
+    if spec.get("is_uv"):
+        out["is_uv"] = True
+    return out
+
+
+def _cast_finite_float32(raw, label):
+    _need_np()
+    arr = np.asarray(raw)
+    if np.issubdtype(arr.dtype, np.bool_) or not (
+        np.issubdtype(arr.dtype, np.floating) or np.issubdtype(arr.dtype, np.integer)
+    ):
+        raise ValueError(f"{label} must be numeric, got dtype {arr.dtype}")
+    a64 = arr.astype(np.float64, copy=False)
+    if not np.all(np.isfinite(a64)):
+        raise ValueError(f"{label} contains NaN or infinite values")
+    f32_max = float(np.finfo(np.float32).max)
+    if a64.size and float(np.max(np.abs(a64))) > f32_max:
+        raise ValueError(f"{label} overflows float32 finite range")
+    with np.errstate(over="ignore"):
+        out = a64.astype(np.float32)
+    if not np.all(np.isfinite(out)):
+        raise ValueError(f"{label} overflows float32 to infinite values")
     return out
 
 
@@ -239,22 +288,15 @@ def _normalize_mesh(mesh):
     if raw_tf is None:
         transform = np.eye(4, dtype=np.float32)
     else:
-        tf_in = np.asarray(raw_tf, dtype=np.float64)
-        if tf_in.shape != (4, 4) or not np.all(np.isfinite(tf_in)):
+        tf_arr = np.asarray(raw_tf)
+        if tf_arr.shape != (4, 4):
             raise ValueError(f"Mesh {name!r}: transform must be a finite (4, 4) matrix")
-        transform = tf_in.astype(np.float32)
+        transform = _cast_finite_float32(tf_arr, f"Mesh {name!r}: transform")
 
     raw_v = np.asarray(mesh["V"])
     if raw_v.ndim != 2 or raw_v.shape[1] != 3:
         raise ValueError(f"Mesh {name!r}: V must have shape (N, 3), got {raw_v.shape}")
-    if not (np.issubdtype(raw_v.dtype, np.floating) or np.issubdtype(raw_v.dtype, np.integer)):
-        raise ValueError(f"Mesh {name!r}: V must be numeric, got dtype {raw_v.dtype}")
-    v64 = raw_v.astype(np.float64, copy=False)
-    if not np.all(np.isfinite(v64)):
-        raise ValueError(f"Mesh {name!r}: V contains NaN or infinite values")
-    verts = v64.astype(np.float32)
-    if not np.all(np.isfinite(verts)):
-        raise ValueError(f"Mesh {name!r}: V overflows float32 to infinite values")
+    verts = _cast_finite_float32(raw_v, f"Mesh {name!r}: V")
     n_verts = len(verts)
 
     faces_i64 = _require_exact_int_array(mesh["F"], f"Mesh {name!r}: F", expected_ndim=2, last_dim=3)
@@ -355,7 +397,12 @@ def _normalize_mesh(mesh):
             spec, f"Mesh {name!r}: attr {key!r}", n_verts, n_faces, force_float32=force_f32,
         )
         rec["attrs"][key] = np.ascontiguousarray(arr)
-        rec["attr_specs"][key] = {"domain": dom, "dtype": dt_name, "shape": list(arr.shape), "count": int(arr.shape[0])}
+        attr_spec = {"domain": dom, "dtype": dt_name, "shape": list(arr.shape), "count": int(arr.shape[0])}
+        if isinstance(spec, dict) and spec.get("bake_coord"):
+            attr_spec["bake_coord"] = True
+        if isinstance(spec, dict) and spec.get("is_uv"):
+            attr_spec["is_uv"] = True
+        rec["attr_specs"][key] = attr_spec
     return rec
 
 
@@ -1090,9 +1137,15 @@ def _load_shard_internal(path):
                 "V": z[f"{p}V"].astype(np.float32, copy=False),
                 "F": z[f"{p}F"],
                 "attrs": {k: z[f"{p}attr__{k}"] for k in m["attrs"]},
-                "attr_specs": dict(m["attr_specs"]),
+                "attr_specs": {k: dict(v) for k, v in m["attr_specs"].items()},
                 "meta": dict(m.get("meta") or {}),
             }
+            for ak, aarr in rec["attrs"].items():
+                aspec = rec["attr_specs"].get(ak)
+                if _is_uv_or_bake_coord(ak, aspec) and aarr.dtype != np.float32:
+                    raise ValueError(
+                        f"Shard mesh {m['name']!r}: attr {ak!r} UV/bake coordinate dtype must be float32, got {aarr.dtype}"
+                    )
             if m.get("has_orig_v"):
                 rec["orig_v"] = z[f"{p}orig_v"].astype(np.int32, copy=False)
             if m.get("split") is not None:
@@ -1124,11 +1177,7 @@ def _to_public_mesh(rec, *, dequantize=True):
         "V": rec["V"].copy(),
         "F": rec["F"].copy(),
         "attrs": {
-            k: {
-                "data": rec["attrs"][k].copy(),
-                "domain": rec["attr_specs"][k]["domain"],
-                "dtype": rec["attr_specs"][k]["dtype"],
-            }
+            k: _public_attr_spec(rec["attrs"][k].copy(), rec["attr_specs"][k])
             for k in sorted(rec["attrs"].keys())
         },
         "meta": dict(rec["meta"]),
@@ -1437,9 +1486,9 @@ def mirror_mesh(mesh, *, axis=1, matrix=None, new_name=None, new_part_id=None):
     is_reflection = det < 0.0
     inv_t = np.linalg.inv(L).T
 
-    V_new = (norm["V"].astype(np.float64) @ L.T + M[:3, 3]).astype(np.float32)
-    if not np.all(np.isfinite(V_new)):
-        raise ValueError("Transformed vertices contain non-finite values")
+    with np.errstate(over="ignore"):
+        v_trans = norm["V"].astype(np.float64) @ L.T + M[:3, 3]
+    V_new = _cast_finite_float32(v_trans, "Transformed vertices")
     n_faces = len(norm["F"])
     F_new = norm["F"][:, [0, 2, 1]].copy() if is_reflection else norm["F"].copy()
 
@@ -1487,5 +1536,5 @@ def mirror_mesh(mesh, *, axis=1, matrix=None, new_name=None, new_part_id=None):
     for k, arr in norm["attrs"].items():
         spec = norm["attr_specs"][k]
         data = _permute_corner(arr) if spec["domain"] == "CORNER" else arr.copy()
-        out["attrs"][k] = {"data": data, "domain": spec["domain"], "dtype": spec["dtype"]}
+        out["attrs"][k] = _public_attr_spec(data, spec)
     return out
