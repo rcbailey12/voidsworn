@@ -95,10 +95,44 @@ class _FakeAttribute:
         self.data = _FakeAttrData(count, prop, stride)
 
 
-class _FakeAttributes:
+class _FakePositionData:
+    """Built-in Blender 4.5 'position' attribute backed directly by mesh.vertices['co']."""
+
     def __init__(self, mesh):
         self._mesh = mesh
-        self._items = {}
+        self.calls = 0
+
+    def __len__(self):
+        return len(self._mesh.vertices)
+
+    @property
+    def values(self):
+        return self._mesh.vertices.buffers.get("co")
+
+    def foreach_set(self, prop, seq):
+        if prop != "vector":
+            raise KeyError(f"Built-in position expected 'vector', got {prop!r}")
+        arr = np.asarray(seq, dtype=np.float32)
+        if arr.ndim != 1 or len(arr) != len(self._mesh.vertices) * 3:
+            raise ValueError(f"Built-in position length mismatch: {arr.shape}")
+        self._mesh.vertices.buffers["co"] = arr.copy()
+        self.calls += 1
+
+
+class _FakeBuiltinPositionAttr:
+    def __init__(self, mesh):
+        self.name = "position"
+        self.data_type = "FLOAT_VECTOR"
+        self.domain = "POINT"
+        self.data = _FakePositionData(mesh)
+
+
+class _FakeAttributes:
+    def __init__(self, mesh, *, extra_builtins=()):
+        self._mesh = mesh
+        self._items = {"position": _FakeBuiltinPositionAttr(mesh)}
+        for bname, btype, bdom in extra_builtins:
+            self._items[bname] = _FakeAttribute(bname, btype, bdom, 0)
         self.order = []
 
     def _domain_count(self, domain):
@@ -122,6 +156,8 @@ class _FakeAttributes:
         return name in self._items
 
     def new(self, name, data_type, domain):
+        if name in self._items:
+            raise ValueError(f"Duplicate attribute {name!r} already exists on mesh")
         attr = _FakeAttribute(name, data_type, domain, self._domain_count(domain))
         self._items[name] = attr
         self.order.append(name)
@@ -140,7 +176,15 @@ class _FakeUVLayers:
         self._items = {}
         self.order = []
 
+    def get(self, name):
+        return self._items.get(name)
+
+    def keys(self):
+        return list(self._items.keys())
+
     def new(self, name="UVMap"):
+        if name in self._items:
+            raise ValueError(f"Duplicate UV layer {name!r}")
         layer = _FakeUVLayer(name, len(self._mesh.loops))
         self._items[name] = layer
         self.order.append(name)
@@ -172,20 +216,31 @@ class _FakeMaterialsStore:
 
 
 class _FakeMesh:
-    def __init__(self, name, *, reject_ndarray_normals=False):
+    def __init__(self, name, *, reject_ndarray_normals=False, extra_builtins=()):
         self.name = name
         self.vertices = _FakeDomainCollection({"co": 3})
         self.edges = _FakeDomainCollection({"vertices": 2})
         self.loops = _FakeDomainCollection({"vertex_index": 1, "edge_index": 1})
+        # Blender 4.5 derives loop_total from loop_start offsets and len(loops); loop_total is read-only.
         self.polygons = _FakeDomainCollection(
-            {"loop_start": 1, "loop_total": 1, "use_smooth": 1, "material_index": 1}
+            {"loop_start": 1, "use_smooth": 1, "material_index": 1}
         )
         self.materials = []
         self.uv_layers = _FakeUVLayers(self)
-        self.attributes = _FakeAttributes(self)
+        self.attributes = _FakeAttributes(self, extra_builtins=extra_builtins)
         self.update_calls = []
         self.custom_normals = None
         self._reject_ndarray_normals = reject_ndarray_normals
+
+    def derived_loop_total(self):
+        n_polys = len(self.polygons)
+        if n_polys == 0:
+            return np.empty(0, dtype=np.int32)
+        starts = self.polygons.buffers["loop_start"].astype(np.int64)
+        offsets = np.empty(n_polys + 1, dtype=np.int64)
+        offsets[:-1] = starts
+        offsets[-1] = len(self.loops)
+        return (offsets[1:] - offsets[:-1]).astype(np.int32)
 
     def update(self, calc_edges=False, calc_edges_loose=False):
         self.update_calls.append((calc_edges, calc_edges_loose))
@@ -228,13 +283,17 @@ class _FakeCollection:
         self.objects = _FakeCollectionObjects()
 
 
-def _make_fake_bpy(*, reject_ndarray_normals=False):
+def _make_fake_bpy(*, reject_ndarray_normals=False, extra_builtins=()):
     meshes_created = []
     objects_created = []
 
     class _MeshesStore:
         def new(self, name):
-            m = _FakeMesh(name, reject_ndarray_normals=reject_ndarray_normals)
+            m = _FakeMesh(
+                name,
+                reject_ndarray_normals=reject_ndarray_normals,
+                extra_builtins=extra_builtins,
+            )
             meshes_created.append(m)
             return m
 
@@ -442,11 +501,11 @@ class TestBlenderLoader(unittest.TestCase):
         self.assertEqual(len(hm.vertices.foreach_calls), 1)
         self.assertEqual(len(hm.edges.foreach_calls), 1)
         self.assertEqual(len(hm.loops.foreach_calls), 2)
-        self.assertEqual(len(hm.polygons.foreach_calls), 4)
+        self.assertEqual(len(hm.polygons.foreach_calls), 3)
         np.testing.assert_array_equal(hm.vertices.buffers["co"], V.ravel())
         np.testing.assert_array_equal(hm.loops.buffers["vertex_index"], F.ravel().astype(np.int32))
         np.testing.assert_array_equal(hm.polygons.buffers["loop_start"], np.arange(0, n_l, 3, dtype=np.int32))
-        np.testing.assert_array_equal(hm.polygons.buffers["loop_total"], np.full(n_f, 3, dtype=np.int32))
+        np.testing.assert_array_equal(hm.derived_loop_total(), np.full(n_f, 3, dtype=np.int32))
         np.testing.assert_array_equal(hm.polygons.buffers["use_smooth"], smooth)
         np.testing.assert_array_equal(hm.polygons.buffers["material_index"], mat_idx)
 
@@ -530,7 +589,7 @@ class TestBlenderLoader(unittest.TestCase):
         _assert_edge_loop_consistency(self, bufs)
         fake_bpy = _make_fake_bpy()
         obj = bl.load_mesh_to_bpy(quad_mesh, bpy_mod=fake_bpy)
-        np.testing.assert_array_equal(obj.data.polygons.buffers["loop_total"], np.full(6, 4, dtype=np.int32))
+        np.testing.assert_array_equal(obj.data.derived_loop_total(), np.full(6, 4, dtype=np.int32))
         np.testing.assert_allclose(obj.data.custom_normals[:4], np.tile([0.0, 0.0, -1.0], (4, 1)))
         np.testing.assert_allclose(obj.data.custom_normals[4:8], np.tile([0.0, 0.0, 1.0], (4, 1)))
 
@@ -545,6 +604,8 @@ class TestBlenderLoader(unittest.TestCase):
         np.testing.assert_array_equal(bufs_rag["loop_start"], np.array([0, 3, 7], dtype=np.int32))
         np.testing.assert_array_equal(bufs_rag["loop_total"], np.array([3, 4, 5], dtype=np.int32))
         _assert_edge_loop_consistency(self, bufs_rag)
+        obj_rag = bl.load_mesh_to_bpy({"name": "mixed_ngons", "V": V_rag, "F": F_rag}, bpy_mod=fake_bpy)
+        np.testing.assert_array_equal(obj_rag.data.derived_loop_total(), np.array([3, 4, 5], dtype=np.int32))
 
         # Explicit loop_vertex_indices + loop_start + loop_total matches ragged exactly.
         bufs_exp = bl.prepare_mesh_buffers({
@@ -636,8 +697,15 @@ class TestBlenderLoader(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "consecutive duplicate"):
             bl.prepare_mesh_buffers({"name": "deg_tri", "V": V, "F": np.array([[0, 0, 1]], dtype=np.int32)})
 
-        with self.assertRaisesRegex(ValueError, "duplicate opposite"):
+        with self.assertRaisesRegex(ValueError, "duplicate vertices"):
             bl.prepare_mesh_buffers({"name": "deg_quad", "V": V, "F": np.array([[0, 1, 0, 2]], dtype=np.int32)})
+
+        # Mixed-arity batch containing a 4-loop face with opposite duplicate vertices MUST be rejected.
+        with self.assertRaisesRegex(ValueError, "duplicate vertices"):
+            bl.prepare_mesh_buffers({"name": "deg_mixed_quad", "V": V, "F": [[0, 1, 2], [0, 1, 0, 3]]})
+
+        with self.assertRaisesRegex(ValueError, "duplicate vertices"):
+            bl.prepare_mesh_buffers({"name": "deg_mixed_ngon", "V": V, "F": [[0, 1, 2], [0, 1, 2, 0, 4]]})
 
         with self.assertRaisesRegex(ValueError, "need >= 3|K >= 3"):
             bl.prepare_mesh_buffers({"name": "bad_poly", "V": V, "F": [[0, 1]]})
@@ -707,6 +775,87 @@ class TestBlenderLoader(unittest.TestCase):
             sp.write_shards(tmp, [m1, m2])
             with self.assertRaisesRegex(ValueError, "Cycle detected"):
                 bl.load_ship_shards_to_bpy(tmp, bpy_mod=_make_fake_bpy())
+
+    def test_builtin_and_uv_attribute_collisions_rejected_without_corrupting_vertices(self):
+        V_tri = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], dtype=np.float32)
+        F_tri = np.array([[0, 1, 2]], dtype=np.int32)
+        zero_pos = np.zeros((3, 3), dtype=np.float32)
+
+        # Real shard_pack round-trip with a POINT float32 vector named "position" MUST be rejected
+        # before touching Blender's built-in "position" attribute or collapsing vertex coordinates.
+        pos_mesh = {
+            "name": "tri_pos_collision",
+            "V": V_tri,
+            "F": F_tri,
+            "attrs": {"position": sp.field_spec(zero_pos, "POINT", "float32")},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            sp.write_shards(tmp, [pos_mesh])
+            fake_bpy = _make_fake_bpy()
+            with self.assertRaisesRegex(ValueError, "collides with Blender built-in"):
+                bl.load_ship_shards_to_bpy(tmp, bpy_mod=fake_bpy)
+            self.assertEqual(len(fake_bpy.data._meshes_created), 0)
+
+        # All built-in mesh attributes and dot-prefixed internal attributes rejected in prepare_mesh_buffers.
+        for reserved in (
+            "position",
+            "sharp_edge",
+            "material_index",
+            "shade_smooth",
+            "custom_normal",
+            ".edge_verts",
+            ".corner_vert",
+            ".corner_edge",
+            ".hide_vert",
+            ".select_face",
+        ):
+            with self.assertRaisesRegex(ValueError, "collides with Blender built-in"):
+                bl.prepare_mesh_buffers({
+                    "name": "bad_builtin",
+                    "V": V_tri,
+                    "F": F_tri,
+                    "attrs": {reserved: sp.field_spec(np.zeros(3, dtype=np.float32), "POINT", "float32")},
+                })
+
+        # Custom attribute colliding with a UV layer name rejected.
+        with self.assertRaisesRegex(ValueError, "collides with UV layer"):
+            bl.prepare_mesh_buffers({
+                "name": "uv_collision",
+                "V": V_tri,
+                "F": F_tri,
+                "UV": sp.field_spec(np.zeros((3, 2), dtype=np.float32), "CORNER", "float32"),
+                "attrs": {"UVMap": sp.field_spec(np.zeros((3, 2), dtype=np.float32), "CORNER", "float32")},
+            })
+
+        # UV layer name colliding with a Blender built-in rejected.
+        with self.assertRaisesRegex(ValueError, "collides with Blender built-in"):
+            bl.prepare_mesh_buffers(
+                {
+                    "name": "uv_builtin",
+                    "V": V_tri,
+                    "F": F_tri,
+                    "UV": sp.field_spec(np.zeros((3, 2), dtype=np.float32), "CORNER", "float32"),
+                },
+                uv_layer_name="position",
+            )
+
+        # Target Blender mesh exposing an unexpected pre-existing attribute also rejected before write,
+        # leaving vertex coordinates intact.
+        fake_bpy_extra = _make_fake_bpy(extra_builtins=(("host_builtin", "FLOAT", "POINT"),))
+        with self.assertRaisesRegex(ValueError, "collides with existing mesh attribute"):
+            bl.load_mesh_to_bpy(
+                {
+                    "name": "host_collision",
+                    "V": V_tri,
+                    "F": F_tri,
+                    "attrs": {"host_builtin": sp.field_spec(np.ones(3, dtype=np.float32), "POINT", "float32")},
+                },
+                bpy_mod=fake_bpy_extra,
+            )
+        me = fake_bpy_extra.data._meshes_created[0]
+        np.testing.assert_array_equal(me.vertices.buffers["co"], V_tri.ravel())
+        self.assertEqual(me.attributes["position"].data.calls, 0)
+        self.assertEqual(me.attributes["host_builtin"].data.calls, 0)
 
 
 if __name__ == "__main__":

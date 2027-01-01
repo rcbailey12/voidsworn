@@ -23,6 +23,54 @@ import shard_pack as sp  # noqa: E402
 LOADER_SCHEMA = "voidsworn.blender_loader.v1"
 DEFAULT_UV_LAYER = "UVMap"
 VALID_DOMAINS = sp.VALID_DOMAINS
+# Blender 4.5 built-in mesh attributes that custom attributes and UV layers must never overwrite.
+RESERVED_BUILTIN_ATTRIBUTES = frozenset({
+    "position",
+    "sharp_edge",
+    "sharp_face",
+    "material_index",
+    "shade_smooth",
+    "custom_normal",
+    "crease_vert",
+    "crease_edge",
+    "bevel_weight_vert",
+    "bevel_weight_edge",
+    "uv_seam",
+    ".edge_verts",
+    ".corner_vert",
+    ".corner_edge",
+    ".hide_vert",
+    ".hide_edge",
+    ".hide_poly",
+    ".hide_face",
+    ".select_vert",
+    ".select_edge",
+    ".select_poly",
+    ".select_face",
+    ".uv_seam",
+})
+
+
+def _is_reserved_builtin_attr(attr_name):
+    return attr_name in RESERVED_BUILTIN_ATTRIBUTES or attr_name.startswith(".")
+
+
+def _validate_uv_layer_name(layer_name, mesh_name):
+    if _is_reserved_builtin_attr(layer_name):
+        raise ValueError(
+            f"Mesh {mesh_name!r}: UV layer name {layer_name!r} collides with Blender built-in attribute"
+        )
+
+
+def _validate_custom_attr_name(attr_name, mesh_name, uv_layer_names):
+    if _is_reserved_builtin_attr(attr_name):
+        raise ValueError(
+            f"Mesh {mesh_name!r}: custom attribute {attr_name!r} collides with Blender built-in attribute"
+        )
+    if attr_name in uv_layer_names:
+        raise ValueError(
+            f"Mesh {mesh_name!r}: custom attribute {attr_name!r} collides with UV layer {attr_name!r}"
+        )
 
 
 def _need_np():
@@ -199,15 +247,20 @@ def _prepare_loops_and_polygons(mesh_dict, n_verts, name):
         loop_v = lvi64[next_idx]
         if np.any(loop_u == loop_v):
             raise ValueError(f"Mesh {name!r}: polygon contains degenerate consecutive duplicate vertex")
-        # Catch non-adjacent duplicate vertices inside uniform triangles/quads in vectorized NumPy.
-        if n_polys > 0 and np.all(ltotal64 == 4):
-            q = lvi64.reshape(n_polys, 4)
-            if np.any((q[:, 0] == q[:, 2]) | (q[:, 1] == q[:, 3])):
-                raise ValueError(f"Mesh {name!r}: quad polygon contains duplicate opposite vertices")
-        elif n_polys > 0 and np.any(ltotal64 > 4):
-            for s_i, t_i in zip(lstart64.tolist(), ltotal64.tolist()):
-                if t_i > 4 and len(set(lvi64[s_i:s_i + t_i].tolist())) != t_i:
-                    raise ValueError(f"Mesh {name!r}: n-gon polygon contains duplicate vertices")
+        # Catch any duplicate vertex inside EVERY polygon with >= 4 corners (homogeneous or mixed-arity batches).
+        # Triangles (3 corners) are already fully covered by the consecutive duplicate check above.
+        if n_polys > 0 and np.any(ltotal64 >= 4):
+            poly_ids = np.repeat(np.arange(n_polys, dtype=np.int64), ltotal64)
+            need_check = ltotal64[poly_ids] >= 4
+            p_sub = poly_ids[need_check]
+            v_sub = lvi64[need_check]
+            order = np.lexsort((v_sub, p_sub))
+            p_sorted = p_sub[order]
+            v_sorted = v_sub[order]
+            if len(p_sorted) > 1 and np.any(
+                (p_sorted[1:] == p_sorted[:-1]) & (v_sorted[1:] == v_sorted[:-1])
+            ):
+                raise ValueError(f"Mesh {name!r}: polygon contains duplicate vertices")
 
         e_lo = np.minimum(loop_u, loop_v)
         e_hi = np.maximum(loop_u, loop_v)
@@ -549,6 +602,7 @@ def prepare_mesh_buffers(mesh_dict, *, name=None, uv_layer_name=DEFAULT_UV_LAYER
     uv_domain = None
     if mesh_dict.get("UV") is not None:
         primary_name = _as_plain_str(uv_layer_name).strip() or DEFAULT_UV_LAYER
+        _validate_uv_layer_name(primary_name, mesh_name)
         uv_flat, uv_domain = _unpack_uv_spec(
             mesh_dict["UV"], f"Mesh {mesh_name!r}: UV", n_verts, n_loops, loop_vertex_indices
         )
@@ -562,6 +616,7 @@ def prepare_mesh_buffers(mesh_dict, *, name=None, uv_layer_name=DEFAULT_UV_LAYER
             lname = _as_plain_str(layer_k).strip()
             if not lname:
                 raise ValueError(f"Mesh {mesh_name!r}: uv_layers contains blank layer name")
+            _validate_uv_layer_name(lname, mesh_name)
             if lname in uv_layers:
                 raise ValueError(f"Mesh {mesh_name!r}: duplicate UV layer name {lname!r}")
             l_flat, _ = _unpack_uv_spec(
@@ -588,11 +643,13 @@ def prepare_mesh_buffers(mesh_dict, *, name=None, uv_layer_name=DEFAULT_UV_LAYER
     raw_attrs = mesh_dict.get("attrs") or {}
     if not isinstance(raw_attrs, dict):
         raise ValueError(f"Mesh {mesh_name!r}: attrs must be a dict")
+    uv_layer_names = frozenset(uv_layers.keys())
     attributes = {}
     for k, spec in sorted(raw_attrs.items(), key=lambda kv: _as_plain_str(kv[0])):
         key = _as_plain_str(k)
         if not key.strip():
             raise ValueError(f"Mesh {mesh_name!r}: attribute name cannot be blank")
+        _validate_custom_attr_name(key, mesh_name, uv_layer_names)
         if key in attributes:
             raise ValueError(f"Mesh {mesh_name!r}: duplicate attribute name {key!r}")
         attributes[key] = _prepare_attribute(
@@ -825,8 +882,8 @@ def load_mesh_to_bpy(
         mesh.loops.foreach_set("edge_index", buffers["loop_edge_indices"])
     if n_polys > 0:
         mesh.polygons.add(n_polys)
+        # Blender 4.5 derives polygon loop_total from loop_start offsets and len(mesh.loops).
         mesh.polygons.foreach_set("loop_start", buffers["loop_start"])
-        mesh.polygons.foreach_set("loop_total", buffers["loop_total"])
         mesh.polygons.foreach_set("use_smooth", buffers["use_smooth"])
         mesh.polygons.foreach_set("material_index", buffers["material_index"])
 
@@ -842,12 +899,32 @@ def load_mesh_to_bpy(
         sharp_attr.data.foreach_set("value", buffers["sharp_edge_mask"])
 
     for uv_name, uv_flat in buffers["uv_layers"].items():
+        _validate_uv_layer_name(uv_name, buffers["name"])
+        if hasattr(mesh.attributes, "get") and mesh.attributes.get(uv_name) is not None:
+            raise ValueError(
+                f"Mesh {buffers['name']!r}: UV layer {uv_name!r} collides with existing mesh attribute"
+            )
         uv_layer = mesh.uv_layers.new(name=uv_name)
         if n_loops > 0:
             uv_layer.data.foreach_set("uv", uv_flat)
 
+    # Atomic collision check before creating/writing any custom attribute on the Blender mesh.
+    existing_uv_names = set(buffers["uv_layers"].keys())
+    if hasattr(mesh.uv_layers, "keys"):
+        existing_uv_names.update(mesh.uv_layers.keys())
+    for attr_name in buffers["attributes"]:
+        _validate_custom_attr_name(attr_name, buffers["name"], existing_uv_names)
+        if hasattr(mesh.uv_layers, "get") and mesh.uv_layers.get(attr_name) is not None:
+            raise ValueError(
+                f"Mesh {buffers['name']!r}: custom attribute {attr_name!r} collides with existing UV layer"
+            )
+        if hasattr(mesh.attributes, "get") and mesh.attributes.get(attr_name) is not None:
+            raise ValueError(
+                f"Mesh {buffers['name']!r}: custom attribute {attr_name!r} collides with existing mesh attribute"
+            )
+
     for attr_name, spec in buffers["attributes"].items():
-        attr = _get_or_create_attr(mesh.attributes, attr_name, spec["bpy_type"], spec["domain"])
+        attr = mesh.attributes.new(attr_name, spec["bpy_type"], spec["domain"])
         if spec["count"] > 0:
             attr.data.foreach_set(spec["prop"], spec["data"])
 

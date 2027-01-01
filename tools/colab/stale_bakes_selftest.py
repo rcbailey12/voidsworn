@@ -790,6 +790,52 @@ class StaleBakes(unittest.TestCase):
         self.assertFalse(by_ship["deathless_E11"]["graft_only"])
         self.assertIsNone(by_ship["deathless_E11"]["anchor_state"])
 
+    def test_sibling_sheet_stem_shard_ownership_isolation(self):
+        import stale_bakes
+        self.assertEqual(stale_bakes.ROOT, self.repo)
+        alt_recipe = json.dumps(dict(
+            ship="voidsworn_S1_alt", faction="voidsworn", game_code="V1A_23",
+            sheet="voidsworn_S1_alt", cell="S1A", hull="sheet_hull", bake="stack",
+        ))
+        s1_npz = "tools/blender/build_sheets/ships/voidsworn_S1_g000_p000_body.npz"
+        alt_npz = "tools/blender/build_sheets/ships/voidsworn_S1_alt_g000_p000_body.npz"
+        alt_manifest = "tools/blender/build_sheets/ships/voidsworn_S1_alt_shard_pack_manifest.json"
+        base_files = {
+            "tools/recipe/ships/voidsworn_S1_alt.json": alt_recipe,
+            "tools/blender/build_sheets/ships/voidsworn_S1_alt.py": "KIT = 'voidsworn'\nLENGTH = 10\n",
+            s1_npz: b"PK\x03\x04s1_body_v1",
+            alt_npz: b"PK\x03\x04s1_alt_body_v1",
+        }
+        old = self.change(base_files)
+        self.assertIn(s1_npz, stale_bakes.shard_files("voidsworn_S1", old))
+        self.assertNotIn(alt_npz, stale_bakes.shard_files("voidsworn_S1", old))
+        self.assertIn(alt_npz, stale_bakes.shard_files("voidsworn_S1_alt", old))
+        self.assertNotIn(s1_npz, stale_bakes.shard_files("voidsworn_S1_alt", old))
+
+        # Editing only voidsworn_S1_alt_g000_p000_body.npz leaves voidsworn_S1 CURRENT and marks voidsworn_S1_alt REBAKE.
+        alt_changed = self.change({**base_files, alt_npz: b"PK\x03\x04s1_alt_body_v2"})
+        self.assertEqual(stale_bakes.judge("voidsworn_S1", old, alt_changed)[0], "CURRENT")
+        st_alt, hits_alt = stale_bakes.judge("voidsworn_S1_alt", old, alt_changed)
+        self.assertEqual(st_alt, "REBAKE")
+        self.assertIn(alt_npz, hits_alt["model"])
+
+        # Editing only voidsworn_S1_g000_p000_body.npz marks voidsworn_S1 REBAKE and leaves voidsworn_S1_alt CURRENT.
+        s1_changed = self.change({**base_files, s1_npz: b"PK\x03\x04s1_body_v2"})
+        st_s1, hits_s1 = stale_bakes.judge("voidsworn_S1", old, s1_changed)
+        self.assertEqual(st_s1, "REBAKE")
+        self.assertIn(s1_npz, hits_s1["model"])
+        self.assertEqual(stale_bakes.judge("voidsworn_S1_alt", old, s1_changed)[0], "CURRENT")
+
+        # Even without a sibling .py file, an explicit manifest prefix prevents shorter stem voidsworn_S1 from claiming it.
+        manifest_doc = json.dumps({
+            "schema": "voidsworn.shard_pack.manifest.v2",
+            "prefix": "voidsworn_S1_alt_",
+            "shard_order": ["voidsworn_S1_alt_g000_p000_body.npz"],
+        })
+        m_old = self.change({alt_manifest: manifest_doc, alt_npz: b"PK\x03\x04m_v1"})
+        m_new = self.change({alt_manifest: manifest_doc, alt_npz: b"PK\x03\x04m_v2"})
+        self.assertEqual(stale_bakes.judge("voidsworn_S1", m_old, m_new)[0], "CURRENT")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

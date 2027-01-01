@@ -350,6 +350,16 @@ def _manifest_shard_paths(rev, manifest_path):
     return tuple(sorted(out))
 
 
+def _owner_sheet_stem(fname, sibling_stems):
+    """Return the longest sibling sheet stem that owns flat file fname in ships/, or None."""
+    best = None
+    for stem in sibling_stems:
+        if fname == f"{stem}.npz" or fname.startswith(stem + "_"):
+            if best is None or len(stem) > len(best):
+                best = stem
+    return best
+
+
 def _sheet_shard_paths(rev, sheet_name, recipe_data=None):
     """Tracked .npz shards and shard manifests colocated in this ship's build-sheet dir or shards/ folder."""
     if not sheet_name:
@@ -366,16 +376,68 @@ def _sheet_shard_paths(rev, sheet_name, recipe_data=None):
         if sheet_dir and sheet_dir != ".":
             prefixes.append(f"{ships_root}/{sheet_dir}/")
 
-    found = set()
+    # Resolve exact ownership for flat sibling files in ships/ using all known sibling sheet stems
+    # and any explicit shard manifest prefixes in ships/, so a shorter stem (e.g. voidsworn_S1)
+    # never claims shards belonging to a longer sibling sheet (e.g. voidsworn_S1_alt).
+    sibling_stems = {
+        PurePosixPath(p).stem
+        for p in have
+        if PurePosixPath(p).parent.as_posix() == ships_root
+        and p.endswith(".py")
+        and not excluded(p)
+        and not PurePosixPath(p).stem.endswith("_inv")
+    }
+    sibling_stems.add(sheet_name)
+
+    flat_manifests = sorted(
+        p for p in have
+        if PurePosixPath(p).parent.as_posix() == ships_root
+        and is_shard_manifest(p)
+        and not excluded(p)
+    )
+    other_manifest_owned = set()
+    own_manifest_files = set()
+    for mp in flat_manifests:
+        mname = PurePosixPath(mp).name
+        owner = _owner_sheet_stem(mname, sibling_stems)
+        text = show(rev, mp)
+        manifest_prefix = ""
+        if text is not None:
+            try:
+                doc = json.loads(text)
+            except ValueError:
+                doc = None
+            if isinstance(doc, dict) and isinstance(doc.get("prefix"), str):
+                manifest_prefix = doc["prefix"].strip()
+        if manifest_prefix:
+            pref_stem = manifest_prefix.rstrip("_")
+            if pref_stem and pref_stem != sheet_name:
+                other_manifest_owned.add(mp)
+                other_manifest_owned.update(_manifest_shard_paths(rev, mp))
+                continue
+            if pref_stem == sheet_name:
+                own_manifest_files.add(mp)
+                own_manifest_files.update(_manifest_shard_paths(rev, mp))
+                continue
+        if owner == sheet_name:
+            own_manifest_files.add(mp)
+            own_manifest_files.update(_manifest_shard_paths(rev, mp))
+        elif owner is not None:
+            other_manifest_owned.add(mp)
+            other_manifest_owned.update(_manifest_shard_paths(rev, mp))
+
+    found = set(own_manifest_files)
     for p in have:
         if excluded(p):
             continue
         if any(p.startswith(pref) for pref in prefixes) and is_shard_asset(p):
             found.add(p)
             continue
-        if PurePosixPath(p).parent.as_posix() == ships_root:
+        if PurePosixPath(p).parent.as_posix() == ships_root and is_shard_asset(p):
+            if p in other_manifest_owned:
+                continue
             fname = PurePosixPath(p).name
-            if fname == f"{sheet_name}.npz" or (fname.startswith(sheet_name + "_") and is_shard_asset(p)):
+            if _owner_sheet_stem(fname, sibling_stems) == sheet_name:
                 found.add(p)
 
     if isinstance(recipe_data, dict):
