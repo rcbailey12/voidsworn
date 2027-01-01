@@ -187,3 +187,17 @@ Stage 2C Slice 2 Pack A identity and gap SFX roles (issue 5333; Ryan decision
 Ogg Vorbis (`<= -1.59 dBTP`, `<= 1.95 ms` onset). The replaced legacy `torpSac` Rubberduck CC0 takes (`torpSac_0.ogg`
 to `torpSac_3.ogg`) were retired from `godot/audio/clips/index.json` and `godot/audio/clips/` to keep unused sets and
 unindexed clip counts at zero.
+
+Stage 2C Slice 3A Pack C 6-faction parity SFX roles (issue 5335; Ryan decision
+`ELEVENLABS-85-ROLES-1A-APPROVED-AND-LYRIA4-SHORT-PROMPTS`): 58 new mastered ElevenLabs takes (`*_2c_t*.ogg`) across
+24 approved non-PD Pack C parity roles (`nova_release_directorate_2c`, `nova_release_eclipse_2c`,
+`boss_lock_directorate_2c`, `boss_lock_eclipse_2c`, `boss_charge_sunward_2c`, `boss_charge_directorate_2c`,
+`boss_charge_eclipse_2c`, `dmg_turret_knockout_glasswright_2c`, `dmg_turret_knockout_eclipse_2c`,
+`dmg_turret_knockout_chorus_2c`, `dmg_breach_shear_glasswright_2c`, `dmg_breach_shear_eclipse_2c`,
+`dmg_breach_shear_chorus_2c`, `dmg_engine_fail_chorus_2c`, `ship_craft_launch_chorus_2c`,
+`ship_craft_launch_glasswright_2c`, `ship_craft_launch_eclipse_2c`, `wep_craft_guns_chorus_2c`,
+`wep_craft_guns_glasswright_2c`, `wep_craft_guns_eclipse_2c`, `boom_m_sunward_2c`, `boom_m_directorate_2c`,
+`boom_m_hullbreaker_2c`, `boom_m_eclipse_2c`) were generated on the owner's paid account with
+`eleven_text_to_sound_v3` under the same commercial SFX terms (no attribution required) and mastered to 44.1 kHz mono
+Ogg Vorbis (`<= -1.98 dBTP`, `<= 1.50 ms` onset). Zero locked Take-0 keepers were overwritten; `boom_l_*_waveh` stays
+on `boom_l`, and `boom_m_chorus_w4b` and `boom_m_ithar_w4b` stay untouched on `boom_m`.

@@ -1061,5 +1061,111 @@
 "ash_heavy_2c_t1.ogg",
 "ash_heavy_2c_t2.ogg",
 "ash_heavy_2c_t3.ogg"
+],
+"nova_release_directorate_2c": [
+"mer_nova_2c_t1.ogg",
+"mer_nova_2c_t2.ogg",
+"mer_nova_2c_t3.ogg",
+"mer_nova_2c_t4.ogg"
+],
+"nova_release_eclipse_2c": [
+"ecl_nova_2c_t1.ogg",
+"ecl_nova_2c_t2.ogg",
+"ecl_nova_2c_t3.ogg",
+"ecl_nova_2c_t4.ogg"
+],
+"boss_lock_directorate_2c": [
+"mandate_lock_2c_t1.ogg",
+"mandate_lock_2c_t2.ogg",
+"mandate_lock_2c_t3.ogg"
+],
+"boss_lock_eclipse_2c": [
+"unsetting_lock_2c_t1.ogg",
+"unsetting_lock_2c_t2.ogg"
+],
+"boss_charge_sunward_2c": [
+"daybreak_charge_2c_t1.ogg",
+"daybreak_charge_2c_t2.ogg",
+"daybreak_charge_2c_t3.ogg"
+],
+"boss_charge_directorate_2c": [
+"mandate_charge_2c_t1.ogg"
+],
+"boss_charge_eclipse_2c": [
+"unsetting_charge_2c_t1.ogg",
+"unsetting_charge_2c_t2.ogg",
+"unsetting_charge_2c_t3.ogg"
+],
+"dmg_turret_knockout_glasswright_2c": [
+"gla_turret_ko_2c_t1.ogg",
+"gla_turret_ko_2c_t2.ogg"
+],
+"dmg_turret_knockout_eclipse_2c": [
+"ecl_turret_ko_2c_t1.ogg",
+"ecl_turret_ko_2c_t2.ogg"
+],
+"dmg_turret_knockout_chorus_2c": [
+"cho_turret_ko_2c_t1.ogg",
+"cho_turret_ko_2c_t2.ogg"
+],
+"dmg_breach_shear_glasswright_2c": [
+"gla_breach_shear_2c_t1.ogg"
+],
+"dmg_breach_shear_eclipse_2c": [
+"ecl_breach_shear_2c_t1.ogg",
+"ecl_breach_shear_2c_t2.ogg"
+],
+"dmg_breach_shear_chorus_2c": [
+"cho_breach_shear_2c_t1.ogg",
+"cho_breach_shear_2c_t2.ogg"
+],
+"dmg_engine_fail_chorus_2c": [
+"cho_engine_fail_2c_t1.ogg"
+],
+"ship_craft_launch_chorus_2c": [
+"cho_launch_2c_t1.ogg",
+"cho_launch_2c_t2.ogg",
+"cho_launch_2c_t3.ogg"
+],
+"ship_craft_launch_glasswright_2c": [
+"gla_launch_2c_t1.ogg",
+"gla_launch_2c_t2.ogg",
+"gla_launch_2c_t3.ogg"
+],
+"ship_craft_launch_eclipse_2c": [
+"ecl_launch_2c_t1.ogg",
+"ecl_launch_2c_t2.ogg",
+"ecl_launch_2c_t3.ogg"
+],
+"wep_craft_guns_chorus_2c": [
+"cho_craft_guns_2c_t1.ogg",
+"cho_craft_guns_2c_t2.ogg",
+"cho_craft_guns_2c_t3.ogg"
+],
+"wep_craft_guns_glasswright_2c": [
+"gla_craft_guns_2c_t1.ogg",
+"gla_craft_guns_2c_t2.ogg",
+"gla_craft_guns_2c_t3.ogg"
+],
+"wep_craft_guns_eclipse_2c": [
+"ecl_craft_guns_2c_t1.ogg",
+"ecl_craft_guns_2c_t2.ogg",
+"ecl_craft_guns_2c_t3.ogg"
+],
+"boom_m_sunward_2c": [
+"sun_boom_m_2c_t1.ogg",
+"sun_boom_m_2c_t2.ogg"
+],
+"boom_m_directorate_2c": [
+"mer_boom_m_2c_t1.ogg",
+"mer_boom_m_2c_t2.ogg"
+],
+"boom_m_hullbreaker_2c": [
+"ash_boom_m_2c_t1.ogg",
+"ash_boom_m_2c_t2.ogg"
+],
+"boom_m_eclipse_2c": [
+"ecl_boom_m_2c_t1.ogg",
+"ecl_boom_m_2c_t2.ogg"
 ]
 }

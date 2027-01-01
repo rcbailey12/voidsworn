@@ -273,6 +273,42 @@
      }
     ],
     "synth": []
+   },
+   "chorus.guns": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "wep_craft_guns_chorus_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   },
+   "ithar.guns": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "wep_craft_guns_glasswright_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   },
+   "deathless.guns": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "wep_craft_guns_eclipse_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
    }
   },
   "take_gain_db": {
@@ -288,6 +324,15 @@
    },
    "chorus.sporeb": {
     "2": { "weapon_body_organic_waveh": [7.94, 9.98, 7.79, 9.83] }
+   },
+   "chorus.guns": {
+    "0": { "weapon_body_organic_waveh": [16.84, 9.9, 11.71, 16.81] }
+   },
+   "ithar.guns": {
+    "0": { "weapon_body_crystal_waveh": [14.44, 7.6, 7.76, 14.51] }
+   },
+   "deathless.guns": {
+    "0": { "weapon_body_obsidian_waveh": [11.75, 10.98, 14.83, 12.58] }
    }
   }
  },
@@ -2436,10 +2481,10 @@
     ],
     "synth": []
    },
-   "voidsworn": { "replace": true, "layers": [{ "s": "boom_l_sunward_waveh", "g": 1.18, "r": 1.25, "d": 0, "pj": null }], "synth": [] },
-   "hegemony": { "replace": true, "layers": [{ "s": "boom_l_directorate_waveh", "g": 1.408, "r": 1.25, "d": 0, "pj": null }], "synth": [] },
-   "corsair": { "replace": true, "layers": [{ "s": "boom_l_hullbreaker_waveh", "g": 1.382, "r": 1.25, "d": 0, "pj": null }], "synth": [] },
-   "deathless": { "replace": true, "layers": [{ "s": "boom_l_eclipse_waveh", "g": 1.263, "r": 1.25, "d": 0, "pj": null }], "synth": [] }
+   "voidsworn": { "replace": true, "layers": [{ "s": "boom_m_sunward_2c", "g": 1.18, "r": 1, "d": 0, "pj": null }], "synth": [] },
+   "hegemony": { "replace": true, "layers": [{ "s": "boom_m_directorate_2c", "g": 1.18, "r": 1, "d": 0, "pj": null }], "synth": [] },
+   "corsair": { "replace": true, "layers": [{ "s": "boom_m_hullbreaker_2c", "g": 1.18, "r": 1, "d": 0, "pj": null }], "synth": [] },
+   "deathless": { "replace": true, "layers": [{ "s": "boom_m_eclipse_2c", "g": 1.18, "r": 1, "d": 0, "pj": null }], "synth": [] }
   }
  },
  "boom_l": {
@@ -2589,7 +2634,45 @@
     "pj": null
    }
   ],
-  "synth": []
+  "synth": [],
+  "variants": {
+   "chorus": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "ship_craft_launch_chorus_2c",
+      "g": 2.195,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   },
+   "ithar": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "ship_craft_launch_glasswright_2c",
+      "g": 2.195,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   },
+   "deathless": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "ship_craft_launch_eclipse_2c",
+      "g": 2.195,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   }
+  }
  },
  "engine": {
   "bus": "engines",
@@ -4302,7 +4385,45 @@
     "pj": null
    }
   ],
-  "synth": []
+  "synth": [],
+  "variants": {
+   "ithar": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "dmg_breach_shear_glasswright_2c",
+      "g": 0.911,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   },
+   "deathless": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "dmg_breach_shear_eclipse_2c",
+      "g": 0.911,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   },
+   "chorus": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "dmg_breach_shear_chorus_2c",
+      "g": 0.911,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   }
+  }
  },
  "dmg_turret_knockout": {
   "bus": "impacts",
@@ -4325,7 +4446,45 @@
     "pj": null
    }
   ],
-  "synth": []
+  "synth": [],
+  "variants": {
+   "ithar": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "dmg_turret_knockout_glasswright_2c",
+      "g": 0.798,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   },
+   "deathless": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "dmg_turret_knockout_eclipse_2c",
+      "g": 0.798,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   },
+   "chorus": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "dmg_turret_knockout_chorus_2c",
+      "g": 0.798,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   }
+  }
  },
  "dmg_engine_fail": {
   "bus": "impacts",
@@ -4348,7 +4507,21 @@
     "pj": null
    }
   ],
-  "synth": []
+  "synth": [],
+  "variants": {
+   "chorus": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "dmg_engine_fail_chorus_2c",
+      "g": 0.811,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   }
+  }
  },
  "dmg_shield_burnout": {
   "bus": "impacts",
@@ -5333,6 +5506,30 @@
       "pj": null
      }
     ]
+   },
+   "hegemony": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "nova_release_directorate_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   },
+   "deathless": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "nova_release_eclipse_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
    }
   }
  },
@@ -5361,6 +5558,88 @@
     "layers": [
      {
       "s": "boss_lock_sunward_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   },
+   "hegemony": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "boss_lock_directorate_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   },
+   "deathless": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "boss_lock_eclipse_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   }
+  }
+ },
+ "boss_charge": {
+  "bus": "weapons",
+  "g": 0.42,
+  "max": 2,
+  "gap": 0.15,
+  "defer": 0.3,
+  "pri": 3,
+  "spj": 0.03,
+  "salvo": null,
+  "duck": 0,
+  "layers": [
+   {
+    "s": "boss_charge_sunward_2c",
+    "g": 1,
+    "r": 1,
+    "d": 0,
+    "pj": null
+   }
+  ],
+  "variants": {
+   "voidsworn": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "boss_charge_sunward_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   },
+   "hegemony": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "boss_charge_directorate_2c",
+      "g": 1,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ]
+   },
+   "deathless": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "boss_charge_eclipse_2c",
       "g": 1,
       "r": 1,
       "d": 0,
