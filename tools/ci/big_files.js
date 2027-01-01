@@ -14,7 +14,7 @@ const ROOT = path.resolve(__dirname, '../..');
 const DEFAULT_ALLOWLIST_PATH = path.join(__dirname, 'big_files_allowlist.json');
 const LIMIT_BYTES = 2 * 1024 * 1024;
 const BLENDER_NPZ_LIMIT_BYTES = 8 * 1024 * 1024;
-const BLENDER_NPZ_RE = /^tools\/blender\/.*\.npz$/i;
+const BLENDER_NPZ_RE = /^tools\/blender\/[^\\]+\.npz$/;
 const EXEMPT_PREFIXES = ['godot/', 'assets/'];
 
 function normalizePath(p) {
@@ -27,11 +27,11 @@ function isExempt(p) {
 }
 
 function limitForPath(p, defaultLimitBytes = LIMIT_BYTES) {
-  const norm = normalizePath(p);
-  if (BLENDER_NPZ_RE.test(norm) && !norm.split('/').includes('..')) {
-    return Math.max(defaultLimitBytes, BLENDER_NPZ_LIMIT_BYTES);
-  }
-  return defaultLimitBytes;
+  const raw = String(p || '');
+  if (raw.includes('\\') || !BLENDER_NPZ_RE.test(raw)) return defaultLimitBytes;
+  const parts = raw.split('/');
+  if (parts.some(seg => !seg || seg === '.' || seg === '..')) return defaultLimitBytes;
+  return Math.max(defaultLimitBytes, BLENDER_NPZ_LIMIT_BYTES);
 }
 
 // entries: [{ path, bytes }]. Returns entries over their path limit outside exempt prefixes.
@@ -64,7 +64,7 @@ function findViolations(entries, allowlistFiles, limitBytes = LIMIT_BYTES) {
   const violations = [];
   for (const e of entries) {
     const norm = normalizePath(e.path);
-    const pathLimit = limitForPath(norm, limitBytes);
+    const pathLimit = limitForPath(e.path, limitBytes);
     if (isExempt(norm) || e.bytes <= pathLimit) continue;
     if (allowlistFiles && Object.prototype.hasOwnProperty.call(allowlistFiles, norm)) {
       const ceiling = allowlistFiles[norm];
@@ -223,8 +223,7 @@ function listChangedNonExempt(root, baseSha) {
       String(r.stderr || r.error || '').trim().split(/\r?\n/)[0]);
   }
   for (const rel of r.stdout.split('\0').filter(Boolean)) {
-    const norm = normalizePath(rel);
-    if (!isExempt(norm)) changed.add(norm);
+    if (!isExempt(rel)) changed.add(rel);
   }
   return changed;
 }
@@ -244,9 +243,9 @@ function listHeadBlobs(root, { base = '' } = {}) {
     const m = /^100\d+\s+blob\s+([0-9a-f]{40})\t(.+)$/.exec(rec);
     if (!m) continue;
     totalTracked++;
-    const norm = normalizePath(m[2]);
-    if (isExempt(norm)) continue;
-    nonExempt.push({ path: norm, oid: m[1] });
+    const rawPath = m[2];
+    if (isExempt(rawPath)) continue;
+    nonExempt.push({ path: rawPath, oid: m[1] });
     uniqueOids.add(m[1]);
   }
   const oidSizes = resolveBlobSizes(root, Array.from(uniqueOids), { allowLazyFetch: false });
@@ -261,7 +260,7 @@ function listHeadBlobs(root, { base = '' } = {}) {
       byPath.set(item.path, oidSizes.get(item.oid));
       continue;
     }
-    const abs = path.join(root, item.path);
+    const abs = path.join(root, normalizePath(item.path));
     try {
       const st = fs.lstatSync(abs);
       if (st.isFile()) {
@@ -308,12 +307,11 @@ function mergeWorkingTreeSizes(root, byPath) {
         String(r.stderr || r.error || '').trim().split(/\r?\n/)[0]);
     }
     for (const rel of r.stdout.split('\0').filter(Boolean)) {
-      const norm = normalizePath(rel);
-      if (isExempt(norm)) continue;
-      const abs = path.join(root, norm);
+      if (isExempt(rel)) continue;
+      const abs = path.join(root, normalizePath(rel));
       try {
         const st = fs.lstatSync(abs);
-        if (st.isFile()) byPath.set(norm, st.size);
+        if (st.isFile()) byPath.set(rel, st.size);
       } catch { /* sparse or absent */ }
     }
   }
@@ -359,6 +357,12 @@ function selfTest() {
     ['3 MB tools/other .npz stays at 2 MB limit', [{ path: 'tools/other/foo.npz', bytes: 3 * MB }], ['tools/other/foo.npz']],
     ['3 MB tools/blender .png stays at 2 MB limit', [{ path: 'tools/blender/foo.png', bytes: 3 * MB }], ['tools/blender/foo.png']],
     ['3 MB traversal path under tools/blender stays at 2 MB limit', [{ path: 'tools/blender/../other/foo.npz', bytes: 3 * MB }], ['tools/blender/../other/foo.npz']],
+    ['3 MB mixed-case TOOLS/BLENDER .npz stays at 2 MB limit', [{ path: 'TOOLS/BLENDER/test.npz', bytes: 3 * MB }], ['TOOLS/BLENDER/test.npz']],
+    ['3 MB uppercase tools/blender .NPZ stays at 2 MB limit', [{ path: 'tools/blender/x.NPZ', bytes: 3 * MB }], ['tools/blender/x.NPZ']],
+    ['3 MB backslash tools\\blender .npz stays at 2 MB limit', [{ path: 'tools\\blender\\x.npz', bytes: 3 * MB }], ['tools\\blender\\x.npz']],
+    ['3 MB dot or empty segment under tools/blender stays at 2 MB limit', [
+      { path: 'tools/blender/./x.npz', bytes: 3 * MB }, { path: 'tools/blender//x.npz', bytes: 3 * MB },
+    ], ['tools/blender/./x.npz', 'tools/blender//x.npz']],
   ];
   let bad = 0;
   for (const [name, entries, want] of cases) {
@@ -379,6 +383,9 @@ function selfTest() {
     ['9 MB tools/blender .npz fails unallowlisted', [{ path: 'tools/blender/kits/hull.npz', bytes: 9 * MB }], ['tools/blender/kits/hull.npz:unallowlisted']],
     ['3 MB tools/blender .png fails unallowlisted', [{ path: 'tools/blender/foo.png', bytes: 3 * MB }], ['tools/blender/foo.png:unallowlisted']],
     ['3 MB tools/other .npz fails unallowlisted', [{ path: 'tools/other/foo.npz', bytes: 3 * MB }], ['tools/other/foo.npz:unallowlisted']],
+    ['3 MB TOOLS/BLENDER .npz fails unallowlisted', [{ path: 'TOOLS/BLENDER/test.npz', bytes: 3 * MB }], ['TOOLS/BLENDER/test.npz:unallowlisted']],
+    ['3 MB tools/blender .NPZ fails unallowlisted', [{ path: 'tools/blender/x.NPZ', bytes: 3 * MB }], ['tools/blender/x.NPZ:unallowlisted']],
+    ['3 MB backslash tools\\blender .npz fails unallowlisted', [{ path: 'tools\\blender\\x.npz', bytes: 3 * MB }], ['tools/blender/x.npz:unallowlisted']],
   ];
   for (const [name, entries, want] of allowCases) {
     const got = findViolations(entries, allow).map(v => v.path + ':' + v.reason);
