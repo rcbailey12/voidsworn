@@ -338,8 +338,8 @@ Why: seven long PRs took half of all the time PRs were open (PIPELINE-ACCEL-LOCK
 - **Not blockers:** polish nits, cosmetic polish, and secondary or theoretical edge cases.
 - **Never hold a green PR in round 3, 4, 5 or later** over what is not a blocker. The reviewer lists it in the closing line and
   posts `CODE PASS`. The Board logs what is worth doing as a follow-up note or issue, and the core PR merges.
-- **At the round 3 Chair gate and after,** the Chair prefers to split secondary edge polish into a small follow-up issue and
-  merge the verified core PR. A real blocker still needs one of the two Chair steps above.
+- **From round 3 on,** the Chair prefers to split secondary edge polish into a small follow-up issue and
+  merge the verified core PR. A real blocker still holds until fixed or explicitly held by the Chair.
 
 The review counts, green All checks and the visual `PASS` still apply. Set: Ryan (SPEEDUP-PREAUDIT-1, issue 4698).
 
