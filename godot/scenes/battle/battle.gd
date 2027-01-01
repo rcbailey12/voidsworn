@@ -12719,6 +12719,95 @@ static func plan_cue(_keeps_move: bool) -> String:
 	return ""
 
 
+const MAX_PLAY_LOGS := 50
+const _PLAY_LOG_MONTH_DAYS := [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+
+
+# Issue 5369: validate a real Gregorian timestamped battle play-log filename ("battle_YYYY-MM-DDTHH-MM-SS.json" or
+# same-second "battle_YYYY-MM-DDTHH-MM-SS_<n>.json") and return its 19-char second stamp, or "" for any other file
+# (strictly excluding impossible calendar dates/times, tel_battle*, custom files, and directories).
+static func _play_log_stamp(fname: String) -> String:
+	if not fname.begins_with("battle_") or not fname.ends_with(".json"):
+		return ""
+	var stem := fname.substr(7, fname.length() - 12)
+	if stem.length() < 19:
+		return ""
+	var stamp := stem.left(19)
+	for i in 19:
+		var ch := stamp.unicode_at(i)
+		if i == 10:
+			if ch != 84: # 'T'
+				return ""
+		elif i == 4 or i == 7 or i == 13 or i == 16:
+			if ch != 45: # '-'
+				return ""
+		elif ch < 48 or ch > 57: # '0'..'9'
+			return ""
+	if stem.length() > 19:
+		if stem.unicode_at(19) != 95 or stem.length() == 20: # '_' + digits
+			return ""
+		for i in range(20, stem.length()):
+			var ch := stem.unicode_at(i)
+			if ch < 48 or ch > 57:
+				return ""
+	var year := stamp.substr(0, 4).to_int()
+	var month := stamp.substr(5, 2).to_int()
+	var day := stamp.substr(8, 2).to_int()
+	var hour := stamp.substr(11, 2).to_int()
+	var minute := stamp.substr(14, 2).to_int()
+	var second := stamp.substr(17, 2).to_int()
+	if year < 1970 or month < 1 or month > 12:
+		return ""
+	var is_leap := (year % 4 == 0 and year % 100 != 0) or (year % 400 == 0)
+	var max_day: int = 29 if (month == 2 and is_leap) else int(_PLAY_LOG_MONTH_DAYS[month - 1])
+	if day < 1 or day > max_day:
+		return ""
+	if hour < 0 or hour > 23 or minute < 0 or minute > 59 or second < 0 or second > 59:
+		return ""
+	return stamp
+
+
+# Issue 5369: keep at most `keep` newest validated timestamped battle_*.json logs in `dir_path`,
+# preserving tel_battle* telemetry, unrelated files, `keep_name`, and same-second ties.
+static func _prune_play_logs(dir_path := "user://play_logs", keep := MAX_PLAY_LOGS, keep_name := "") -> int:
+	if keep <= 0:
+		return 0
+	var d := DirAccess.open(dir_path)
+	if d == null:
+		return 0
+	var entries: Array[Dictionary] = []
+	d.include_hidden = false
+	d.include_navigational = false
+	if d.list_dir_begin() != OK:
+		return 0
+	var fn := d.get_next()
+	while fn != "":
+		if not d.current_is_dir():
+			var stamp := _play_log_stamp(fn)
+			if stamp != "":
+				entries.append({"name": fn, "stamp": stamp})
+		fn = d.get_next()
+	d.list_dir_end()
+	if entries.size() <= keep:
+		return 0
+	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var sa := str(a["stamp"])
+		var sb := str(b["stamp"])
+		return sa < sb if sa != sb else str(a["name"]) < str(b["name"]))
+	var drop_count := entries.size() - keep
+	var cutoff_stamp := str(entries[drop_count]["stamp"])
+	var keep_stamp := _play_log_stamp(keep_name) if keep_name != "" else ""
+	var removed := 0
+	for i in drop_count:
+		var fname := str(entries[i]["name"])
+		var stamp := str(entries[i]["stamp"])
+		if fname == keep_name or stamp == cutoff_stamp or (keep_stamp != "" and stamp == keep_stamp):
+			continue
+		if d.remove(fname) == OK:
+			removed += 1
+	return removed
+
+
 # F1: the play log goes three places: the battle result (campaign_host hands results to the campaign), the campaign's
 # run log through tel (campaign.gd tel_battle, kept in the save), and a file per battle in user://play_logs/ for helpers
 func _play_log_out(res: String) -> void:
@@ -12735,12 +12824,21 @@ func _play_log_out(res: String) -> void:
 		C.tel_battle(pl)
 	DirAccess.make_dir_recursive_absolute("user://play_logs")
 	var stamp := Time.get_datetime_string_from_system().replace(":", "-")
-	var f := FileAccess.open("user://play_logs/battle_%s.json" % stamp, FileAccess.WRITE)
+	var fname := "battle_%s.json" % stamp
+	var suffix := 1
+	while FileAccess.file_exists("user://play_logs/" + fname) and suffix < 1000:
+		fname = "battle_%s_%d.json" % [stamp, suffix]
+		suffix += 1
+	var f := FileAccess.open("user://play_logs/" + fname, FileAccess.WRITE)
 	if f != null:
 		var meta := {"seed": api.world_info().get("seed") if api != null else null, "obj": (V.get("obj") as Dictionary).get("type") if V.get("obj") is Dictionary else "rout",
 			"enemy": _enemy_fac(), "campaign": in_campaign}
 		pl["battle"] = meta
 		f.store_string(JSON.stringify(pl, " "))
+		var write_err := f.get_error()
+		f.close()
+		if write_err == OK:
+			_prune_play_logs("user://play_logs", MAX_PLAY_LOGS, fname)
 
 
 func _command_label() -> String:

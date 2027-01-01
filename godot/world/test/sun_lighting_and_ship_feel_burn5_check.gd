@@ -301,7 +301,7 @@ func _shot(weapon: String, faction: String, shielded: bool, hit: Dictionary, bre
 	_hull(fx, "a", Vector3.ZERO, "meridian", false)
 	_hull(fx, "b", Vector3(0, 0, 60), faction, shielded)
 	fx.step(DT)
-	var kind: String = {"hbattery": "battery", "turret": "battery", "gauss": "gauss"}.get(weapon, "torp")
+	var kind: String = {"hbattery": "battery", "turret": "battery", "gauss": "gauss", "lance": "lance"}.get(weapon, "torp")
 	var shield := breaks.has("shield")
 	var r := fx.volley("a", kind, "b", {"weapon_id": weapon, "shots": [true], "hits": [hit], "break_k": 0 if shield else -1})
 	var at: float = fx.now + float(r["impacts"][0])
@@ -325,6 +325,8 @@ func _stops() -> void:
 	print("-- one stop for one shot")
 	var ordnance: Array = WEAP.HIT_FEEL["ordnance"]
 	var heavy: Array = WEAP.HIT_FEEL["heavy"]
+	_check(int(heavy[0]) == 2 and int(heavy[1]) == 3,
+		"Issue 5369: HIT_FEEL['heavy'] holds 2-frame non-crit (33 ms) and 3-frame crit (50 ms) stops (%s)" % str(heavy))
 	var two := 2   # a break's own stop (issue 4032)
 	var bare := {"shield": 0, "hull": 6, "section": "mid", "crit": false}
 	var crit := {"shield": 0, "hull": 6, "section": "mid", "crit": true}
@@ -340,6 +342,8 @@ func _stops() -> void:
 			["torp", "sunward", false, crit, ["mid"], {}, ordnance[1], 0.0],
 			["htorp", "chorus", false, crit, ["mid"], {}, ordnance[1], 0.0],
 			["htorp", "sunward", true, bare, ["mid"], {}, ordnance[0], 0.0],
+			["hbattery", "sunward", false, bare, [], {}, 2, 0.0],
+			["hbattery", "sunward", false, crit, [], {}, 3, 0.0],
 			["hbattery", "sunward", false, bare, ["mid"], {}, maxi(heavy[0], two), 0.0],
 			["hbattery", "sunward", false, crit, ["mid"], {}, maxi(heavy[1], two), 0.0],
 			["gauss", "eclipse", false, bare, ["mid"], {"slip": 1e-6}, maxi(heavy[0], two), 0.0],
@@ -357,6 +361,10 @@ func _stops() -> void:
 		_check(absf(got[1] - row[7]) < 0.0015, "%s: the stop belongs to the hull hit (%.3f)" % [name, got[1]])
 		if row[0] == "hbattery":
 			_check(got[2].has(heavy[2]), "%s: the shell keeps its own small kick (%s)" % [name, str(got[2])])
+
+	# Issue 5369: Ryan Pick 1A stays untouched -- a plain non-crit lance beam adds zero hitstop.
+	var lance_got := _shot("lance", "sunward", false, bare, [], {})
+	_check(lance_got[0].is_empty(), "non-crit lance beam keeps zero hitstop per Ryan Pick 1A (%s)" % str(lance_got[0]))
 
 	# A break no shot carries (a storm, a special) stops the clock at once; a second one waits its turn like any impact.
 	var fx := _fx()
