@@ -9077,8 +9077,11 @@ func _queue_threat_input(action: Callable, ship_order := true, turn := {}) -> bo
 	if not (_threat_busy or _inputs_waiting()) or busy or thinking or warming or ended or retiring or quitting or api == null or api.phase != "player":
 		return false
 	if not ship_order:
+		if not _is_auto_end(action):
+			_clear_rev_buffer()
 		_threat_inputs.append(action)
 		return true
+	_clear_rev_buffer()
 	var does := str(action.get_method())
 	if does in ["_on_action", "_on_battle_action"]:
 		does = str(action.get_bound_arguments()[0])
@@ -9990,6 +9993,8 @@ func _on_battle_action(action: StringName, turn = null) -> void:
 		_clear_rev_buffer()
 		_cinematic_note()   # no order is given with the board's marks and the deck out of sight
 		return
+	if action in [&"vs_confirm", &"vs_end_ship", &"vs_undo", &"vs_brace", &"vs_ability", &"vs_ram", &"vs_command"] or action in KeyBindings.WEAPON_ACTIONS:
+		_clear_rev_buffer()
 	if busy:
 		if action == &"vs_turn_left":
 			_buffer_reversible_rotate(-1)
@@ -9998,10 +10003,7 @@ func _on_battle_action(action: StringName, turn = null) -> void:
 			_buffer_reversible_rotate(1)
 			return
 		if action in [&"vs_undo", &"vs_brace", &"vs_ability", &"vs_ram", &"vs_command"]:
-			_clear_rev_buffer()
 			return
-		if action in KeyBindings.WEAPON_ACTIONS:
-			_clear_rev_buffer()
 	if action == &"vs_confirm" and (wing_sel != "" or mode not in ["", "ram"]) and not _inputs_waiting():
 		return   # a targeting prompt cannot queue the underlying plan. Behind older orders this is asked at its turn.
 	if action in [&"vs_end_ship", &"vs_confirm", &"vs_turn_left", &"vs_turn_right", &"vs_undo", &"vs_brace", &"vs_ram", &"vs_ability"]:
@@ -10321,6 +10323,7 @@ func _next_ship(how := "tab") -> void:
 	if act != "":
 		if _buffer_reversible_next_ship(how):
 			return
+		_clear_rev_buffer()
 		hud.toast("Finish the %s first (%s ends it)." % [_name(act), KeyBindings.end_ship_keys()])
 		return
 	var mine := _ready_ships()
@@ -10629,6 +10632,7 @@ func _on_click() -> void:
 		return   # issue 529: a tree prompt is open; answer it first
 	if (_threat_busy or _inputs_waiting()) and not busy and not warming and not ended and not ending and not retiring and api != null and api.phase == "player" \
 			and (_worker_owns_rules() or _inputs_waiting()):
+		_clear_rev_buffer()
 		# Keep the click, an off-board cancel too when something is open or an older order may open it, until the threat map lands
 		# (issues 1433, 3934). A double click on one hex counts once.
 		var has_cancel := plan != null or target != "" or not aims.is_empty() \
@@ -15395,6 +15399,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_UNPAUSED:
 		last_progress = Time.get_ticks_msec() / 1000.0
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_PAUSED:
+		_clear_rev_buffer()
 		_cancel_gesture()
 	if what == NOTIFICATION_PREDELETE and _world_environment != null and is_instance_valid(_world_environment) \
 			and _world_environment.get_parent() == null:

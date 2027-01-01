@@ -211,6 +211,7 @@ func _run() -> void:
 	await _test_invalidated_drops()
 	await _test_irreversible_exclusions_and_cancel()
 	await _test_double_click_across_reopen_safety()
+	await _test_threat_worker_pending_buffer_races()
 	KeyBindings.reset_all()
 	print("reversible input buffer check: ", "PASS" if failures == 0 else "FAIL (%d)" % failures)
 	quit(1 if failures > 0 else 0)
@@ -804,3 +805,134 @@ func _test_double_click_across_reopen_safety() -> void:
 	_free_bare(b_tw)
 
 	_item("E", "cross-reopen double-click (direct and behind threat worker) never confirms from pre-preview/busy press; fresh click confirms; camera drag stays clean")
+
+
+# ---------------------------------------------------------------- E3. Pending _rev_buffer races while _threat_busy after reopen + focus loss
+
+func _find_two_post_move_hexes(b: Bare) -> Array[Vector2i]:
+	var ru = b.api.unit(b.sel)
+	var out: Array[Vector2i] = []
+	if ru == null:
+		return out
+	var post_hex := Vector2i(int(ru["q"]), int(ru["r"]))
+	var seen := {}
+	for st in b.api.reach(b.sel):
+		var cand := Vector2i(int(st.q), int(st.r))
+		var k: String = b.board.key(cand.x, cand.y)
+		if cand == post_hex or seen.has(k):
+			continue
+		if not b._unit_at(cand.x, cand.y).is_empty():
+			continue
+		seen[k] = true
+		out.append(cand)
+		if out.size() >= 2:
+			break
+	return out
+
+
+func _test_threat_worker_pending_buffer_races() -> void:
+	# (a) Buffered Hex A during playback, then newer Hex B click while busy==false & _threat_busy==true:
+	#     Hex B clears _rev_buffer and wins after threat worker drains (never overwritten by older Hex A).
+	var b_hex := _bare()
+	_check(_start_one_hex_move(b_hex), "E3(a) fixture starts move playback")
+	var pair := _find_two_post_move_hexes(b_hex)
+	_check(pair.size() == 2, "E3(a) fixture finds two distinct legal post-move hexes")
+	var hex_a: Vector2i = pair[0]
+	var hex_b: Vector2i = pair[1]
+	var kb: String = b_hex.board.key(hex_b.x, hex_b.y)
+	var cmds_a := b_hex.cmd_calls
+	b_hex.hover = hex_a
+	b_hex.now_ms = 8000
+	b_hex._on_click()
+	_check(str(b_hex._rev_buffer.get("rev_kind", "")) == "move_preview", "E3(a): Hex A buffered during playback")
+	var gate_a := _hold_threat_worker(b_hex)
+	b_hex.now_ms = 8100
+	await _finish_playback(b_hex)
+	_check(not b_hex.busy and b_hex._threat_busy and not b_hex._rev_buffer.is_empty(),
+		"E3(a): Hex A remains pending while threat worker runs after reopen")
+	b_hex.hover = hex_b
+	b_hex._on_click()
+	_check(b_hex._rev_buffer.is_empty() and b_hex._threat_inputs.size() == 1,
+		"E3(a): newer Hex B click clears _rev_buffer and queues behind threat worker")
+	await _release_threat_worker(b_hex, gate_a)
+	_check(b_hex._threat_inputs.is_empty() and b_hex.plan != null and b_hex.plan_k == kb and b_hex.cmd_calls == cmds_a,
+		"E3(a): Hex B wins on drain and is not overwritten by older Hex A (plan_k=%s, want=%s)" % [b_hex.plan_k, kb])
+	_free_bare(b_hex)
+
+	# (b) Buffered E during playback, then newer E while busy==false & _threat_busy==true:
+	#     newer E clears _rev_buffer so only 1 rotation step applies (never double-turns to 2).
+	var b_rot := _bare()
+	_check(_start_one_hex_move(b_rot), "E3(b) fixture starts move playback")
+	var cmds_b := b_rot.cmd_calls
+	b_rot.hover = Vector2i(99999, 99999)
+	b_rot.now_ms = 8200
+	b_rot._on_key(KEY_E)
+	_check(str(b_rot._rev_buffer.get("rev_kind", "")) == "rotate", "E3(b): E buffered during playback")
+	var gate_b := _hold_threat_worker(b_rot)
+	b_rot.now_ms = 8300
+	await _finish_playback(b_rot)
+	_check(not b_rot.busy and b_rot._threat_busy and not b_rot._rev_buffer.is_empty(),
+		"E3(b): buffered E remains pending while threat worker runs after reopen")
+	b_rot._on_key(KEY_E)
+	_check(b_rot._rev_buffer.is_empty() and b_rot._threat_inputs.size() == 1,
+		"E3(b): newer E clears _rev_buffer and queues once behind threat worker")
+	await _release_threat_worker(b_rot, gate_b)
+	_check(b_rot._threat_inputs.is_empty() and b_rot.plan != null and int(b_rot.plan.get("rot", 0)) == 1 and b_rot.cmd_calls == cmds_b,
+		"E3(b): only 1 facing step applies on drain (plan=%s)" % str(b_rot.plan))
+	_free_bare(b_rot)
+
+	# (c) Enter, Space (guarded and unguarded), and Weapon key 1 while busy==false & _threat_busy==true:
+	#     each clears _rev_buffer immediately so older buffered E NEVER replays after threat worker drains.
+	for case_name: String in ["enter", "space_guarded", "space_unguarded", "weapon_1"]:
+		var b_irr := _bare()
+		if case_name == "space_unguarded":
+			for foe in b_irr.api.R.alive("enemy"):
+				foe["activated"] = true
+			b_irr.api.version += 1
+			b_irr._sync(b_irr.api.view())
+		_check(_start_one_hex_move(b_irr), "E3(c) " + case_name + " fixture starts move playback")
+		var cmds_c := b_irr.cmd_calls
+		b_irr.hover = Vector2i(99999, 99999)
+		b_irr.now_ms = 8400
+		b_irr._on_key(KEY_E)
+		var gate_c := _hold_threat_worker(b_irr)
+		b_irr.now_ms = 8500
+		await _finish_playback(b_irr)
+		_check(not b_irr.busy and b_irr._threat_busy and not b_irr._rev_buffer.is_empty(),
+			"E3(c) " + case_name + ": buffered E pending behind threat worker after reopen")
+		match case_name:
+			"enter": b_irr._on_key(KEY_ENTER)
+			"space_guarded":
+				b_irr.handed_t = Time.get_ticks_msec() / 1000.0
+				b_irr._on_key(KEY_SPACE)
+			"space_unguarded":
+				b_irr.handed_t = -1.0
+				b_irr._on_key(KEY_SPACE)
+			"weapon_1": b_irr._on_key(KEY_1)
+		_check(b_irr._rev_buffer.is_empty(), "E3(c) " + case_name + ": clears _rev_buffer immediately while busy==false & _threat_busy==true")
+		await _release_threat_worker(b_irr, gate_c)
+		if case_name == "space_unguarded":
+			await _finish_playback(b_irr)
+			_check(b_irr.plan == null and b_irr._rev_buffer.is_empty(),
+				"E3(c) space_unguarded: buffered E never replayed after drain")
+		else:
+			_check(b_irr.plan == null and b_irr.cmd_calls == cmds_c and b_irr._rev_buffer.is_empty(),
+				"E3(c) " + case_name + ": buffered E never replays after threat worker drains (plan=%s, cmds=%d vs %d)" % [str(b_irr.plan), b_irr.cmd_calls, cmds_c])
+		_free_bare(b_irr)
+
+	# (d) Window/application focus loss clears pending _rev_buffer cleanly
+	for notif: int in [Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT, Node.NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		var b_foc := _bare()
+		_check(_start_one_hex_move(b_foc), "E3(d) focus-out fixture starts move playback")
+		b_foc.hover = Vector2i(99999, 99999)
+		b_foc.now_ms = 8600
+		b_foc._on_key(KEY_E)
+		_check(not b_foc._rev_buffer.is_empty(), "E3(d): E buffered before focus loss")
+		b_foc.notification(notif)
+		_check(b_foc._rev_buffer.is_empty(), "E3(d): focus loss notification %d clears _rev_buffer" % notif)
+		b_foc.now_ms = 8700
+		await _finish_playback(b_foc)
+		_check(b_foc.plan == null and b_foc._rev_buffer.is_empty(), "E3(d): no replay after focus loss")
+		_free_bare(b_foc)
+
+	_item("E3", "threat-worker races after reopen clear older _rev_buffer on newer clicks/turns/irreversible keys, and focus loss clears _rev_buffer")
