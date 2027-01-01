@@ -78,6 +78,10 @@ def _has_joined_bake_coord(token):
     return rest.startswith(_BAKE_JOINED_COORD_PREFIXES)
 
 
+def _as_plain_str(value):
+    return str.__str__(value) if isinstance(value, str) else str(value)
+
+
 def _need_np():
     if np is None:
         raise RuntimeError("numpy is required for shard_pack array operations")
@@ -95,7 +99,7 @@ def _canonical_dtype_name(dt):
 
 def _attr_name_stems(name):
     stems = set()
-    for chunk in re.split(r"[^A-Za-z0-9]+", str(name)):
+    for chunk in re.split(r"[^A-Za-z0-9]+", _as_plain_str(name)):
         if not chunk:
             continue
         candidates = [chunk]
@@ -127,7 +131,7 @@ def _is_uv_or_bake_coord(name, spec=None):
         return True
     if (stems & _TEX_CONTEXT_TOKENS) and (stems & _TEX_COORD_TOKENS):
         return True
-    compact = re.sub(r"[^a-z0-9]+", "", str(name).lower())
+    compact = re.sub(r"[^a-z0-9]+", "", _as_plain_str(name).lower())
     if _has_joined_bake_coord(compact) or any(_has_joined_bake_coord(s) for s in stems):
         return True
     if any(sub in compact for sub in _JOINED_UV_SUBSTRINGS):
@@ -139,7 +143,7 @@ def _forbids_float16_bake_vector(name, spec=None, shape=None):
     if isinstance(spec, dict) and spec.get("bake_coord") is False:
         return False
     stems = _attr_name_stems(name)
-    compact = re.sub(r"[^a-z0-9]+", "", str(name).lower())
+    compact = re.sub(r"[^a-z0-9]+", "", _as_plain_str(name).lower())
     has_bake = bool(
         (stems & _BAKE_CONTEXT_TOKENS)
         or compact.startswith(("bake", "baked"))
@@ -174,7 +178,7 @@ def field_spec(data, domain, dtype, *, bake_coord=None, is_uv=False):
     arr = np.asarray(data)
     if arr.dtype != np.dtype(dt_name):
         raise ValueError(f"Field array dtype {arr.dtype.name!r} does not match declared dtype {dt_name!r}")
-    out = {"data": arr, "domain": str(domain), "dtype": dt_name}
+    out = {"data": arr, "domain": _as_plain_str(domain), "dtype": dt_name}
     if bake_coord is True:
         out["bake_coord"] = True
     elif bake_coord is False:
@@ -384,7 +388,7 @@ def _unpack_declared_field(spec, label, n_verts, n_faces, *, allowed_domains=VAL
     _need_np()
     if not isinstance(spec, dict) or "data" not in spec or "domain" not in spec or "dtype" not in spec:
         raise ValueError(f"{label} must be a dict declaring 'data', 'domain', and 'dtype'")
-    domain = str(spec["domain"])
+    domain = _as_plain_str(spec["domain"])
     if domain not in allowed_domains:
         raise ValueError(f"{label}: invalid domain {domain!r}; allowed {allowed_domains}")
     dt_name = _canonical_dtype_name(spec["dtype"])
@@ -421,20 +425,20 @@ def _normalize_mesh(mesh):
     _need_np()
     if not isinstance(mesh, dict):
         raise ValueError("Mesh entry must be a dict")
-    name = str(mesh.get("name", "")).strip()
+    name = _as_plain_str(mesh.get("name", "")).strip()
     if not name:
         raise ValueError("Mesh must have a non-empty 'name'")
-    shard = str(mesh.get("shard", "default")).strip()
+    shard = _as_plain_str(mesh.get("shard", "default")).strip()
     if not shard:
         raise ValueError(f"Mesh {name!r}: 'shard' group name must be non-empty")
-    part_id = str(mesh.get("part_id", name)).strip()
+    part_id = _as_plain_str(mesh.get("part_id", name)).strip()
     if not part_id:
         raise ValueError(f"Mesh {name!r}: 'part_id' must be non-empty")
     parent_raw = mesh.get("parent_id", None)
     if parent_raw is None:
         parent_id = None
     else:
-        parent_id = str(parent_raw).strip()
+        parent_id = _as_plain_str(parent_raw).strip()
         if not parent_id:
             raise ValueError(f"Mesh {name!r}: 'parent_id' cannot be blank when provided")
         if parent_id == part_id:
@@ -466,7 +470,7 @@ def _normalize_mesh(mesh):
     if raw_slots is None:
         material_slots = ["default"]
     else:
-        material_slots = [str(s) for s in raw_slots]
+        material_slots = [_as_plain_str(s) for s in raw_slots]
         if any(not s.strip() for s in material_slots):
             raise ValueError(f"Mesh {name!r}: material_slots cannot contain blank names")
         if n_faces > 0 and len(material_slots) == 0:
@@ -534,7 +538,7 @@ def _normalize_mesh(mesh):
         if n_dt == "int16":
             if len(n_arr) and np.any(np.all(n_arr == 0, axis=1)):
                 raise ValueError(f"Mesh {name!r}: N contains zero-length int16 normal")
-            n_q = np.ascontiguousarray(n_arr, dtype=np.int16)
+            n_q = quantize_normals(dequantize_normals(n_arr))
         elif n_dt == "float32":
             n_q = quantize_normals(n_arr)
         else:
@@ -545,9 +549,10 @@ def _normalize_mesh(mesh):
     raw_attrs = mesh.get("attrs") or {}
     if not isinstance(raw_attrs, dict):
         raise ValueError(f"Mesh {name!r}: attrs must be a dict")
-    for k in sorted(raw_attrs.keys()):
-        key = str(k)
-        spec = raw_attrs[k]
+    for k, spec in sorted(raw_attrs.items(), key=lambda kv: _as_plain_str(kv[0])):
+        key = _as_plain_str(k)
+        if key in rec["attrs"]:
+            raise ValueError(f"Mesh {name!r}: duplicate attr key {key!r}")
         force_f32 = _is_uv_or_bake_coord(key, spec)
         arr, dom, dt_name = _unpack_declared_field(
             spec, f"Mesh {name!r}: attr {key!r}", n_verts, n_faces, force_float32=force_f32,
@@ -1383,7 +1388,14 @@ def _load_shard_internal(path):
                 rec["UV"] = uv.astype(np.float32, copy=False)
                 rec["uv_spec"] = dict(m["uv_spec"])
             if m.get("has_n"):
-                rec["N"] = z[f"{p}N"].astype(np.int16, copy=False)
+                n_arr = z[f"{p}N"]
+                if n_arr.dtype != np.int16:
+                    raise ValueError(f"Shard mesh {m['name']!r}: N stored dtype must be int16, got {n_arr.dtype}")
+                if n_arr.ndim != 2 or n_arr.shape[1] != 3:
+                    raise ValueError(f"Shard mesh {m['name']!r}: N must have shape (K, 3), got {n_arr.shape}")
+                if len(n_arr) and np.any(np.all(n_arr == 0, axis=1)):
+                    raise ValueError(f"Shard mesh {m['name']!r}: N contains zero-length int16 normal")
+                rec["N"] = n_arr.astype(np.int16, copy=False)
                 rec["n_spec"] = dict(m["n_spec"])
             out.append(rec)
     return out
@@ -1735,9 +1747,9 @@ def mirror_mesh(mesh, *, axis=1, matrix=None, new_name=None, new_part_id=None):
         return np.ascontiguousarray(reshaped[:, [0, 2, 1], ...].reshape(arr.shape))
 
     out = {
-        "name": str(new_name) if new_name is not None else norm["name"],
+        "name": _as_plain_str(new_name) if new_name is not None else norm["name"],
         "shard": norm["shard"],
-        "part_id": str(new_part_id) if new_part_id is not None else (str(new_name) if new_name is not None else norm["part_id"]),
+        "part_id": _as_plain_str(new_part_id) if new_part_id is not None else (_as_plain_str(new_name) if new_name is not None else norm["part_id"]),
         "parent_id": norm["parent_id"],
         "transform": norm["transform"].copy(),
         "material_slots": list(norm["material_slots"]),

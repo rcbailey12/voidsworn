@@ -1456,6 +1456,173 @@ class TestShardPack(unittest.TestCase):
             self.assertEqual(c2["shards"], c1["shards"])
             self.assertTrue(sp.verify_contract(d, c2, max_bytes=65_000)["ok"])
 
+    def test_prequantized_int16_normals_roundtrip_all_domains(self):
+        v_tri = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float32)
+        f_tri = np.array([[0, 1, 2]], dtype=np.int32)
+
+        def _assert_roundtrip(meshes, *, target_bytes=sp.TARGET_BYTES, max_bytes=sp.MAX_BYTES, min_shards=1):
+            with tempfile.TemporaryDirectory() as d:
+                c1 = sp.write_shards(d, meshes, target_bytes=target_bytes, max_bytes=max_bytes)
+                self.assertGreaterEqual(len(c1["shards"]), min_shards)
+                self.assertTrue(sp.verify_contract(d, c1, max_bytes=max_bytes)["ok"])
+
+                loaded_f = sp.load_shards(d, c1, max_bytes=max_bytes, dequantize=True)
+                self.assertEqual(sp.canonical_arrays_sha256(loaded_f), c1["arrays_sha256"])
+                c2 = sp.write_shards(d, loaded_f, target_bytes=target_bytes, max_bytes=max_bytes)
+                self.assertEqual(c2["arrays_sha256"], c1["arrays_sha256"])
+                self.assertEqual(c2["changed_bytes"], 0)
+
+                loaded_r = sp.load_shards(d, c1, max_bytes=max_bytes, dequantize=False)
+                self.assertEqual(sp.canonical_arrays_sha256(loaded_r), c1["arrays_sha256"])
+                c3 = sp.write_shards(d, loaded_r, target_bytes=target_bytes, max_bytes=max_bytes)
+                self.assertEqual(c3["arrays_sha256"], c1["arrays_sha256"])
+                self.assertEqual(c3["changed_bytes"], 0)
+                return c1, loaded_f, loaded_r
+
+        # 1) Codex R9 exact repro: FACE non-canonical int16 normal [[2048, 32194, -5744]].
+        face_repro = {
+            "name": "codex_r9_face",
+            "shard": "repro_face",
+            "V": v_tri,
+            "F": f_tri,
+            "N": sp.field_spec(np.array([[2048, 32194, -5744]], dtype=np.int16), "FACE", "int16"),
+        }
+        _assert_roundtrip([face_repro])
+
+        # 2) Claude R7 exact repros: POINT [0, 0, 100] and [0, 0, -32768] (must not overflow int16 or emit warnings).
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            point_repro = {
+                "name": "claude_r7_point",
+                "shard": "repro_point",
+                "V": v_tri,
+                "F": f_tri,
+                "N": sp.field_spec(
+                    np.array([[0, 0, 100], [0, 0, -32768], [2048, 32194, -5744]], dtype=np.int16),
+                    "POINT",
+                    "int16",
+                ),
+            }
+            _, _, loaded_pt_r = _assert_roundtrip([point_repro])
+            np.testing.assert_array_equal(
+                loaded_pt_r[0]["N"]["data"][:2],
+                np.array([[0, 0, 32767], [0, 0, -32767]], dtype=np.int16),
+            )
+
+        # 3) CORNER non-canonical int16 normals (mixing all 3 edge cases on one triangle).
+        corner_repro = {
+            "name": "corner_repro",
+            "shard": "repro_corner",
+            "V": v_tri,
+            "F": f_tri,
+            "N": sp.field_spec(
+                np.array([[0, 0, 100], [0, 0, -32768], [2048, 32194, -5744]], dtype=np.int16),
+                "CORNER",
+                "int16",
+            ),
+        }
+        _assert_roundtrip([corner_repro])
+
+        # 4) Multi-shard split mesh with truncated-unit random int16 normals across POINT, FACE, and CORNER + UV + attrs.
+        rng = np.random.default_rng(9007)
+        v_split, f_split = _closed_grid_sphere(42, 30, seed=9007, jitter=0.04)
+
+        def _trunc_i16_normals(count):
+            raw = rng.normal(size=(count, 3))
+            raw[np.linalg.norm(raw, axis=1) < 1e-3] = [0.3, -0.5, 0.8]
+            unit = raw / np.linalg.norm(raw, axis=1, keepdims=True)
+            q = np.trunc(unit * 32767.0).astype(np.int16)
+            q[np.all(q == 0, axis=1)] = [0, 0, 100]
+            return q
+
+        for dom, n_count in (("POINT", len(v_split)), ("FACE", len(f_split)), ("CORNER", 3 * len(f_split))):
+            split_i16 = {
+                "name": f"split_i16_{dom.lower()}",
+                "shard": f"hull_{dom.lower()}",
+                "part_id": f"part_{dom.lower()}",
+                "material_slots": ["carapace", "seam"],
+                "material_index": (np.arange(len(f_split), dtype=np.int32) % 2),
+                "smooth": (np.arange(len(f_split)) % 2 == 0).astype(np.bool_),
+                "sharp_edges": np.array([[0, 1], [1, 2], [2, 3]], dtype=np.int32),
+                "V": v_split,
+                "F": f_split,
+                "UV": sp.field_spec(rng.random((3 * len(f_split), 2), dtype=np.float32), "CORNER", "float32"),
+                "N": sp.field_spec(_trunc_i16_normals(n_count), dom, "int16"),
+                "attrs": {
+                    "ao_f16": sp.field_spec(rng.random(len(v_split)).astype(np.float16), "POINT", "float16"),
+                    "scute_damp": sp.field_spec(rng.integers(0, 256, size=len(v_split), dtype=np.uint8), "POINT", "uint8"),
+                    "micro_id": sp.field_spec(rng.integers(0, 256, size=3 * len(f_split), dtype=np.uint8), "CORNER", "uint8"),
+                },
+            }
+            _assert_roundtrip([split_i16], target_bytes=45_000, max_bytes=65_000, min_shards=3)
+
+        # 5) All-zero int16 normal [0, 0, 0] is still rejected with ValueError in every domain.
+        for dom, n_rows in (("POINT", 3), ("FACE", 1), ("CORNER", 3)):
+            bad_n = np.tile(np.array([[0, 0, 32767]], dtype=np.int16), (n_rows, 1))
+            bad_n[0] = [0, 0, 0]
+            bad_mesh = {
+                "name": f"zero_i16_{dom.lower()}",
+                "shard": "hull",
+                "V": v_tri,
+                "F": f_tri,
+                "N": sp.field_spec(bad_n, dom, "int16"),
+            }
+            with tempfile.TemporaryDirectory() as d_bad:
+                with self.assertRaises(ValueError):
+                    sp.write_shards(d_bad, [bad_mesh])
+
+        # 6) (str, Enum) subclasses passed for name / shard / part_id / parent_id / material_slots / attrs key
+        #    MUST canonicalize to plain string values (not "EnumClass.MEMBER").
+        class _FieldStrEnum(str, Enum):
+            ROOT_NAME = "enum_root"
+            CHILD_NAME = "enum_child"
+            SHARD = "enum_hull"
+            ROOT_PART = "part_enum_root"
+            CHILD_PART = "part_enum_child"
+            SLOT_A = "carapace"
+            SLOT_B = "seam"
+            ATTR_K = "ao_mask"
+            MIR_NAME = "enum_child_mir"
+
+        root_enum = {
+            "name": _FieldStrEnum.ROOT_NAME,
+            "shard": _FieldStrEnum.SHARD,
+            "part_id": _FieldStrEnum.ROOT_PART,
+            "material_slots": [_FieldStrEnum.SLOT_A],
+            "V": v_tri,
+            "F": f_tri,
+        }
+        child_enum = {
+            "name": _FieldStrEnum.CHILD_NAME,
+            "shard": _FieldStrEnum.SHARD,
+            "part_id": _FieldStrEnum.CHILD_PART,
+            "parent_id": _FieldStrEnum.ROOT_PART,
+            "material_slots": [_FieldStrEnum.SLOT_A, _FieldStrEnum.SLOT_B],
+            "material_index": np.array([1], dtype=np.int32),
+            "V": v_tri + 1.0,
+            "F": f_tri,
+            "attrs": {_FieldStrEnum.ATTR_K: sp.field_spec(np.array([1, 2, 3], dtype=np.uint8), "POINT", "uint8")},
+        }
+        with tempfile.TemporaryDirectory() as d_enum:
+            c_e = sp.write_shards(d_enum, [root_enum, child_enum])
+            self.assertEqual(c_e["mesh_order"], ["enum_root", "enum_child"])
+            self.assertEqual(c_e["shards"][0]["group"], "enum_hull")
+            loaded_e = sp.load_shards(d_enum, c_e)
+            self.assertEqual(loaded_e[0]["name"], "enum_root")
+            self.assertEqual(loaded_e[0]["shard"], "enum_hull")
+            self.assertEqual(loaded_e[0]["part_id"], "part_enum_root")
+            self.assertEqual(loaded_e[1]["name"], "enum_child")
+            self.assertEqual(loaded_e[1]["part_id"], "part_enum_child")
+            self.assertEqual(loaded_e[1]["parent_id"], "part_enum_root")
+            self.assertEqual(loaded_e[1]["material_slots"], ["carapace", "seam"])
+            self.assertIn("ao_mask", loaded_e[1]["attrs"])
+            self.assertEqual(sp.canonical_arrays_sha256(loaded_e), c_e["arrays_sha256"])
+            mir_e = sp.mirror_mesh(child_enum, axis=1, new_name=_FieldStrEnum.MIR_NAME)
+            self.assertEqual(mir_e["name"], "enum_child_mir")
+            self.assertEqual(mir_e["part_id"], "enum_child_mir")
+            self.assertEqual(mir_e["shard"], "enum_hull")
+            self.assertEqual(mir_e["material_slots"], ["carapace", "seam"])
+
 
 class TestGeometryGuards(unittest.TestCase):
     def _assert_receipt(self, res):
