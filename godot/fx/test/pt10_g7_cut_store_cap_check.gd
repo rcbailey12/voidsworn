@@ -1,11 +1,11 @@
 extends SceneTree
-# Issue 4943 (PT10 G7-2): global session death-cut store byte cap (<= 448 MiB / 469.8 MB) alongside SESSION_CUT_LIMIT = 24.
+# Issue 4943 (PT10 G7-2) / issue 5341: global session death-cut store byte cap (<= 1536 MiB) alongside SESSION_CUT_LIMIT = 48.
 #   1. default constants, _stored_bytes() type coverage, var_to_bytes() upper-bound tightness and cycle depth guard
 #   2. seeded 40-entry property test across all 6 factions (small, medium, large, oversized, shared buckets, LODs):
-#      enforces count <= 24, bytes <= cap (except lone oversized newest entry), exact running recount, newest kept,
+#      enforces count <= 48, bytes <= cap (except lone oversized newest entry), exact running recount, newest kept,
 #      and var_to_bytes(_session_cuts).size() bounded by _session_cut_bytes and the cap
 #   3. single oversized entry evicts older entries, stays kept, and yields cleanly when the next entry arrives
-#   4. count cap (SESSION_CUT_LIMIT = 24) still applies when total bytes stay under the byte cap
+#   4. count cap (SESSION_CUT_LIMIT = 48) still applies when total bytes stay under the byte cap
 #   5. LRU hit via _session_cut() and duplicate _remember_session_cut() both refresh "at" so hot entries survive
 #   6. same-bucket eviction re-fetches the erased bucket cleanly; off-switch and unmappable materials leave no residue
 #   7. clear_static() resets _session_cuts, _session_cut_count, _session_cut_bytes and session_cut_byte_limit

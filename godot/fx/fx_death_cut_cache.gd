@@ -11,8 +11,8 @@ const DIRECTORY := "user://death_cuts"
 const USED_INDEX := "used.json"   # Windows freezes file atimes, so LRU recency lives here (as world_bake.gd)
 # The code fingerprint covers the cut scripts across exports. Bump for a layout or input change outside those scripts.
 const VERSION := "2"
-const BASE_MAX_BYTES := 96 * 1024 * 1024
 const MAX_BYTES := 512 * 1024 * 1024         # one entry (uncompressed cap; dense 4K hulls compress cleanly on disk)
+const BASE_MAX_BYTES := MAX_BYTES            # legacy 96 MiB ceiling retired (issue 5341)
 const MAX_CACHE_BYTES := 8192 * 1024 * 1024  # 8 GiB folder cap; least-recently-used entries go first
 const COMP_MAGIC := 0x32434456               # "VDC2" little-endian compressed entry header
 const COMP_HEADER_BYTES := 16                # u32 magic + u32 compression mode + s64 uncompressed byte size

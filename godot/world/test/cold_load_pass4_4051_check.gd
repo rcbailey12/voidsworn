@@ -289,10 +289,14 @@ func _large_entry(entry: Dictionary) -> void:
 	_check(not bytes.is_empty() and bytes.size() < padding.size() and CACHE.write(key, bytes) and CACHE.read(key) == entry,
 		"over 192 MiB round-trips compressed with checksum and schema checks")
 	OS.set_environment("VS_COLD_LOAD4", "0")
-	_check(CACHE.file_limit == 96 * 1024 * 1024 and CACHE.read(key).is_empty() and not CACHE.write(key, bytes),
-		"1C: baseline rejects the same oversized entry on read and write at 96 MiB")
+	_check(CACHE.file_limit == CACHE.MAX_BYTES and CACHE.BASE_MAX_BYTES == CACHE.MAX_BYTES
+		and CACHE.read(key) == entry and CACHE.write(key, bytes),
+		"1C: legacy 96 MiB ceiling retired; baseline keeps %d MiB cap" % (CACHE.MAX_BYTES >> 20))
 	OS.set_environment("VS_COLD_LOAD4", "1")
-	_check(CACHE.file_limit == CACHE.MAX_BYTES, "1C: Pass 4 restores the %d MiB cap" % (CACHE.MAX_BYTES >> 20))
+	_check(CACHE.file_limit == CACHE.MAX_BYTES, "1C: Pass 4 keeps the %d MiB cap" % (CACHE.MAX_BYTES >> 20))
+	CACHE.file_limit = 96 * 1024 * 1024
+	_check(CACHE.read(key).is_empty() and not CACHE.write(key, bytes),
+		"explicit per-entry cap rejects the 192 MiB uncompressed entry on both paths")
 	CACHE.file_limit = bytes.size() + 31
 	_check(CACHE.read(key).is_empty() and not CACHE.write(key, bytes), "size cap counts checksum on both paths")
 	CACHE.file_limit = CACHE.MAX_BYTES
