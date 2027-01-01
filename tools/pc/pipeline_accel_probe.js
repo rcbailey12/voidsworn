@@ -70,12 +70,12 @@ function tierOf(pr) {
   return classifyDiff(files, { issue: jobIssues(pr)[0] });
 }
 
-// The Chair gate at the head, as the merge tool asks it: a clear may name the commit that failed or the head (R597).
+// The Chair hold at the head, as the merge tool asks it: a clear may name the held commit or the head (R597).
 const gate = (pr, posts) => round4ChairGate(posts, [], pr.head.sha);
 // What Neon may pass alone on a Tier 1 PR: documents, pictures, models and sounds. All else is code and needs Opus or Astra (R603).
 const NO_CODE = /\.(?:md|png|jpe?g|webp|gif|svg|mp4|webm|pdf|glb|ogg|wav|mp3|ttf|otf|import|uid)$/i;
 
-// How many passes this PR still lacks, or null while a finding, a hold or the Chair gate stands. The same questions review_verdict.js asks
+// How many passes this PR still lacks, or null while a finding, a hold or the Chair hold stands. The same questions review_verdict.js asks
 // before a merge, on these posts.
 function owed(pr, posts) {
   const own = ownNumbers(pr), here = verdictsAt(posts, pr.head.sha, own);

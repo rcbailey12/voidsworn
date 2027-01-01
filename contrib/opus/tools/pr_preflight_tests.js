@@ -156,31 +156,42 @@ try {
     for (const row of failed) assert.ok(result.failed.includes(row), name + ' fails ' + row + '\n' + result.text);
     assert.match(result.text.replace(/\n/g, ' '), message, name);
   }
-  // Bundle A3a (issue 5347): Round 3/4 FIX FIRST is informational telemetry (does not hard-block pr_preflight),
-  // while explicit vs-chair action=hold remains strictly enforced.
+  // Bundle A3a + A3b (issues 5347, 5353): Round 3/4 FIX_FIRST machine tags are informational telemetry (do not hard-block pr_preflight),
+  // untagged prose/bot comments are ignored, and explicit vs-chair action=hold remains strictly enforced.
   const post = (body, at, date = 'created_at') => ({ user: { login: 'rcbailey12' }, body, [date]: `2026-12-24T${at}:00:00Z` });
-  const fix = (round, date) => post(`Astra blind review R${round}: FIX FIRST at ${String(round).repeat(40)}`, '0' + round, date), rounds = [fix(1), fix(2)];
+  const fix = (round, date) => post(`Astra blind review R${round}: FIX FIRST at ${String(round).repeat(40)}\n\n<!-- vs-verdict reviewer=astra round=${round} verdict=FIX_FIRST at=${String(round).repeat(40)} -->`, '0' + round, date), rounds = [fix(1), fix(2)];
   for (let n = 0; n < 3; n++) assert.ok(run({ comments: rounds.slice(0, n) }).ok, 'round ' + n);
   const chairTag = (action, round, at = head) => `<!-- vs-chair action=${action} round=${round} at=${at} -->`;
   for (const options of [{ comments: [...rounds, fix(3)] }, { comments: rounds, reviews: [fix(3, 'submitted_at')] }, { comments: [...rounds, fix(3), fix(4)] },
-    { comments: [fix(2), fix(3), post('Neon (review): FIX FIRST at ' + '4'.repeat(40), '04')] }, { comments: [post('Astra blind review Round 4: FIX FIRST', '04')] }]) {
+    { comments: [fix(2), fix(3), post(`Neon (review): FIX FIRST at ${'4'.repeat(40)}\n\n<!-- vs-verdict reviewer=neon round=4 verdict=FIX_FIRST at=${'4'.repeat(40)} -->`, '04')] },
+    { comments: [post(`Astra blind review Round 4: FIX FIRST\n\n<!-- vs-verdict reviewer=astra round=4 verdict=FIX_FIRST at=${'4'.repeat(40)} -->`, '04')] }]) {
     const telemetry = run(options);
     assert.deepEqual([telemetry.ok, telemetry.failed], [true, []], telemetry.text);
     assert.match(telemetry.text, /INFO: [34] round\(s\) ended in FIX FIRST \(telemetry only; Chair decides when to split\)/);
     assert.ok(telemetry.dispatch.seats.length > 0, 'Round 3+ dispatches fixing seats without ritual Chair clear: ' + JSON.stringify(telemetry.dispatch));
+  }
+  // Untagged prose and bot comments never emit false holds or round counts.
+  {
+    const prose = run({ comments: [
+      post(`**Artoo's review:** Most craft never carry that key. DO NOT MERGE.`),
+      { user: { login: 'gemini-code-assist[bot]' }, created_at: '2026-12-24T05:00:00Z', body: `FIX FIRST\n\n<!-- vs-chair action=hold round=1 at=${head} -->` },
+    ] });
+    assert.ok(prose.ok, prose.text);
+    assert.equal(dispatchLines(prose)[0], 'DISPATCH_SEATS: every seat of the review tier');
   }
   {
     const comments = [...rounds], result = run({ comments, checks: { status: 'queued' }, lint: () => { comments.push(post(chairTag('hold', 1), '03')); return ''; } });
     assert.deepEqual([result.ok, result.failed], [false, ['still current']], 'explicit Chair hold fails during the check\n' + result.text);
     assert.equal(dispatchLines(result)[0], 'DISPATCH_SEATS: none');
   }
-  // Explicit vs-chair action=hold still stops the PR until cleared by Chair Gate: cleared + vs-chair action=clear.
+  // Explicit vs-chair action=hold stops the PR until cleared by a valid vs-chair action=clear tag (outside code fences).
   {
     const hold = post('Wait for the other PR.\n\n' + chairTag('hold', 1), '02'), held = run({ comments: [fix(1), hold] });
     assert.deepEqual([held.failed, dispatchLines(held)[0]], [['review rounds'], 'DISPATCH_SEATS: none']);
     assert.match(held.text, new RegExp('CHAIR HOLD \\(R597\\): the Board Chair holds this PR\\. .*<!-- vs-chair action=clear round=1 at=' + head + ' -->$', 'm'));
     assert.deepEqual(run({ comments: [fix(1), hold, post('Chair Gate: cleared, split', '03')] }).failed, ['review rounds']);
-    assert.deepEqual(run({ comments: [fix(1), hold, post(chairTag('clear', 1), '03')] }).failed, ['review rounds']);
+    assert.deepEqual(run({ comments: [fix(1), hold, post('```\n' + chairTag('clear', 1) + '\n```', '03')] }).failed, ['review rounds']);
+    assert.ok(run({ comments: [fix(1), hold, post(chairTag('clear', 1), '03')] }).ok);
     assert.ok(run({ comments: [fix(1), hold, post('Chair Gate: cleared\n\n' + chairTag('clear', 1), '03')] }).ok);
     const cleared3 = post('Chair Gate: cleared\n\n' + chairTag('clear', 3), '04'), later = [...rounds, fix(3), cleared3, post('Wait.\n\n' + chairTag('hold', 3, '7'.repeat(40)), '05')], again = run({ comments: later });
     assert.deepEqual(again.failed, ['review rounds']);
@@ -196,12 +207,13 @@ try {
   }
   // From round 2 it names only the seats that block. One that passed is named again when no block is left, for the final head.
   {
-    const pass = (who, at, sha = head) => post(`${who} blind review R${at}: CODE PASS at ${sha}`, '0' + at), old = '9'.repeat(40);
+    const pass = (who, at, sha = head) => post(`${who} blind review R${at}: CODE PASS at ${sha}\n\n<!-- vs-verdict reviewer=${who.toLowerCase()} round=${at} verdict=CODE_PASS at=${sha} -->`, '0' + at), old = '9'.repeat(40);
+    const neonFix = post(`Neon blind review R1: FIX FIRST at ${old}\n\n<!-- vs-verdict reviewer=neon round=1 verdict=FIX_FIRST at=${old} -->`, '01');
     for (const [name, options, seats, why] of [
       ['a first round', {}, 'every seat of the review tier', /^R1: send every seat its review tier asks for/],
       ['one of two seats that blocks', { comments: [fix(1), pass('Neon', 1, old)] }, 'codex', /^R2: only a seat that blocks looks at the fixes\. Do not send neon again before that block is cleared\.$/],
-      ['two seats that block', { comments: [fix(1), post('Neon blind review R1: FIX FIRST at ' + old, '01')] }, 'codex, neon', /^R2: only a seat that blocks/],
-      ['the same in round 3', { comments: [fix(1), fix(2), post('Neon blind review R1: FIX FIRST at ' + old, '01'), pass('Neon', 2, old)] }, 'codex', /^R3: .*Do not send neon again/],
+      ['two seats that block', { comments: [fix(1), neonFix] }, 'codex, neon', /^R2: only a seat that blocks/],
+      ['the same in round 3', { comments: [fix(1), fix(2), neonFix, pass('Neon', 2, old)] }, 'codex', /^R3: .*Do not send neon again/],
       ['no block left', { comments: [pass('Neon', 1, old), fix(1), pass('Astra', 2)] }, 'neon', /^No block is left\. A seat that passed an older commit looks once more at this head/],
       ['both passed here', { comments: [pass('Neon', 1), pass('Astra', 2)] }, 'none', /^Passed at this head by codex and neon\.$/],
       ['a pass by the family that built it', { comments: [pass('Opus', 1)] }, 'every seat of the review tier', /none from the model family that built it/],

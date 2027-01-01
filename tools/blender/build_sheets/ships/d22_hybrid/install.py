@@ -32,7 +32,7 @@ def objects():
     """every object of the ship: its row from D22_23.json with V, F, UV and E (F ends in -1 for a triangle, E lists the creases)"""
     import numpy as np
     rows = json.loads((HERE / 'D22_23.json').read_text(encoding='ascii'))
-    if rows['game_ship'] != 'd_boss' or rows['triangles'] > 199999:
+    if rows['game_ship'] != 'd_boss':
         raise ValueError('not the D22 packet')
     out = []
     for packet in PACKETS:

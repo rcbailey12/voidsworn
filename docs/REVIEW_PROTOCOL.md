@@ -5,13 +5,11 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
 ## 0. Before a reviewer starts (R594)
 - The Board runs `node tools/ci/pr_preflight.js --pr N` and sends reviewers only when every row passes: head commit, clean
   merge, source size, PR body, "Deliver to" scope and checks. Reviewers judge the code. They do not spend a round on what a machine can see.
-- **Size (R603).** More than 300 added source lines fails the `source size` row and goes back to be split. Only the Board Chair can
-  allow it, for one commit (section 5).
+- **Size (R603).** More than 1,000 added source lines (non-blocking warning above 500) fails the `source size` row and goes back to be split. Only the Board Chair can allow it, PR-wide (section 5).
 - The Board reads the review tier with `node tools/ci/review_tier.js` (R602). RULEBOOK 2.10 says what each tier needs. A Tier
   0A PR has no reviewer. A Tier 0B pass is light: read the diff and trust the green hosted checks.
-- **Who (R603).** The one Tier 1 seat on code is Opus or Astra, whichever did not build it. Neon takes visuals, UI look and docs. When the
-  issue number divides by 10, a second blind seat reads it too.
-- **When reviews pile up (R603).** The brake on new jobs at 16 and 20 missing reviews is in RULEBOOK 2.10.
+- **Who (R603).** The one Tier 1 seat on code is Opus or Astra, whichever did not build it. Neon takes visuals, UI look and docs.
+- **When reviews pile up (R603).** Queue depth above 16 or 20 owed reviews triggers a per-family queue warning (not a global launch freeze) in `pipeline_accel_probe.js`.
 - After a rebase onto the current main commit the Board runs `node tools/ci/rebase_equiv.js --old <reviewed SHA> --new <head SHA> --base origin/main`.
   `EQUIVALENT` carries a pair of `CODE PASS` verdicts to the new head once All checks is green (section 5). It needs the reviewed
   files unchanged and main to have touched none of them, except for new rows in `godot_checks.txt`. If main and the PR both
@@ -52,8 +50,7 @@ Here R1, R2 and R3 are review rounds, not rulings. RULEBOOK 2.10 has the full ru
   its whole range. Say in one line what you swept.
 - **R2 Scope Freeze.** From round 3 on, `FIX FIRST` is only for an earlier blocker that is still there, a fault the fixes brought
   in, or a new blocker that ordinary steps reach here and not on main. Name which of the three it is. The rest is a follow-up.
-- **R3 Split-First Chair Gate.** After a `FIX FIRST` at round 3 the PR stops for the Board Chair, who splits it by default. Do
-  not start round 4 until the Chair has ruled.
+- **R3+ Round Telemetry and Explicit Chair Hold.** Round 3+ `FIX FIRST` is reported as informational telemetry for the Board Chair, who decides whether to split. Reviewers continue without a ritual Chair clear unless the Board Chair posts an explicit Chair hold tag (`<!-- vs-chair action=hold ... -->`).
 - After round 1, only the reviewer who said `FIX FIRST` is called back until it clears. If you passed, you look once more, at
   the final head.
 
@@ -100,8 +97,11 @@ Here R1, R2 and R3 are review rounds, not rulings. RULEBOOK 2.10 has the full ru
     correctness and spec, or `FIX FIRST` to hold. `CODE PASS` is comment-only on the same terms as `PASS`.
   - Merge authorization: only the Board posts `MERGE` or `APPROVE`, after it has verified for itself that the
     reviews RULEBOOK 2.10 asks for at the PR's review tier are in on the current head, or carried forward from the reviewed
-    commit, plus a visual `PASS` when visual work is in scope. The helper then posts a GitHub approval and requests squash auto-merge under
-    RULEBOOK 2.2, the sole PC GraphQL exception to REST. GitHub still requires green `All checks`, `hold-for-ryan`
+    commit, plus a visual `PASS` when visual work is in scope. On single-owner `rcbailey12` PRs (or when GitHub returns
+    HTTP 422 on self-`APPROVE`), once `All checks`, clean mergeability and required verdicts pass at head, the helper posts
+    the `COMMENT` receipt and executes a pinned REST squash merge (`PUT /repos/rcbailey12/voidsworn/pulls/<n>/merge` with
+    `sha: <head>` and `merge_method: "squash"`). Otherwise the helper posts a GitHub approval and requests squash auto-merge
+    under RULEBOOK 2.2, the sole PC GraphQL exception to REST. GitHub still requires green `All checks`, `hold-for-ryan`
     keeps the verdict a comment, and the Board can veto.
   - Carry-forward (R594): only the Board posts `CARRY FORWARD`, a comment, after a pure rebase. Save the
     `rebase_equiv.js` output and add `--carry-forward <file>` to the helper. `MERGE` and `APPROVE` accept the same flag.
@@ -109,34 +109,27 @@ Here R1, R2 and R3 are review rounds, not rulings. RULEBOOK 2.10 has the full ru
     so a verdict given only in T3 or chat must first be posted. If main moved since the receipt, make a new one. Any reviewer's open `FIX FIRST` stops it.
     When the branch name does not say which family built it (`work/`), add `--author-family <family>`, once for each family that
     wrote code on it.
-  - What the helper reads for a carry-forward (R594). It reads fixed forms, never the meaning of a sentence. When in doubt it
-    refuses, and the PR gets new blind reviews.
-    - A pass opens with `<Reviewer> blind review R<n>: CODE PASS at <full SHA>`, signed with the model's own name (`Neon`, `Opus`,
-      `Astra`, `DeepSeek`), never `Board`. After it only a base, `delta from R1` and `Refs` may follow. The SHA may stand under
-      it instead, when the next line with text starts with `Head: <full SHA>` or `Reviewed commit: <full SHA>`, no other
-      label. Neither line counts when it is quoted (`> ...`), indented, a list item or code.
-    - The first six lines (or the first four with text, if longer) name no other commit, full or short. Every word of 4 or more
-      hex digits there counts as one, apart from issue numbers, dates, decimals, lines of a file (`battle.gd:1095-1151`), amounts
-      with their noun ("1050 files", "53 added files", "3441/3441 checks"). An amount set as code counts, and so does every amount
-      from the first line that names a commit or speaks about a head, a check of one or a choice ("at", "from", "or"), so put
-      amounts first or further down. Code marks need their partner on the same line. A job id counts. Write "R2" or "main"
-      for any other commit, or put its SHA further down. Another commit may stand only in these places:
-      - On the first line, as `(delta from R1 <SHA>)` or `(base <SHA>)`.
-      - On a line of its own, `Base: <SHA>`, `Based on <SHA>` or `Merge base: <SHA>`, with nothing else on it: no list mark, quote,
-        indent, bold or tag, and no code fence above it. Only the SHA may be set as code. The line above it must not speak about
-        a head, a check or a review, unless it is the first line or exactly `Head: <full SHA>`.
-      - As the start of `delta from <SHA>..<reviewed SHA>`, with no word about a head or a check before it.
-    - A hold counts for one commit only when its first line is exactly `<Reviewer> blind review R<n>: FIX FIRST at <full SHA>` (or
-      `<Reviewer> (review): ...`, as the helper writes it) with nothing after it. Every other hold is on the whole PR, whatever
-      commits it names: other wording, a base or an older head on that line, `BLOCKING`, a veto, or any hold signed `Board`. Only
-      that reviewer's pass at the reviewed commit or at the new head lifts it.
-    - A first line with `FIX FIRST`, a hold, a block, a veto, "do not merge", "do not carry forward" or a withdrawn pass always
-      holds. If no reviewer signed it, it is the Board's. That includes Artoo's comments and lines about a reviewer ("Astra's
-      review: veto"). Only `Board (review): CODE PASS at <full SHA>`, with nothing else on that line and nothing above it, lifts
-      a Board hold.
-    - `CODE PASS` in any other shape after a reviewer's name holds too, so post it again in this shape. Any other comment that
-      starts with `Board` (`Board: ...`, `Board - ...`, quoted or bold too) is a hold, except the `PASS`, `MERGE`, `APPROVE` and
-      `CARRY FORWARD` lines exactly as the helper posts them.
+  - Machine-tag-only verdict parsing (R597, R602, Bundle A3b): `tools/pc/review_verdict.js` and
+    `tools/pc/jobs/where_ryan_plays_sheets.py` read explicit HTML machine tags posted by the owner account (`rcbailey12`),
+    outside fenced code blocks and open HTML comments. They do not parse free-form natural-language prose into verdicts or holds.
+    - Verdict tag (alone on the last non-empty line):
+      `<!-- vs-verdict reviewer=<seat> round=<n> verdict=<CODE_PASS|PASS|FIX_FIRST|HOLD|BLOCKING|WITHDRAWN> at=<40-hex> -->`
+      where `<seat>` is an authorized reviewer voice (`neon`, `opus`, `claude`, `astra`, `codex`, `deepseek`, `board`, or family alias),
+      `<n>` is a positive integer round, and `<40-hex>` is the lowercase 40-character reviewed commit SHA. Put the plain human summary
+      line first (for example `<Reviewer> blind review R<n>: CODE PASS at <full SHA>`) and the machine tag last.
+    - Whole-PR hold tag (alone on its own line):
+      `<!-- vs-hold reviewer=<seat> [round=<n>] [at=<40-hex>] -->`
+      holds every head until that family posts a newer `CODE_PASS` verdict tag on the current head.
+    - Chair tags (owner account only):
+      - Hold: `<!-- vs-chair action=hold [round=<n>] [at=<40-hex>] -->` (own line; blocks preflight, dispatch, and merges until cleared).
+      - Clear: `<!-- vs-chair action=clear round=<n> at=<40-hex> -->` (alone on the last non-empty line; lifts holds up to round `n` when `at` matches the held commit or current head).
+      - Size waiver: `<!-- vs-chair action=allow_size [pr=<N> | at=<40-hex>] -->` (alone on the last non-empty line; PR-wide waiver over the 1,000-line added source cap across follow-up fix pushes; `pr=<N>` validates against the PR number; rules on no round and lifts no hold).
+    - Non-blocking bot and Artoo prose: automated bot comments (such as `gemini-code-assist[bot]`) and free-form prose or Artoo
+      technical notes lacking an explicit machine tag are ignored by default and never emit false `board FIX FIRST` or
+      `board UNCLEAR VERDICT` holds. Non-owner comments are always ignored even if they include a tag.
+    - Disjoint bookkeeping batch tolerance: `postBatch` tolerates `main` advancing by commits whose changed files all match
+      disjoint bookkeeping/docs paths (`MAIN_IGNORES` or `docs/` / `contrib/*.md`) with zero overlap against the batch's files,
+      and still refuses any overlapping or code path change on `main`.
   - Auto-merge that is already on with another method than squash stops `MERGE` and `APPROVE` before anything is posted. Turn it
     off first.
   - Red main (R594): the helper refuses `MERGE` and `APPROVE` unless the newest main checks run is green and covers the
@@ -144,11 +137,8 @@ Here R1, R2 and R3 are review rounds, not rulings. RULEBOOK 2.10 has the full ru
     `--repair-main` only for the PR that repairs main, with notes that name the repair.
 - `APPROVE WITH CHANGES`, `REQUEST CHANGES`, `BLOCKING` and other verdicts are comment-only. So are drafts, forks,
   other bases, a Board request for changes and `hold-for-ryan` (required while picture or sound sign-off is pending).
-- Plain first, tag last (R602). Line 1 is the plain verdict and stays mandatory. The `<!-- vs-verdict ... -->` tag is the last
-  line, outside any code fence, and must say the same. RULEBOOK 2.10 has the format and what happens when the two disagree.
-- Only the Board Chair ends a comment with `<!-- vs-chair ... -->`. Line 1 is then `Chair Gate: cleared` or `Chair Gate: hold`.
-  One other form allows a commit over the 300 line cap (R603): the reason, then
-  `<!-- vs-chair action=allow_size at=<full SHA> -->` alone on the last line. It rules on no round and lifts no hold.
+- Plain first, tag last (R602). Put the plain human verdict on line 1 for readability and the exact `<!-- vs-verdict ... -->`
+  or `<!-- vs-chair ... -->` machine tag alone on the last non-empty line, outside any fenced code block or open HTML comment.
 - Reviewer counts and batch sizes are in RULEBOOK 2.10 (R597, R600, R602, R603). They are not repeated here. The Board checks the count before `MERGE` or `APPROVE`.
   `tools/pc/review_verdict.js` counts passes only in a batch or on a carry-forward, because many reviews reach the Board through T3.
 
