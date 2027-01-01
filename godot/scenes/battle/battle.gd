@@ -9257,13 +9257,17 @@ func _click_fits(q: Dictionary) -> bool:
 func _click_replay(q: Dictionary) -> void:
 	var fits := not quitting and api != null and _click_fits(q) and _can_act()
 	var at: Vector2i = q.get("hex", hover)
+	var from_pre_plan := bool(q.get("from_pre_plan", false))
 	q.clear()
 	if not fits:
 		return
 	if at != hover:
 		hover = at
 		board.set_hover(at.x, at.y)
+	var prev_pre_plan := _click_from_pre_plan_press
+	_click_from_pre_plan_press = from_pre_plan
 	_on_click()
+	_click_from_pre_plan_press = prev_pre_plan
 	# the pointer may have moved on since the click: put the hover back where it stands now
 	if is_inside_tree() and not retiring and (_ray_hex(_ptr_pos) != hover or hud.over_ui(_ptr_pos)):
 		_on_hover(_ptr_pos)
@@ -10629,10 +10633,11 @@ func _on_click() -> void:
 		# (issues 1433, 3934). A double click on one hex counts once.
 		var has_cancel := plan != null or target != "" or not aims.is_empty() \
 			or _pinned_uid != "" or _hud_is_target_pinned() or inspect != "" or mode != "" or wing_sel != ""
-		var twice: bool = _click_fits(_click_q) and _click_q["hex"] == hover and not _threat_inputs.is_empty() \
-			and _threat_inputs.back().get_method() == &"_click_replay"
+		var twice: bool = _click_fits(_click_q) and _click_q["hex"] == hover \
+			and bool(_click_q.get("from_pre_plan", false)) == _click_from_pre_plan_press \
+			and not _threat_inputs.is_empty() and _threat_inputs.back().get_method() == &"_click_replay"
 		if not twice and (hover.x != 99999 or has_cancel or _inputs_waiting()):
-			_click_q = {"hex": hover, "gen": _gen}
+			_click_q = {"hex": hover, "gen": _gen, "from_pre_plan": _click_from_pre_plan_press}
 			_click_q.merge(_click_on())
 			_pressed.append(_click_q)
 			_threat_inputs.append(_click_replay.bind(_click_q))

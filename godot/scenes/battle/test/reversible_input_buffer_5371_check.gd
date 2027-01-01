@@ -658,6 +658,26 @@ func _send_mouse(b: Bare, e: InputEvent) -> void:
 	b._unhandled_input(e)
 
 
+static func _wait_at(gate: Semaphore) -> void:
+	gate.wait()
+
+
+func _hold_threat_worker(b: Battle) -> Semaphore:
+	var gate := Semaphore.new()
+	b._threat_tid = WorkerThreadPool.add_task(_wait_at.bind(gate))
+	b._threat_busy = true
+	b._threat_gen = b._gen
+	b._threat_pending_version = int(b.api.version)
+	return gate
+
+
+func _release_threat_worker(b: Battle, gate: Semaphore) -> void:
+	gate.post()
+	b._threat_reap()
+	await process_frame
+	await process_frame
+
+
 func _test_double_click_across_reopen_safety() -> void:
 	# 1. Exact Astra PR #5373 blocker: Click 1 down+up while busy buffers move_preview; Click 2 down
 	# while busy; playback finishes and _replay_rev_buffer creates plan_k; Click 2 up without dragging
@@ -741,4 +761,46 @@ func _test_double_click_across_reopen_safety() -> void:
 		"camera drag started during playback across reopen releases cleanly without committing")
 	_free_bare(b_drag)
 
-	_item("E", "cross-reopen double-click never confirms from a pre-preview/busy press; fresh click confirms; camera drag stays clean")
+	# 4. E2 (Astra Round 2 blocker): Click 2 pressed before reopen and released AFTER preview appears
+	# while the threat worker is calculating (_threat_inputs queues _click_replay). Draining _threat_inputs
+	# after _click_from_pre_plan_press has been cleared MUST NOT commit api.move; fresh Click 3 commits.
+	var b_tw := _bare()
+	_check(_start_one_hex_move(b_tw), "E2 threat-worker fixture starts move playback")
+	var tw_dst := _find_post_move_hex(b_tw)
+	_check(tw_dst.x != 99999, "E2 fixture finds legal post-move hex")
+	var tw_dk: String = b_tw.board.key(tw_dst.x, tw_dst.y)
+	var tw_cmds := b_tw.cmd_calls
+	b_tw.hover = tw_dst
+	b_tw.now_ms = 7000
+	# Click 1 press + release while busy -> buffers move_preview
+	_send_mouse(b_tw, _lmb(true))
+	_send_mouse(b_tw, _lmb(false))
+	_check(str(b_tw._rev_buffer.get("rev_kind", "")) == "move_preview" and b_tw.plan == null,
+		"E2: Click 1 while busy buffers move_preview")
+	# Click 2 press down while STILL busy
+	b_tw.now_ms = 7100
+	_send_mouse(b_tw, _lmb(true, Vector2(960.0, 540.0), true))
+	_check(b_tw._board_press and b_tw._board_press_busy, "E2: Click 2 down while busy records busy press")
+	# Playback finishes -> _replay_rev_buffer creates move preview
+	b_tw.now_ms = 7200
+	await _finish_playback(b_tw)
+	_check(not b_tw.busy and b_tw.plan != null and b_tw.plan_k == tw_dk and b_tw.cmd_calls == tw_cmds,
+		"E2: reopen replays move_preview cleanly")
+	# Threat worker is now running when Click 2 releases -> queues _click_replay into _threat_inputs
+	var gate := _hold_threat_worker(b_tw)
+	_send_mouse(b_tw, _lmb(false))
+	_check(b_tw._threat_inputs.size() == 1 and bool(b_tw._click_q.get("from_pre_plan", false)) and not b_tw._click_from_pre_plan_press,
+		"E2: Click 2 release behind threat worker queues _click_replay with from_pre_plan=true and clears transient flag")
+	# Drain _threat_inputs after threat worker completes -> MUST NOT commit!
+	await _release_threat_worker(b_tw, gate)
+	_check(b_tw._threat_inputs.is_empty() and not b_tw.busy and b_tw.cmd_calls == tw_cmds and b_tw.plan != null and b_tw.plan_k == tw_dk and not b_tw._click_from_pre_plan_press,
+		"E2: queued pre-plan Click 2 replay behind threat worker produces zero commands and preserves plan_k (cmds %d vs %d)" % [b_tw.cmd_calls, tw_cmds])
+	# Fresh Click 3 press + release AFTER reopen commits normally
+	_send_mouse(b_tw, _lmb(true))
+	_send_mouse(b_tw, _lmb(false))
+	_check(b_tw.cmd_calls == tw_cmds + 1 and b_tw.busy,
+		"E2: fresh Click 3 press+release after reopen confirms move normally (cmds %d vs %d)" % [b_tw.cmd_calls, tw_cmds + 1])
+	await _finish_playback(b_tw)
+	_free_bare(b_tw)
+
+	_item("E", "cross-reopen double-click (direct and behind threat worker) never confirms from pre-preview/busy press; fresh click confirms; camera drag stays clean")
