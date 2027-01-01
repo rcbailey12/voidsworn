@@ -10,14 +10,19 @@
 # A part type more than 25 percent under the hull on any of the four is flagged (R224: flagged on the sheet, fixed in the build).
 # Only the lower side counts (R555, Ryan Dec 6 2026, ships.md 4.11): a part may be MORE detailed than its hull, never less, so
 # a part over the hull is never flagged (part_flags). Reported, never a pass bar of its own: the sheet carries the table.
-import math
+import argparse, json, math, sys
 import numpy as np
-import bpy
+try:
+    import bpy
+except ImportError:
+    bpy = None
 
 PAINT_TOP = .30        # the hull's busiest 30 percent sets the bar for paint detail
 SHARP = math.radians(30)
 UNDER = .75            # a part type under 0.75 of the hull is flagged
 SAMPLES = 4000         # random surface points per part type (area weighted)
+PAINT_KEYS = ('texels_per_unit2', 'paint_detail_share')
+MESH_KEYS = ('tris_per_unit2', 'edges_per_unit2')
 
 
 def _lum(path):
@@ -47,18 +52,48 @@ def _sharp_edges(o):
     bm.free(); return n
 
 
-def part_flags(out):
-    """R224 with R555: each part type's four densities against the hull's ('<key>_vs_hull' written into its row); a part type
-    under UNDER of the hull is flagged, one at or over the hull never is (the lower side only). Plain Python, so CI tests it."""
-    hull = out.get('hull'); flags = []
+def classify_flags(out):
+    """R224 with R555: compute '<key>_vs_hull' ratios for all four metrics and split strict paint_flags vs info-only mesh_flags."""
+    hull = out.get('hull')
+    paint_flags, mesh_flags = [], []
     if not hull:
-        return flags
+        return paint_flags, mesh_flags
     for kind, d in out.items():
-        if kind == 'hull': continue
-        for k in ('tris_per_unit2', 'edges_per_unit2', 'texels_per_unit2', 'paint_detail_share'):
-            ratio = d[k] / max(hull[k], 1e-9); d[k + '_vs_hull'] = round(ratio, 2)
-            if ratio < UNDER: flags.append(f'{kind}: {k} {d[k]} is {ratio:.2f} of the hull\'s {hull[k]}')
-    return flags
+        if kind == 'hull':
+            continue
+        for k in MESH_KEYS + PAINT_KEYS:
+            if k not in d or k not in hull:
+                continue
+            ratio = d[k] / max(hull[k], 1e-9)
+            d[k + '_vs_hull'] = round(ratio, 2)
+            if ratio < UNDER:
+                msg = f"{kind}: {k} {d[k]} is {ratio:.2f} of the hull's {hull[k]}"
+                if k in PAINT_KEYS:
+                    paint_flags.append(msg)
+                else:
+                    mesh_flags.append(msg)
+    return paint_flags, mesh_flags
+
+
+def part_flags(out, include_mesh=False):
+    """Active density flags: strict paint_flags only by default; mesh_flags stay info-only telemetry unless include_mesh=True."""
+    paint_flags, mesh_flags = classify_flags(out)
+    return paint_flags + mesh_flags if include_mesh else paint_flags
+
+
+def summarize(out, bar=0.0):
+    """Build the density.json summary: paint_flags are strict, mesh_flags/mesh_warnings are info-only telemetry."""
+    paint_flags, mesh_flags = classify_flags(out)
+    return dict(paint_flags=paint_flags, mesh_flags=mesh_flags, mesh_warnings=list(mesh_flags),
+                mesh_flags_info_only=True, strict_failures=list(paint_flags), ok=not paint_flags, hull=out.get('hull'),
+                rule='R224/R555: paint_flags under 0.75 of the hull are enforced; mesh_flags are info-only telemetry; over the hull is fine',
+                paint_bar_per_unit=round(bar, 2), paint_top=PAINT_TOP)
+
+
+def exit_code(report, strict=True):
+    """Return 1 only when strict=True and paint_flags is non-empty. mesh_flags never cause a non-zero exit."""
+    summary = report.get('summary', report) if isinstance(report, dict) else {}
+    return 1 if (strict and bool(summary.get('paint_flags'))) else 0
 
 
 def measure(scene, hull_albedo, parts_albedo):
@@ -96,8 +131,24 @@ def measure(scene, hull_albedo, parts_albedo):
                          edges_per_unit2=round(r['sharp'] / r['area'], 1), texels_per_unit2=round(tex, 1), atlas='hull' if grp == 'H' else 'parts')
     bar = float(np.quantile(vals['hull'], 1 - PAINT_TOP)) if 'hull' in vals else 0.0
     for kind, v in vals.items(): out[kind]['paint_detail_share'] = round(float((v > bar).mean()), 3)
-    hull = out.get('hull')
-    flags = part_flags(out)
-    summary = dict(paint_flags=[f for f in flags if 'texels' in f or 'paint' in f], mesh_flags=[f for f in flags if 'tris' in f or 'edges' in f],
-                   hull=hull, rule='R224/R555: a part type more than 25 percent under the hull is flagged; over the hull is fine', paint_bar_per_unit=round(bar, 2), paint_top=PAINT_TOP)
-    return dict(summary=summary, types=out)
+    return dict(summary=summarize(out, bar), types=out)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description='Audit a density.json report (paint_flags strict, mesh_flags info-only).')
+    parser.add_argument('report', help='Path to density.json')
+    parser.add_argument('--report-only', action='store_true', help='Always exit 0 after printing summary')
+    args = parser.parse_args(argv)
+    with open(args.report, encoding='utf-8') as f:
+        doc = json.load(f)
+    summary = doc.get('summary', doc)
+    paint, mesh = summary.get('paint_flags') or [], summary.get('mesh_flags') or []
+    print(f'density: paint_flags={len(paint)} (strict), mesh_flags={len(mesh)} (info-only)')
+    for tag, rows in (('FAIL', paint), ('INFO', mesh)):
+        for line in rows:
+            print(f'  {tag} {line}')
+    return exit_code(doc, strict=not args.report_only)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

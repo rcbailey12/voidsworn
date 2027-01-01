@@ -120,7 +120,12 @@ def fixture(folder, defect):
     if defect == 'black':
         base[:] = 38
     if defect == 'empty':
-        base[32:96, 32:96] = 1
+        base[32:96, 32:96] = orm[32:96, 32:96] = 0
+    if defect == 'pinhole':
+        base[60:62, 60:62] = orm[60:62, 60:62] = 0
+    if defect == 'obsidian':
+        base[:] = (0, 0, 1)
+        orm[:] = (200, 170, 74)
     if defect == 'tinted':
         base[:] = 60
     if defect == 'bright_metal':
@@ -130,6 +135,12 @@ def fixture(folder, defect):
         orm[:, :, 1], orm[:, :, 2] = 191, 26
     if defect in ('bump', 'mirrored', 'scaled'):
         normal[:, :, 0] = 145
+    if defect == 'deck_3p5':
+        normal[:, :, 0] = 135
+    if defect == 'deck_5p5':
+        normal[:, :, 0] = 140
+    if defect == 'deck_10':
+        normal[:, :, 0] = 150
     Image.fromarray(base).save(folder / 'base.png', format='JPEG' if defect == 'lossy' else 'PNG')
     Image.fromarray(orm).save(folder / 'orm.png')
     Image.fromarray(normal).save(folder / 'normal.png')
@@ -373,16 +384,31 @@ def check_effective_and_bright_metal(tmp):
     assert tinted['near_black_pct'] == 0 and tinted['effective_near_black_pct'] == 100
     assert tinted['raw_luma_median'] == 60.0 and tinted['effective_luma_median'] < 39.0
     assert np.allclose(tinted['base_color_factor'], [0.25, 0.25, 0.25])
-    # Dark factions make near_black_pct report-only while keeping empty_texel_pct (<= 1) a hard failure.
+    # Dark factions make near_black_pct report-only while keeping true zero-ORM holes a hard failure.
     for fac in ('eclipse', 'deathless', 'hullbreakers', 'corsair', 'meridian', 'hegemony'):
         (folder / 'manifest_entry.json').write_text(json.dumps(dict(faction=fac)))
         dark = run(folder, 'black')
         assert dark['near_black_pct'] == 100 and dark['empty_texel_pct'] == 0
-        run(folder, 'empty', ['empty_texel_pct'])
+        obs = run(folder, 'obsidian')
+        assert obs['empty_texel_pct'] == 0 and obs['gutter_1_2_albedo_pct'] == 0 and obs['gutter_3_16_albedo_pct'] == 0
+        run(folder, 'pinhole', ['empty_texel_pct'])
+        run(folder, 'empty', ['empty_texel_pct', 'rough_rms'])
     for fac in ('sunward', 'glasswrights', 'chorus'):
         (folder / 'manifest_entry.json').write_text(json.dumps(dict(faction=fac)))
         run(folder, 'black', ['near_black_pct'])
-        run(folder, 'empty', ['empty_texel_pct', 'near_black_pct'])
+        run(folder, 'pinhole', ['empty_texel_pct'])
+        run(folder, 'empty', ['empty_texel_pct', 'near_black_pct', 'rough_rms'])
+    # Faction deck_p95_deg / deck_rms_deg bands (4 deg ceramic/forged/obsidian, 6 deg hullbreakers/glasswrights, 8 deg chorus).
+    for fac, want_lim in (('meridian', 4.0), ('sunward', 4.0), ('eclipse', 4.0)):
+        (folder / 'manifest_entry.json').write_text(json.dumps(dict(faction=fac)))
+        r = run(folder, 'deck_3p5')
+        assert r['deck_limit_deg'] == want_lim and 3.0 < r['deck_p95_deg'] < 4.0
+        run(folder, 'deck_5p5', ['deck_p95_deg', 'deck_rms_deg'])
+    for fac, want_lim in (('hullbreakers', 6.0), ('glasswrights', 6.0), ('chorus', 8.0)):
+        (folder / 'manifest_entry.json').write_text(json.dumps(dict(faction=fac)))
+        r = run(folder, 'deck_5p5')
+        assert r['deck_limit_deg'] == want_lim and 5.0 < r['deck_p95_deg'] < 6.0
+        run(folder, 'deck_10', ['deck_p95_deg', 'deck_rms_deg'])
     (folder / 'manifest_entry.json').write_text('{}')
     # Bright-metal share (R < 0.50 and M > 0.60) and clay detection are report-only and printed on stderr.
     bm = run(folder, 'bright_metal')
