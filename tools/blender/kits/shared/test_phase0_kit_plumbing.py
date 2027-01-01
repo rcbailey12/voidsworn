@@ -1663,7 +1663,19 @@ class TestGeometryGuards(unittest.TestCase):
         self.assertEqual(r_ok["bad_count"], 0)
         self.assertEqual(r_ok["bad_indices"], [])
 
-        # AR = 22.0 sits in (15, 30]: passes with warning telemetry under default warn_ar=15 / max_ar=30.
+        # Exact lower warning boundary AR == 15.0: passes with warning telemetry under [15, 30).
+        v_ar15 = np.array([[0, 0, 0], [15.0, 0, 0], [7.5, 1.0, 0]], dtype=np.float64)
+        r_warn15 = guards.check_aspect_ratios(v_ar15, [[0, 1, 2]])
+        self._assert_receipt(r_warn15)
+        self.assertTrue(r_warn15["ok"])
+        self.assertEqual(r_warn15["worst_ar"], 15.0)
+        self.assertEqual(r_warn15["warn_count"], 1)
+        self.assertEqual(r_warn15["warn_indices"], [0])
+        self.assertEqual(r_warn15["bad_count"], 0)
+        self.assertEqual(len(r_warn15["warnings"]), 1)
+        self.assertIn("[15, 30)", r_warn15["warnings"][0])
+
+        # AR = 22.0 sits in [15, 30): passes with warning telemetry under default warn_ar=15 / max_ar=30.
         v_ar22 = np.array([[0, 0, 0], [22.0, 0, 0], [11.0, 1.0, 0]], dtype=np.float64)
         r_warn = guards.check_aspect_ratios(v_ar22, [[0, 1, 2]])
         self._assert_receipt(r_warn)
@@ -1677,7 +1689,21 @@ class TestGeometryGuards(unittest.TestCase):
         self.assertEqual(r_warn["details"]["warn_count"], 1)
         self.assertEqual(r_warn["details"]["fail_count"], 0)
 
-        # Explicit max_ar=15.0 backward-compatibility: AR = 22.0 fails strictly.
+        # Explicit max_ar=15.0 backward-compatibility: AR == 15.0 and AR = 22.0 fail, AR < 15.0 passes.
+        r_compat15 = guards.check_aspect_ratios(v_ar15, [[0, 1, 2]], max_ar=15.0)
+        self._assert_receipt(r_compat15)
+        self.assertFalse(r_compat15["ok"])
+        self.assertEqual(r_compat15["worst_ar"], 15.0)
+        self.assertEqual(r_compat15["details"]["fail_count"], 1)
+        self.assertEqual(r_compat15["warn_count"], 0)
+
+        v_ar14 = np.array([[0, 0, 0], [14.0, 0, 0], [7.0, 1.0, 0]], dtype=np.float64)
+        r_compat14 = guards.check_aspect_ratios(v_ar14, [[0, 1, 2]], max_ar=15.0)
+        self._assert_receipt(r_compat14)
+        self.assertTrue(r_compat14["ok"])
+        self.assertEqual(r_compat14["bad_count"], 0)
+        self.assertEqual(r_compat14["warn_count"], 0)
+
         r_compat = guards.check_aspect_ratios(v_ar22, [[0, 1, 2]], max_ar=15.0)
         self._assert_receipt(r_compat)
         self.assertFalse(r_compat["ok"])
@@ -1692,7 +1718,18 @@ class TestGeometryGuards(unittest.TestCase):
         self.assertFalse(r_cap["ok"])
         self.assertEqual(r_cap["warn_ar"], 10.0)
 
-        # Extreme sliver AR = 35.0 (> 30.0) and zero-area degenerate triangle hard-fail under defaults.
+        # Exact upper fail boundary AR == 30.0 (30+) hard-fails under defaults.
+        v_ar30 = np.array([[0, 0, 0], [30.0, 0, 0], [15.0, 1.0, 0]], dtype=np.float64)
+        r_fail30 = guards.check_aspect_ratios(v_ar30, [[0, 1, 2]])
+        self._assert_receipt(r_fail30)
+        self.assertFalse(r_fail30["ok"])
+        self.assertEqual(r_fail30["worst_ar"], 30.0)
+        self.assertEqual(r_fail30["details"]["fail_count"], 1)
+        self.assertEqual(r_fail30["bad_count"], 1)
+        self.assertEqual(r_fail30["bad_indices"], [0])
+        self.assertEqual(r_fail30["warn_count"], 0)
+
+        # Extreme sliver AR = 35.0 (>= 30.0) and zero-area degenerate triangle hard-fail under defaults.
         r_fail = guards.check_aspect_ratios(np.array([[0, 0, 0], [35.0, 0, 0], [17.5, 1.0, 0]], float), [[0, 1, 2]])
         self._assert_receipt(r_fail)
         self.assertFalse(r_fail["ok"])

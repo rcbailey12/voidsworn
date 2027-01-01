@@ -307,12 +307,23 @@ class TestShardPackAndGeometryGuards(unittest.TestCase):
 
     def test_geometry_guards_ar_warn15_fail30_and_drawn_scale(self):
         v_ok = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, math.sqrt(3) / 2, 0.0]], dtype=np.float64)
-        v_mid = np.array([[0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [10.0, 1.0, 0.0]], dtype=np.float64)
-        v_bad = np.array([[0.0, 0.0, 0.0], [32.0, 0.0, 0.0], [16.0, 1.0, 0.0]], dtype=np.float64)
+        v_14 = np.array([[0.0, 0.0, 0.0], [14.0, 0.0, 0.0], [7.0, 1.0, 0.0]], dtype=np.float64)
+        v_15 = np.array([[0.0, 0.0, 0.0], [15.0, 0.0, 0.0], [7.5, 1.0, 0.0]], dtype=np.float64)
+        v_mid = np.array([[0.0, 0.0, 0.0], [22.0, 0.0, 0.0], [11.0, 1.0, 0.0]], dtype=np.float64)
+        v_30 = np.array([[0.0, 0.0, 0.0], [30.0, 0.0, 0.0], [15.0, 1.0, 0.0]], dtype=np.float64)
+        v_bad = np.array([[0.0, 0.0, 0.0], [35.0, 0.0, 0.0], [17.5, 1.0, 0.0]], dtype=np.float64)
         f = np.array([[0, 1, 2]], dtype=np.int64)
 
         r_ok = guards.check_aspect_ratios(v_ok, f)
         self.assertTrue(r_ok["ok"] and r_ok["warn_count"] == 0 and r_ok["bad_count"] == 0)
+
+        # Exact lower warning boundary AR == 15.0: ok=True, warn_count=1.
+        r_15 = guards.check_aspect_ratios(v_15, f)
+        self.assertTrue(r_15["ok"])
+        self.assertEqual(r_15["worst_ar"], 15.0)
+        self.assertEqual(r_15["warn_count"], 1)
+        self.assertEqual(r_15["bad_count"], 0)
+        self.assertIn("[15, 30)", r_15["warnings"][0])
 
         r_mid = guards.check_aspect_ratios(v_mid, f)
         self.assertTrue(r_mid["ok"])
@@ -322,9 +333,25 @@ class TestShardPackAndGeometryGuards(unittest.TestCase):
         self.assertEqual(len(r_mid["warnings"]), 1)
         self.assertEqual(r_mid["bad_count"], 0)
 
+        # Explicit max_ar=15.0: AR == 15.0 and AR = 22.0 fail; AR < 15.0 passes.
+        r_15_strict = guards.check_aspect_ratios(v_15, f, max_ar=15.0)
+        self.assertFalse(r_15_strict["ok"])
+        self.assertEqual(r_15_strict["details"]["fail_count"], 1)
+        self.assertEqual(r_15_strict["warn_count"], 0)
+        r_14_strict = guards.check_aspect_ratios(v_14, f, max_ar=15.0)
+        self.assertTrue(r_14_strict["ok"])
+        self.assertEqual(r_14_strict["bad_count"], 0)
         r_mid_strict = guards.check_aspect_ratios(v_mid, f, max_ar=15.0)
         self.assertFalse(r_mid_strict["ok"])
         self.assertEqual(r_mid_strict["bad_count"], 1)
+
+        # Exact upper fail boundary AR == 30.0 and AR = 35.0 both hard-fail under defaults.
+        r_30 = guards.check_aspect_ratios(v_30, f)
+        self.assertFalse(r_30["ok"])
+        self.assertEqual(r_30["worst_ar"], 30.0)
+        self.assertEqual(r_30["details"]["fail_count"], 1)
+        self.assertEqual(r_30["bad_count"], 1)
+        self.assertEqual(r_30["warn_count"], 0)
 
         r_bad = guards.check_aspect_ratios(v_bad, f)
         self.assertFalse(r_bad["ok"])

@@ -120,7 +120,7 @@ def _require_face_scope(n_faces, *, face_mask=None, tag=None, face_tags=None, ca
 
 
 def check_aspect_ratios(V, F, max_ar=30.0, warn_ar=15.0):
-    """Check triangle aspect ratios (longest_edge / shortest_altitude); warn > warn_ar, reject > max_ar."""
+    """Check triangle aspect ratios (longest_edge / shortest_altitude); warn >= warn_ar, reject >= max_ar."""
     _need_np()
     max_ar = _validate_finite_scalar(max_ar, "max_ar", min_val=0.0, strict_min=True)
     warn_ar = _validate_finite_scalar(warn_ar, "warn_ar", min_val=0.0, strict_min=True)
@@ -136,8 +136,8 @@ def check_aspect_ratios(V, F, max_ar=30.0, warn_ar=15.0):
     rel_area = 0.5 * np.linalg.norm(np.cross(e1 / safe_l[:, None], e2 / safe_l[:, None]), axis=1)
     degen = (lmax <= 0.0) | (rel_area <= 1e-12) | (~np.isfinite(lmax)) | (~np.isfinite(rel_area))
     ar = np.where(degen, np.inf, 1.0 / np.where(degen, 1.0, 2.0 * rel_area))
-    fail_mask = degen | (ar > max_ar)
-    warn_mask = (~fail_mask) & (ar > effective_warn_ar)
+    fail_mask = degen | (ar >= max_ar)
+    warn_mask = (~fail_mask) & (ar >= effective_warn_ar)
     bad_indices = np.flatnonzero(fail_mask).astype(int).tolist()
     warn_indices = np.flatnonzero(warn_mask).astype(int).tolist()
     fail_n = len(bad_indices)
@@ -146,7 +146,7 @@ def check_aspect_ratios(V, F, max_ar=30.0, warn_ar=15.0):
     warnings_list = []
     if warn_n > 0:
         warnings_list.append(
-            f"aspect_ratio: {warn_n} triangle(s) in ({effective_warn_ar:g}, {max_ar:g}] (worst {worst_ar:.2f})"
+            f"aspect_ratio: {warn_n} triangle(s) in [{effective_warn_ar:g}, {max_ar:g}) (worst {worst_ar:.2f})"
         )
     res = _result(
         fail_n == 0 and not np.any(degen), worst_ar, max_ar,
