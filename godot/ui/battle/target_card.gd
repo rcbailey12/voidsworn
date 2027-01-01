@@ -177,6 +177,8 @@ const CERTAIN := 0.999999    # all of a volley's odds, less what adding them up 
 const DAMAGE_SWING := 0.15   # the rules roll every hit this far either way of its average (rules.gd fireWeapon)
 const ODDS_ROLLS := 8        # the damage rolls the odds are counted at
 const ODDS_STEPS := 10       # the parts of a point the odds are counted in
+const KILL_SHIELD_BINS := 48 # shield-pool buckets for ordered per-hit kill odds
+const KILL_HULL_BINS := 256  # hull buckets before conservative coarsening on extreme HP
 const EVERY_HIT := 1000      # `shield_meets`: no mark lets a hit of yours past this shield
 const NOT_KNOWN := -1        # `shield_meets`: nobody has asked the battle, so nothing about this volley is better than possible
 const PLENTY := 1000000.0    # a shield no hit empties, to read what a hit takes from it
@@ -1070,7 +1072,10 @@ static func forecast_for(pd: Dictionary) -> Dictionary:
 		if not _gun_ready(wo):
 			continue
 		firing.append(wo)
-		every.append({"hits": _shots_of(wo).map(func(shot: Dictionary) -> Dictionary: return shot.merged({"hit": ceilf(shot.hit)}, true))})
+		var every_row := {"hits": _shots_of(wo).map(func(shot: Dictionary) -> Dictionary: return shot.merged({"hit": ceilf(shot.hit)}, true))}
+		if not wo.has("hits"):
+			every_row["approx"] = true
+		every.append(every_row)
 		var hit := clampi(int(wo.get("hit", 0)), 0, 100)
 		sure = sure and hit >= SURE_HIT
 		if not (wo.has("sh_take") and wo.has("hl_take")):
@@ -1113,11 +1118,22 @@ static func forecast_for(pd: Dictionary) -> Dictionary:
 	var h_word := ""
 	var h_must := false
 	var h_odds := 0.0
-	if hp > 0.0 and hl_all * (1.0 + DAMAGE_SWING) >= hp + plating:
+	var exact_hits := not firing.is_empty() and firing.all(func(wo: Dictionary) -> bool: return wo.has("hits"))
+	var kill_share := float(pd.share) if pd.has("share") else (minf(1.0, (catches + 0.4999) / shp) if catches >= 0.0 and shp > 0.0 else 1.0)
+	var kill_sh := shp if (exact_hits and meets > 0) or es > 0.0 else 0.0
+	var bare_max := 0.0
+	if exact_hits:
+		for wo in firing:
+			for shot: Dictionary in wo.hits:
+				if float(shot.hit) > 0.0:
+					bare_max += floorf(float(shot.hull) * (1.0 + DAMAGE_SWING) + 0.5)
+	var can_by_avg := hl_all * (1.0 + DAMAGE_SWING) >= hp + plating
+	if hp > 0.0 and (can_by_avg or (exact_hits and bare_max >= hp + plating)):
 		var stays := 1.0 - float(pd.get("rebuilds", 0.0))
-		h_odds = _kill_odds(firing, hp + plating, shp if es > 0.0 else 0.0) * stays if meets != NOT_KNOWN else 0.0
-		h_word = "DESTROYED" if sure and h_odds >= CERTAIN else ("EXPECTED" if h_odds > LIKELY else "POSSIBLE")
-		h_must = meets != NOT_KNOWN and h_word == "POSSIBLE" and _kill_odds(every, hp + plating, shp if es > 0.0 else 0.0) * stays >= CERTAIN
+		h_odds = _kill_odds(firing, hp + plating, kill_sh, kill_share, meets) * stays if meets != NOT_KNOWN else 0.0
+		if can_by_avg or h_odds > 0.0:
+			h_word = "DESTROYED" if sure and h_odds >= CERTAIN else ("EXPECTED" if h_odds > LIKELY else "POSSIBLE")
+			h_must = meets != NOT_KNOWN and h_word == "POSSIBLE" and _kill_odds(every, hp + plating, kill_sh, kill_share, meets) * stays >= CERTAIN
 	out["hull"] = {"now": hp, "max": maxf(1.0, float(pd.get("maxHp", 1))), "after": maxf(0.0, roundf(hp - eh)), "take": eh, "word": h_word, "must": h_must, "by_mid": false,
 		"odds": h_odds, "all": maxf(0.0, hl_all - plating)}
 	return out
@@ -1466,20 +1482,199 @@ static func _break_odds(guns: Array[Dictionary], pool: float, share: float, meet
 	return _least_odds(shots, ceili(pool * ODDS_STEPS), ODDS_STEPS, share, meets == 1)
 
 
-# Issue 4630: the least chance that this volley takes `hull`. The rules round every hit's hull damage, so six hits of 1.3 can
-# do 6 and never 7. Behind a shield of `shield` no hit is known to land whole: together they may lose all that shield can save
-# on top, and half a point each to rounding. A critical only adds.
-static func _kill_odds(guns: Array[Dictionary], hull: float, shield: float) -> float:
-	var shots := []
-	var saves := 0.0
+# Issue 4630 & 5372: the least chance that this volley takes `hull`. The rules round every hit's hull damage, so six hits of 1.3
+# can do 6 and never 7. When every gun carries per-hit reads from volley_of (`hits`), follow the volley in firing order through
+# the shield so per-hit pierce bypass, ion drain, quadrant catch (`share`), and first-hit marks (`meets`) are modeled cleanly
+# without overstating kill probability. Without per-hit reads (synthetic cards), fall back to worst-case shield savings.
+static func _kill_odds(guns: Array[Dictionary], hull: float, shield: float, share := 1.0, meets := EVERY_HIT) -> float:
+	if hull <= 0.0:
+		return 1.0
+	if guns.is_empty():
+		return 0.0
+	var exact := guns.all(func(wo: Dictionary) -> bool: return wo.has("hits") and not bool(wo.get("approx", false)))
+	if not exact:
+		var shots := []
+		var saves := 0.0
+		for wo in guns:
+			for shot: Dictionary in _shots_of(wo):
+				saves = maxf(saves, float(shot.saves))
+		var held := shield * saves
+		var steps := ODDS_STEPS if held > 0.0 else 1
+		for wo in guns:
+			_add_shots(shots, wo, func(shot: Dictionary, roll: float) -> int: return floori((shot.hull * roll - 0.5) * steps) if held > 0.0 else floori(shot.hull * roll + 0.5))
+		return _least_odds(shots, ceili((hull + held) * steps), 1, INF)
+	var cov := clampf(share, 0.0, 1.0)
+	var shield_active := shield > 0.0 and meets > 0 and cov > 0.0
+	if shield_active:
+		var any_blocked := false
+		for wo in guns:
+			for shot: Dictionary in wo.hits:
+				if float(shot.drain) > 0.0 and float(shot.saves) > 0.0:
+					any_blocked = true
+					break
+			if any_blocked:
+				break
+		shield_active = any_blocked
+	if not shield_active:
+		var shots := []
+		for wo in guns:
+			_add_shots(shots, wo, func(shot: Dictionary, roll: float) -> int: return floori(shot.hull * roll + 0.5))
+		return _least_odds(shots, ceili(hull), 1, INF)
+	return _kill_odds_shielded(guns, hull, shield, cov, meets)
+
+
+static func _zero_bins(n: int) -> PackedFloat64Array:
+	var a := PackedFloat64Array()
+	var _rc := a.resize(n)
+	a.fill(0.0)
+	return a
+
+
+static func _roll_hull_bins(s_hull: float, s_drain: float, s_saves: float, catches: float, h_step: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var _rc := out.resize(ODDS_ROLLS)
+	for r in ODDS_ROLLS:
+		var roll := 1.0 - DAMAGE_SWING + DAMAGE_SWING * 2.0 * float(r) / float(ODDS_ROLLS)
+		var took := minf(s_drain * roll, catches)
+		var dh_int := floori(maxf(0.0, s_hull * roll - took * s_saves) + 0.5)
+		out[r] = dh_int if h_step == 1 else floori(float(dh_int) / float(h_step))
+	return out
+
+
+# Conservative upper bound on shield remaining after a draining hit of `drain_roll` against shield `sh_val`.
+# When `exact_s` is true, `sh_val` is the exact initial pool; otherwise `sh_val` upper-bounds any true shield S in [0, sh_val],
+# so we take the monotone upper envelope over S - round(S * cov) to prevent round() jump inversions in mixed ion/hull volleys.
+static func _shield_after_hit(sh_val: float, drain_roll: float, cov: float, catches: float, exact_s: bool) -> float:
+	if exact_s:
+		return maxf(0.0, sh_val - minf(drain_roll, catches))
+	var cap_rem := sh_val
+	if catches >= 1.0:
+		cap_rem = maxf(sh_val - catches, (catches - 0.5) / cov - (catches - 1.0))
+	return maxf(0.0, maxf(sh_val - drain_roll, cap_rem))
+
+
+# Ordered per-hit conservative kill probability through a live shield (`meets == 1` or `EVERY_HIT`).
+static func _kill_odds_shielded(guns: Array[Dictionary], hull: float, shield: float, cov: float, meets: int) -> float:
+	var h_need := ceili(hull)
+	var h_step := 1 if h_need <= KILL_HULL_BINS else ceili(float(h_need) / float(KILL_HULL_BINS))
+	var h_bins := ceili(float(h_need) / float(h_step))
+	if meets == 1:
+		var catches := floorf(shield * cov + 0.5)
+		var marked := _zero_bins(h_bins)
+		var past := _zero_bins(h_bins)
+		marked[0] = 1.0
+		var dead := 0.0
+		for wo in guns:
+			var stop := _can_be_stopped(wo)
+			for shot: Dictionary in wo.hits:
+				var p := 0.0 if stop else clampf(float(shot.hit), 0.0, 1.0)
+				if p <= 0.0:
+					continue
+				var s_hull := float(shot.hull)
+				var s_drain := float(shot.drain)
+				var s_saves := float(shot.saves)
+				var dh_marked := _roll_hull_bins(s_hull, s_drain, s_saves, catches, h_step)
+				var dh_past := _roll_hull_bins(s_hull, 0.0, 0.0, 0.0, h_step)
+				var next_marked := _zero_bins(h_bins)
+				var next_past := _zero_bins(h_bins)
+				var miss := 1.0 - p
+				var hit_step := p / float(ODDS_ROLLS)
+				for h in h_bins:
+					var pm := marked[h]
+					if pm > 0.0:
+						if miss > 0.0:
+							next_marked[h] += pm * miss
+						for dh in dh_marked:
+							var nh := h + dh
+							if nh >= h_bins:
+								dead += pm * hit_step
+							else:
+								next_past[nh] += pm * hit_step
+					var pp := past[h]
+					if pp > 0.0:
+						if miss > 0.0:
+							next_past[h] += pp * miss
+						for dh in dh_past:
+							var nh := h + dh
+							if nh >= h_bins:
+								dead += pp * hit_step
+							else:
+								next_past[nh] += pp * hit_step
+				marked = next_marked
+				past = next_past
+		return clampf(dead, 0.0, 1.0)
+	var sh_step := maxf(0.5, ceilf(shield / float(KILL_SHIELD_BINS) * 2.0) / 2.0)
+	var init_bins := _zero_bins(h_bins)
+	init_bins[0] = 1.0
+	var states := {-1: init_bins}
+	var dead := 0.0
 	for wo in guns:
-		for shot: Dictionary in _shots_of(wo):
-			saves = maxf(saves, shot.saves)
-	var held := shield * saves
-	var steps := ODDS_STEPS if held > 0.0 else 1
-	for wo in guns:
-		_add_shots(shots, wo, func(shot: Dictionary, roll: float) -> int: return floori((shot.hull * roll - 0.5) * steps) if held > 0.0 else floori(shot.hull * roll + 0.5))
-	return _least_odds(shots, ceili((hull + held) * steps), 1, INF)
+		var stop := _can_be_stopped(wo)
+		for shot: Dictionary in wo.hits:
+			var p := 0.0 if stop else clampf(float(shot.hit), 0.0, 1.0)
+			if p <= 0.0:
+				continue
+			var s_hull := float(shot.hull)
+			var s_drain := float(shot.drain)
+			var s_saves := float(shot.saves)
+			var miss := 1.0 - p
+			var hit_step := p / float(ODDS_ROLLS)
+			var next_states := {}
+			for sk: int in states:
+				var cur: PackedFloat64Array = states[sk]
+				var exact_s := sk == -1
+				var sh_val := shield if exact_s else float(sk) * sh_step
+				var catches := 0.0 if sh_val <= 0.0 else floorf(sh_val * cov + 0.5 + (0.0 if exact_s else 0.000001))
+				var trans := {}
+				for r in ODDS_ROLLS:
+					var roll := 1.0 - DAMAGE_SWING + DAMAGE_SWING * 2.0 * float(r) / float(ODDS_ROLLS)
+					var took := minf(s_drain * roll, catches)
+					var dh_int := floori(maxf(0.0, s_hull * roll - took * s_saves) + 0.5)
+					var dh_bin := dh_int if h_step == 1 else floori(float(dh_int) / float(h_step))
+					var nsk := sk
+					if sh_val > 0.0 and s_drain > 0.0 and catches > 0.0:
+						var s_rem := _shield_after_hit(sh_val, s_drain * roll, cov, catches, exact_s)
+						nsk = 0 if s_rem < 1.0 - 0.000001 else maxi(1, ceili(s_rem / sh_step))
+					var key := Vector2i(nsk, dh_bin)
+					trans[key] = int(trans.get(key, 0)) + 1
+				if miss > 0.0:
+					var has_m := next_states.has(sk)
+					var dst_m: PackedFloat64Array = next_states[sk] if has_m else _zero_bins(h_bins)
+					if has_m:
+						var _drop_m := next_states.erase(sk)
+					for h in h_bins:
+						var prob := cur[h]
+						if prob > 0.0:
+							dst_m[h] += prob * miss
+					next_states[sk] = dst_m
+				for key: Vector2i in trans:
+					var nsk := key.x
+					var dh_bin := key.y
+					var weight := hit_step * float(trans[key])
+					var has_dst := next_states.has(nsk)
+					var dst: PackedFloat64Array
+					if has_dst:
+						dst = next_states[nsk]
+						var _drop := next_states.erase(nsk)
+					var wrote := has_dst
+					for h in h_bins:
+						var prob := cur[h]
+						if prob <= 0.0:
+							continue
+						var nh := h + dh_bin
+						if nh >= h_bins:
+							dead += prob * weight
+						else:
+							if not wrote:
+								dst = _zero_bins(h_bins)
+								wrote = true
+							dst[nh] += prob * weight
+					if wrote:
+						next_states[nsk] = dst
+			states = next_states
+			if states.is_empty():
+				break
+	return clampf(dead, 0.0, 1.0)
 
 
 # The shots of a gun, as volley_of read them. A card that asked no battle has only the gun's averages over every shot, hit or miss,
