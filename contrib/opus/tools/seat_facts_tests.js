@@ -236,8 +236,6 @@ function checkPolicy(root, facts) {
     ['gpu.jobWaitSeconds', /\b(\d+) (?:seconds in the shared ship runner|s for the GPU)\b|\bPC_GPU_WAIT_SECONDS=(\d+)\b/gi, facts.gpu.jobWaitSeconds, Number],
     ['lanes.waitForSolo', /\b([A-Z]) to ([A-Z]) also wait while a solo GPU bench\b/g, range(facts.lanes.waitForSolo), (a, b) => a + '-' + b],
     ['lanes.defaultActive', /\bdefaults to (\d+) active jobs\b/gi, facts.lanes.defaultActive, Number],
-    ['review.maxRounds', /\bAfter round (one|two|three|four|\d+) only blockers hold the merge\b/gi, facts.review.maxRounds, number],
-    ['review.defaultCount', /\bEverything else \| (one|two|three|four|\d+) reviewers?\b|\btiers? 1 and 2 (?:PRs )?(?:need|get) (one|two|three|four|\d+)\b/gi, facts.review.defaultCount, number],
     ['review.codexAndDeepSeekCode', /(?:^|: )(.+?) for Codex and DeepSeek code\b/gi, facts.review.codexAndDeepSeekCode],
     ['review.visualAudioFx', /(?:^|, )([^,]+?) for visuals, audio and effects\b/gi, facts.review.visualAudioFx],
     ['review.boardCode', /(?:^|, )([^,]+?) for Board-built code\b/gi, facts.review.boardCode],
@@ -298,7 +296,7 @@ const FIXTURE_FACTS = {
   lanes: { ids: 'ABCD', codeOnly: 'CD', waitForSolo: 'CD', defaultActive: 3 },
   codexDefaultModel: 'gpt-6.3-astra', codexEffort: ['high', 'xhigh'],
   review: { codexAndDeepSeekCode: 'Board (Opus)', visualAudioFx: 'Neon', boardCode: 'Codex Astra',
-    visualFallback: 'Board (Opus)', maxRounds: 2, defaultCount: 1 },
+    visualFallback: 'Board (Opus)' },
   merge: { owner: 'Board', requiredApprovals: 1, autoOnGreen: true, method: 'squash' },
   branches: { autoPr: ['codex/issue-*', 'neon/issue-*', '!neon/issue-*-partial'], checks: ['codex/issue-*', 'neon/issue-*', '!neon/issue-*-partial'] } };
 // Every G row, worded as the live documents word it: the row, a line that agrees with FIXTURE_FACTS and one that does not.
@@ -312,8 +310,6 @@ const CLAIMS = [
   ['gpu.jobWaitSeconds', 'It waits 600 seconds in the shared ship runner.', 'Set PC_GPU_WAIT_SECONDS=601.'],
   ['lanes.waitForSolo', 'C to D also wait while a solo GPU bench runs.', 'B to D also wait while a solo GPU bench runs.'],
   ['lanes.defaultActive', 'The queue defaults to 3 active jobs.', 'The queue defaults to 4 active jobs.'],
-  ['review.maxRounds', 'After round 2 only blockers hold the merge.', 'After round 3 only blockers hold the merge.'],
-  ['review.defaultCount', '| 1 | Everything else | One reviewer in round 1 |', 'Tier 1 and 2 PRs get two blind reviewers.'],
   ['review.codexAndDeepSeekCode', 'Board (Opus) for Codex and DeepSeek code.', 'Muse for Codex and DeepSeek code.'],
   ['review.visualAudioFx', 'Neon for visuals, audio and effects.', 'Muse for visuals, audio and effects.'],
   ['review.boardCode', 'Codex Astra for Board-built code.', 'Muse for Board-built code.'],

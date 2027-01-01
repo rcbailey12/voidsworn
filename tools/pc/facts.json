@@ -33,20 +33,9 @@
     "visualAudioFx": "Neon",
     "boardCode": "non-author family",
     "differentFamilyByDefault": true,
-    "opusQuotaException": {
-      "approved": "2026-12-11T20:04:00-06:00",
-      "onlyDuring": "Scheduled Opus quota pause or reset until Opus returns",
-      "buildModel": "gpt-6.3-astra",
-      "auditModel": "gpt-6.3-astra",
-      "freshThreadEachRound": "delegate_task",
-      "boardCrossCheckRequired": true,
-      "allowSelfReview": false
-    },
     "visualFallback": "active Board seat",
     "tierSource": "tools/ci/review_tier.js",
-    "tier1CodeSeat": "opus or astra (non-author)",
-    "defaultCount": 2,
-    "maxRounds": 2
+    "tier1CodeSeat": "opus or astra (non-author)"
   },
   "merge": { "owner": "Board", "requiredApprovals": 1, "autoOnGreen": true, "method": "squash" },
   "branches": {

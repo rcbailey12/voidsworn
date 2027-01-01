@@ -35,8 +35,8 @@ These hold in every thread until Ryan changes them.
   before adding worktrees or builds.
 - **Process freeze until Jan 3 2027 (R603).** No PR for a new workflow, pipeline or governance rule, except an emergency fix of
   a broken gate. At least 90% of agent runs go to game work.
-- **Review debt (R603).** Read `review_debt` in the probe's digest before you launch. At 16 start no new Tier 2 job, at 20 start
-  nothing new, and start again at 10 or fewer. Reviews, fixes and merges go on (RULEBOOK 2.10).
+- **Review debt (R603, issue 5347).** Read `review_debt` in the probe's digest as a per-family queue warning (not a global
+  launch freeze). Clear backed-up reviewer family queues first while unaffected tracks keep moving (RULEBOOK 2.10).
 - **Lanes.** Run at most 8 to 10 builder lanes at once, on files that do not overlap. Only one lane at a time may write each of
   `tables.json`, `rules.gd`, `battle.gd`, `campaign_ui.gd` and `shipyard.gd`.
 - **Local Godot.** A 4-slot semaphore: at most four headless Godot check runs at once on the PC, over all seats together.
@@ -64,7 +64,7 @@ The Board owns the WHOLE board. These duties hold for every Board thread, whatev
 3. **Merge.** Only on green checks. Record merges in the batch's LATEST file. A ruling says "landed" only after its PR has merged; until then it says "waits on PR N" and the Board edits its file in the merge step (Nov 18: R309 said PRs 943 and 864 had landed while both still waited on their outside check). When two branches touch the same file, merge one; bring main into the other only if git reports a real conflict (CI already tests the merged tree), then wait for green (R532).
 4. **Clean.** When a ruling changes something, carry it back, in the same job, into the playbook or document it corrects (Muse's finding of Nov 11: corrections were filed in the log and never reached the document builders read). Close or fold issues a ruling has overtaken, with one line saying by what. Archive, never delete. Run `node contrib/opus/tools/doc_check_tests.js` before pushing an entry document.
 5. **Audit.** Check every outside finding against the repo before acting on it, and name the root cause, not only the symptom. Check the Board's own rule books for the same fault. Check the arithmetic.
-6. **Review.** Assign independent review under RULEBOOK 2.2, 2.10 and 3.13. Read the review tier with `tools/ci/review_tier.js`, return a PR that bundles features, and step in yourself at the round 3 gate (all in 2.10, R597, R602). Only real blockers hold a green PR. Log nits and theoretical edge cases as a follow-up note or issue, and at round 3 or later split first: what passed lands and the rest becomes its own issue (R600, R602). The Board looks at every picture itself before Ryan sees it, with the code name written on it.
+6. **Review.** Assign independent review under RULEBOOK 2.2, 2.10 and 3.13. Read the review tier with `tools/ci/review_tier.js`, return a PR that bundles features, and use round 3+ telemetry to decide when to split (all in 2.10, R597, R602, issue 5347). Only real blockers hold a green PR. Log nits and theoretical edge cases as a follow-up note or issue, and at round 3 or later split first when helpful: what passed lands and the rest becomes its own issue (R600, R602). The Board looks at every picture itself before Ryan sees it, with the code name written on it.
 7. **Record.** Follow RULEBOOK 2.15 for rulings and Board notes. HANDOFF.md is rewritten when the thread gets long.
 8. **Ryan.** Plain words, the answer first, your pick and why, pictures one per item with names on them, no taller than 720 px, plus full-size close crops of the detail that matters (R556), no human-hour estimates. Only message him when something lands or needs him. He should never have to ask what happened to something he already agreed.
 9. **Pace.** Opus helpers are not capped while Ryan's ultra plan clears the backlog (Ryan, Nov 19); the sandbox disk is the other limit. One Codex job per lane (up to twelve lanes, RULEBOOK 2.7); GPU work is sized to the job and the 5080 by RULEBOOK 3.4 (R293), not a fixed count, with frame-time measurements solo and gpu_go.txt winning; these are separate limits. Deleting on Ryan's PC follows RULEBOOK 3.3.
@@ -86,13 +86,16 @@ docs, and chairs the Board while HANDOFF.md section 0 names it.
 - **Tier.** From a checkout of main run `node tools/ci/review_tier.js --base origin/main --head <SHA> --issue <N>`. 0A needs no
   seat, 0B one light pass, Tier 1 the pre-audit and one focused blind review, Tier 2 the pre-audit, a differential or property
   test and two blind families.
-- **Size (R603).** More than 300 added source lines fails `pr_preflight.js`. Split the PR. If it cannot be split, the Chair allows
-  that one commit with a PR comment: the reason, then `<!-- vs-chair action=allow_size at=<full SHA> -->` as the last line.
-- **Coverage.** One of the two Tier 2 seats is always Opus or Astra, whichever did not build it. A Tier 1 PR whose issue number
-  divides by 10 gets a second blind seat, the 10% audit sample.
+- **Size (R603, issue 5347).** More than 1000 added source lines fails `pr_preflight.js` (non-blocking warning above 500;
+  ship build sheets, kit scripts, and audio/data manifests are exempt). Split the PR. If it cannot be split, the Chair allows
+  the PR with a PR comment: the reason, then `<!-- vs-chair action=allow_size -->` as the last line (legacy `at=<full SHA>`
+  is also accepted and stays valid across follow-up fix pushes on the PR).
+- **Coverage.** One of the two Tier 2 seats is always Opus or Astra, whichever did not build it. There is no arbitrary
+  `issue % 10 === 0` random 10% Tier-2 escalation, and non-high-risk file deletions stay at their path tier.
 - **Rounds** (R1, R2 and R3 are review rounds here, not rulings). R1 Reach Sweep: every reviewer lists the other callers and
-  users of what changed. R2 Scope Freeze: from round 3 on nothing new holds a PR except a proved blocker. R3 Split-First Chair
-  Gate: a PR that fails round 3 stops for the Chair, who splits it by default. Call back only the seat that blocked.
+  users of what changed. R2 Scope Freeze: from round 3 on nothing new holds a PR except a proved blocker. From round 3 on,
+  `pr_preflight.js` reports round count as informational telemetry without hard auto-blocking so the Chair decides when to
+  split; explicit `action=hold` tags remain enforced. Call back only the seat that blocked.
 - **Chair ruling.** A PR comment whose line 1 is `Chair Gate: cleared` or `Chair Gate: hold` and nothing else. The reason goes
   below. The last line is `<!-- vs-chair action=clear round=<n> at=<full SHA> -->`, or `action=hold`.
 - **Batches.** Up to 6 ready PRs when all are Tier 0A, 0B or 1, and up to 3 when any is Tier 2.

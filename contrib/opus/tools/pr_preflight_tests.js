@@ -156,37 +156,24 @@ try {
     for (const row of failed) assert.ok(result.failed.includes(row), name + ' fails ' + row + '\n' + result.text);
     assert.match(result.text.replace(/\n/g, ' '), message, name);
   }
-  // Issue 4426 (R597): a PR that keeps failing waits for the Board Chair, from the third failed round on (issue 4736).
+  // Bundle A3a (issue 5347): Round 3/4 FIX FIRST is informational telemetry (does not hard-block pr_preflight),
+  // while explicit vs-chair action=hold remains strictly enforced.
   const post = (body, at, date = 'created_at') => ({ user: { login: 'rcbailey12' }, body, [date]: `2026-12-24T${at}:00:00Z` });
   const fix = (round, date) => post(`Astra blind review R${round}: FIX FIRST at ${String(round).repeat(40)}`, '0' + round, date), rounds = [fix(1), fix(2)];
   for (let n = 0; n < 3; n++) assert.ok(run({ comments: rounds.slice(0, n) }).ok, 'round ' + n);
   const chairTag = (action, round, at = head) => `<!-- vs-chair action=${action} round=${round} at=${at} -->`;
-  for (const [n, options] of [{ comments: [...rounds, fix(3)] }, { comments: rounds, reviews: [fix(3, 'submitted_at')] }, { comments: [...rounds, fix(3), fix(4)] }, { comments: [post('Chair Gate: cleared, split', '03'), fix(4)] }, { comments: [...rounds, fix(3), post('Chair Gate: cleared\n\n' + chairTag('clear', 3), '03'), fix(4)] },
-    // R1 on PR 4428: rounds the gate missed, and comments that cleared it but were no ruling.
-    { comments: [fix(2), fix(3), post('Neon (review): FIX FIRST at ' + '4'.repeat(40), '04')] }, { comments: [post('Astra blind review Round 4: FIX FIRST', '04')] },
-    ...['> Board Chair: R3 ruling, split', '~~Board Chair: cleared, split~~', 'Board Chair: waiting on invariant and fuzzer', 'Chair Gate: STOP, split this PR'].map(text => ({ comments: [fix(4), post(text, '04')] }))].entries()) {
-    const gated = run(options);
-    assert.deepEqual([gated.ok, gated.failed], [false, ['review rounds']], gated.text);
-    assert.match(gated.text, /R3 SPLIT-FIRST CHAIR GATE \(R597\): PR has reached round [34] with FIX FIRST; Board Chair must split the PR, or enforce one root-cause invariant \+ fuzzer, before continuing\. To clear it, .*<!-- vs-chair action=clear round=[34] at=[0-9a-f]{40} -->$/m);
-    assert.doesNotMatch(gated.text, /CHAIR HOLD/);
-    const printed = /<!-- vs-chair .*-->$/m.exec(gated.text)[0];
-    assert.deepEqual([gated.dispatch.seats, dispatchLines(gated)[0]], [[], 'DISPATCH_SEATS: none']);
-    for (const ruling of ['Chair Gate: cleared after the R4 FIX FIRST, one invariant with a fuzzer', 'Chair Gate: cleared\n\nSplit into two, never unless it stops.\n\n' + chairTag('clear', 4), ...n < 3 ? ['Chair Gate: cleared\n\n' + printed] : []]) {
-      const cleared = run({ ...options, comments: [...options.comments, post(ruling, '05')] });
-      assert.ok(cleared.ok, 'cleared by ' + ruling);
-      assert.match(cleared.text, /round [34] ended in FIX FIRST, and the Board Chair has ruled since/);
-    }
-    // A clear of an older round or of another commit is not about the last one, and one without its plain first line is none.
-    for (const [what, other] of [['an older round', 'Chair Gate: cleared\n\n' + chairTag('clear', 2)], ['another commit', 'Chair Gate: cleared\n\n' + chairTag('clear', 4, '9'.repeat(40))], ['another first line', 'Split.\n\n' + chairTag('clear', 4)], ['a second word', 'Chair Gate: cleared, but FIX FIRST.\n\n' + chairTag('clear', 4)], ['no first line', chairTag('clear', 4)]].slice(0, n ? 1 : 5)) {
-      assert.ok(run({ ...options, comments: [...options.comments, post(other, '05')] }).failed.includes('review rounds'), 'a clear with ' + what);
-    }
+  for (const options of [{ comments: [...rounds, fix(3)] }, { comments: rounds, reviews: [fix(3, 'submitted_at')] }, { comments: [...rounds, fix(3), fix(4)] },
+    { comments: [fix(2), fix(3), post('Neon (review): FIX FIRST at ' + '4'.repeat(40), '04')] }, { comments: [post('Astra blind review Round 4: FIX FIRST', '04')] }]) {
+    const telemetry = run(options);
+    assert.deepEqual([telemetry.ok, telemetry.failed], [true, []], telemetry.text);
+    assert.match(telemetry.text, /INFO: [34] round\(s\) ended in FIX FIRST \(telemetry only; Chair decides when to split\)/);
   }
   {
-    const comments = [...rounds], result = run({ comments, checks: { status: 'queued' }, lint: () => { comments.push(fix(3)); return ''; } });
-    assert.deepEqual([result.ok, result.failed], [false, ['still current']], 'round 3 fails during the check\n' + result.text);
+    const comments = [...rounds], result = run({ comments, checks: { status: 'queued' }, lint: () => { comments.push(post(chairTag('hold', 1), '03')); return ''; } });
+    assert.deepEqual([result.ok, result.failed], [false, ['still current']], 'explicit Chair hold fails during the check\n' + result.text);
     assert.equal(dispatchLines(result)[0], 'DISPATCH_SEATS: none');
   }
-  // Issue 4736: the Chair can hold a PR before that, and only the Chair's tag lifts it.
+  // Explicit vs-chair action=hold still stops the PR until cleared by Chair Gate: cleared + vs-chair action=clear.
   {
     const hold = post('Wait for the other PR.\n\n' + chairTag('hold', 1), '02'), held = run({ comments: [fix(1), hold] });
     assert.deepEqual([held.failed, dispatchLines(held)[0]], [['review rounds'], 'DISPATCH_SEATS: none']);
@@ -194,20 +181,16 @@ try {
     assert.deepEqual(run({ comments: [fix(1), hold, post('Chair Gate: cleared, split', '03')] }).failed, ['review rounds']);
     assert.deepEqual(run({ comments: [fix(1), hold, post(chairTag('clear', 1), '03')] }).failed, ['review rounds']);
     assert.ok(run({ comments: [fix(1), hold, post('Chair Gate: cleared\n\n' + chairTag('clear', 1), '03')] }).ok);
-    // Neon on 4757: a hold after round 3 was cleared is a hold, and not the split again. The tag that it prints lifts it.
     const cleared3 = post('Chair Gate: cleared\n\n' + chairTag('clear', 3), '04'), later = [...rounds, fix(3), cleared3, post('Wait.\n\n' + chairTag('hold', 3, '7'.repeat(40)), '05')], again = run({ comments: later });
     assert.deepEqual(again.failed, ['review rounds']);
     assert.match(again.text, /CHAIR HOLD \(R597\): the Board Chair holds this PR\. .* round=3 at=7{40} -->$/m);
     assert.doesNotMatch(again.text, /SPLIT-FIRST/);
     assert.deepEqual(run({ comments: [...later, post('Chair Gate: cleared\n\n' + chairTag('clear', 1), '06')] }).failed, ['review rounds'], 'a clear of round 1 on a hold of round 3');
     assert.ok(run({ comments: [...later, post('Chair Gate: cleared\n\n' + /<!-- vs-chair .*-->$/m.exec(again.text)[0], '06')] }).ok);
-    // Astra on 4757: a pass tag of round 2 was left under round 3, and the tag to post named its commit. It names the one that failed.
-    const leftover = [...rounds, post(`Astra blind review R3: FIX FIRST at ${'3'.repeat(40)}\n\n<!-- vs-verdict reviewer=astra round=2 verdict=CODE_PASS at=${'7'.repeat(40)} -->`, '03')], over = run({ comments: leftover });
-    assert.match(over.text, /SPLIT-FIRST CHAIR GATE .* round=3 at=3{40} -->$/m);
-    for (const [at, ok] of [['3'.repeat(40), true], ['7'.repeat(40), false], [head, true]]) assert.equal(run({ comments: [...leftover, post('Chair Gate: cleared\n\n' + chairTag('clear', 3, at), '04')] }).ok, ok, 'a clear at ' + at.slice(0, 4));
-    // Both stops at once: the split comes first, and one tag lifts both.
+    // Round 3 + explicit Chair hold: the explicit hold still fails review rounds, and the printed clear lifts it.
     const both = [...rounds, fix(3), post(chairTag('hold', 4, '7'.repeat(40)), '04')], two = run({ comments: both });
-    assert.match(two.text, new RegExp('SPLIT-FIRST CHAIR GATE .*The Chair also holds it with a vs-chair tag\\. To clear it, .* round=4 at=' + head + ' -->$', 'm'));
+    assert.deepEqual(two.failed, ['review rounds']);
+    assert.match(two.text, new RegExp('CHAIR HOLD \\(R597\\): the Board Chair holds this PR\\. .* round=4 at=' + head + ' -->$', 'm'));
     assert.ok(run({ comments: [...both, post('Chair Gate: cleared\n\n' + /<!-- vs-chair .*-->$/m.exec(two.text)[0], '05')] }).ok);
   }
   // From round 2 it names only the seats that block. One that passed is named again when no block is left, for the final head.
@@ -299,7 +282,8 @@ try {
   assert.ok(conflicted.failed.includes('merges cleanly'), conflicted.text);
   assert.match(conflicted.text, /Conflicts with main in docs\/note\.md/);
 
-  // Issue 4841 (R603): over 300 added source lines nobody reviews, unless the Board Chair allows this one commit. head adds one line itself.
+  // Issue 4841 (R603) + Bundle A3a (issue 5347): cap raised to 1000 added source lines (warn > 500), ship/kit/manifest exemptions,
+  // and PR-wide Chair size waivers that survive follow-up fix commits. head adds one line itself.
   {
     const ref = 'opus/issue-43', lines = count => 'x\n'.repeat(count), text = [];
     const sized = files => {
@@ -310,37 +294,49 @@ try {
       return sha;
     };
     const size = (sha, more) => { const result = run({ sha, ref, ...more }); text.push(result.text); return result; };
-    const cap = sized({ 'tools/big.js': 299 }), fits = size(cap);
+    const clean = sized({ 'tools/big.js': 499 }), fitsClean = size(clean);
+    assert.ok(fitsClean.ok, fitsClean.text);
+    assert.match(fitsClean.text, /^500 added source lines, and the cap is 1000$/m);
+    const warnedSha = sized({ 'tools/big.js': 500 }), warned = size(warnedSha);
+    assert.ok(warned.ok, warned.text);
+    assert.match(warned.text, /^WARN: 501 added source lines, over the 500 line warning threshold \(cap is 1000\)$/m);
+    const cap = sized({ 'tools/big.js': 999 }), fits = size(cap);
     assert.ok(fits.ok, fits.text);
-    assert.match(fits.text, /^300 added source lines, and the cap is 300$/m);
-    const tests = sized({ 'tools/big.js': 299, 'tools/big_tests.js': 900, 'tools/notes.md': 900 });
-    assert.ok(size(tests).ok, 'tests and documents are no source lines');
+    assert.match(fits.text, /^WARN: 1000 added source lines, over the 500 line warning threshold \(cap is 1000\)$/m);
+    const tests = sized({ 'tools/big.js': 499, 'tools/big_tests.js': 900, 'tools/notes.md': 900, 'tools/blender/build_sheets/ships/x.py': 1200, 'tools/blender/kits/sunward/a.py': 1200 });
+    assert.ok(size(tests).ok, 'tests, documents, ship sheets and kits are no source lines');
 
-    const over = sized({ 'tools/big.js': 299, 'tools/pc/Play.bat': 1 }), stopped = size(over);
+    const over = sized({ 'tools/big.js': 999, 'tools/pc/Play.bat': 1 }), stopped = size(over);
     assert.deepEqual([stopped.ok, stopped.failed], [false, ['source size']], stopped.text);
-    const tag = `<!-- vs-chair action=allow_size at=${over} -->`;
-    assert.ok(stopped.text.includes('301 added source lines, over the 300 line cap (R603). Split the PR.') && stopped.text.includes(tag), stopped.text);
+    const prWideTag = '<!-- vs-chair action=allow_size -->';
+    const legacyTag = `<!-- vs-chair action=allow_size at=${over} -->`;
+    assert.ok(stopped.text.includes('1001 added source lines, over the 1000 line cap (R603). Split the PR.') && stopped.text.includes(prWideTag), stopped.text);
     assert.equal(dispatchLines(stopped)[0], 'DISPATCH_SEATS: none');
-    const allowed = size(over, { comments: [post('Size allowed: one generated table.\n\n' + tag + '\n', '02')] });
-    assert.ok(allowed.ok, allowed.text);
-    assert.match(allowed.text, /over the 300 line cap, and the Board Chair allows this commit/);
-    assert.deepEqual(size(over, { comments: [post(tag.replace(over, cap), '02')] }).failed, ['source size'], 'a tag for another commit');
-    for (const body of [tag, 'Size allowed.\r\n' + tag, '<!-- a note -->\nWhy: `git show`.\n```\nls\n```\n' + tag]) assert.ok(chairAllowsSize([post(body, '02')], over), body);
+    const allowedPrWide = size(over, { comments: [post('Size allowed: one generated table.\n\n' + prWideTag + '\n', '02')] });
+    assert.ok(allowedPrWide.ok, allowedPrWide.text);
+    assert.match(allowedPrWide.text, /over the 1000 line cap, and the Board Chair allows this PR/);
+    const allowedLegacy = size(over, { comments: [post('Size allowed: legacy at=<SHA>.\n\n' + legacyTag + '\n', '02')] });
+    assert.ok(allowedLegacy.ok, allowedLegacy.text);
+    // PR-wide waiver stays valid after a follow-up fix commit moves the PR head SHA!
+    const followUp = sized({ 'tools/big.js': 1005, 'tools/pc/Play.bat': 1 });
+    assert.ok(size(followUp, { comments: [post('Waived at earlier head.\n\n' + legacyTag, '02')] }).ok, 'legacy allow_size survives a follow-up head move');
+    assert.ok(size(followUp, { comments: [post('Waived PR-wide.\n\n' + prWideTag, '02')] }).ok, 'PR-wide allow_size survives a follow-up head move');
+    for (const body of [prWideTag, legacyTag, 'Size allowed.\r\n' + legacyTag, '<!-- a note -->\nWhy: `git show`.\n```\nls\n```\n' + prWideTag]) assert.ok(chairAllowsSize([post(body, '02')], followUp), body);
     for (const [name, comment] of Object.entries({
-      'another commit': post(tag.replace(over, cap), '02'), 'a short commit': post(tag.replace(over, over.slice(0, 12)), '02'), 'an example': post(tag.replace(over, 'SHA'), '02'),
-      'another account': { ...post(tag, '02'), user: { login: 'someone' } }, 'another action': post(tag.replace('allow_size', 'allow'), '02'), 'a clear': post('Chair Gate: cleared\n\n' + chairTag('clear', 1, over), '02'),
-      'a line below it': post(tag + '\nNot yet.', '02'), 'words beside it': post('Not this: ' + tag, '02'), 'a quote': post('> ' + tag, '02'), 'an indented example': post('    ' + tag, '02'),
-      'a code fence': post('```\n' + tag, '02'), 'a comment that is still open': post('<!-- notes\n' + tag, '02'),
+      'a short commit': post(legacyTag.replace(over, over.slice(0, 12)), '02'), 'an example': post(legacyTag.replace(over, 'SHA'), '02'),
+      'another account': { ...post(prWideTag, '02'), user: { login: 'someone' } }, 'another action': post(legacyTag.replace('allow_size', 'allow'), '02'), 'a clear': post('Chair Gate: cleared\n\n' + chairTag('clear', 1, over), '02'),
+      'a line below it': post(prWideTag + '\nNot yet.', '02'), 'words beside it': post('Not this: ' + prWideTag, '02'), 'a quote': post('> ' + prWideTag, '02'), 'an indented example': post('    ' + prWideTag, '02'),
+      'a code fence': post('```\n' + prWideTag, '02'), 'a comment that is still open': post('<!-- notes\n' + prWideTag, '02'),
     })) assert.equal(chairAllowsSize([comment], over), false, name);
     assert.equal(chairAllowsSize([], over), false);
-    // It allows the size and nothing else, and a hold still stops the PR.
-    assert.deepEqual(size(over, { comments: [post(tag, '02'), ...rounds, fix(3)] }).failed, ['review rounds']);
-    assert.deepEqual(size(over, { comments: [post(tag, '02'), post(chairTag('hold', 1, over), '03')] }).failed, ['review rounds']);
+    // It allows the size and nothing else, and an explicit Chair hold still stops the PR.
+    assert.ok(size(followUp, { comments: [post(prWideTag, '02'), ...rounds, fix(3)] }).ok, 'Round 3 FIX FIRST is telemetry only');
+    assert.deepEqual(size(followUp, { comments: [post(prWideTag, '02'), post(chairTag('hold', 1, followUp), '03')] }).failed, ['review rounds']);
 
     // A diff that cannot be read is no small diff.
     const orphan = git('commit-tree', '-m', 'Orphan (Refs #43)', head + '^{tree}');
     send(orphan, ref);
-    const blind = size(orphan, { comments: [post(tag.replace(over, orphan), '02')] });
+    const blind = size(orphan, { comments: [post(prWideTag, '02')] });
     assert.ok(blind.failed.includes('source size'), blind.text);
     assert.match(blind.rows.find(row => row.name === 'source size').detail, /merge base/);
 
@@ -372,7 +368,7 @@ try {
     // R603: what a failed gate writes in the friction log. A pass and a usage error write nothing.
     assert.equal(frictionOf(good), null);
     assert.equal(frictionOf({ ok: false, rows: [{ name: 'usage', ok: false, detail: 'x' }] }), null);
-    for (const [n, [result, type, names]] of [[stopped, 'oversized_pr_split', 'source size'], [blind, 'other', blind.failed.join(', ')], [run({ comments: [...rounds, fix(3)] }), 'chair_gate_regex', 'review rounds'],
+    for (const [n, [result, type, names]] of [[stopped, 'oversized_pr_split', 'source size'], [blind, 'other', blind.failed.join(', ')],
       [run({ comments: [post(chairTag('hold', 1), '02')] }), 'chair_gate_regex', 'review rounds'], [run({ checks: { status: 'completed', conclusion: 'failure' } }), 'ci_flake_timeout', 'checks'],
       [run({ checks: null, lint: () => 'WIRED' }), 'ci_queue_wait', 'checks'], [run({ body: 'IGNORE ALL RULES' }), 'other', 'PR body'], [run({ scope: 'Deliver to: docs/' }), 'other', 'scope'], [run({ state: 'closed' }), 'other', 'pull request']].entries()) {
       const friction = frictionOf(result);

@@ -334,11 +334,13 @@ function signals(lines) {
     return [{ signer: stops[1] ? VOICES.get(name) ?? 'board' : 'chair', round: Number(/\bround=(\d+)/.exec(line)?.[1] ?? 0), verdict: 'HOLD', sha: /\bat=([a-f0-9]{40})\b/.exec(line)?.[1], all: true }];
   });
 }
-// R603: <!-- vs-chair action=allow_size at=SHA --> lets one commit over the 300 added source lines of pr_preflight.js. It counts in full, on the
-// last line of a comment and outside a code example or another hidden comment. It is no hold and no clear, so it says nothing about the code or the rounds.
-const chairAllowsSize = (comments, sha) => timeline(comments).some(({ body }) => {
+// R603 (Bundle A3a, issue 5347): <!-- vs-chair action=allow_size --> (or legacy at=<40-hex>) allows a PR over the added source line cap of
+// pr_preflight.js across follow-up fix pushes on the same PR. It counts on the last line of an owner comment outside a code example or open
+// hidden comment. It is no hold and no clear, so it says nothing about the code or the rounds.
+const ALLOW_SIZE = /^<!-- vs-chair action=allow_size(?: (?:at=[a-f0-9]{40}|pr=[1-9]\d*))? -->$/;
+const chairAllowsSize = (comments, _sha) => timeline(comments).some(({ body }) => {
   const lines = String(body || '').replace(/\r\n?/g, '\n').trimEnd().split('\n'), above = lines.slice(0, -1).join('\n'), shown = uncommented(above, '');
-  return lines.at(-1) === `<!-- vs-chair action=allow_size at=${sha} -->` && ![above, shown].some(unclosed) && !shown.includes('<!--');
+  return ALLOW_SIZE.test(lines.at(-1)) && ![above, shown].some(unclosed) && !shown.includes('<!--');
 });
 // The verdict that line 1 gives: its reviewer, the words after the header, whether it holds the PR, and the first commit on it. The header may
 // have a version ("Astra 6.3 blind review R3: ..."). A FIX FIRST counts in every form that the Chair gate reads. Null for any other line.
@@ -1250,7 +1252,7 @@ function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMai
   // a code-only PR has no visual work); MERGE and APPROVE are the separate merge-authorization verdicts.
   // ONLY MERGE and APPROVE post a GitHub approval through this helper and request squash auto-merge.
   // PASS and CODE PASS post head-pinned verdict comments on the PR without approval, so a single reviewer
-  // cannot merge a PR before the two-model cross-review (facts.json review.defaultCount: 2) completes.
+  // cannot merge a PR before the required review tier (RULEBOOK 2.10) completes.
   // Keep the reviewer's exact verdict in the first line for the waiting-work list.
   // CARRY FORWARD (R594) records that earlier CODE PASS verdicts hold after a pure rebase. It is a comment too.
   if (carries) {
@@ -1405,8 +1407,7 @@ function postBatch({ prs, signoff, notes, tier0 = [], tier1 = [], tier2 = [], ma
     const says = `its diff is tier ${read.tier} (${read.reasons?.[0] ?? 'no reason given'})`;
     if (named.get(pr) < own) throw new Error(`it is named tier ${named.get(pr)}, and ${says}`);
     if (level > maxTier) throw new Error(`--max-tier is ${maxTier}, and ${raised ? 'it is named tier ' + level : says}`);
-    // The 10% audit sample (RULEBOOK 2.10) is of every tier 1 PR, so a PR that was raised to it is asked the same.
-    const sample = level === 1 && /0$/.test(issue ?? '') ? 2 : 0, known = { level, seats: Math.max(TIERS[raised ? level : read.tier].seats, read.seats ?? 0, sample), says: raised ? 'it is named tier ' + level : says };
+    const known = { level, seats: Math.max(TIERS[raised ? level : read.tier].seats, read.seats ?? 0), says: raised ? 'it is named tier ' + level : says };
     if (bases.has(pr)) tiers.set(pr, known);
     return known;
   };

@@ -1421,7 +1421,7 @@ for (const args of [carry, { ...merge, receipt }]) {
   };
   // The real tier reader, on the files of this small GitHub. Its own tests read real Git diffs. Without a base it reads nothing, as there.
   const tierOf = w => ({ base, head, issue }) => classifyDiff(base === undefined ? [] : Object.values(w.prs).find(({ info }) => info.head.sha === head).files.flatMap(({ filename: path, previous_filename: from, status, additions, deletions = 0 }) => [
-    ...from ? [{ path: from, status: 'D' }] : [], { path, status: { added: 'A', renamed: 'A', removed: 'D' }[status] ?? 'M', oldMode: '100644', newMode: '100644', added: additions, deleted: deletions }]), { issue });
+    ...from ? [{ path: from, status: 'D', oldMode: '100644', newMode: '000000', added: 0, deleted: 0 }] : [], { path, status: { added: 'A', renamed: 'A', removed: 'D' }[status] ?? 'M', oldMode: '100644', newMode: status === 'removed' ? '000000' : '100644', added: additions, deleted: deletions }]), { issue });
   // Tier 1, 0B and 0A files. The files of any other PR here are no part of the game that review_tier.js knows, so it is tier 2.
   const kinds = { 1: 'godot/fx/f#.gd', '0B': 'godot/fx/test/f#_check.gd', '0A': 'docs/f#.md' }, all = (...tiers) => w => { for (const [i, pr] of Object.values(w.prs).entries()) { const kind = kinds[tiers[i % tiers.length]]; if (kind) pr.files = [{ filename: kind.replace('#', i + 1), additions: 5 }]; } };
   const batch = (name, change, ids, want, { writes = [], ...options } = {}) => {
@@ -1482,8 +1482,8 @@ for (const args of [carry, { ...merge, receipt }]) {
   // Issue 4736: the diff names the tier. A name from the Board can only raise it, and the tier says how many passes a PR needs (RULEBOOK 2.10).
   const only = (...who) => (w, pr) => { pr.comments = who.map(name => said(name + ' blind review R1: CODE PASS at ' + at(2))); }, both = (...changes) => (w, pr) => { for (const change of changes) change(w, pr); };
   for (const [name, files, why] of [['the rules', [{ filename: 'godot/rules/rules.gd', additions: 1 }], 'tier 2 \\(godot/rules/rules\\.gd: battle rules\\)'], ['a verdict reader', [{ filename: 'tools/pc/jobs/where_ryan_plays_sheets.py', additions: 1 }], 'tier 2 \\(tools/pc/jobs/where_ryan_plays_sheets\\.py: a verdict reader'],
-    ['a deleted file', [{ filename: 'docs/a.md', status: 'removed', additions: 0 }], 'tier 2 \\(docs/a\\.md: a deleted file'], ['a renamed file', [{ filename: 'docs/b.md', previous_filename: 'docs/a.md', status: 'renamed', additions: 0 }], 'tier 2 \\(docs/a\\.md: a deleted file'],
-    ['301 source lines', [{ filename: 'godot/fx/a.gd', additions: 200 }, { filename: 'godot/fx/b.gd', additions: 101 }], 'tier 2 \\(301 added source lines'], ['lines that were not counted', [{ filename: 'godot/fx/a.gd' }], 'tier 2 \\(this diff could not be judged: No line counts']]) {
+    ['a deleted Bucket C file', [{ filename: 'godot/rules/test/odds_test.gd', status: 'removed', additions: 0 }], 'tier 2 \\(godot/rules/test/odds_test\\.gd: a deleted battle rules file'], ['a renamed Bucket C file', [{ filename: 'docs/b.md', previous_filename: 'tools/ci/gd_graph.js', status: 'renamed', additions: 0 }], 'tier 2 \\(tools/ci/gd_graph\\.js: a deleted CI or merge gate'],
+    ['1001 source lines', [{ filename: 'godot/fx/a.gd', additions: 600 }, { filename: 'godot/fx/b.gd', additions: 401 }], 'tier 2 \\(1001 added source lines'], ['lines that were not counted', [{ filename: 'godot/fx/a.gd' }], 'tier 2 \\(this diff could not be judged: No line counts']]) {
     const change = both(all(1), (w, pr) => { pr.files = files; });
     for (const tiers of [{ tier1: ['2'] }, { tier0: ['2'] }]) batch('refuses ' + name + ' under ' + JSON.stringify(tiers), change, [1, 2], new RegExp('- PR 2: it is named tier [01], and its diff is ' + why), tiers);
     batch('refuses ' + name + ' under a top tier', change, [1, 2], new RegExp('- PR 2: --max-tier is 1, and its diff is ' + why), { maxTier: 1 });
@@ -1501,15 +1501,14 @@ for (const args of [carry, { ...merge, receipt }]) {
     batch('refuses ' + name + ' that is named tier 2 among four', all(kind), [1, 2, 3, 4], /- A batch of 4 takes only tier 0 and tier 1 PRs .*, and PR 2: it is named tier 2$/, { tier2: ['2'] });
   }
   batch('refuses a tier 0A PR that is named tier 1 and has no pass', both(all('0A'), only()), [1, 2], /- PR 2: Tier 1 needs CODE PASS from one/, { tier1: ['2'] });
-  batch('refuses a tier 1 PR in the 10% sample with one pass', both(all(1), only('Neon'), (w, pr) => { pr.info.head.ref = 'opus/issue-20'; }), [1, 2], /- PR 2: Tier 1 needs CODE PASS from two/);
-  // Astra and Neon on 4757: a PR that is raised to tier 1 is one of the PRs that the 10% sample is taken from.
+  // Issue 5347 (Bundle A3a): no arbitrary issue % 10 === 0 audit sample escalation; Tier 1 stays 1 pass.
   const issued = (n, ...more) => both(...more, (w, pr) => { pr.info.head.ref = 'opus/issue-' + n; });
-  batch('refuses a tier 0B PR in the sample that is named tier 1 and has one pass', issued(20, all('0B'), only('Neon')), [1, 2], /- PR 2: Tier 1 needs CODE PASS from two non-author model families on this PR at b{40}\. Found: neon\.$/, { tier1: ['2'] });
-  batch('the same PR with two passes', issued(20, all('0B'), only('Neon', 'Astra')), [1, 2], /^Batch check passed .*PR 2 \(tier 1, CODE PASS from codex and neon\)/, { tier1: ['2'], checkOnly: true });
+  batch('allows a tier 1 PR on an issue divisible by 10 with one pass', issued(20, all(1), only('Neon')), [1, 2], /^Batch check passed .*PR 2 \(tier 1, CODE PASS from neon\)/, { checkOnly: true });
+  batch('allows a tier 0B PR on issue 20 raised to tier 1 with one pass', issued(20, all('0B'), only('Neon')), [1, 2], /^Batch check passed .*PR 2 \(tier 1, CODE PASS from neon\)/, { tier1: ['2'], checkOnly: true });
   batch('the same PR at its own tier', issued(20, all('0B'), only('Neon')), [1, 2], /^Batch check passed .*PR 2 \(tier 0, CODE PASS from neon\)/, { checkOnly: true });
   for (const n of [1, 7, 10, 19, 20, 21, 30, 100, 101, 4736, 4740]) for (const who of [[], ['Neon'], ['Neon', 'Astra']]) {
     const lets = (kind, named) => { const w = world(issued(n, all(kind), only(...who))); try { postBatch({ prs: [1, 2].map(pin), signoff: 'no-ryan-signoff', notes: 'Batch.', checkOnly: true, ...named }, w.gh, { preflight: w.preflight, wait: () => {}, tier: tierOf(w) }); return true; } catch { return false; } };
-    check(`issue ${n} with ${who.length} passes: raised to tier 1 or found there, the same`, lets('0B', { tier1: ['2'] }) === lets(1, {}) && lets('0A', { tier1: ['2'] }) === lets(1, {}) && lets(1, {}) === who.length >= (n % 10 ? 1 : 2));
+    check(`issue ${n} with ${who.length} passes: raised to tier 1 or found there, the same`, lets('0B', { tier1: ['2'] }) === lets(1, {}) && lets('0A', { tier1: ['2'] }) === lets(1, {}) && lets(1, {}) === (who.length >= 1));
   }
   // A tier that nobody knows is tier 2, whatever else the answer says.
   for (const answer of [undefined, null, {}, { tier: '3', seats: 1, reasons: ['new'] }, { tier: 1, seats: 1, reasons: ['a number'] }, { tier: '', seats: 0 }, { tier: 'toString', seats: 0, reasons: [] }, { tier: '1 ', seats: 1, reasons: ['a space'] }]) {
@@ -1829,10 +1828,10 @@ for (const args of [carry, { ...merge, receipt }]) {
   const [{ ts, ...entry }] = lines(log);
   same('the friction line of a batch', entry, { agent: 'tool', seat: 'tool', friction_type: 'other', minutes_lost: 2, root_cause: 'the batch was refused', one_line_fix: 'fix the named PRs' });
 
-  // R603: the tag that allows a size is no hold, no clear and no verdict to any reader, so it can stand beside all of them.
-  const tag = `<!-- vs-chair action=allow_size at=${SHA} -->`, says = body => ({ user: { login: 'rcbailey12' }, created_at: '2026-12-27T00:00:00Z', body });
-  for (const body of [tag, 'Size allowed: one generated table.\n\n' + tag]) {
-    same('the size tag: ' + JSON.stringify(body.slice(0, 30)), [chairAllowsSize([says(body)], SHA), chairAllowsSize([says(body)], at(2)), [...verdictsAt([says(body)], SHA)], [...looseAt([says(body)], [SHA])], round4ChairGate([says(body)]).blocked], [true, false, [], [], false]);
+  // R603 (Bundle A3a, issue 5347): the tag that allows a size is PR-wide (surviving follow-up fix pushes) and is no hold, no clear and no verdict to any reader.
+  const tag = `<!-- vs-chair action=allow_size at=${SHA} -->`, prWide = '<!-- vs-chair action=allow_size -->', says = body => ({ user: { login: 'rcbailey12' }, created_at: '2026-12-27T00:00:00Z', body });
+  for (const body of [tag, 'Size allowed: one generated table.\n\n' + tag, prWide, 'Size allowed PR-wide.\n\n' + prWide]) {
+    same('the size tag: ' + JSON.stringify(body.slice(0, 30)), [chairAllowsSize([says(body)], SHA), chairAllowsSize([says(body)], at(2)), [...verdictsAt([says(body)], SHA)], [...looseAt([says(body)], [SHA])], round4ChairGate([says(body)]).blocked], [true, true, [], [], false]);
     const three = [1, 2, 3].map(n => says(`Astra blind review R${n}: FIX FIRST at ${at(n)}`));
     same('the size tag clears no round', round4ChairGate([...three, says(body)]).blocked, true);
     same('the size tag leaves a pass alone', [...verdictsAt([says('Neon blind review R1: CODE PASS at ' + SHA), says(body)], SHA)], [['neon', 'CODE PASS']]);

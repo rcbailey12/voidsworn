@@ -164,9 +164,9 @@ function probeLaws(probe) {
       '150 lines': diff(changed('docs/a.md', { additions: 130 })) },
     1: { '151 lines': diff(changed('docs/a.md', { additions: 131 })), 'a Node test': diff(changed('contrib/opus/tools/pipeline_accel_tests.js')), 'a Godot check': diff(changed('godot/ui/test/hud_check.gd')),
       'a tool': diff(changed('tools/pc/pipeline_accel_probe.js', { additions: 60 })), 'a small HUD change': diff(changed('godot/ui/hud.gd')), 'a document with code': diff(changed('docs/a.md'), changed('tools/pc/a.js')),
-      'a picture': diff(changed('godot/ui/art/a.png', { additions: 0, deletions: 0, patch: undefined })), '300 source lines': many(2, 150), 'a change too long for GitHub to show': diff(changed('tools/pc/a.js', { additions: 200, patch: undefined })) },
-    2: { 'rules': rules, 'a workflow': diff(changed('.github/workflows/checks.yml')), 'a merge gate': diff(changed('tools/ci/pr_preflight.js')), '301 source lines': many(1, 301), 'a save test': diff(changed('godot/campaign/test/save_check.gd')),
-      'a deleted test': diff(changed('contrib/opus/tools/a_tests.js', { status: 'removed' })), 'code renamed to a document': diff(changed('docs/a.md', { status: 'renamed', previous_filename: 'godot/ui/a.gd' })),
+      'a picture': diff(changed('godot/ui/art/a.png', { additions: 0, deletions: 0, patch: undefined })), '1000 source lines': many(2, 500), 'a deleted test': diff(changed('contrib/opus/tools/a_tests.js', { status: 'removed' })), 'a change too long for GitHub to show': diff(changed('tools/pc/a.js', { additions: 200, patch: undefined })) },
+    2: { 'rules': rules, 'a workflow': diff(changed('.github/workflows/checks.yml')), 'a merge gate': diff(changed('tools/ci/pr_preflight.js')), '1001 source lines': many(1, 1001), 'a save test': diff(changed('godot/campaign/test/save_check.gd')),
+      'a deleted rules file': diff(changed('godot/rules/rules.gd', { status: 'removed' })), 'a deleted CI gate': diff(changed('tools/ci/gd_graph.js', { status: 'removed' })), 'code renamed to a document': diff(changed('docs/a.md', { status: 'renamed', previous_filename: 'godot/ui/a.gd' })),
       'a change of an unknown kind': diff(changed('docs/a.md', { status: 'changed' })), 'a story, whose words are not proved here': diff(changed('godot/story/data/arcs/chorus.json')), 'a table': diff(changed('tools/pc/facts.json')),
       'a project setting': diff(changed('godot/project.godot')), 'an empty tool with no lines': diff(changed('tools/pc/a.js', { additions: 0, deletions: 0, patch: undefined })), 'a list that was cut': { ...diff(changed('docs/a.md')), changed_files: 2 },
       'an empty list': { files: [], changed_files: 0 }, 'no list': { files: undefined, changed_files: 1 }, 'no list and no count': { files: undefined, changed_files: undefined } },
@@ -187,15 +187,15 @@ function probeLaws(probe) {
   for (let n = 0; n < 400; n++) {
     const chosen = whole.filter(() => pick(4) === 0), issue = 4840 + pick(10);
     if (!chosen.length) continue;
-    const asked = classifyDiff(chosen.map(([row, before, after]) => ({ path: row.filename, status: { added: 'A', modified: 'M', removed: 'D' }[row.status], oldMode: '100644', newMode: '100644',
+    const asked = classifyDiff(chosen.map(([row, before, after]) => ({ path: row.filename, status: { added: 'A', modified: 'M', removed: 'D' }[row.status], oldMode: '100644', newMode: row.status === 'removed' ? '000000' : '100644',
       added: row.patch === undefined ? null : row.additions, deleted: row.patch === undefined ? null : row.deletions, before, after })), { issue }).seats;
     const { debt } = probe.evaluate(world({ pulls: [{ ...late, ...diff(...chosen.map(([row]) => row)), head: { ref: 'opus/issue-' + issue, sha: HEAD }, comments: [] }] })), names = chosen.map(([row]) => row.filename).join();
     if (chosen.some(([row]) => row.filename.endsWith('.json'))) assert.ok(debt >= asked, names); else assert.equal(debt, asked, names);
     tally[debt > asked ? 'more' : 'same']++;
   }
   assert.ok(tally.same > 150 && tally.more > 5, JSON.stringify(tally));
-  // One in ten Tier 1 PRs gets a second seat, by the last digit of its issue. No other tier does.
-  for (let last = 0; last < 10; last++) for (const [change, need] of [[seats[1]['a tool'], last ? 1 : 2], [seats[1]['a Node test'], 1], [rules, 2]]) {
+  // Bundle A3a (issue 5347): no arbitrary issue % 10 === 0 audit sample; Tier 1 stays 1 seat across all issue numbers.
+  for (let last = 0; last < 10; last++) for (const [change, need] of [[seats[1]['a tool'], 1], [seats[1]['a Node test'], 1], [rules, 2]]) {
     assert.equal(probe.evaluate(world({ pulls: [{ ...late, ...inIssue(last, change), comments: [] }] })).debt, need, `issue 484${last}, ${change.files[0].filename}`);
   }
   // Tier 2 needs Opus or Astra as one of its two, as the merge tool asks. An opus branch has Astra left, and a neon branch either.
@@ -203,11 +203,11 @@ function probeLaws(probe) {
   for (const [data, debt] of [[built('opus', 'Neon', 'DeepSeek'), 1], [built('opus', 'Neon', 'DeepSeek', 'Astra'), 0], [built('neon', 'Opus', 'Astra'), 0], [built('neon', 'Neon', 'Opus'), 1], [built('codex', 'Codex', 'Neon'), 1]]) {
     assert.deepEqual([probe.evaluate(world(data)).debt, fired(data)], [debt, debt ? '' : 'READY_STALL']);
   }
-  // R603: so does the code of a Tier 1 PR and of its audit sample. Neon alone is enough for documents, pictures and sounds, and any family for Tier 0B.
+  // R603: so does the code of a Tier 1 PR. Neon alone is enough for documents, pictures and sounds, and any family for Tier 0B.
   // The answer comes from trying every set of reviewers that could still be sent: the smallest one that is enough is what the PR owes.
   const FAMILY = { Opus: 'opus', Astra: 'codex', Neon: 'neon', DeepSeek: 'deepseek' }, sets = Array.from({ length: 16 }, (_, bits) => Object.keys(FAMILY).filter((_, i) => bits >> i & 1));
   const kinds = [   // [the change, its tier, does it hold code]
-    [seats[1]['a tool'], 1, true], [seats[1]['a small HUD change'], 1, true], [seats[1]['a document with code'], 1, true], [many(2, 150), 1, true], [diff(changed('godot/fx/burst.gdshader'), changed('godot/fx/a.png.import')), 1, true],
+    [seats[1]['a tool'], 1, true], [seats[1]['a small HUD change'], 1, true], [seats[1]['a document with code'], 1, true], [many(2, 500), 1, true], [diff(changed('godot/fx/burst.gdshader'), changed('godot/fx/a.png.import')), 1, true],
     [diff(changed('contrib/opus/tools/a_tests.js', { additions: 200 })), 1, true], [seats[1]['a Node test'], 0, false], [seats[1]['151 lines'], 1, false], [diff(changed('contrib/opus/plans/a.md')), 1, false],
     [diff(changed('godot/audio/a.ogg', { additions: 0, deletions: 0, patch: undefined }), changed('godot/audio/a.ogg.import')), 1, false], [seats[1]['a picture'], 1, false], [rules, 2, true],
   ];
@@ -217,7 +217,7 @@ function probeLaws(probe) {
   };
   for (const [change, tier, code] of kinds) for (const issue of [4840, 4841]) for (const by of ['opus', 'codex', 'neon']) for (const who of sets.filter(team => team.length < 3)) {
     const found = probe.evaluate(world({ pulls: [{ ...late, ...change, head: { ref: `${by}/issue-${issue}`, sha: HEAD }, comments: who.map(pass) }] }));
-    const owes = missing(tier === 2 || (tier === 1 && issue === 4840) ? 2 : 1, code, by, who), why = `${change.files.map(row => row.filename).join()} from ${by}, issue ${issue}, passed by ${who.join(' and ') || 'nobody'}`;
+    const owes = missing(tier === 2 ? 2 : 1, code, by, who), why = `${change.files.map(row => row.filename).join()} from ${by}, issue ${issue}, passed by ${who.join(' and ') || 'nobody'}`;
     assert.deepEqual([found.debt, found.alerts.map(({ id }) => id).join()], [owes, owes ? '' : 'READY_STALL'], why);
   }
   // Tier 0A is ready when its checks end, whatever else was said on it, and a hold still counts.
@@ -689,8 +689,8 @@ const PROBE_FAULTS = [
   ['sum + Math.round(row.minutes_lost * 100), 0)', 'sum + row.minutes_lost, 0) * 100'], ['sum + Math.round(row.minutes_lost * 100), 0)', 'sum + Math.round(row.minutes_lost), 0) * 100'],
   // R603: the tier, the seats that are owed and the review debt.
   ['debtStopTier2: 16', 'debtStopTier2: 17'], ['debtStopTier2: 16', 'debtStopTier2: 15'], ['debtStopAll: 20', 'debtStopAll: 21'], ['debtStopAll: 20', 'debtStopAll: 19'], ['debtResume: 10', 'debtResume: 12'],
-  ['pr.files?.length === pr.changed_files && pr.files || []', 'pr.files ?? []'], ['=== pr.changed_files && pr.files || []', '=== pr.changed_files ? pr.files : []'], ["{ added: 'A', modified: 'M' }", "{ added: 'A', modified: 'M', renamed: 'M' }"], ["{ added: 'A', modified: 'M' }", "{ added: 'A', modified: 'M', removed: 'M' }"], ['status: STATUS[status]', "status: STATUS[status] ?? 'M'"],
-  ['added: text ? additions : null, deleted: text ? deletions : null', 'added: additions, deleted: deletions'], ['additions + deletions > 0 || patch !== undefined', 'patch !== undefined'], ['{ issue: jobIssues(pr)[0] }', '{}'],
+  ['pr.files?.length === pr.changed_files && pr.files || []', 'pr.files ?? []'], ['=== pr.changed_files && pr.files || []', '=== pr.changed_files ? pr.files : []'], ["{ added: 'A', modified: 'M', removed: 'D' }", "{ added: 'A', modified: 'M', removed: 'D', renamed: 'M' }"], ["{ added: 'A', modified: 'M', removed: 'D' }", "{ added: 'A', modified: 'M' }"], ['status: mapped', "status: mapped ?? 'M'"],
+  ['added: text ? additions : null, deleted: text ? deletions : null', 'added: additions, deleted: deletions'], ['additions + deletions > 0 || patch !== undefined', 'patch !== undefined'],
   ['(seats - passes.length', '(1 - passes.length'], ['(seats - passes.length', '(2 - passes.length'], ['coder && !passes', '!passes'], [" && !passes.some(family => ['claude', 'codex'].includes(family)) ? 1 : 0)", ' && false ? 1 : 0)'],
   // The two blockers of its first review, put back, and the ways round their repair.
   [" || (tier === '1' && files.some(file => !NO_CODE.test(file.path)))", ''], ["coder = tier === '2' || ", 'coder = '], ["(tier === '1' && files.some", '(files.some'], ['files.some(file => !NO_CODE', 'files.every(file => !NO_CODE'], ["files.some(file => !NO_CODE.test(file.path))", 'true'], ['NO_CODE = /\\.(?:md|', 'NO_CODE = /\\.(?:gd|md|'],

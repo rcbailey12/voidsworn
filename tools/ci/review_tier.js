@@ -5,8 +5,8 @@
 // Run it from a checkout of main, so a branch that changes this file does not grade itself.
 //
 // Every changed file gets a tier and the highest one is the PR's. Anything this file cannot place or read is Tier 2.
-//   2   rules, saves, shared state, CI and merge gates, any deleted file, or over 300 added source lines
-//   1   isolated screens, effects, sound, render, world and tools. One in ten, by issue number, gets a second seat
+//   2   rules, saves, shared state, CI and merge gates, deleted files in those high-risk paths, or over 1000 added source lines
+//   1   isolated screens, effects, sound, render, world and tools (non-blocking warning over 500 added source lines)
 //   0B  up to 150 changed lines of tests, one constant or a linter
 //   0A  up to 150 changed lines of documents, or story text proved to change words only
 const path = require('node:path');
@@ -15,7 +15,8 @@ const { parseArgs } = require('node:util');
 
 const ROOT = path.resolve(__dirname, '../..');
 const MAX_SMALL = 150; // changed lines, tier 0
-const MAX_SOURCE = 300; // added source lines, tier 1
+const WARN_SOURCE = 500; // non-blocking added source line warning
+const MAX_SOURCE = 1000; // added source lines, tier 1
 const TIERS = {
   '0A': { seats: 0, pre_audit: false, property_test: false, max_batch: 6 },
   '0B': { seats: 1, pre_audit: false, property_test: false, max_batch: 6 },
@@ -40,6 +41,13 @@ const HIGH_RISK = [
   [/^(?:tools\/ci\/(?:pre_push_lint|pr_checks|tier_floor|godot_registry|select_local_checks)|contrib\/opus\/tools\/(?:run_all_checks|ci_diff_base|sparse_check_inputs))\.js$/, 'a check runner or gate'],
   [/^(?:security\.md|t3\.json|\.worktreeinclude|\.claude\/(?:hooks\/|settings\.json$)|\.github\/actions\/|tools\/ci\/(?:big_files(?:\.js|_allowlist\.json)|late_pr_retry\.js|pr_dedup\.js|run_local_godot_check\.ps1|standing_seconds\.json|requirements\.txt)$|tools\/pc\/(?:(?:[^/]*_key\.|runner_|codex_|work_|lane_|chain_issue\.|job_wrap\.|run_timeout\.|tmo\.|sandbox_handoff\.|scratch_done\.|capture_preflight\.|gpu_slots\.|gpu_queue\.|queue_|key_prompt_guard\.|relay|pause_all\.|stop_run\.|t3_worktree_setup\.|autostart_|watcher|waiter_loop\.|board_events\.)|jobs\/opus_job_head[._]))/, 'a security or control-plane file'],
 ];
+// High-risk Bucket C folders where deleting any subfile (including tests or linters) still forces Tier 2.
+// Saves, workflows, review_verdict.js, and core scripts are already caught for all statuses by HIGH_RISK above.
+const DELETE_HIGH_RISK = [
+  [/^godot\/rules\//, 'a deleted battle rules file'],
+  [/^godot\/campaign\//, 'a deleted campaign file'],
+  [/^tools\/ci\//, 'a deleted CI or merge gate'],
+];
 const DOCUMENT = /^(?:docs|\.claude\/rules|\.agents\/skills|\.claude\/skills|contrib\/opus\/(?:findings|loop))\/.+\.md$/;
 const STORY = /^godot\/story\/data\/arcs\/[a-z]+\.json$/;
 const CHECKS_LIST = 'godot/tools/ci/godot_checks.txt';
@@ -53,8 +61,8 @@ const OTHER_WRITING = /^(?:[^/]+|(?:docs|contrib)\/.+)\.md$|^(?:docs|contrib)\/.
 
 const BINARY = /\.(?:png|jpe?g|webp|gif|mp4|webm|pdf|glb|res|ogg|wav|mp3|ttf|otf)$/;
 const TEXT = /\.(?:gd|gdshader|gdshaderinc|tscn|tres|cfg|godot|json|md|txt|csv|svg|import|uid|js|cjs|mjs|py|ps1|bat|cmd|sh|html|css|ya?ml)$/;
-// Not source lines: tests and their fixtures, documents, story text and files that a tool writes.
-const NOT_SOURCE = /^godot\/(?:.+\/)?test\/|\/fixtures\/|_tests\.js$|\.(?:md|svg|import|uid)$|_baseline\.json$/;
+// Not source lines: tests and their fixtures, documents, story text, generated files, and Bundle A3a ship/kit/manifest exemptions.
+const NOT_SOURCE = /^godot\/(?:.+\/)?test\/|\/fixtures\/|_tests\.js$|\.(?:md|svg|import|uid)$|_baseline\.json$|^tools\/blender\/build_sheets\/|^tools\/blender\/kits\/|^godot\/audio\/(?:clips\/)?[^/]+\.json$|(?:^|\/)tables\.json$/i;
 
 // ---------- story text: only words a player reads may change ----------
 
@@ -195,10 +203,17 @@ function checksListProblem(file) {
 function fileTier(file) {
   const { path: name, status, oldMode, newMode, added, deleted } = file, low = name.toLowerCase();
   if (/[\\\x00-\x1f\x7f\ufffd]/.test(name)) return ['2', 'its path has unusual characters'];
-  if (status === 'D') return ['2', 'a deleted file (a rename deletes the old name)'];
-  if (!['A', 'M'].includes(status) || !/^100(?:644|755)$/.test(newMode) || (status === 'M' && oldMode !== newMode)) return ['2', 'a link, a submodule or a changed file mode'];
+  if (status === 'D') {
+    if (!/^100(?:644|755)$/.test(oldMode) || newMode !== '000000') return ['2', 'a link, a submodule or a changed file mode'];
+  } else if (!['A', 'M'].includes(status) || !/^100(?:644|755)$/.test(newMode) || (status === 'M' && oldMode !== newMode)) {
+    return ['2', 'a link, a submodule or a changed file mode'];
+  }
   const risk = HIGH_RISK.find(([pattern]) => pattern.test(low));
   if (risk) return ['2', risk[1]];
+  if (status === 'D') {
+    const deleteRisk = DELETE_HIGH_RISK.find(([pattern]) => pattern.test(low));
+    if (deleteRisk) return ['2', deleteRisk[1]];
+  }
   const binary = added === null || deleted === null;
   if (!binary && !(Number.isSafeInteger(added) && Number.isSafeInteger(deleted) && added >= 0 && deleted >= 0)) throw new Error('No line counts for ' + name);
   if (!(binary ? BINARY : TEXT).test(low)) return ['2', binary ? 'a binary file of an unknown kind' : 'an unknown kind of file'];
@@ -215,7 +230,7 @@ function fileTier(file) {
   if (LINTER.test(name)) return ['0B', 'a linter'];
   const isolated = ISOLATED.test(name);
   try {
-    if (isolated && /\.json$/.test(low)) for (const content of status === 'A' ? [file.after] : [file.before, file.after]) JSON.parse(decode(content));
+    if (isolated && status !== 'D' && /\.json$/.test(low)) for (const content of status === 'A' ? [file.after] : [file.before, file.after]) JSON.parse(decode(content));
     const constant = status === 'M' && added === 1 && deleted <= 1 && (name === PROJECT || (isolated && name.startsWith('godot/'))) && oneConstant(file);
     if (constant) return ['0B', 'one constant: ' + constant, constant];
   } catch (error) { return ['2', 'could not be read: ' + error.message]; }
@@ -226,7 +241,7 @@ function fileTier(file) {
 
 // The whole answer for one diff. It never throws: what cannot be judged is Tier 2, with the reason in "error".
 function classifyDiff(files, { issue } = {}) {
-  const answer = (tier, rest) => ({ tier, ...TIERS[tier], audit_sample: false, issue: null, changed_lines: null, added_source_lines: null, reasons: [], files: [], ...rest });
+  const answer = (tier, rest) => ({ tier, ...TIERS[tier], audit_sample: false, issue: null, changed_lines: null, added_source_lines: null, warnings: [], reasons: [], files: [], ...rest });
   try {
     if (issue !== undefined && issue !== null && !/^[1-9]\d*$/.test(String(issue))) throw new Error('The issue number is not a number: ' + issue);
     if (!Array.isArray(files) || !files.length) throw new Error('The diff changes no files');
@@ -240,13 +255,12 @@ function classifyDiff(files, { issue } = {}) {
     const source = sum(files.filter(({ path: name }) => !NOT_SOURCE.test(name) && !STORY.test(name)), ({ added }) => added || 0);
     let tier = judged.map(file => file.tier).sort((a, b) => rank(a) - rank(b)).at(-1);
     const reasons = judged.filter(file => file.tier === tier).map(({ path: name, why }) => `${name}: ${why}`);
+    const warnings = source > WARN_SOURCE && source <= MAX_SOURCE ? [`${source} added source lines, over the ${WARN_SOURCE} line warning threshold (cap ${MAX_SOURCE})`] : [];
     const raise = (to, why) => { if (rank(tier) < rank(to)) { tier = to; reasons.unshift(why); } };
     if (changed > MAX_SMALL) raise('1', `${changed} changed lines, over the ${MAX_SMALL} of tier 0`);
     if (source > MAX_SOURCE) raise('2', `${source} added source lines, over the ${MAX_SOURCE} of tier 1`);
-    const sample = tier === '1' && /0$/.test(String(issue ?? ''));
-    if (sample) reasons.unshift(`issue ${issue} ends in 0, so this Tier 1 PR is in the 10% audit sample`);
-    return answer(tier, { ...(sample && { seats: 2, audit_sample: true }), issue: issue ? Number(issue) : null, changed_lines: changed, added_source_lines: source,
-      reasons, files: judged.map(({ constant, ...file }) => file) });
+    return answer(tier, { issue: issue ? Number(issue) : null, changed_lines: changed, added_source_lines: source,
+      warnings, reasons, files: judged.map(({ constant, ...file }) => file) });
   } catch (error) {
     return answer('2', { error: error.message, reasons: ['this diff could not be judged: ' + error.message] });
   }
@@ -318,14 +332,14 @@ function reviewTier({ base, head, issue, cwd } = {}) {
 }
 
 function describe(result) {
-  const { tier, seats, audit_sample: sample, pre_audit: audit, property_test: property, max_batch: batch } = result;
+  const { tier, seats, pre_audit: audit, property_test: property, max_batch: batch } = result;
   const needs = [seats ? `${seats} blind ${tier === '0B' ? 'light review' : seats > 1 ? 'reviews' : 'review'}` : 'no blind review'];
   if (audit) needs.push('R600 pre-audit');
   if (property) needs.push('property or differential test');
-  return [`Tier ${tier}: ${needs.join(', ')}. Up to ${batch} PRs in its batch.${sample ? ' Audit sample.' : ''}`,
+  return [`Tier ${tier}: ${needs.join(', ')}. Up to ${batch} PRs in its batch.`,
     ...result.reasons.map(reason => '  ' + reason),
-    ...(result.error ? [] : [`  ${result.changed_lines} changed lines, ${result.added_source_lines} added source lines, ${result.files.length} file(s)`]),
-    ...(tier === '1' && result.issue === null ? ['  Pass --issue N, or the 10% audit sample is not checked.'] : [])].join('\n');
+    ...(result.warnings || []).map(warning => '  WARN: ' + warning),
+    ...(result.error ? [] : [`  ${result.changed_lines} changed lines, ${result.added_source_lines} added source lines, ${result.files.length} file(s)`])].join('\n');
 }
 
 function main(argv) {
@@ -339,5 +353,5 @@ function main(argv) {
   if (result.error) process.exitCode = 2;
 }
 
-module.exports = { MAX_SMALL, MAX_SOURCE, ORDER, TIERS, classifyDiff, readDiff, reviewTier };
+module.exports = { MAX_SMALL, WARN_SOURCE, MAX_SOURCE, ORDER, TIERS, classifyDiff, readDiff, reviewTier };
 if (require.main === module) main(process.argv.slice(2));

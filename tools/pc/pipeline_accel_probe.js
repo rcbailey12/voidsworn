@@ -60,11 +60,12 @@ const builders = pr => new Set(pr.head.ref.toLowerCase().split(/[^a-z]+/).map(wo
 
 // R603: tools/ci/review_tier.js says how many seats a PR needs. GitHub's file list holds no whole file text, so a story, JSON or project file is not
 // proved harmless here and gets two seats, and so does a list that was cut. A late alert is better than code called ready too early.
-const STATUS = { added: 'A', modified: 'M' };
+const STATUS = { added: 'A', modified: 'M', removed: 'D' };
 function tierOf(pr) {
   const files = (pr.files?.length === pr.changed_files && pr.files || []).map(({ filename, status, additions, deletions, patch }) => {
     const text = additions + deletions > 0 || patch !== undefined;
-    return { path: filename, status: STATUS[status], oldMode: '100644', newMode: '100644', added: text ? additions : null, deleted: text ? deletions : null };
+    const mapped = STATUS[status];
+    return { path: filename, status: mapped, oldMode: '100644', newMode: mapped === 'D' ? '000000' : '100644', added: text ? additions : null, deleted: text ? deletions : null };
   });
   return classifyDiff(files, { issue: jobIssues(pr)[0] });
 }

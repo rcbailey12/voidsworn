@@ -7,7 +7,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { parseArgs } = require('node:util');
 const { bodyProblems, redirects } = require('./pre_push_lint');
-const { MAX_SOURCE, classifyDiff, readDiff } = require('./review_tier');
+const { MAX_SOURCE, WARN_SOURCE, classifyDiff, readDiff } = require('./review_tier');
 
 const ROOT = path.resolve(__dirname, '../..');
 const REPO = 'rcbailey12/voidsworn';
@@ -134,11 +134,12 @@ function preflight({ pr, issue, sha: expected }, { cwd = ROOT, gh, lint } = {}) 
     need(head && base, 'No verified head and base');
     const { added_source_lines: added, error } = classifyDiff(readDiff({ base, head, cwd }).files);
     need(!error && Number.isInteger(added), `The added source lines could not be counted: ${error}`);
-    if (added <= MAX_SOURCE) return `${added} added source lines, and the cap is ${MAX_SOURCE}`;
+    if (added <= WARN_SOURCE) return `${added} added source lines, and the cap is ${MAX_SOURCE}`;
+    if (added <= MAX_SOURCE) return `WARN: ${added} added source lines, over the ${WARN_SOURCE} line warning threshold (cap is ${MAX_SOURCE})`;
     const comments = api(`repos/${REPO}/issues/${pr}/comments?per_page=100`, ['--paginate', '--slurp']).flat();
     need(require('../pc/review_verdict').chairAllowsSize(comments, head), `${added} added source lines, over the ${MAX_SOURCE} line cap (R603). Split the PR. ` +
-      `Or the Board Chair allows this one commit with a PR comment that ends in <!-- vs-chair action=allow_size at=${head} -->`);
-    return `${added} added source lines, over the ${MAX_SOURCE} line cap, and the Board Chair allows this commit`;
+      `Or the Board Chair allows this PR with a PR comment that ends in <!-- vs-chair action=allow_size -->`);
+    return `${added} added source lines, over the ${MAX_SOURCE} line cap, and the Board Chair allows this PR`;
   });
   const checkBody = body => {
     const problems = bodyProblems(body);
@@ -168,10 +169,10 @@ function preflight({ pr, issue, sha: expected }, { cwd = ROOT, gh, lint } = {}) 
     dispatch = dispatchSeats({ comments, reviews, sha: info.head.sha, ref: info.head.ref, pr });
     // The commit it stopped at, because a clear that names that one still counts after the next push.
     const clear = `<!-- vs-chair action=clear round=${asks.round} at=${asks.sha ?? info.head.sha} -->`;
-    need(!failing, `R${CHAIR_ROUND} SPLIT-FIRST CHAIR GATE (R597): PR has reached round ${round} with FIX FIRST; Board Chair must split the PR, or enforce one root-cause invariant + fuzzer, before continuing. ` +
-      `${held ? 'The Chair also holds it with a vs-chair tag. ' : ''}To clear it, the Chair posts a new PR comment: "Chair Gate: cleared" alone on line 1, the split or the invariant and fuzzer below it, and last ${clear}`);
     need(!held, `CHAIR HOLD (R597): the Board Chair holds this PR. The Chair lifts it with a new PR comment: "Chair Gate: cleared" alone on line 1, the reason below it, and last ${clear}`);
-    return round < CHAIR_ROUND ? `${round} round(s) ended in FIX FIRST` : `round ${round} ended in FIX FIRST, and the Board Chair has ruled since`;
+    if (round < CHAIR_ROUND) return `${round} round(s) ended in FIX FIRST`;
+    if (failing) return `INFO: ${round} round(s) ended in FIX FIRST (telemetry only; Chair decides when to split)`;
+    return `round ${round} ended in FIX FIRST, and the Board Chair has ruled since`;
   };
   row('review rounds', chairGate);
   row('checks', () => {

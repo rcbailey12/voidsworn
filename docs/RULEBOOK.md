@@ -275,13 +275,16 @@ settles what it finds before the push.
 Why: a trap found locally costs no hosted run and no review round. This is a written rule: no tool enforces it. Set: Ryan
 (SPEEDUP-PREAUDIT-1, issue 4698).
 
-**Small pull requests (R597, R603).** One feature or subsystem per PR, with at most 300 added source lines. Never bundle several
-UI or input features. Tests, saved results and generated files do not count. `pr_preflight.js` fails a larger PR in its
-`source size` row, so split it. If it cannot be split, the Board Chair allows that one commit with a PR comment. The reason
-comes first, and the last line is `<!-- vs-chair action=allow_size at=<full SHA> -->`. The next push needs a new one. It clears
-the size row only, never a review round or a hold.
+**Small pull requests (R597, R603, issue 5347).** One feature or subsystem per PR, with at most 1000 added source lines
+(non-blocking warning above 500 lines). Never bundle several UI or input features. Tests, saved results, generated files,
+ship build sheets (`tools/blender/build_sheets/**`), kit scripts (`tools/blender/kits/**`), and audio/data manifests
+(`godot/audio/*.json`, `godot/audio/clips/*.json`, `**/tables.json`) do not count toward added source lines.
+`pr_preflight.js` fails a PR above 1000 added source lines in its `source size` row, so split it. If it cannot be split,
+the Board Chair allows the PR with a PR comment: the reason comes first, and the last line is
+`<!-- vs-chair action=allow_size -->` (legacy `at=<full SHA>` syntax is also accepted). A Chair size waiver applies
+PR-wide and stays valid across follow-up fix pushes on that PR. It clears the size row only, never a review round or a hold.
 
-**Review tiers (R597, R602).** A tool reads the review tier from the diff. Run it from a checkout of main, so that a branch
+**Review tiers (R597, R602, issue 5347).** A tool reads the review tier from the diff. Run it from a checkout of main, so that a branch
 never grades itself: `node tools/ci/review_tier.js --base origin/main --head <SHA> --issue <N>`. The highest tier of any
 changed file wins, and whatever the tool cannot place or read is Tier 2. Reviewers are blind, are never from the author's
 model family, and pin the verified live head. The one Tier 1 seat on code, math or tooling is Opus or Astra, whichever did not
@@ -291,13 +294,14 @@ build it (R603). Neon reviews visuals, UI look and docs.
 |---|---|---|---|
 | 0A | Up to 150 changed lines, all of it documents, or story text proved to change words only | No review seat. The machine gate, green `All checks` and no hold, then the Board merges | 6 |
 | 0B | Up to 150 changed lines of tests, one constant or a linter | One light blind pass that trusts the green hosted checks | 6 |
-| 1 | Isolated screens, effects, sound, render, world or tools, up to 300 added source lines | The R600 pre-audit, then one focused blind review, by Opus or Astra for code | 6 |
-| 2 | Rules, saves, shared game state, CI and merge gates, any deleted file, more than 300 added source lines, or anything unplaced | The R600 pre-audit, a differential or property test in the PR before round 1, and two blind reviewers from two model families, with Opus or Astra always one of them | 3 |
+| 1 | Isolated screens, effects, sound, render, world or tools, up to 1000 added source lines (warn above 500) | The R600 pre-audit, then one focused blind review, by Opus or Astra for code | 6 |
+| 2 | Rules, saves, shared game state, CI and merge gates, deleted files inside those high-risk paths, more than 1000 added source lines, or anything unplaced | The R600 pre-audit, a differential or property test in the PR before round 1, and two blind reviewers from two model families, with Opus or Astra always one of them | 3 |
 
 - **By hand the tier only goes up.** The builder or the Board raises it for battle input, a state machine or code that deletes
   files when the tool reads it lower. Nobody lowers it.
-- **Safety sample.** A Tier 1 PR whose issue number divides by 10 gets a second blind seat, and the tool prints it. Why: it
-  shows what a single seat misses.
+- **Deletions outside high-risk paths.** Deleting a file outside rules, campaign, saves, shared state, or CI/merge gates
+  (`godot/rules/`, `godot/campaign/`, saves, `tools/ci/`, `.github/workflows/`, `tools/pc/review_verdict.js`) keeps its normal
+  path tier instead of forcing Tier 2. There is no arbitrary `issue % 10 === 0` random 10% Tier-2 escalation.
 - **Convergent re-review.** After round 1 only a reviewer who said `FIX FIRST` checks the fixes in between. A reviewer who
   passed looks once more, at the final head. Every `CODE PASS` the tier asks for must be on that head before the merge.
 - **The differential or property test** runs many random or generated sequences of actions, not one frozen example. It
@@ -322,10 +326,9 @@ the work listed in 3.13.
 - **R2 Scope Freeze.** After round 2 only blockers hold the merge, and the scope is closed. From round 3 on a `FIX FIRST` names
   an earlier blocker that is still there, a fault the fixes brought in, or a new blocker that ordinary steps reach here and
   not on main. Everything else goes to a follow-up issue.
-- **R3 Split-First Chair Gate.** A PR that still fails at round 3 stops for the Board Chair. The Chair splits it by default: what
-  passed lands, and the rest becomes its own issue. If it cannot be split, the Chair names the one root cause as an invariant,
-  with a differential or property fuzzer that proves it. Round 4 starts only after one of the two.
-  `pr_preflight.js` enforces the gate from round 3.
+- **R3 Split-First Chair guidance (issue 5347).** From round 3 on, `pr_preflight.js` reports the review round count as
+  informational telemetry without hard auto-blocking, so the Board Chair decides when to split or re-brief without ritual
+  `action=clear` comments on every fix push. Explicit `<!-- vs-chair action=hold ... -->` holds remain strictly enforced.
 
 Why: seven long PRs took half of all the time PRs were open (PIPELINE-ACCEL-LOCK-1, issue 4366). Set: Ryan.
 
@@ -362,9 +365,10 @@ rerunning it, and replace brittle snapshots and magic seed numbers with the rule
 Linux, so a change under `tools/pc/` runs them on Windows before the push. Local Godot checks share imports in
 `slots\shared_godot`. Set: Ryan (DESK-4 and DESK-5-LOCK, issue 4366).
 
-**Machine gate before reviewers (R594).** Before sending blind reviewers to a PR, or to a new head of one, the Board runs
+**Machine gate before reviewers (R594, issue 5347).** Before sending blind reviewers to a PR, or to a new head of one, the Board runs
 `node tools/ci/pr_preflight.js --pr N`. It checks the head, a clean merge, the PR body (marker on line 1, no em or en dashes,
-no closing words), the 300 line cap, the diff against "Deliver to", review rounds (the Chair gate) and green checks. While
+no closing words), the 1000 line cap (warning above 500), the diff against "Deliver to", review rounds (informational telemetry
+plus any explicit Chair hold) and green checks. While
 hosted checks run with no failure, a green `tools/ci/pre_push_lint.js` at the same head is enough. A failed row goes back to the builder and uses up no review round.
 Passing the gate is not a review.
 
@@ -426,15 +430,10 @@ Three tools write their own line (R603): `pr_preflight.js` when it fails, `run_l
 import donor, and `review_verdict.js` when a Chair gate, a refused batch or a refused self-approval stops it. No agent repeats
 those. `VS_NO_FRICTION_LOG=1` turns them off, and every test sets that or a log file of its own.
 
-**Review-debt brake (R603).** The probe prints `review_debt`, the blind review seats that open PRs still wait for. Drafts, red or
-rework PRs, PRs held at the Chair gate and PRs labelled `ryan` or `blocked` do not count. The Board applies the brake:
-- **16 or more:** start no new Tier 2 job. The probe raises `REVIEW_DEBT`.
-- **20 or more:** start no new job of any tier.
-- **10 or fewer:** start jobs again. Between 11 and 15 a running brake holds, and the digest says so.
-
-The brake stops new build jobs only. Reviews, fixes and merges go on, because they pay the debt down.
-
-Why: builders made PRs faster than the reviewers could read them. Set: Ryan (SWARM-10OF10-LOCK-1, issue 4841).
+**Review-debt per-family queue warning (R603, updated by issue 5347).** The probe prints `review_debt`, the blind review seats
+that open PRs still wait for. Drafts, red or rework PRs, PRs held by the Chair and PRs labelled `ryan` or `blocked` do not
+count. Instead of a global launch freeze across all tracks, treat elevated `review_debt` as a per-family queue warning: check
+which reviewer family queue is backed up, prioritize clearing those reviews and merges, and keep unaffected tracks moving.
 
 **Game work first (R535).** Lanes go to roadmap game work. Runner and tooling jobs run only when something is actually broken.
 
