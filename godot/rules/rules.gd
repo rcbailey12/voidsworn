@@ -273,7 +273,6 @@ func pick(a: Array) -> Variant:
 func clamp_(v, a, b) -> Variant: return max(a, min(b, v))
 func new_id() -> String:
 	var id = "x0" + str(UID); UID += 1; return id
-func log_(_m = null, _k = null) -> void: pass   # battle log text: presentation, not compared
 
 # ======================= data.js =======================
 func wName(fac, id) -> Variant:
@@ -675,10 +674,6 @@ func _runFx_raw() -> Dictionary:
 func mkWeapon(id, arc, fx) -> Dictionary:
 	return Derive.mk_weapon(id, arc, fx, WPN)
 # issue 1653 Heavy Breach Lockers: -1 speed, never below 2 (a ship already at 2 or less keeps its speed)
-# Issue 4049 Package 4A: each eaten core grows its own mutation into every Chorus ship (TB.CORE_EAT_FX), in place of the one +10%
-# carapace (TB.CORE_EAT_HULL, kept for a core with no row). Canonical implementation in godot/rules/derive.gd (issue 4099).
-func coreEatFx(ship: Dictionary) -> Array:
-	return Derive.core_eat_fx(RUN, ship, HULLS, FACTIONS, TB)
 # The second flagship raises the chosen protocol once. These riders use the same
 # capped combat effects in the campaign preview and in battle.
 const KEYSTONE_II := {
@@ -1569,12 +1564,6 @@ func flush_deferred() -> void:
 		var c: Callable = deferred.pop_front(); c.call()
 
 # ======================= movement =======================
-func passable(u, q, r, occ) -> bool:
-	if not onBoard(q, r): return false
-	if blocks(terr(q, r)): return false
-	var o = occ.get(hkey(q, r))
-	if o != null and o["side"] != u["side"] and not jt(u.get("isSq")): return false
-	return true
 func moveRules(u) -> Dictionary: # the same values as the game's fresh object; callers only read it
 	var k = "sq" if (u != null and jt(u.get("isSq"))) else (String(u["fac"]) if u != null else "")
 	var c = _mr.get(k)
@@ -1590,11 +1579,6 @@ func canEnd(u, q, r, occ) -> bool:
 	if not onBoard(q, r) or blocks(terr(q, r)): return false
 	var o = occ.get(hkey(q, r))
 	return o == null or is_same(o, u) or (u.get("id") != null and o.get("id") == u.get("id"))
-func _bowOpen(u, q, r, f, occ) -> bool:   # R497: the bow hex may cross a friendly ship mid-move, never terrain, the board edge or an enemy (wings included)
-	var d = DIRS[posmod(int(f), 6)]; var bq = float(q) + d[0]; var br = float(r) + d[1]
-	if not onBoard(bq, br) or blocks(terr(bq, br)): return false
-	var o = occ.get(hkey(bq, br))
-	return o == null or is_same(o, u) or o["side"] == u["side"]
 func _sk(s) -> String:
 	var base = hkey(s.q, s.r) + "," + str(int(s.f)) + "," + str(int(s.t))
 	if s.get("passed") != null:
@@ -1779,7 +1763,7 @@ enum ReachHex {
 	SHUT = 4,    # any other blocking terrain
 	FOE = 8,     # held by the other side
 	ALLY = 16,   # held by another friendly ship (wings do not count)
-	BOW = 32,    # a two-hex ship's bow may pass through (_bowOpen)
+	BOW = 32,    # a two-hex ship's bow may pass through
 	FREE = 64,   # the ship may stop here (canEnd, footFits)
 }
 func _reach_hex(u, q, r, occ: Dictionary) -> int:
@@ -5796,10 +5780,6 @@ func treeSecondKnife(real, wi: int = -1) -> bool:
 func treeInEnemyRear(u) -> bool:
 	for t in alive("enemy"):
 		if not jt(t.get("isSq")) and shieldQuad(t, u) == 2: return true
-	return false
-func treeInEnemyFront(u) -> bool:
-	for t in alive("enemy"):
-		if not jt(t.get("isSq")) and inArc(t, u, "F"): return true
 	return false
 func treeRearApproach(u) -> Variant:
 	var best = null; var bd = 1e9

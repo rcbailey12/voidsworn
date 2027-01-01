@@ -1284,11 +1284,6 @@ func boon_fx(id, m: float) -> Dictionary:
 	return Derive.boon_fx(id, m)
 func fleetFxList() -> Array:
 	return Derive.fleet_fx_list(RUN, RELICS, ADMIRALS, MASTERY_I_FX, BOONS, RARITY)
-# Issue 1650 (R404) Mastery I: from capstone mastery I the admiral's doctrine bonus is the authored row in MASTERY_I_FX
-func runCapMastery() -> int:
-	return Derive.cap_mastery(RUN)
-func admiralFx(id) -> Variant:
-	return Derive.admiral_fx(RUN, ADMIRALS, MASTERY_I_FX, id)
 func _draw_patrons(kit: Dictionary) -> Array:
 	var fit := {}
 	for p in PATRONS: fit[p] = 0
@@ -2604,10 +2599,6 @@ func coreEatPrompt(cores: Array) -> String:
 	if cores.any(func(p): return favourTier(p) < synced):
 		return "We can eat one unsynced Core. Every bio-ship changes, and we lose its protocols for this run."
 	return "We can eat one held Core for this run. Every bio-ship changes, its protocols are lost, and earned sync stays."
-# Issue 4049 Package 4A: each core eaten grows its own mutation (CORE_EAT_FX, the same table rules.gd derives from), in place of
-# the one +10% carapace every core gave. A core with no row keeps that old growth (CORE_EAT_HULL). Twin: rules.gd coreEatFx.
-func coreEatFx(ship: Dictionary) -> Array:
-	return Derive.core_eat_fx(RUN, ship, HULLS, FACTIONS, TB)
 # the mutation in words for the Eat a core choice and the run notes: "Bone plating: Every bio-ship +10% carapace and +5% armor."
 func coreEatText(p) -> String:
 	var row = TB.CORE_EAT_FX.get(p)
@@ -6956,14 +6947,3 @@ func stub_resolve(o: String) -> void:
 	for u in P:
 		for w in u["weapons"]: B["usage"]["kind"][w["k"]] = float(z0(B["usage"]["kind"].get(w["k"]))) + 1
 	B["over"] = "loss" if loss else "win"
-
-# The browser's "Copy report for Claude" (campaign3d.js copyReport): settings, the run in short and the last 200 run-log events,
-# as one JSON text for the game shell to put on the clipboard. battle: the battle shell's own summary, or null.
-func report_text(build_id: String = "godot", battle = null) -> String:
-	var run = null
-	if RUN != null:
-		var fl = []
-		for s in RUN["fleet"]: fl.append(str(s["tpl"]) + ":" + numstr(s["hp"]))
-		run = {"fac": RUN["fac"], "admiral": RUN["admiral"], "sector": RUN["sector"], "fleet": fl}
-	return JSON.stringify({"build": build_id, "at": Time.get_datetime_string_from_system(true), "os": OS.get_name(), "opts": META.get("opts"), "run": run, "battle": battle,
-		"events": tel_log.slice(max(0, tel_log.size() - 200))})

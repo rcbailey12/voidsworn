@@ -433,10 +433,6 @@ func _process(dt: float) -> void:
 
 # ---------------------------------------------------------------- settings (the game's options menu)
 
-func _dialog_box() -> StyleBox:
-	return Kit.sheet_box(k)
-
-
 # The settings, in four sections on two columns so the whole panel fits the window at every UI scale without scrolling
 # (Larger at 1080 leaves 831 design pixels; issue 1217). Every control sits in one right-hand column of one width; long
 # names wrap. Esc, Back or Done saves and closes. Changing the UI scale rebuilds the panel and keeps focus on that row.

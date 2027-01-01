@@ -10173,10 +10173,6 @@ func _end_ship(how: String) -> void:
 	sfx.play("ui_confirm")
 
 
-func _end_activation() -> void:
-	_end_ship("button")
-
-
 # A ship cannot be ended in its first half second: that press was a double tap or a double click meant for the ship before it.
 func _just_handed() -> bool:
 	return Time.get_ticks_msec() / 1000.0 - handed_t <= 0.5

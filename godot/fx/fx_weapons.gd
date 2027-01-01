@@ -283,8 +283,8 @@ static func _patch_sample(hull: HULL, patch: PackedInt32Array, hint: Vector3, sk
 	return {"p": points[best], "n": hull.sn[best]} if best >= 0 else {}
 
 
-# Comparison switch is fixed for the process.
-static var _old_casing := OS.get_environment("VS_1379_OLD") == "1"
+# Comparison switch for bench and weapon layer checks.
+static var _old_casing := false
 static var _warned_looks := {}   # not GPU: weapon kinds and ids already reported
 
 
