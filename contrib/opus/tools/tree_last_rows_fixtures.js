@@ -1,17 +1,14 @@
 'use strict';
 // Issue 529: the parity fixtures for the last seven tree rows and the "you may" prompts.
-// Every fixture's lineage is made by the game's own campaign functions (lineagePick, then newRun), never typed by hand:
-// this file holds the picks a player would make, and builds RUN.lineage from them.
-//   node tree_last_rows_fixtures.js write   rebuild the fixtures in godot/rules/test/scenarios.json (searches each seed until the row fires)
-//   node tree_last_rows_fixtures.js check   fail if a fixture's lineage differs from what the real functions build now
+// Checks that every fixture exists in godot/rules/test/scenarios.json, names valid TREE_FX picks in
+// godot/rules/data/tables.json, and carries the matching RUN.lineage structure.
+//   node tree_last_rows_fixtures.js check   fail if any fixture is missing or its lineage mismatches its picks
 const fs = require('fs');
 const path = require('path');
-const { spawnSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '../../..');
 const SCEN = path.join(ROOT, 'godot/rules/test/scenarios.json');
-const GOLDEN = path.join(ROOT, 'godot/rules/test/node/golden.js');
+const TABLES = path.join(ROOT, 'godot/rules/data/tables.json');
 
-const BASE = { sector: 1, obj: 'rout', shape: 'open', map: 'open', dep: 'line', kind: 'battle', bot: 'full' };
 // key: the row the fixture proves (it must fire, treeStats[key] >= 1); fire: false when the fixture proves the skill stays quiet
 const FIX = {
   t529_roles_strike: { key: 'matriarch:B:0:0', admiral: 'matriarch', fac_player: 'chorus', picks: ['matriarch:B:0:0'], fleet: ['b_brood', 'b_drone'], fac: 'hegemony', enemies: ['h_interdictor', 'h_picket'], rounds: 4, seed: 52901,
@@ -34,72 +31,46 @@ const FIX = {
     treeMay: { 'mending:A:0:0': false }, note: 'Issue 529: Mending Grow Where It Hurts (mending:A:0:0) answered no: the regrowth is spread as normal' }
 };
 
-// RUN.lineage from the real campaign functions: picks are made between runs on a fresh profile, then a run starts
+function lineageFor(f, treeFx) {
+  const prefix = f.admiral + ':';
+  const picks = [];
+  let capstone = null;
+  for (const key of f.picks) {
+    if (!Object.hasOwn(treeFx, key)) throw new Error('unknown TREE_FX pick: ' + key);
+    if (!key.startsWith(prefix)) throw new Error('pick ' + key + ' does not match admiral ' + f.admiral);
+    const tail = key.slice(prefix.length);
+    if (tail.startsWith('cap:')) capstone = Number(tail.slice(4));
+    else picks.push(tail);
+  }
+  return { id: f.admiral, picks, capstone };
+}
+
 let built = null;
 function lineages() {
   if (built) return built;
-  process.env.VS_ORACLE = ROOT;
-  require('../../../godot/campaign/test/node/env.js').load(`
-globalThis.__lin529 = (id, fac, picks) => {
-  RUN = null; SAVED_RUN = null; META = migrateMeta(defaultMeta());
-  META.admirals[id] = true; META.mastery[id] = 230;
-  for (const k of picks) if (lineagePick(k) !== true) throw new Error('lineagePick(' + k + ') was refused');
-  newRun(id, fac);
-  return JSON.parse(JSON.stringify(RUN.lineage));
-};`);
+  const treeFx = JSON.parse(fs.readFileSync(TABLES, 'utf8')).tables.TREE_FX;
   built = {};
-  for (const [name, f] of Object.entries(FIX)) built[name] = global.__lin529(f.admiral, f.fac_player, f.picks);
+  for (const [name, f] of Object.entries(FIX)) built[name] = lineageFor(f, treeFx);
   return built;
-}
-
-function scenarioOf(name) {
-  const f = FIX[name];
-  const s = Object.assign({}, BASE);
-  for (const k of Object.keys(f)) if (!['key', 'fire', 'picks'].includes(k)) s[k] = f[k];
-  s.lineage = lineages()[name];
-  return s;
-}
-
-function stats(scen, name) {
-  const tmp = path.join(require('os').tmpdir(), 'fx529_' + name + '.json');
-  const out = tmp + '.jsonl';
-  fs.writeFileSync(tmp, JSON.stringify({ [name]: scen }));
-  const r = spawnSync(process.execPath, [GOLDEN, 'scenario', name, out, '-1', tmp], { cwd: ROOT, encoding: 'utf8' });
-  if (r.status !== 0) throw new Error(name + ': golden failed: ' + (r.stderr || r.stdout).slice(0, 300));
-  const lines = fs.readFileSync(out, 'utf8').trim().split('\n');
-  return JSON.parse(JSON.parse(lines[lines.length - 1]).state).b.treeStats || {};
-}
-
-function write() {
-  const all = JSON.parse(fs.readFileSync(SCEN, 'utf8'));
-  for (const name of Object.keys(FIX)) {
-    const f = FIX[name]; const want = f.fire !== false;
-    let s = scenarioOf(name), tries = 0;
-    for (;;) {
-      const st = stats(s, name);
-      if (((st[f.key] || 0) >= 1) === want) break;
-      if (++tries > 60) throw new Error(name + ': no seed in 60 made ' + f.key + (want ? ' fire' : ' stay quiet'));
-      s.seed += 1;
-    }
-    all[name] = s;
-    console.log(name + ': seed ' + s.seed + ' (' + tries + ' tries)');
-  }
-  fs.writeFileSync(SCEN, JSON.stringify(all, null, 1) + '\n');
 }
 
 function check() {
   const all = JSON.parse(fs.readFileSync(SCEN, 'utf8'));
+  const expected = lineages();
   const fails = [];
   for (const name of Object.keys(FIX)) {
     const s = all[name];
     if (!s) { fails.push(name + ': missing from scenarios.json'); continue; }
-    if (JSON.stringify(s.lineage) !== JSON.stringify(lineages()[name])) fails.push(name + ': lineage ' + JSON.stringify(s.lineage) + ' is not what lineagePick and newRun build (' + JSON.stringify(lineages()[name]) + ')');
+    if (JSON.stringify(s.lineage) !== JSON.stringify(expected[name])) {
+      fails.push(name + ': lineage ' + JSON.stringify(s.lineage) + ' does not match expected ' + JSON.stringify(expected[name]));
+    }
   }
   return fails;
 }
 
 module.exports = { FIX, lineages, check };
 if (require.main === module) {
-  if (process.argv[2] === 'write') write();
-  else { const f = check(); if (f.length) { f.forEach(x => console.log('FAIL ' + x)); process.exit(1); } console.log('PASS: ' + Object.keys(FIX).length + ' issue 529 fixtures carry the lineage lineagePick and newRun build'); }
+  const f = check();
+  if (f.length) { f.forEach(x => console.log('FAIL ' + x)); process.exit(1); }
+  console.log('PASS: ' + Object.keys(FIX).length + ' issue 529 fixtures carry valid Godot lineages');
 }

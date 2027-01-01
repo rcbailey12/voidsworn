@@ -146,7 +146,7 @@ try {
       'guard.test.cjs', 'naming_lint_game', ...bookkeepingRows]],
     ['phase0 kit plumbing', 'tools/blender/kits/shared/shard_pack.py', [...pcRows, ...windowsRows, ...whereRows, ...slotRows, ...ciRows,
       ...hullDecimateRows, ...vfxRows, 'guard.test.cjs', 'naming_lint_game', ...bookkeepingRows]],
-    ['browser rules', 'battle.js', [...tools, ...bookkeepingRows]],
+    ['rename map', 'contrib/opus/compute/rename_map_final.md', [...tools, ...bookkeepingRows]],
     // Issue 4735: a linter or helper in tools/ci/ runs its own readers. The CI core still runs every live row.
     ['CI linter only', 'tools/ci/ui_voice_lint.js', [...tools, 'naming_lint_game', ...bookkeepingRows]],
     ['CI date helper', 'tools/ci/date_near.js', [...tools.filter(row => row !== 'where_ryan_plays_tests'), 'naming_lint_game', 'retired_names_lint']],

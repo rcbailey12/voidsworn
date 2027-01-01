@@ -1,8 +1,6 @@
 'use strict';
-// Issue 238, S8 and S9: report only. Read every gun cue in the two sound tables and test S8's defer rule, then run the
-// salvo arithmetic the way the playable build's scheduler runs it and count how many voices of the largest legal salvo
-// actually start. S9 is the measured defect this proves: gun_sq's 0.08 s defer is 1.6 gaps, and several cues' defers
-// cannot cover their own voice cap. Nothing is changed here; the report says where the defect still sits.
+// Issue 238, S8: report only. Read every gun cue in godot/audio/cues.json and test S8's defer rule, then run the
+// salvo arithmetic the scheduler uses and count how many voices of the largest legal salvo actually start.
 //
 //   node contrib/opus/tools/sound_defer_report.js [--out FILE.json]
 //
@@ -16,35 +14,16 @@ const ROOT = path.resolve(__dirname, '../../..');
 
 function read(name) { return fs.readFileSync(path.join(ROOT, name), 'utf8'); }
 
-// sfx.js stores the table as a JS object literal; take the numbers out of each gun cue's text. A cue's text runs from
-// its key to the next top-level cue key (two spaces, name, colon, brace).
-function jsCues() {
-  const src = read('sfx.js');
-  const start = src.indexOf('SFX.CUES={');
-  if (start < 0) throw Error('sfx.js: SFX.CUES not found');
-  const end = src.indexOf('\n};', start);
-  const block = src.slice(start, end < 0 ? src.length : end);
-  const re = /^  (gun_[a-z_]+):\{/gm;
-  const marks = [];
-  let m;
-  while ((m = re.exec(block))) marks.push({ name: m[1], at: m.index });
-  const out = {};
-  for (let i = 0; i < marks.length; i++) {
-    const text = block.slice(marks[i].at, i + 1 < marks.length ? marks[i + 1].at : block.length);
-    const num = k => { const x = new RegExp('(?:^|[,\\s])' + k + ':(-?(?:\\d+(?:\\.\\d+)?|\\.\\d+))').exec(text); return x ? Number(x[1]) : null; };
-    out[marks[i].name] = { gap: num('gap'), defer: num('defer'), max: num('max'), salvo: /salvo:'([^']*)'/.test(text) ? RegExp.$1 : null, n: num('n') };
-  }
-  return { file: 'sfx.js', cues: out };
-}
-
 function godotCues() {
   const raw = JSON.parse(read('godot/audio/cues.json'));
   const out = {};
-  for (const [k, v] of Object.entries(raw)) if (k.startsWith('gun_')) out[k] = { gap: v.gap, defer: v.defer, max: v.max, salvo: v.salvo || null, n: v.n || null };
+  for (const [k, v] of Object.entries(raw)) {
+    if (k.startsWith('gun_')) out[k] = { gap: v.gap, defer: v.defer, max: v.max, salvo: v.salvo || null, n: v.n || null };
+  }
   return { file: 'godot/audio/cues.json', cues: out };
 }
 
-// The playable scheduler (sfx.js play): a request at now when last[name] + gap is still ahead moves its start to
+// Scheduler arithmetic: a request at now when last[name] + gap is still ahead moves its start to
 // last + gap * (1 + random * 0.6), and drops the request if that start would land further than defer past now.
 // First start is now + 0.004. Run a burst of N requests at the same now, worst case (random 0) and a typical draw.
 function starts(cue, count, jitter) {
@@ -72,8 +51,10 @@ function table(which) {
     const full = defer + 1e-12 >= needed;
     const worst = starts(c, max, 0);
     const typical = starts(c, max, 0.3);
-    rows.push({ cue: name, gap, defer, max, salvo: c.salvo, ratio: gap > 0 ? +(defer / gap).toFixed(3) : null,
-      rule25, required_defer: +needed.toFixed(4), full, starts_worst: worst, starts_typical: typical, starts_wanted: max });
+    rows.push({
+      cue: name, gap, defer, max, salvo: c.salvo, ratio: gap > 0 ? +(defer / gap).toFixed(3) : null,
+      rule25, required_defer: +needed.toFixed(4), full, starts_worst: worst, starts_typical: typical, starts_wanted: max,
+    });
   }
   return rows;
 }
@@ -92,31 +73,26 @@ function main() {
     if (args[i] === '--out') out = path.resolve(args[++i]);
     else { console.error('Usage: node sound_defer_report.js [--out FILE.json]'); process.exit(1); }
   }
-  const js = jsCues(), gd = godotCues();
-  const jsRows = table(js), gdRows = table(gd);
-  const jsV = verdict(jsRows), gdV = verdict(gdRows);
+  const gd = godotCues();
+  const gdRows = table(gd);
+  const gdV = verdict(gdRows);
   const report = {
-    item: 'S8 defer validation rule, proving S9',
+    item: 'S8 defer validation rule',
     rule: 'defer >= 2.5 * gap (S8); defer >= 0.004 + (max - 1) * gap to start every voice of the largest legal salvo',
-    tables: { js: { file: js.file, rows: jsRows, verdict: jsV }, godot: { file: gd.file, rows: gdRows, verdict: gdV } },
+    tables: { godot: { file: gd.file, rows: gdRows, verdict: gdV } },
   };
   if (out) fs.writeFileSync(out, JSON.stringify(report, null, 2) + '\n');
-  console.log('S8/S9 defer report: ' + js.file + ' and ' + gd.file);
-  for (const [label, t] of [['sfx.js', report.tables.js], ['godot/audio/cues.json', report.tables.godot]]) {
-    console.log('  ' + label);
-    for (const r of t.rows) {
-      const flags = [!r.rule25 ? 'S8-RULE-FAILED' : '', !r.full ? 'FULL-SALVO-DROPS' : ''].filter(Boolean).join(', ');
-      console.log(`    ${r.cue} gap=${r.gap} defer=${r.defer} max=${r.max} ratio=${r.ratio} starts_worst=${r.starts_worst}/${r.starts_wanted} starts_typical=${r.starts_typical}/${r.starts_wanted}${flags ? '  ' + flags : ''}`);
-    }
-    console.log(`    S8 rule failed: ${t.verdict.fail25.length ? t.verdict.fail25.join(', ') : 'none'}`);
-    console.log(`    largest salvo drops voices: ${t.verdict.dropWorst.length ? t.verdict.dropWorst.join('; ') : 'none'}`);
+  console.log('S8 defer report: ' + gd.file);
+  for (const r of gdRows) {
+    const flags = [!r.rule25 ? 'S8-RULE-FAILED' : '', !r.full ? 'FULL-SALVO-DROPS' : ''].filter(Boolean).join(', ');
+    console.log(`  ${r.cue} gap=${r.gap} defer=${r.defer} max=${r.max} ratio=${r.ratio} starts_worst=${r.starts_worst}/${r.starts_wanted} starts_typical=${r.starts_typical}/${r.starts_wanted}${flags ? '  ' + flags : ''}`);
   }
-  const jsDefect = jsV.fail25.length > 0 || jsV.dropWorst.length > 0;
+  console.log(`  S8 rule failed: ${gdV.fail25.length ? gdV.fail25.join(', ') : 'none'}`);
+  console.log(`  largest salvo drops voices: ${gdV.dropWorst.length ? gdV.dropWorst.join('; ') : 'none'}`);
   const gdDefect = gdV.fail25.length > 0 || gdV.dropWorst.length > 0;
-  console.log('S9 in ' + js.file + ': ' + (jsDefect ? 'CONFIRMED (defect still present in the playable JS oracle)' : 'not reproduced'));
-  console.log('S9 in ' + gd.file + ': ' + (gdDefect ? 'CONFIRMED' : 'not reproduced (fix already present in the port)'));
-  console.log('PASS: report only, S8/S9 tests ran against both tables');
+  console.log('S9 in ' + gd.file + ': ' + (gdDefect ? 'CONFIRMED' : 'not reproduced (fix present in Godot)'));
+  console.log('PASS: report only, S8 tests ran against ' + gd.file);
 }
 
 if (require.main === module) main();
-module.exports = { jsCues, godotCues, table, verdict };
+module.exports = { godotCues, table, verdict };

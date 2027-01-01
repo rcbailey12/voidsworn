@@ -1,9 +1,4 @@
 {
-  "data.js": [
-    "Colossus",
-    "Matriarch",
-    "Chosen"
-  ],
   "campaign_tables.json": [
     "Colossus",
     "Matriarch",
