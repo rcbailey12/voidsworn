@@ -48,6 +48,12 @@ class Bare extends Battle:
 	func _frame_planning() -> void:
 		pass
 
+	func _on_hover(_p: Vector2) -> void:
+		pass
+
+	func _ray_hex(_p: Vector2, _plate_hover := false) -> Vector2i:
+		return hover
+
 	func _play_log_out(_res: String) -> void:
 		pass
 
@@ -198,11 +204,13 @@ func _start_undo_playback(b: Bare) -> bool:
 
 
 func _run() -> void:
+	root.size = Vector2i(1920, 1080)
 	KeyBindings.reset_all()
 	await _test_valid_reversible_replays()
 	await _test_stale_window_drops()
 	await _test_invalidated_drops()
 	await _test_irreversible_exclusions_and_cancel()
+	await _test_double_click_across_reopen_safety()
 	KeyBindings.reset_all()
 	print("reversible input buffer check: ", "PASS" if failures == 0 else "FAIL (%d)" % failures)
 	quit(1 if failures > 0 else 0)
@@ -631,3 +639,106 @@ func _test_irreversible_exclusions_and_cancel() -> void:
 	_free_bare(b_dbl)
 
 	_item("D", "irreversible inputs, kill-skip, and Escape/cancel are NEVER buffered and immediately clear pending buffer")
+
+
+# ---------------------------------------------------------------- E. Double-click across reopen & camera drag safety
+
+func _lmb(pressed: bool, pos := Vector2(960.0, 540.0), dbl := false) -> InputEventMouseButton:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = pressed
+	e.position = pos
+	e.global_position = pos
+	e.double_click = dbl
+	return e
+
+
+func _send_mouse(b: Bare, e: InputEvent) -> void:
+	b._input(e)
+	b._unhandled_input(e)
+
+
+func _test_double_click_across_reopen_safety() -> void:
+	# 1. Exact Astra PR #5373 blocker: Click 1 down+up while busy buffers move_preview; Click 2 down
+	# while busy; playback finishes and _replay_rev_buffer creates plan_k; Click 2 up without dragging
+	# MUST NOT confirm api.move. Fresh Click 3 down+up after preview creation confirms normally.
+	var b := _bare()
+	_check(_start_one_hex_move(b), "cross-reopen fixture starts move playback")
+	var dst := _find_post_move_hex(b)
+	_check(dst.x != 99999, "cross-reopen fixture finds legal post-move hex")
+	var dk: String = b.board.key(dst.x, dst.y)
+	var cmds := b.cmd_calls
+	b.hover = dst
+	b.now_ms = 5000
+	# Click 1 press + release while busy -> buffers move_preview
+	_send_mouse(b, _lmb(true))
+	_send_mouse(b, _lmb(false))
+	_check(str(b._rev_buffer.get("rev_kind", "")) == "move_preview" and b.plan == null and b.cmd_calls == cmds,
+		"Click 1 while busy buffers move_preview without acting")
+	# Click 2 press down while STILL busy
+	b.now_ms = 5100
+	_send_mouse(b, _lmb(true, Vector2(960.0, 540.0), true))
+	_check(b._board_press and b._board_press_busy, "Click 2 down while busy records busy board press")
+	# Playback finishes -> _replay_rev_buffer creates move preview
+	b.now_ms = 5200
+	await _finish_playback(b)
+	_check(not b.busy and b.plan != null and b.plan_k == dk and b.cmd_calls == cmds and b._rev_buffer.is_empty(),
+		"reopen replays move_preview cleanly before Click 2 release")
+	# Click 2 release right after control returns (no drag) -> MUST NOT confirm!
+	_send_mouse(b, _lmb(false))
+	_check(not b.busy and b.cmd_calls == cmds and b.plan != null and b.plan_k == dk,
+		"Click 2 release from pre-reopen press does NOT commit api.move (cmds %d vs %d)" % [b.cmd_calls, cmds])
+	# Fresh Click 3 press + release AFTER preview exists -> normal click-to-confirm works cleanly
+	_send_mouse(b, _lmb(true))
+	_send_mouse(b, _lmb(false))
+	_check(b.cmd_calls == cmds + 1 and b.busy,
+		"fresh Click 3 press+release on preview confirms move normally (cmds %d vs %d)" % [b.cmd_calls, cmds + 1])
+	await _finish_playback(b)
+	_free_bare(b)
+
+	# 2. Busy press down on an already-planned hex released after reopen MUST NOT confirm
+	var b_pre := _bare()
+	var h1 := Vector2i(99999, 99999)
+	for st in b_pre.api.reach(b_pre.sel):
+		var c := Vector2i(int(st.q), int(st.r))
+		if b_pre.board.key(c.x, c.y) != b_pre._own_hex() and b_pre._unit_at(c.x, c.y).is_empty():
+			h1 = c
+			break
+	_check(h1.x != 99999, "pre-planned busy press fixture finds hex")
+	var k1: String = b_pre.board.key(h1.x, h1.y)
+	b_pre.hover = h1
+	_send_mouse(b_pre, _lmb(true))
+	_send_mouse(b_pre, _lmb(false))
+	_check(b_pre.plan != null and b_pre.plan_k == k1, "initial fresh click plans hex")
+	var pre_cmds := b_pre.cmd_calls
+	b_pre.busy = true
+	_send_mouse(b_pre, _lmb(true))
+	b_pre.busy = false
+	_send_mouse(b_pre, _lmb(false))
+	_check(b_pre.cmd_calls == pre_cmds and b_pre.plan != null and b_pre.plan_k == k1,
+		"press started while busy on already-planned hex never confirms on reopen release")
+	_free_bare(b_pre)
+
+	# 3. Camera drag started during busy across reopen releases cleanly without sticking or committing
+	var b_drag := _bare()
+	_check(_start_one_hex_move(b_drag), "camera drag fixture starts move playback")
+	var d_hex := _find_post_move_hex(b_drag)
+	var d_cmds := b_drag.cmd_calls
+	b_drag.hover = d_hex
+	b_drag.now_ms = 6000
+	_send_mouse(b_drag, _lmb(true, Vector2(960.0, 540.0)))
+	_send_mouse(b_drag, _lmb(false, Vector2(960.0, 540.0)))
+	_send_mouse(b_drag, _lmb(true, Vector2(960.0, 540.0)))
+	b_drag.now_ms = 6150
+	await _finish_playback(b_drag)
+	var drag_motion := InputEventMouseMotion.new()
+	drag_motion.position = Vector2(1200.0, 540.0)
+	drag_motion.relative = Vector2(240.0, 0.0)
+	drag_motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	_send_mouse(b_drag, drag_motion)
+	_send_mouse(b_drag, _lmb(false, Vector2(1200.0, 540.0)))
+	_check(not b_drag.cam._left_down and not b_drag._board_press and b_drag.cmd_calls == d_cmds,
+		"camera drag started during playback across reopen releases cleanly without committing")
+	_free_bare(b_drag)
+
+	_item("E", "cross-reopen double-click never confirms from a pre-preview/busy press; fresh click confirms; camera drag stays clean")

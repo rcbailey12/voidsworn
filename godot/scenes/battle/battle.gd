@@ -8959,6 +8959,7 @@ func _replay_rev_buffer(g: int) -> void:
 			_plan_step()
 			plan = _hover_state(hk)
 			plan_k = hk
+			_plan_press_gen += 1
 			if atk != null:
 				if _pinned_uid == target:
 					_pinned_uid = ""
@@ -9502,6 +9503,10 @@ func _unit_at(q: int, r: int) -> Dictionary:
 
 var _board_press := false
 var _board_release := false
+var _board_press_busy := false
+var _plan_press_gen := 0
+var _board_press_plan_gen := -1
+var _click_from_pre_plan_press := false
 var _kill_pan_press: InputEventMouseButton
 var _kill_panning := false
 var _rmb_press := false
@@ -9517,6 +9522,9 @@ func _cancel_gesture() -> void:
 	_kill_panning = false
 	_board_press = false
 	_board_release = false
+	_board_press_busy = false
+	_board_press_plan_gen = -1
+	_click_from_pre_plan_press = false
 	_rmb_press = false
 	_rmb_max_drag = 0.0
 	if is_instance_valid(cam) and cam is CamRig:
@@ -9712,8 +9720,11 @@ func _input(e: InputEvent) -> void:
 		# A pan that began on a skip also needs its release, but never had a board press.
 		var dragged: bool = not e.pressed and (_board_press or _kill_panning) and cam.handle_input(e)
 		_board_release = not e.pressed and _board_press and not dragged
+		_click_from_pre_plan_press = _board_release and (_board_press_busy or _board_press_plan_gen != _plan_press_gen)
 		_kill_panning = false
 		_board_press = false
+		_board_press_busy = false
+		_board_press_plan_gen = -1
 
 
 static func _is_escape_key(e: InputEvent) -> bool:
@@ -9757,11 +9768,14 @@ func _unhandled_input(e: InputEvent) -> void:
 				_on_hover(e.position)
 				_on_click()
 			_board_release = false
+			_click_from_pre_plan_press = false
 			return
 		if e.pressed and hud.over_ui(e.position):
 			return
 		if e.button_index == MOUSE_BUTTON_LEFT:
 			_board_press = true
+			_board_press_busy = busy
+			_board_press_plan_gen = _plan_press_gen
 		cam.handle_input(e)
 		return
 	if e is InputEventMouseMotion:
@@ -10226,6 +10240,7 @@ func _rotate(d: int, turn = null) -> void:
 		_plan_step()
 		plan = null if rot == 0 else {"q": int(u["q"]), "r": int(u["r"]), "f": posmod(int(u["facing"]) + rot, 6), "cost": 0, "t": absi(rot), "path": [], "rot": rot}
 		plan_k = "" if rot == 0 else own
+		_plan_press_gen += 1
 		_aims_check()
 		plog.note("plans")
 		sfx.play("ui_click")
@@ -10237,6 +10252,7 @@ func _rotate(d: int, turn = null) -> void:
 		var i := maxi(0, alts.find(plan))
 		_plan_step()
 		plan = alts[posmod(i + (1 if d > 0 else -1), alts.size())]
+		_plan_press_gen += 1
 		_aims_check()
 		_press_click()
 		_refresh_ui()
@@ -10651,7 +10667,7 @@ func _on_click() -> void:
 				ok = true
 				break
 		mode = ""
-		if ok:
+		if ok and not _click_from_pre_plan_press:
 			var id := sel
 			var hx := {"q": hover.x, "r": hover.y}
 			plog.act("ability", {"ab": m})
@@ -10663,6 +10679,8 @@ func _on_click() -> void:
 		# issue 1444 & 4128: a click on the rammed ship commits the armed ram; any off-target click cancels ram and stops.
 		var rm = _ui(sel).get("ram")
 		if rm is Dictionary and not u.is_empty() and str(u["id"]) == str(rm["target"]):
+			if _click_from_pre_plan_press:
+				return
 			_ram_commit()
 			return
 		_exit_targeting_mode()
@@ -10689,6 +10707,8 @@ func _on_click() -> void:
 	if not u.is_empty() and u["side"] == "player":
 		if u["id"] == sel:
 			if plan != null and plan_k == board.key(int(u["q"]), int(u["r"])):
+				if _click_from_pre_plan_press:
+					return
 				_confirm()   # issue 1589: the ghost turned on the ship's own hex; a click on it commits, as on any planned hex
 			elif plan != null or target != "" or not aims.is_empty():
 				_cancel("click")
@@ -10728,6 +10748,8 @@ func _on_click() -> void:
 		var uid := str(u["id"])
 		if _pinned_uid == uid:
 			if _fire_ready(uid):
+				if _click_from_pre_plan_press:
+					return
 				_confirm()
 			else:
 				_close_pin_only()
@@ -10751,11 +10773,14 @@ func _on_click() -> void:
 	if not s.is_empty() and reach_map.has(hk) and _usable(s):
 		# F1: the first click plans the move (the ghost); a second click on the same hex, Enter or Move here commits it
 		if plan != null and plan_k == hk:
+			if _click_from_pre_plan_press:
+				return
 			_confirm()
 			return
 		_plan_step()
 		plan = _hover_state(hk)
 		plan_k = hk
+		_plan_press_gen += 1
 		if atk != null:
 			if _pinned_uid == target: _pinned_uid = ""; _hud_unpin_target(); _sync_pinned_inspect()
 			target = ""   # Codex on PR 1643: the Burn and fire target is no pick of the new plan
