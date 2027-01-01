@@ -591,9 +591,7 @@ func _save_state(state_path: String) -> String:
 			"phase": api.phase,
 			"queue": api._queue,
 			"hexes": api._hexes,
-			"alt": api._alt,
 			"pending_start": api._pending_start,
-			"c": [api._c_order, api._c_i, api._c_g, api._c_done],
 			"halted": api.halted,
 			"version": api.version,
 			"human_handoff": api.human_handoff,
@@ -727,13 +725,7 @@ func _load_state(state_path: String) -> String:
 		api.phase = str(bs["phase"])
 		api._queue = bs["queue"]
 		api._hexes = bs["hexes"]
-		api._alt = bool(bs["alt"])
 		api._pending_start = bs["pending_start"]
-		var cl: Array = bs["c"]
-		api._c_order = cl[0]
-		api._c_i = int(cl[1])
-		api._c_g = int(cl[2])
-		api._c_done = cl[3]
 		api.halted = str(bs["halted"])
 		api.version = int(bs["version"])
 		api.human_handoff = bool(bs["human_handoff"])
@@ -3017,12 +3009,7 @@ static func _unit_ids(group: Array) -> Array:
 static func _add_enemy_order(input: Dictionary, battle_api) -> Dictionary:
 	if str(input.get("phase", "")) != "enemy" or str(battle_api.phase) != "enemy":
 		return input
-	if ThreatPreview.Rules.jt(input["B"].get("alt")):
-		input["queue"] = _unit_ids(battle_api._queue)
-	else:
-		input["classic_order"] = _unit_ids(battle_api._c_order)
-		input["classic_index"] = int(battle_api._c_i)
-		input["classic_done"] = _unit_ids(battle_api._c_done)
+	input["queue"] = _unit_ids(battle_api._queue)
 	return input
 
 

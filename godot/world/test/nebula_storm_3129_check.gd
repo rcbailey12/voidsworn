@@ -542,7 +542,6 @@ func _check_battle_states() -> void:
 	_check(api.load_rules() == "", "rules load for battle state check")
 	var scenarios: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/test/scenarios.json"))
 	var scenario: Dictionary = scenarios["s1"].duplicate(true)
-	scenario["alt"] = false
 	scenario["enemies"] = ["h_interdictor"]
 	api.new_battle_scenario(scenario, SEED)
 	var terrain: Dictionary = api.R.B["terrain"]

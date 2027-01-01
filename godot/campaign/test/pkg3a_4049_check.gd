@@ -78,7 +78,6 @@ func _battle(S: Dictionary) -> API:
 	run["flagUid"] = run["fleet"][0]["uid"]
 	var cfg := {"kind": S.get("kind", "battle"), "fac": S.get("fac", "meridian"), "col": S.get("col", 3), "seed": int(S.get("seed", 7)), "obj": S["obj"],
 		"shape": "open", "map": "belt", "dep": "line"}
-	if S.has("alt"): cfg["alt"] = S["alt"]
 	cfg["enemies"] = S.get("enemies", ESCORTED).map(func(t): return {"tpl": t})
 	api.new_battle(run, cfg)
 	return api
@@ -637,7 +636,7 @@ func _test_logbook_s3() -> void:
 # The 0-kill stall: the fleet sits braced on the relay ring every round. Returns the relay scores and the most enemy
 # capitals seen within one hex of it.
 func _relay_stall() -> Dictionary:
-	var api := _battle({"sector": 2, "obj": "hold", "alt": false, "seed": 11, "fleet": ["cathedral", "cathedral", "penitent"],
+	var api := _battle({"sector": 2, "obj": "hold", "seed": 11, "fleet": ["cathedral", "cathedral", "penitent"],
 		"enemies": ["h_vanguard", "h_vanguard", "h_interdictor", "h_interdictor"]})
 	var R = api.R; var o = R.B["obj"]
 	var ring := []
@@ -650,11 +649,18 @@ func _relay_stall() -> Dictionary:
 	var most := 0
 	for _i in range(4):
 		if R.jt(R.B.get("over")): break
-		for u in R.caps("player"): api.order(u["id"], "brace")
-		api.end_turn()
+		var round_n: int = int(R.B["round"])
 		var guard := 0
-		while api.phase == "enemy" and not R.jt(R.B.get("over")) and guard < 120:
-			api.step(); guard += 1
+		while int(R.B["round"]) == round_n and not R.jt(R.B.get("over")) and guard < 120:
+			guard += 1
+			if api.phase == "enemy":
+				api.step()
+			else:
+				var pending: Array = api._pendingP()
+				if pending.is_empty():
+					api.end_activation()
+				elif not api.order(pending[0]["id"], "brace"):
+					api.end_activation(pending[0]["id"])
 		most = maxi(most, R.caps("enemy").filter(func(e): return R.hdist(e, o["hex"]) <= 1).size())
 	return {"score": int(o["score"]), "escore": int(o["escore"]), "near": most, "over": str(R.B.get("over"))}
 
@@ -899,77 +905,67 @@ func _test_bosses() -> void:
 			check(on.R.jt(on.R.B.get("cmdEUsed")), "item 3: the boss Command fires in round 2")
 	# a Chorus boss repair: since the Dec 17 tune it banks no temporary hull, and says nothing about one. Issue 4651: the Command
 	# event proves it ran, a whole boss shows no repair, and a hurt boss shows the hull it really gained.
-	for alt in [false, true]:
-		for lost in [0.0, 7.0]:
-			var tag := "%s, a boss repair %s" % ["alternating" if alt else "classic", "at full hull" if lost == 0.0 else "7 hull short"]
-			var api := _battle({"alt": alt, "sector": 2, "kind": "boss", "obj": "rout", "fac": "chorus", "enemies": ["b_boss", "b_drone"]})
-			var R = api.R
-			check(R.B.get("cmdENext") == null, "item 3: an undamaged Chorus fleet holds its repair")
-			R.B["round"] = 3
-			R.bossCmdTick()
-			check(R.B.get("cmdENext") == 4, "item 3: Chorus warns at the round cap")
-			R.B["round"] = 4
-			var bs = R.caps("enemy").filter(func(u): return R.jt(u.get("boss")))[0]
-			bs["hp"] = float(bs["maxHp"]) - lost
-			var log0: int = R.B["log"].size()
-			R.events_on = true; R.events.clear()   # the temporary hull lines are screen-only (flt, logShow), so watch the events
-			R.bossCmdFire()
-			var ran: bool = R.events.any(func(e): return e.get("t") == "command" and e.get("id") == "restore" and e.get("unit") == bs["id"])
-			check(ran and R.jt(R.B.get("cmdEUsed")), "item 3: %s, the Command runs" % tag)
-			var shown: Array = R.events.filter(func(e): return e.get("t") == "float" and e.get("unit") == bs["id"] and str(e.get("text", "")).ends_with(" hull")).map(func(e): return e["text"])
-			check(bs["hp"] == bs["maxHp"] and shown == ([] if lost == 0.0 else ["+7 hull"]), "item 3: %s, it shows only the hull it gained (%s)" % [tag, str(shown)])
-			var temp := float(R.z0(bs.get("tempHp")))
-			var said: bool = R.events.any(func(e): return str(e.get("text", "")).contains("temporary hull"))
-			var logged: bool = R.B["log"].slice(log0).any(func(e): return str(e.get("m", "")).contains("temporary hull"))
-			check(temp == 0.0 and not bs.has("pkg3aTempR") and not said and not logged,
-				"item 3: %s, it adds no temporary hull, with no float or log line about one (%s)" % [tag, str(temp)])
+	for lost in [0.0, 7.0]:
+		var tag := "a boss repair %s" % ("at full hull" if lost == 0.0 else "7 hull short")
+		var api := _battle({"sector": 2, "kind": "boss", "obj": "rout", "fac": "chorus", "enemies": ["b_boss", "b_drone"]})
+		var R = api.R
+		check(R.B.get("cmdENext") == null, "item 3: an undamaged Chorus fleet holds its repair")
+		R.B["round"] = 3
+		R.bossCmdTick()
+		check(R.B.get("cmdENext") == 4, "item 3: Chorus warns at the round cap")
+		R.B["round"] = 4
+		var bs = R.caps("enemy").filter(func(u): return R.jt(u.get("boss")))[0]
+		bs["hp"] = float(bs["maxHp"]) - lost
+		var log0: int = R.B["log"].size()
+		R.events_on = true; R.events.clear()   # the temporary hull lines are screen-only (flt, logShow), so watch the events
+		R.bossCmdFire()
+		var ran: bool = R.events.any(func(e): return e.get("t") == "command" and e.get("id") == "restore" and e.get("unit") == bs["id"])
+		check(ran and R.jt(R.B.get("cmdEUsed")), "item 3: %s, the Command runs" % tag)
+		var shown: Array = R.events.filter(func(e): return e.get("t") == "float" and e.get("unit") == bs["id"] and str(e.get("text", "")).ends_with(" hull")).map(func(e): return e["text"])
+		check(bs["hp"] == bs["maxHp"] and shown == ([] if lost == 0.0 else ["+7 hull"]), "item 3: %s, it shows only the hull it gained (%s)" % [tag, str(shown)])
+		var temp := float(R.z0(bs.get("tempHp")))
+		var said: bool = R.events.any(func(e): return str(e.get("text", "")).contains("temporary hull"))
+		var logged: bool = R.B["log"].slice(log0).any(func(e): return str(e.get("m", "")).contains("temporary hull"))
+		check(temp == 0.0 and not bs.has("pkg3aTempR") and not said and not logged,
+			"item 3: %s, it adds no temporary hull, with no float or log line about one (%s)" % [tag, str(temp)])
 	_test_boss_temp_hull()
 
 
-# Astra R1 finding 2, kept since the Dec 17 tune set the share to 0: a boss Command banks no temporary hull in either turn
-# mode, and a mark already on the boss (planted here at the old 12% share) still soaks hits until its side's next turn
-# starts, then fades, and never reaches round 4. The rounds run through the same calls battle_api.gd makes: alternating, the
-# round number then roundStartBoth; classic, the player's turnStart, then the enemy's, then the next round.
+# Astra R1 finding 2, kept since the Dec 17 tune set the share to 0: a boss Command banks no temporary hull,
+# and a mark already on the boss (planted here at the old 12% share) still soaks hits until its side's next turn
+# starts, then fades, and never reaches round 4. The rounds run through the same calls battle_api.gd makes:
+# the round number then roundStartBoth.
 func _test_boss_temp_hull() -> void:
 	check(Rules.PKG3A_BOSS_TEMP_HULL == 0.0, "item 3: the boss temporary hull share is 0 (%s)" % str(Rules.PKG3A_BOSS_TEMP_HULL))
-	for alt in [true, false]:
-		var api := _battle({"sector": 2, "kind": "boss", "obj": "rout", "fac": "chorus", "enemies": ["b_boss", "b_drone"], "alt": alt})
-		var R = api.R
-		var tag := "alternating turns" if alt else "classic turns"
-		var bs = R.caps("enemy").filter(func(u): return R.jt(u.get("boss")))[0]
-		R.events_on = true; R.events.clear()
-		var temp := func() -> float: return float(R.z0(bs.get("tempHp")))
-		var start_round := func(rd: int) -> void:
-			R.B["round"] = rd
-			if alt: R.roundStartBoth()
-			else: R.turnStart("player")
-		# A wounded escort earns the round 1 warning while the boss stays at full hull.
-		R.caps("enemy").filter(func(u): return not R.jt(u.get("boss")))[0].hp -= 1
-		R.bossCmdTick()
-		start_round.call(2)
-		if not alt: R.turnStart("enemy")
-		R.bossCmdFire()
-		check(R.jt(R.B.get("cmdEUsed")) and temp.call() == 0.0 and not bs.has("pkg3aTempR"), "item 3: %s, the round 2 Command banks no temporary hull and leaves no mark" % tag)
-		# a leftover mark, as the old share banked it in round 2, soaks a hit while it lasts: the rest of round 2
-		# alternating, your round 3 turn classic
-		var banked := float(JSM.jsround(float(bs["maxHp"]) * 0.12))
-		bs["tempHp"] = banked; bs["pkg3aTempR"] = 2
-		if not alt:
-			start_round.call(3)
-			check(temp.call() == banked, "item 3: %s, it still stands through your round 3 turn" % tag)
-		var w := {"k": "gun", "pierce": 1.0, "armorPierce": 1.0, "crit": -999}
-		var hp0 = bs["hp"]
-		R.applyHit(R.caps("player")[0], w, bs, 4.0, 0)
-		check(temp.call() < banked and bs["hp"] == hp0, "item 3: %s, a hit while it lasts comes off the temporary hull (%s left, hull %s)" % [tag, str(temp.call()), str(bs["hp"])])
-		# then the boss side's next turn start clears it
-		if alt: start_round.call(3)
-		else: R.turnStart("enemy")
-		var faded: bool = R.events.any(func(e): return e.get("t") == "log" and str(e.get("text", "")).contains("temporary hull fades"))
-		check(temp.call() == 0.0 and not bs.has("tempHp") and not bs.has("pkg3aTempR") and faded,
-			"item 3: %s, it fades at the boss side's round 3 turn start and says so" % tag)
-		start_round.call(4)
-		if not alt: R.turnStart("enemy")
-		check(temp.call() == 0.0 and not bs.has("tempHp"), "item 3: %s, no temporary hull in round 4" % tag)
+	var api := _battle({"sector": 2, "kind": "boss", "obj": "rout", "fac": "chorus", "enemies": ["b_boss", "b_drone"]})
+	var R = api.R
+	var tag := "alternating turns"
+	var bs = R.caps("enemy").filter(func(u): return R.jt(u.get("boss")))[0]
+	R.events_on = true; R.events.clear()
+	var temp := func() -> float: return float(R.z0(bs.get("tempHp")))
+	var start_round := func(rd: int) -> void:
+		R.B["round"] = rd
+		R.roundStartBoth()
+	# A wounded escort earns the round 1 warning while the boss stays at full hull.
+	R.caps("enemy").filter(func(u): return not R.jt(u.get("boss")))[0].hp -= 1
+	R.bossCmdTick()
+	start_round.call(2)
+	R.bossCmdFire()
+	check(R.jt(R.B.get("cmdEUsed")) and temp.call() == 0.0 and not bs.has("pkg3aTempR"), "item 3: %s, the round 2 Command banks no temporary hull and leaves no mark" % tag)
+	# a leftover mark, as the old share banked it in round 2, soaks a hit while it lasts: the rest of round 2
+	var banked := float(JSM.jsround(float(bs["maxHp"]) * 0.12))
+	bs["tempHp"] = banked; bs["pkg3aTempR"] = 2
+	var w := {"k": "gun", "pierce": 1.0, "armorPierce": 1.0, "crit": -999}
+	var hp0 = bs["hp"]
+	R.applyHit(R.caps("player")[0], w, bs, 4.0, 0)
+	check(temp.call() < banked and bs["hp"] == hp0, "item 3: %s, a hit while it lasts comes off the temporary hull (%s left, hull %s)" % [tag, str(temp.call()), str(bs["hp"])])
+	# then the boss side's next turn start clears it
+	start_round.call(3)
+	var faded: bool = R.events.any(func(e): return e.get("t") == "log" and str(e.get("text", "")).contains("temporary hull fades"))
+	check(temp.call() == 0.0 and not bs.has("tempHp") and not bs.has("pkg3aTempR") and faded,
+		"item 3: %s, it fades at the boss side's round 3 turn start and says so" % tag)
+	start_round.call(4)
+	check(temp.call() == 0.0 and not bs.has("tempHp"), "item 3: %s, no temporary hull in round 4" % tag)
 
 
 # ---------------------------------------------------------------- 4. attrition and retreat

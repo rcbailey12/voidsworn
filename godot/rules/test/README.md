@@ -65,14 +65,13 @@ There is one copy of the rules files: the repo root (`battle.js`, `data.js`, `co
    - **s1 to s5:** engagements, the Hegemony flagship, a Corsair belt fight, two 10-against-10 battles (also timing).
    - **s6 to s10:** carriers and squadrons (Scramble, launches, the flak gauntlet), a generated carrier fleet with carrier adaptation, all 36 boons, relics, aspects and heat, campaign events (reinforcements both ways, solar flare), the Standard AI, the heavy and swarm archetypes.
    - **s11 to s20:** every fight type: defend, hunt, intercept, breakthrough, relay (Standard and veteran AI), ambush, decapitation, the dead-star gravity well, and a sector 1 opener on a compact field.
-   - **s21, s22:** Classic mode (whole turns, `aiTurn`).
    - **s23:** carrier-heavy 10 against 10, the think-time worst case.
-   - **s24 to s31:** B-20 coverage and stream B steps 1 to 3 (sync fire, prism charge, the legion, the Nemesis, travelling torpedoes).
+   - **s24 to s30:** B-20 coverage and stream B steps 1 to 3 (sync fire, prism charge, the legion, the Nemesis, travelling torpedoes; s25 retired with Classic mode).
    - **s32 to s34 (Oct 26, X20 verifier):** a tidal death on the dead-star rim, a rift board (chasm and bridges), a shoals board (holes in the field).
    - **s35 to s40 (Oct 27, stream B step 4, R42 and R49):** one Nemesis fight per faction: Corsair riches and withdrawal, the Ithar duel fleet honed, the Voidsworn challenge that moves to your biggest ship, the Hegemony artillery line with campaign reinforcements, the Deathless legion that never routs, the fed Chorus. Between them they reach every battle signature (challenge, duel, line, flee_battle, reinforce) and every weakness found in battle (flank, brawl, ion, torp, slow, anchor, board).
-   - **s41 (Oct 27):** config type safety on the dead-star board: `alt` arrives as a Dictionary (the game reads `cfg.alt!==false`, so it means alternating). Before the fix in 2b91ea4 this stopped `new_battle` in GDScript.
+   - **s41 (Oct 27):** config type safety on the dead-star board: a legacy `alt` field arrives as a Dictionary and is ignored cleanly. Before the fix in 2b91ea4 this stopped `new_battle` in GDScript.
    - **s42, s43 (Oct 27, stream B step 5, the admiral band):** Reyes (squadrons +10%) with his strike group and Command, the Matriarch with her brood and two drones. The Mending Choir and Nekhet regrowth change (6% to 4%) is covered by s15 and s28. The new start fleets are campaign data (G3); no battle rule reads them.
-     Step 5b (Malek rear hits +35%, Ashgrove squadrons +40%) is carried by the existing Malek goldens (s9, s12, s31) and Ashgrove goldens (s6, s7, s16, s21, s23, s24, s30).
+     Step 5b (Malek rear hits +35%, Ashgrove squadrons +40%) is carried by the existing Malek goldens (s9, s12) and Ashgrove goldens (s6, s7, s16, s23, s24, s30).
    - **s44 to s46 (Oct 27, stream B step 6):** all six R41 arc hull variants in battle, on both sides: Gilded marauder against Jackal court guard, Sun-eater razorfiend against Archive wraithcarrier, the lance penitent against the interdictor variant.
    - **s47 (Oct 27):** the compact field for a fleet of two (`B0small`). A coverage pass (`COVER=1 node node/golden.js ...`) found that no golden took this branch: s20's note claimed it, but s20 fields three ships. Every other ported battle.js function is reached by at least one golden (`survivorsP` is dead code in the JS too).
    - **s48 (Oct 27, stream B steps 7 and 7b, pass 3 tuning):** Sable (rear hits +50%) against a Chorus fleet with the new regrowth, bite .08 and feed cap .12. Voidsworn rake .4, Ithar evade 18, Malek +50% and the last arc variant fixes are carried by the existing goldens for those factions, admirals and hulls. Every value in this step is a table the port reads, so no rule code changed.
@@ -83,7 +82,7 @@ There is one copy of the rules files: the repo root (`battle.js`, `data.js`, `co
    Node runs the game's own `data.js`, `core.js` and `battle.js` unchanged (`node/golden.js`, from the repo root). It writes a record at every one of these points, the same on both sides:
    - `start` (after setup), `move` (each burn, at the point the game draws it), `rotate`, `fire` (each weapon's volley, and each torpedo impact), `death`, `ram`, `nova`, `blink`;
    - `ability`, `order`, `command <side>` and `wing order` after each of those actions;
-   - `tick <side>` after each side's turn-start ticks, `end turn` (Classic mode), `end activation`, `activation` (after each enemy activation), `round` (after the round start and swarm phases), and `end <result>`.
+   - `tick <side>` after each side's turn-start ticks, `end activation`, `activation` (after each enemy activation), `round` (after the round start and swarm phases), and `end <result>`.
 
    Each record holds the whole battle state in canonical form (B, every unit, and the rules state kept outside B: the board cut-outs, the hexes that block sight, the id counter), including the battle log, a SHA-256 of that state, and the PRNG state. Godot writes the same record, and `node/compare.js` stops at the first turn and field that differ.
    - Integers must match exactly.

@@ -286,7 +286,7 @@ func _play(calm: bool, soft: bool) -> void:
 	if not _check(error == "", error):
 		return
 	api.new_battle_scenario({"seed": SEED, "sector": 1, "admiral": "vex", "fac": "meridian", "kind": "battle",
-		"shape": "open", "map": "open", "arena": "strip", "dep": "line", "obj": "rout", "alt": false, "noStar": true,
+		"shape": "open", "map": "open", "arena": "strip", "dep": "line", "obj": "rout", "noStar": true,
 		"fleet": ["warden", "harrow", "cathedral", "ascendant", "warden", "harrow"],
 		"enemies": ["cathedral", "cathedral", "h_boss", "h_interdictor", "h_picket", "h_interdictor"]})
 	api._enter()
@@ -328,6 +328,13 @@ func _play(calm: bool, soft: bool) -> void:
 	print("PLAYTEST_COMBINED %s | setup %.0f ms" % [mode, (Time.get_ticks_usec() - stamp) / 1000.0])
 	for row in MOVES:
 		var id: String = ids[row[0]]
+		api._enter()
+		api.phase = "player"
+		api._queue.clear()
+		api.R.B["side"] = "player"
+		api.R.B["activeUnit"] = null
+		api.unit(id)["activated"] = false
+		api._leave(true)
 		var dst: Vector3i = row[1] + ORIGIN
 		var states := api.reach(id).filter(func(s: Dictionary) -> bool:
 			return int(s.q) == dst.x and int(s.r) == dst.y and int(s.f) == dst.z)
@@ -348,6 +355,13 @@ func _play(calm: bool, soft: bool) -> void:
 			_check(state.cost == 3 and state.path.size() == 2 and state.path[0].q == players[4].q and
 				state.path[0].r == dst.y, "canonical cost-three route detours around the ally instead of crossing its hex")
 		await _move(battle, id, state, row[2])
+	api._enter()
+	api.phase = "player"
+	api._queue.clear()
+	api.R.B["side"] = "player"
+	api.R.B["activeUnit"] = null
+	api.unit(ids[5])["activated"] = false
+	api._leave(true)
 	var ram = api.ui_info(ids[5]).get("ram")
 	if _check(ram is Dictionary and ram.target == enemies[3].id and not ram.path.is_empty(), "ram preview finds the intended target"):
 		await _move(battle, ids[5], ram, "ram", ram.target)

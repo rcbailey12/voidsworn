@@ -1,9 +1,8 @@
 extends RefCounted
 ## Issue 1859: conditional first weapon targets from the committed battle state.
 ## view supplies B, run, meta, decoded tables, board_size, cut, solid, level and phase.
-## For an enemy step it also supplies the remaining Alternating queue or the Classic
-## order, cursor and done list (unit IDs). During the player phase, the order assumes
-## the player ends the current activation or turns over the Classic turn now.
+## For an enemy step it also supplies the remaining queue (unit IDs). During the
+## player phase, the order assumes the player ends the current activation now.
 ## tie_order lists unit IDs, normally in B.units order. Unlisted IDs keep board order.
 ## Returns an ordered Dictionary of enemy IDs to lists of {id, reason, likelihood}.
 ## The next enemy batch comes first. Likelihood is an ordinal rank for this position.
@@ -79,59 +78,36 @@ class ScoringRead extends Rules:
 			var id: String = u["id"]
 			if result.has(id):
 				continue
-			var spent: bool = jt(u.get("activated")) if jt(B.get("alt")) else id in view.get("classic_done", [])
-			if view["phase"] == "enemy" and not jt(B.get("alt")) and jt(u.get("isSq")):
-				spent = id not in view.get("classic_order", []).slice(int(view.get("classic_index", 0)))
+			var spent: bool = jt(u.get("activated"))
 			result[id] = [] if spent else _unit_targets(u, hull_focus)
 		return result
 
-	# battle_api._ai_step_begin and _c_step. The live Alternating batch has
-	# already chosen its hull. Classic chooses again after every activation.
+	# battle_api._ai_step_begin. The live enemy batch has already chosen its hull.
 	func _activation_order() -> Array:
 		if view["phase"] == "enemy":
-			if jt(B.get("alt")):
-				return view["queue"]
-			var order: Array = view["classic_order"]
-			var done: Array = view["classic_done"]
-			var pending: Array = []
-			for i in range(int(view["classic_index"]), order.size()):
-				var unit: Dictionary = units[order[i]]
-				if not jt(unit.get("dead")) and jt(unit.get("isSq")):
-					pending.append(unit["id"])
-			var hulls: Array = []
-			for id in order:
-				var unit: Dictionary = units[id]
-				if id not in done and not jt(unit.get("dead")) and not jt(unit.get("isSq")):
-					hulls.append(unit)
-			if not hulls.is_empty():
-				pending.append(_pick_hull(hulls)["id"])
-			return pending
+			return view["queue"]
 		var wings: Array = []
 		var hulls: Array = []
-		var alternating := jt(B.get("alt"))
 		for u in enemies:
-			if alternating and jt(u.get("activated")):
+			if jt(u.get("activated")):
 				continue
 			if jt(u.get("isSq")):
 				wings.append(u)
 			else:
 				hulls.append(u)
-		if alternating and hulls.is_empty():
+		if hulls.is_empty():
 			return []
 		var unacted := 0
 		for t in foes:
 			if not jt(t.get("isSq")) and not jt(t.get("activated")):
 				unacted += 1
-		if alternating and unacted <= 1:
+		if unacted <= 1:
 			return _ids(wings + hulls)
 		hulls.sort_custom(_speed_before)
-		if not alternating:
-			wings.sort_custom(_speed_before)
-		elif vet and hulls.size() > 1:
+		if vet and hulls.size() > 1:
 			# The selection refresh is visible to the wings before the hull acts.
 			focus = _refreshed_focus()
-		if not hulls.is_empty():
-			wings.append(_pick_hull(hulls))
+		wings.append(_pick_hull(hulls))
 		return _ids(wings)
 
 	func _speed_before(a: Dictionary, b: Dictionary) -> bool:
@@ -235,18 +211,17 @@ class ScoringRead extends Rules:
 
 	func _incoming(u: Dictionary, reach_ahead: bool, positioning := false) -> float:
 		var total := 0.0
-		var alt := jt(B.get("alt"))
 		for p in foes:
 			var distance := hdist(p, u)
 			if distance > (13 if reach_ahead else 9):
 				continue
 			var pos_weight := _ai_position_weight(p) if positioning else 1.0
-			if pos_weight == 1.0 and alt and (jt(p.get("activated")) or braceBlocksFire(p)):
+			if pos_weight == 1.0 and (jt(p.get("activated")) or braceBlocksFire(p)):
 				continue
 			for w in p["weapons"]:
 				if w["k"] == "flak" or gt(w.get("cdLeft"), 1) or gt(w.get("off"), 1):
 					continue
-				if pos_weight == 1.0 and alt and (jt(w.get("fired")) or gt(w.get("cdLeft"), 0)):
+				if pos_weight == 1.0 and (jt(w.get("fired")) or gt(w.get("cdLeft"), 0)):
 					continue
 				var arc := inArc(p, u, w["arc"]) or (reach_ahead and chaserArc(p, w, u))
 				var weight := 1.0

@@ -68,9 +68,6 @@ func _check_level(api: API, level: String) -> void:
 	_check(now > 10 and r.aiShouldBrace(u, true) and r.botShouldBrace(u) and (not r.aiVet() or r.aiShouldBrace(u)),
 		level + " live gun warrants Brace")
 	p.activated = true
-	r.B.alt = false
-	_check(is_equal_approx(_position(r, u, p), now), level + " classic keeps full threat")
-	r.B.alt = true
 	var later := _position(r, u, p)
 	_check(later > 0 and later < now and is_equal_approx(later, now * Rules.AI_NEXT_ROUND_W),
 		level + " same gun matters less next round")

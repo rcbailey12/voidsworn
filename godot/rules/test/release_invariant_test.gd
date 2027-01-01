@@ -214,13 +214,10 @@ func _exemptions() -> void:
 
 func _advance(battle: API, choice: int) -> Array:
 	if battle.phase == "enemy": return battle.step()
-	if battle._alt:
-		var pending := battle._pendingP()
-		var id = null if pending.is_empty() else pending[choice % pending.size()]["id"]
-		if id == null or choice % 2 == 0 or not battle.order(id, "brace"):
-			battle.end_activation(id)
-	else:
-		battle.end_turn()
+	var pending := battle._pendingP()
+	var id = null if pending.is_empty() else pending[choice % pending.size()]["id"]
+	if id == null or choice % 2 == 0 or not battle.order(id, "brace"):
+		battle.end_activation(id)
 	return battle.take_events()
 
 
@@ -233,7 +230,7 @@ func _clean_replays() -> void:
 	control.round_saves = true
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4667
-	for scenario: String in ["s1", "s56", "t_debtsreserve"]:
+	for scenario: String in ["s1", "s55", "t_debtsreserve"]:
 		for run in 6:
 			var battle_seed := -1 if run == 0 else rng.randi()
 			api.new_battle_scenario(scenario, battle_seed)

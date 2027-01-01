@@ -1,10 +1,12 @@
-Saved manifest before: b94c03c5073463fddfbbe0a2ad7cf6585b7452bb6d535e0fef6f149728beb4ea
-Saved manifest after: aa3578405a88a1489bb34c1a8e554f50a243bc783eded7177c025e71430c50dc
+Saved manifest before: aa3578405a88a1489bb34c1a8e554f50a243bc783eded7177c025e71430c50dc
+Saved manifest after: aa3afa69d9e7f49033b62614bd2f54f1d702a1f9ef0b52c6e92f5bd8deda6510
 
-Saved Godot results: changed battles
-Later differences count changed records after the first, aligned by turn index.
-FAIL battle s10
-  turn 21, round 1, after end activation; unit x09 (enemy b_spitter)
-  state.units[4].pyre: <missing> -> true
-  later changed records: 138; total records: 235 -> 192
-FAIL: saved Godot results; 380 battles checked, 1 changed, 0 other files changed, 1 failures; 17.459 s
+Saved Godot results: retired Classic battles (Refs #5363)
+RETIRED battle s21 (Classic mode; 157 records removed)
+RETIRED battle s22 (Classic mode; 75 records removed)
+RETIRED battle s25 (Classic mode; 432 records removed)
+RETIRED battle s31 (Classic mode; 105 records removed)
+RETIRED battle s56 (Classic mode; 134 records removed)
+RETIRED battle s57 (Classic mode; 162 records removed)
+RETIRED battle s1450_undo_classic (Classic mode; 409 records removed)
+PASS: saved Godot results; 380 -> 373 surviving alternating battles, 7 Classic battles retired, 0 surviving battles changed, 0 other files changed.

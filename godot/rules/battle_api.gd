@@ -23,8 +23,6 @@ var _pending_start: Dictionary = {}
 var _queue: Array = []      # enemy units still to act in the current enemy step
 var _mutex := Mutex.new()    # recursive: every public call below holds it (see "Threads" in API.md)
 var _hexes: Array = []       # every playable hex {q, r} of this battle's board (fixed at setup; view().hexes, read-only)
-var _alt := true              # alternating activations (the game's default) or Classic mode (whole turns)
-var _c_order: Array = []; var _c_i := 0; var _c_g := 0; var _c_done: Array = []   # Classic mode: the enemy turn in progress (battle.js aiTurn)
 
 # ---------------- setup ----------------
 # ---------------- threads, errors and the hard stop ----------------
@@ -204,7 +202,6 @@ func _i_new_battle_scenario(sc, seed_override: int = -1) -> void:
 	for key in ["treeMay", "treeRoles", "treeRoleChange"]:   # issue 529: prompt answers for a fixture
 		if S.get(key) != null: cfg[key] = S[key].duplicate(true)
 	if R.jt(S.get("cmdAfterMove")): cfg["cmdAfterMove"] = true   # issue 529: the Command after the first move of its round
-	if S.get("alt") != null: cfg["alt"] = S.alt   # passed through untouched, so new_battle's type-safe cfg.alt!==false is what decides (s41: a Dictionary)
 	if R.jt(S.get("campaign")):
 		cfg["campaign"] = true; cfg["event_force"] = S.get("event_force"); cfg["event_war"] = S.get("event_war")
 	if S.get("enemies") != null:
@@ -264,8 +261,7 @@ func _i_new_battle(run: Dictionary, cfg: Dictionary) -> void:
 	R.RUN = run; R.events.clear(); R.structured_events_q.clear(); R._volleyExtraQ.clear(); _queue.clear()
 	R.UNDO_ON = true; R.UNDO = null   # issue 1450: the game can take a move back (a scenario sets its own, below)
 	var start := {"campaign": R.jt(cfg.get("campaign")), "force": cfg.get("event_force"), "war": R.jt(cfg.get("event_war"))}
-	_alt = not R.js_false(cfg.get("alt"))   # JS cfg.alt!==false (type-safe: any other value, even a Dictionary, means alternating)
-	cfg = cfg.duplicate(); cfg.erase("campaign"); cfg.erase("event_force"); cfg.erase("event_war"); cfg.erase("alt")
+	cfg = cfg.duplicate(); cfg.erase("campaign"); cfg.erase("event_force"); cfg.erase("event_war"); cfg.erase("alt")   # drop legacy alt key so callers like s41 never leak it into R.B["cfg"]
 	R.startBattle(cfg, interactive_deployment)
 	if R.B == null:
 		_halt(R.not_ported)
@@ -313,10 +309,9 @@ func _resolve_skill_pick(accepted: bool) -> bool:
 
 func _prep() -> void: # ui3d.js prepBattle
 	var B = R.B
-	B["alt"] = _alt
+	B["alt"] = true   # kept for saved-parity record schema compatibility across the 373 alternating battles
 	for x in B["units"]: x["activated"] = false
-	if _alt:
-		R.startSideTurn("enemy"); R.flush_deferred()
+	R.startSideTurn("enemy"); R.flush_deferred()
 	B["busy"] = true; R.swarmPhase("player"); R.flush_deferred(); B["busy"] = false
 	R.emit({"t": "round", "round": int(B["round"])})
 	_player_handoff()
@@ -451,7 +446,7 @@ func _i_preview_fire(id: String, wi: int, target_id: String) -> Dictionary:   # 
 # ---------------- player commands (the same path the UI uses: ui3d.js guard + act) ----------------
 func _can_use(u) -> bool: # ui3d.js canUse
 	var B = R.B
-	if not R.jt(B.get("alt")) or R.jt(u.get("isSq")): return true
+	if R.jt(u.get("isSq")): return true
 	if R.jt(u.get("activated")): return false
 	return B.get("activeUnit") == null or is_same(B["activeUnit"], u)
 # Passing the guard is not yet an order: the rules can still refuse it. So each command below checks that its order will go ahead,
@@ -459,7 +454,7 @@ func _can_use(u) -> bool: # ui3d.js canUse
 func _guard(u) -> bool:
 	if phase != "player" or u == null or u["side"] != "player" or R.jt(u.get("dead")) or R.jt(R.B.get("busy")): return false
 	if _can_use(u):
-		if R.jt(R.B.get("alt")) and not R.jt(u.get("isSq")) and R.B.get("activeUnit") == null:
+		if not R.jt(u.get("isSq")) and R.B.get("activeUnit") == null:
 			R.B["activeUnit"] = u; R.emit({"t": "activation", "unit": u["id"], "side": "player"})
 		return true
 	return false
@@ -469,7 +464,6 @@ func _after_act() -> void: # ui3d.js act(): end the activation once the acting s
 	if R.jt(B.get("over")):
 		_finish(); return
 	var a = B.get("activeUnit")
-	if not R.jt(B.get("alt")): return
 	if a == null:
 		if _pendingP().is_empty(): _ai_step_begin()
 		return
@@ -977,14 +971,12 @@ func _threat_map_raw(only_id = null, both := false) -> Variant:
 # comes back as it is. One that has acted, fired or braced gets a copy with the fresh movement rules.gd startSideTurn hands
 # out, and so does every wing. The live ship is only read. Movement an ability or a warned Command would add is left out.
 func _threat_mover(e: Dictionary) -> Dictionary:
-	var ahead := int(_alt or phase == "enemy")   # rounds until a fresh turn: Classic starts the enemy's later in your round
-	var spent: bool = ahead == 0 or R.jt(e.get("activated")) or R.jt(e.get("braced")) or R.jt(e.get("postFire"))
+	var spent: bool = R.jt(e.get("activated")) or R.jt(e.get("braced")) or R.jt(e.get("postFire"))
 	if not R.jt(e.get("isSq")) and (e["side"] == "player" or not spent): return e   # your own ship is asked about as it stands
 	var next := e.duplicate()
 	next.merge({"mp": max(1, e["speed"] - e["st"]["engine"]), "turnsLeft": e["turns"], "braced": false, "moved": false,
 		"postFire": false, "postMp": 0, "pivotUsed": false, "noTurn": false}, true)
-	if ahead == 0: R._pkg3aEnemyMp(next)
-	if next.get("m3Pin") != null and next["m3Pin"] == R.B["round"] + ahead: next["mp"] = 0
+	if next.get("m3Pin") != null and next["m3Pin"] == R.B["round"] + 1: next["mp"] = 0
 	return next
 # The raw damage of guns ws at each distance under span: [bits * span + distance] for the arcs that bear (rules.gd _arc_bits),
 # and [distance] for the most any facing brings.
@@ -1257,7 +1249,7 @@ func end_activation(id = null) -> void:
 	_i_end_activation(id); _leave(true)
 func _i_end_activation(id = null) -> void:
 	var B = R.B
-	if not _alt or phase != "player" or R.jt(B.get("over")): return
+	if phase != "player" or R.jt(B.get("over")): return
 	if B.get("activeUnit") != null:
 		R.huntStart(B["activeUnit"]); B["activeUnit"]["activated"] = true; B["activeUnit"] = null   # every order it gave may have been refused
 	elif id != null:
@@ -1280,8 +1272,7 @@ func step() -> Array:
 	var r = _i_step(); _leave(true); return r
 func _i_step() -> Array:
 	var B = R.B
-	if phase == "enemy" and not _alt: _c_step()
-	elif phase == "enemy" and _queue.size() > 0:
+	if phase == "enemy" and _queue.size() > 0:
 		var u = _queue.pop_front()
 		if R.jt(B.get("over")):
 			_queue.clear()
@@ -1295,64 +1286,6 @@ func _i_step() -> Array:
 		if _queue.size() == 0: _end_batch()
 	var e = take_events()
 	return e
-
-# ---------------- Classic mode (cfg.alt = false): whole turns, ui3d.js endTurn ----------------
-# The player moves and fires with any ships in any order, then calls end_turn(). The enemy turn is then stepped one ship per
-# step() call, exactly as battle.js aiTurn orders it: its squadrons first, then each next ship picked by opportunity.
-func end_turn() -> void:
-	_enter()
-	if halted != "": _leave(false); return
-	_i_end_turn(); _leave(true)
-func _i_end_turn() -> void:
-	var B = R.B
-	if _alt or phase != "player" or R.jt(B.get("over")) or R.jt(B.get("busy")): return
-	B["busy"] = true; B["sel"] = null; B["armed"] = null; B["mode"] = null; B["inspect"] = null; B["reach"] = null
-	B["side"] = "enemy"; R.emit({"t": "side", "side": "enemy"})
-	R.turnStart("enemy")
-	R.hook("end turn")
-	_c_order = R.alive("enemy")
-	JSM.ssort(_c_order, func(a, b):
-		var d = (0 if R.jt(a.get("isSq")) else 1) - (0 if R.jt(b.get("isSq")) else 1)
-		return d if d != 0 else b["speed"] - a["speed"])
-	_c_i = 0; _c_g = 0; _c_done = []
-	phase = "enemy"
-	if R.jt(B.get("over")) or not _c_more(): _c_end()
-func _c_left() -> Array:
-	var l := []
-	for u in _c_order:
-		if not R.jt(u.get("isSq")) and not R.jt(u.get("dead")) and not JSM.has_same(_c_done, u): l.append(u)
-	return l
-func _c_more() -> bool: # is there another enemy activation this turn (aiTurn's loops, looked ahead without side effects)
-	for k in range(_c_i, _c_order.size()):
-		var u = _c_order[k]
-		if not R.jt(u.get("dead")) and R.jt(u.get("isSq")): return true
-	return _c_g < _c_order.size() and _c_left().size() > 0
-func _c_step() -> void:
-	var B = R.B
-	var u = null
-	while _c_i < _c_order.size():
-		var x = _c_order[_c_i]; _c_i += 1
-		if not R.jt(x.get("dead")) and R.jt(x.get("isSq")):
-			u = x; break
-	if u == null:
-		_c_g += 1; u = R.aiPickActivation(_c_left()); _c_done.append(u)
-	R.emit({"t": "activation", "unit": u["id"], "side": "enemy"})
-	R.aiUnit(u)
-	if R.jt(B.get("over")) or not _c_more(): _c_end()
-func _c_end() -> void:
-	var B = R.B
-	B["aiActive"] = null; _c_order = []; _c_done = []
-	if R.jt(B.get("over")):
-		B["busy"] = false; _finish(); return
-	B["round"] = B["round"] + 1; B["side"] = "player"; R.emit({"t": "round", "round": int(B["round"])})
-	R.turnStart("player")
-	if R.jt(B.get("over")):
-		B["busy"] = false; _finish(); return
-	R.swarmPhase("player"); R.flush_deferred()
-	B["busy"] = false; R.hook("round")
-	if R.jt(B.get("over")):
-		_finish(); return
-	_player_handoff()
 
 func _pendingP() -> Array:
 	var o := []
@@ -1438,8 +1371,7 @@ func _player_handoff(restored := false) -> void:
 		return
 	if not restored: _round_capture()
 	B["emptyRounds"] = B.get("emptyRounds", 0) + 1
-	if _alt: _ai_step_begin()
-	else: _i_end_turn()
+	_ai_step_begin()
 
 func _finish() -> void:
 	phase = "over"; _queue.clear(); R.emit({"t": "end", "result": R.B["over"]})
@@ -1449,7 +1381,7 @@ func _finish() -> void:
 # ticks, the swarm phase and the round hook, when the player is about to act), including the shared random stream, so a battle
 # restored from it plays on with the same dice. The scene writes it to disk later, once the round's animations have settled
 # (battle.gd round_save_cb); taking the bytes here keeps what is saved independent of when the scene gets to it.
-const SNAP_V := 1            # bump when the snapshot's shape changes: an older snapshot then restarts the fight instead
+const SNAP_V := 2            # bump when the snapshot's shape changes: an older snapshot then restarts the fight instead
 var round_saves := false
 var round_snap := PackedByteArray()   # the newest round start, packed (empty when packing failed: the last good one stays on disk)
 var round_snap_size := 0
@@ -1464,8 +1396,7 @@ func _round_capture() -> void:
 	if not R.deferred.is_empty():
 		round_snap = PackedByteArray(); round_snap_error = "round %d started with deaths still pending" % int(R.B["round"]); return
 	var root := {"v": SNAP_V, "run": R.RUN, "B": R.B, "arena": R.ARENA, "cut": R.CUT, "solid": R.SOLID, "tmeta": R.TERRAIN_META, "meta": R.META,
-		"uid": R.UID, "ai": R.AI_LEVEL, "rng": R.rng.rng_s, "phase": phase, "queue": _queue, "hexes": _hexes, "alt": _alt,
-		"c": [_c_order, _c_i, _c_g, _c_done]}
+		"uid": R.UID, "ai": R.AI_LEVEL, "rng": R.rng.rng_s, "phase": phase, "queue": _queue, "hexes": _hexes}
 	var p := Snap.pack(root)
 	if p.has("error"):
 		round_snap = PackedByteArray(); round_snap_error = str(p["error"]); push_warning("round save skipped: " + round_snap_error); return
@@ -1534,8 +1465,7 @@ func _i_restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
 	R.end_cause = ""
 	R.UID = S["uid"]; R.AI_LEVEL = S["ai"]; R.rng.rng_s = int(S["rng"])
 	R.deferred = []; R.events.clear(); R.structured_events_q.clear(); R._volleyExtraQ.clear(); R._runfx = null; R._ob.clear()
-	phase = str(S["phase"]); _queue = S["queue"]; _hexes = S["hexes"]; _alt = bool(S["alt"])
-	_c_order = S["c"][0]; _c_i = int(S["c"][1]); _c_g = int(S["c"][2]); _c_done = S["c"][3]
+	phase = str(S["phase"]); _queue = S["queue"]; _hexes = S["hexes"]
 	round_snap = bytes; round_snap_size = size; round_snap_round = int(R.B["round"]); round_snap_error = ""
 	R.emit({"t": "round", "round": int(R.B["round"])})
 	_player_handoff(true)
@@ -1550,10 +1480,8 @@ func _round_snapshot_has_shape(s: Variant) -> bool:
 	for key in ["cut", "solid"]:
 		if not s.has(key) or not (s[key] == null or s[key] is Dictionary): return false
 	if not (s.get("uid") is int and s.get("rng") is int and s.get("ai") is String): return false
-	if not (s.get("phase") is String and s.get("alt") is bool): return false
-	if not (s.get("queue") is Array and s.get("hexes") is Array and s.get("c") is Array): return false
-	var c: Array = s["c"]
-	if not (c.size() == 4 and c[0] is Array and c[1] is int and c[2] is int and c[3] is Array): return false
+	if not (s.get("phase") is String): return false
+	if not (s.get("queue") is Array and s.get("hexes") is Array): return false
 	var b: Dictionary = s["B"]
 	if not (b.get("units") is Array and b.get("terrain") is Dictionary and b.get("cfg") is Dictionary): return false
 	if not (b.get("round") is int and b["round"] >= 1 and b.get("side") in ["player", "enemy"]): return false

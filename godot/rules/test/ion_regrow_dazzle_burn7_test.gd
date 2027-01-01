@@ -1,4 +1,4 @@
-# Issue 4802. Compare the same shot with and without Dazzled, on both sides and both turn orders.
+# Issue 4802. Compare the same shot with and without Dazzled, on both sides.
 extends SceneTree
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_call_argument", "return_value_discarded")
 const API = preload("res://rules/battle_api.gd")
@@ -22,9 +22,8 @@ func _init() -> void:
 	_repairs()
 	_exclusions()
 	_empty_pool()
-	for alt in [true, false]:
-		for player in [true, false]:
-			_pulse_duration(alt, player)
+	for player in [true, false]:
+		_pulse_duration(player)
 	_ai()
 	print("Burn-7 Ion: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
@@ -35,11 +34,11 @@ func _check(ok: bool, label: String) -> void:
 		failures += 1
 		printerr("FAIL ", label)
 
-func _battle(fleet: Array, foes: Array, alt := true) -> void:
+func _battle(fleet: Array, foes: Array) -> void:
 	var fac = R.HULLS[fleet[0]].fac
 	var adm = {"meridian": "maren", "chorus": "voice", "sunward": "vex"}[fac]
 	api.new_battle_scenario({"seed": 7, "admiral": adm, "fac_player": fac, "fleet": fleet,
-		"fac": R.HULLS[foes[0]].fac, "enemies": foes, "alt": alt, "obj": "rout", "shape": "open",
+		"fac": R.HULLS[foes[0]].fac, "enemies": foes, "obj": "rout", "shape": "open",
 		"map": "open", "dep": "line", "kind": "battle", "sector": 1})
 	R.B.terrain.clear()
 	R.B.cp0 = null
@@ -145,10 +144,10 @@ func _aim(t, source, active: bool, label: String) -> void:
 	_check(diff == (10 if active else 0), label + " aim difference " + str(diff))
 	_check((lines.size() == 1 and lines[0].v == -10) if active else lines.is_empty(), label + " aim explanation")
 
-func _pulse_duration(alt: bool, player: bool) -> void:
+func _pulse_duration(player: bool) -> void:
 	var ships := ["b_razor", "warden", "b_drone"]
 	var cordon := ["h_interdictor"]
-	_battle(cordon if player else ships, ships if player else cordon, alt)
+	_battle(cordon if player else ships, ships if player else cordon)
 	var u = P[0] if player else E[0]
 	var ts = E if player else P
 	var bare = ts[0]
@@ -157,24 +156,18 @@ func _pulse_duration(alt: bool, player: bool) -> void:
 	shield.shp = 13
 	R.syncShields(shield)
 	ts[2].q = 15 if player else 5
-	var label := "%s %s" % ["Alternating" if alt else "Classic", u.side]
-	if not alt and not player: api.end_turn()
+	var label := str(u.side)
 	_check(R.useAbility(u), label + " pulse")
 	_check(shield.shp == 6 and shield.get("regenLock") == 1, label + " half pool and lock")
 	_check(ts[2].get("riderAimDown") == null and u.get("riderAimDown") == null, label + " spares distant ship and caster")
 	var hits := _targets()
 	_check(hits.size() == 2 and hits.any(func(x): return x.unit == shield.id and x.shield == 7 and x.absorbed), label + " mixed blast")
-	if not alt and player: api.end_turn()
 	for t in [bare, shield]: _aim(t, u, true, label + " " + t.tpl)
-	if alt: api._next_round()
-	else: api._c_end()
+	api._next_round()
 	_check(shield.shp == 6, label + " skips next recharge")
 	for t in [bare, shield]: _aim(t, u, not player, label + " next round " + t.tpl)
 	if not player:
-		if alt: api._next_round()
-		else:
-			api.end_turn()
-			api._c_end()
+		api._next_round()
 		for t in [bare, shield]: _aim(t, u, false, label + " expired " + t.tpl)
 
 func _ai() -> void:

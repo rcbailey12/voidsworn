@@ -4,7 +4,7 @@ extends SceneTree
 ##
 ## 1. Open board, one enemy, straight ahead: with speed s and a gun of range g it must threaten the hex s + g away, never the
 ##    next one. The ship braces, fires or moves through the real rules first. Then the same with engine hits, a lost engine
-##    section, a pin, a boss's first round, Classic turns and a ship walled in by planets.
+##    section, a pin, a boss's first round and a ship walled in by planets.
 ## 2. Real battles, shuffled: what the map says is worked out again the slow way. A ship that has acted, fired or braced is
 ##    searched from the movement the rules' own round start (startSideTurn) then hands it, a ship still to act from what it
 ##    holds. Too short a reach fails, and so does too long a one.
@@ -23,11 +23,11 @@ const ONE_EACH := {"sunward": "penitent", "hullbreakers": "c_raider", "glasswrig
 	"chorus": "b_spitter", "meridian": "h_interdictor"}
 ## name -> a battle in scenarios.json, or a boss fleet. Bosses are the two-hex ships.
 const BATTLES := {"Meridian": "s11", "Hullbreakers": "s12", "Chorus": "s13", "Eclipse": "s15", "Glasswrights": "s33",
-	"Sunward": "s37", "Classic turns": "s25", "Glasswright boss": ["i_boss", "i_song", "i_blade"],
+	"Sunward": "s37", "Glasswright boss": ["i_boss", "i_song", "i_blade"],
 	"Meridian boss": ["h_boss", "h_interdictor", "h_picket"]}
 ## How many ships of each kind the shuffled battles must have compared, so part 2 cannot pass on empty ground.
 const FLOORS := {"has acted": 40, "still to act": 20, "still to act, with more than a fresh turn": 5, "pinned this round": 2, "braced": 15,
-	"out of movement": 10, "has fired": 15, "engine hit": 15, "pinned next turn": 5, "two-hex": 4, "Classic turns": 8}
+	"out of movement": 10, "has fired": 15, "engine hit": 15, "pinned next turn": 5, "two-hex": 4}
 
 var failures := 0
 var api: API
@@ -40,7 +40,7 @@ func _initialize() -> void:
 	for fac: String in ONE_EACH:
 		_after_acting(fac, ONE_EACH[fac])
 	_speed_limits()
-	_boss_and_classic()
+	_boss_round_one()
 	_walled_in()
 	_own_ship()
 	var shipped: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(SCENARIOS))
@@ -60,9 +60,9 @@ func _check(ok: bool, label: String) -> void:
 	failures += int(not ok)
 
 
-func _fleet(enemies: Array, kind := "battle", alt := true, fac := "meridian") -> Dictionary:
+func _fleet(enemies: Array, kind := "battle", fac := "meridian") -> Dictionary:
 	return {"seed": 4637, "sector": 2, "admiral": "vex", "fleet": ["warden", "penitent"], "fac": fac, "enemies": enemies,
-		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": kind, "alt": alt}
+		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": kind}
 
 
 func _start(battle: Dictionary) -> void:
@@ -133,7 +133,7 @@ func _ahead(label: String, e: Dictionary, moves: int) -> void:
 
 # ---------------- 1. one ship on an open board ----------------
 func _after_acting(fac: String, tpl: String) -> void:
-	var battle := _fleet([tpl], "battle", true, fac)
+	var battle := _fleet([tpl], "battle", fac)
 	var e := _open_board(battle)
 	var speed := int(e["speed"])
 	_ahead(fac + ", still to act", e, speed)
@@ -212,21 +212,13 @@ func _speed_limits() -> void:
 	_ahead("braced with its turn still to come", e, speed)
 
 
-func _boss_and_classic() -> void:
-	var e := _open_board(_fleet(["i_boss"], "boss", true, "glasswrights"))
+func _boss_round_one() -> void:
+	var e := _open_board(_fleet(["i_boss"], "boss", "glasswrights"))
 	var speed := int(e["speed"])
 	_check(r.hx2(e) and r.jt(e["boss"]) and e["mp"] == speed + 1, "a boss has one more movement in round 1")
 	_ahead("boss, round 1, still to act", e, speed + 1)
 	e["activated"] = true
 	_ahead("boss, round 1, its turn over", e, speed)
-	# Classic: the enemy's turn starts after yours, in the same round, so the extra movement is still to come.
-	e = _open_board(_fleet(["i_boss"], "boss", false, "glasswrights"))
-	_check(e["mp"] == 0, "Classic: the enemy has no movement in your first turn")
-	_ahead("Classic, boss, round 1", e, speed + 1)
-	r.B["round"] = 2
-	_ahead("Classic, boss, round 2", e, speed)
-	e = _open_board(_fleet(["h_interdictor"], "battle", false))
-	_ahead("Classic, round 1", e, int(e["speed"]))
 
 
 ## Every way out is shut and sight is blocked, so next turn's movement must not add a single hex.
@@ -268,7 +260,6 @@ func _battle(name: String, battle: Dictionary, rng: RandomNumberGenerator) -> vo
 	var ships := 0
 	for i in range(SHUFFLES):
 		_shuffle(rng, i)
-		var classic: bool = r.js_false(battle.get("alt"))
 		var told := {}
 		var guns := {}
 		var poses := {}
@@ -279,11 +270,11 @@ func _battle(name: String, battle: Dictionary, rng: RandomNumberGenerator) -> vo
 		if was != _state():
 			_check(false, "%s, board %d: reading the map changed the battle" % [name, i])
 		for e: Dictionary in enemies:
-			_note(e, classic)
+			_note(e)
 			guns[e["id"]] = _guns(e)
-			if _waits(e, classic):
+			if _waits(e):
 				poses[e["id"]] = _poses(e)
-		_round_start(classic)
+		_round_start()
 		for e: Dictionary in enemies:
 			ships += 1
 			var want := _fire_from(e, guns[e["id"]], poses[e["id"]] if poses.has(e["id"]) else _poses(e))
@@ -296,17 +287,16 @@ func _battle(name: String, battle: Dictionary, rng: RandomNumberGenerator) -> vo
 	_check(wrong == 0 and ships > 0, "%s: %d of %d ships match the rules' own next turn" % [name, ships - wrong, ships])
 
 
-## Can it still fire this round? In Classic the enemy's turn always starts afresh.
-func _waits(e: Dictionary, classic: bool) -> bool:
-	return not classic and not r.jt(e["activated"]) and not r.jt(e["braced"]) and not r.jt(e["postFire"])
+## Can it still fire this round?
+func _waits(e: Dictionary) -> bool:
+	return not r.jt(e["activated"]) and not r.jt(e["braced"]) and not r.jt(e["postFire"])
 
 
-## The enemy's next turn as battle_api.gd starts it: a new round, or in Classic later in this one.
-func _round_start(classic: bool) -> void:
-	if not classic:
-		r.B["round"] += 1
-		for u: Dictionary in r.B["units"]:
-			u["activated"] = false
+## The enemy's next turn as battle_api.gd starts it: a new round.
+func _round_start() -> void:
+	r.B["round"] += 1
+	for u: Dictionary in r.B["units"]:
+		u["activated"] = false
 	var before := r.alive().map(_where)
 	r.startSideTurn("enemy")
 	if before != r.alive().map(_where):
@@ -396,12 +386,12 @@ func _shuffle(rng: RandomNumberGenerator, board: int) -> void:
 				w["cdLeft"] = [0, 0, 1, 2][rng.randi() % 4]
 
 
-func _note(e: Dictionary, classic: bool) -> void:
+func _note(e: Dictionary) -> void:
 	var fresh := maxi(1, int(e["speed"] - e["st"]["engine"]))
-	var waits := _waits(e, classic)
-	for what: Array in [["Classic turns", classic], ["has acted", not classic and not waits], ["still to act", waits],
+	var waits := _waits(e)
+	for what: Array in [["has acted", not waits], ["still to act", waits],
 			["still to act, with more than a fresh turn", waits and e["mp"] > fresh], ["braced", r.jt(e["braced"])],
 			["out of movement", r.postFireMp(e) == 0], ["has fired", r.jt(e["postFire"])], ["engine hit", e["st"]["engine"] > 0],
-			["pinned next turn", not classic and not waits and e.get("m3Pin", 0) == r.B["round"] + 1], ["pinned this round", waits and r.pinned(e)], ["two-hex", r.hx2(e)]]:
+			["pinned next turn", not waits and e.get("m3Pin", 0) == r.B["round"] + 1], ["pinned this round", waits and r.pinned(e)], ["two-hex", r.hx2(e)]]:
 		if what[1]:
 			seen[what[0]] = seen.get(what[0], 0) + 1

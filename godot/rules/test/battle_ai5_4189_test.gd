@@ -1,5 +1,5 @@
 extends SceneTree
-## Issue 4189: test legal poses and the actual activation in both turn schedules.
+## Issue 4189: test legal poses and the actual activation.
 
 const GUARD = preload("res://tools/ci/check_guard.gd")
 const API = preload("res://rules/battle_api.gd")
@@ -16,10 +16,9 @@ func _initialize() -> void:
 	if api.load_rules() != "":
 		quit(1)
 		return
-	for alt in [false, true]:
-		_bow(alt)
-		_spacing(alt)
-		_rams(alt)
+	_bow()
+	_spacing()
+	_rams()
 	_called()
 	print("battle AI-5: PASS" if failures == 0 else "battle AI-5: FAIL (%d)" % failures)
 	quit(int(failures > 0))
@@ -30,12 +29,11 @@ func _check(ok: bool, label: String) -> void:
 	failures += int(not ok)
 
 
-func _setup(alt: bool, enemies := ["c_reaver"]) -> void:
+func _setup(enemies := ["c_reaver"]) -> void:
 	api.new_battle_scenario({"seed": 4189, "admiral": "vex", "fleet": ["penitent"],
 		"fac": "hullbreakers", "enemies": enemies, "obj": "rout", "shape": "open",
 		"map": "open", "dep": "line", "kind": "battle", "sector": 1})
 	r = api.R
-	r.B.alt = alt
 	r.B.terrain.clear()
 	r.AI_LEVEL = "standard"
 	r.startSideTurn("enemy")
@@ -49,15 +47,15 @@ func _setup(alt: bool, enemies := ["c_reaver"]) -> void:
 		"weapons": [gun], "ab": null, "hp": 200, "maxHp": 200}, true)
 
 
-func _bow(alt: bool) -> void:
-	_setup(alt)
+func _bow() -> void:
+	_setup()
 	u.facing = 1
 	var gun: Dictionary = u.weapons[0]
 	_check(r.canFire(u, gun, p), "target already at the edge of the forward arc")
 	r.aiUnit(u)
 	_check(u.facing == 0 and gun.fired and r.footFits(u, u.q, u.r, u.facing),
 		"turns a legal heavy beam onto the centre line and fires")
-	_setup(alt, ["ascendant", "c_reaver"])
+	_setup(["ascendant", "c_reaver"])
 	u.ab = "nova"
 	u.abCd = 0
 	var ally: Dictionary = r.caps("enemy")[1]
@@ -71,8 +69,8 @@ func _bow(alt: bool) -> void:
 	_check(r._ai_bow_score(u, plan) == 0, "no spinal bonus astern")
 
 
-func _spacing(alt: bool) -> void:
-	_setup(alt, ["ascendant", "c_reaver"])
+func _spacing() -> void:
+	_setup(["ascendant", "c_reaver"])
 	var escort: Dictionary = r.caps("enemy")[1]
 	escort.merge({"q": 9, "r": 8, "facing": 1, "mp": 1, "turnsLeft": 1, "ab": null}, true)
 	var plan := r._ai_approach(escort, [], [p], false)
@@ -104,8 +102,8 @@ func _spacing(alt: bool) -> void:
 		"the two-hex ship turns into an open firing lane")
 
 
-func _rams(alt: bool) -> void:
-	_setup(alt)
+func _rams() -> void:
+	_setup()
 	p.q = 10
 	u.mp = 3
 	var info = r.ramInfo(u)
@@ -128,7 +126,7 @@ func _rams(alt: bool) -> void:
 
 
 func _called() -> void:
-	_setup(true)
+	_setup()
 	var gun := r.mkWeapon("battery", "F", {})
 	p.weapons = [gun]
 	r.AI_LEVEL = "veteran"

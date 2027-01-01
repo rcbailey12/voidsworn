@@ -623,7 +623,6 @@ func _restore_malformed_round() -> void:
 		"missing B.terrain": func(s): s.B.erase("terrain"),
 		"missing unit coordinate": func(s): s.B.units[0].erase("q"),
 		"missing B.round": func(s): s.B.erase("round"),
-		"short Classic turn state": func(s): s.c = [[], 0, 0],
 	}
 	for label in cases:
 		var state: Dictionary = SNAP.unpack(ordinary.bytes, ordinary.size)["root"]

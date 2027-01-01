@@ -48,7 +48,7 @@ func _board(seed_value := 7, enemy := false) -> void:
 	api.new_battle_scenario({"seed": seed_value, "admiral": "maren" if enemy else "grax",
 		"fac_player": "meridian" if enemy else "hullbreakers", "fleet": defenders if enemy else attackers,
 		"fac": "hullbreakers" if enemy else "meridian", "enemies": attackers if enemy else defenders,
-		"sector": 1, "kind": "battle", "obj": "rout", "shape": "open", "map": "open", "dep": "line", "alt": false})
+		"sector": 1, "kind": "battle", "obj": "rout", "shape": "open", "map": "open", "dep": "line"})
 	r.B.terrain = {}
 	r.B.cp0 = null
 	r._tc = {}

@@ -195,7 +195,7 @@ func _play(text: String, reload: bool, s: int) -> Dictionary:
 	var n_rel := 0; var seen := 0; var guard := 0
 	var boss_case := s == BOSS_FOOTPRINT_SEED
 	var boss_footprints_checked := false
-	if OS.get_environment("RS_DEBUG") == "1": print("  start: alt %s kind %s" % [str(api._alt), str(C.B["cfg"].get("kind"))])
+	if OS.get_environment("RS_DEBUG") == "1": print("  start: kind %s" % str(C.B["cfg"].get("kind")))
 	while api.phase != "over" and guard < 20000:
 		guard += 1
 		if api.phase == "halted": return {"fail": "battle halted: " + str(api.halted)}
@@ -232,8 +232,7 @@ func _play(text: String, reload: bool, s: int) -> Dictionary:
 				if u["side"] == "player" and not u["dead"] and not u["activated"] and not u["squadron"]:
 					me = u; break
 			if me == null:
-				if api._alt: api.end_activation()
-				else: api.end_turn()
+				api.end_activation()
 				api.take_events(); continue
 			var r0 = int(api.R.B["round"])
 			api.ai_activate(me["id"])

@@ -2133,7 +2133,7 @@ func undoMark(u) -> Variant:
 		undoSpend(); return null
 	return {"c": c, "e": {"keys": _undoPick(u), "moves": B["usage"].get("moves") if B.get("usage") is Dictionary else null, "rng": rng.rng_u32(),
 		"print": top.print if top != null else _undoPrintAll(u),   # issue 4589: _undoStill has just found the state equal to this print
-		"free": c.stack.size() == 0 and jt(B.get("alt")) and B.get("activeUnit") != null and is_same(B["activeUnit"], u)}}
+		"free": c.stack.size() == 0 and B.get("activeUnit") != null and is_same(B["activeUnit"], u)}}
 func undoSeal(u, m) -> void:
 	if m == null or not is_same(UNDO, m.c) or m.c.spent: return
 	var e: Dictionary = m.e
@@ -2916,9 +2916,6 @@ func torpImpact(S, wi, wGun, live, keep, b0) -> bool:
 	if real != null: real["dealt"] = z0(real.get("dealt")) + z0(gh.get("dealt")) - d0
 	if real != null and jt(res.hits): _wall_on_break(t, real, shBefore)
 	return true
-func turnStart(side) -> void: # one side's turn start: ticks and their deaths, then the player's tree round effects
-	startSideTurn(side); flush_deferred()
-	if side == "player" and B != null and not jt(B.get("over")): treeRoundFx(); flush_deferred()
 func roundStartBoth() -> void: # alternating round start: player ticks, enemy ticks, then the tree round effects
 	var b0 = B
 	# Issue 4552 (R579): the ticks of both sides are one blow. If yours take your last ship, the loss waits for theirs, so a boss or a last enemy that falls with it is a win.
@@ -5293,9 +5290,8 @@ func _pkg3aBossOverhull(u, c, overflow: float) -> void:
 	u["tempHp"] = float(z0(u.get("tempHp"))) + add; u["pkg3aTempR"] = B["round"]
 	flt(u, "+" + ns(add) + " temporary hull", "#ff8a6a", -34)
 	logShow(String(u["name"]) + " (" + String(c["n"]) + ": +" + ns(add) + " temporary hull).", "e")
-# At an enemy turn start in a later round than the boss banked its temporary hull, what is left fades. In alternating turns
-# that is the next round's start (it soaks the rest of the round it was banked in); in classic turns the enemy turn of the
-# next round (it soaks your next turn). Either way it is gone before the round after that: banked in round 2, none in round 4.
+# At the next round's enemy turn start after the boss banked its temporary hull, what is left fades
+# (it soaks the rest of the round it was banked in, and is gone at the next round start).
 func _pkg3aTempExpire(u) -> void:
 	if not u.has("pkg3aTempR") or float(B["round"]) <= float(u["pkg3aTempR"]): return
 	var left := float(z0(u.get("tempHp")))
@@ -6950,8 +6946,8 @@ func treeDeepBlocks(u, t) -> bool:
 	return s != null and t != null and t["side"] == "player" and jt(t.get("treeDeep")) and not jt(u.get("isSq")) and hdist(u, t) > float(s["n"])
 # Malek T3a, The Debt Hunts (issue 4743): in the salvo round, side hits count as rear hits on every enemy the ship was strictly
 # closer to than any friend when its activation started. Note those enemies once the ship's first order is sure to go
-# ahead, and before it does. The note holds for the round, in Classic too. Undoing the first move takes the activation back, and the
-# note with it (undoMove). Classic has no activations, so there the note stays.
+# ahead, and before it does. The note holds for the round. Undoing the first move takes the activation back, and the
+# note with it (undoMove).
 func huntStart(u) -> void:
 	if treeSkill("debtHunts") == null or u["side"] != "player" or jt(u.get("isSq")) or _hunt_noted(u): return
 	u["treePreyRear"] = {"r": B["round"], "ids": _hunt_from(u)}
@@ -8735,7 +8731,7 @@ class AiThreatCell:
 const AI_NEXT_ROUND_W := 0.5
 
 func _ai_position_weight(p) -> float:
-	return AI_NEXT_ROUND_W if B != null and jt(B.get("alt")) and jt(p.get("activated")) else 1.0
+	return AI_NEXT_ROUND_W if B != null and jt(p.get("activated")) else 1.0
 
 func _ai_threat_gun(p, w, weight: float) -> bool:
 	if gt(w.get("cdLeft"), 1) or gt(w.get("off"), 1): return false
@@ -8861,7 +8857,7 @@ func evalThreatVet(v: Dictionary, foes: Array[AiThreatSource], cells: Dictionary
 	return tot + cell.storm
 func aiGunLive(p, w) -> bool:
 	if w["k"] == "flak": return false
-	if B != null and jt(B.get("alt")) and (jt(w.get("fired")) or jt(p.get("braced")) or jt(p.get("activated")) or gt(w.get("cdLeft"), 0)): return false   # issue 1560: one horizon, this round
+	if jt(w.get("fired")) or jt(p.get("braced")) or jt(p.get("activated")) or gt(w.get("cdLeft"), 0): return false   # issue 1560: one horizon, this round
 	return true
 # issue 1160: an ion storm drains 10 shield from a shielded hull at the start of its turn, so both threat models (and every side and level
 # that reads them) count that cover as lost when a ship would end its move in one
@@ -9490,7 +9486,7 @@ func _ai_buff_volley(u, foes: Array) -> bool:
 func _ai_evasive(u, foes: Array) -> bool:
 	var shooters := []
 	for p in foes:
-		if jt(B.get("alt")) and jt(p.get("activated")): continue
+		if jt(p.get("activated")): continue
 		if p["weapons"].any(func(w): return canFire(p, w, u)): shooters.append(p)
 	# The ion storm is a position cost that evasion cannot prevent.
 	return evalThreat(u, shooters) > aiStormCost(u)
@@ -9851,8 +9847,8 @@ func aiUnit(u) -> void:
 		if not jt(B.get("over")) and not jt(u.get("dead")) and u["side"] == "enemy": sqAct(u)
 		return
 	if jt(u.get("dead")): return   # issue 4696: before a wreck can use up The First Throat Opens
-	# H17 The First Throat Opens: in Alternating mode the enemy's paired activation after the flagship is skipped once
-	if u["side"] == "enemy" and treeSkill("firstThroat") != null and B.get("alt") != false and B.get("tr") != null and not jt(B["tr"].get("firstThroatUsed")):
+	# H17 The First Throat Opens: the enemy's paired activation after the flagship is skipped once
+	if u["side"] == "enemy" and treeSkill("firstThroat") != null and B.get("tr") != null and not jt(B["tr"].get("firstThroatUsed")):
 		var fg = null
 		for x in B["units"]:
 			if jt(x.get("pflag")) and not jt(x.get("dead")): fg = x; break

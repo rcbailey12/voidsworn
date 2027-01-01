@@ -5,21 +5,20 @@
 # Fixed seeds and fixed counts. The floors at the end fail the run if the lines stop doing what they are meant to test.
 #   T1  phases          player, enemy or over, and never halted. Your phase ends with an end, a brace, a death or a ship with nothing left. Nothing leaves over
 #   T2  refusals        a call that returns false changes nothing. The ship may still become the active one, as battle_api.gd says
-#   T3  someone can act in your phase of an Alternating battle a living ship is active or waits for its turn. In Classic you can always end the turn
+#   T3  someone can act in your phase a living ship is active or waits for its turn
 #   T4  a way on        ending every ship and stepping always brings the next round or the end. A fleet with no room to come back has 9 rounds
 #   T5  one turn each   a ship starts one turn in a round, no round ends while one of yours waits, and a wreck starts none and uses nothing up
 #   T6  undo            is taken when it is allowed and only then, never after a shot, ram, ability, brace or Command. It puts back the battle from before
 #   T7  prompts         have options, each once. One of them is always taken, as itself, and anything else never is
 #   T8  one ending      is reported once, and no order is taken after it
-#   T9  modes           Classic never marks your ships as done, and each mode ignores the other's way to end
 extends SceneTree
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "return_value_discarded")
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const KIT := preload("res://tools/ci/fuzz_kit.gd")
-const BATTLES := 36   # even seeds are Alternating, odd ones Classic
+const BATTLES := 36
 const STEPS := 100
 const ORDERS := [["move", 19], ["rotate", 10], ["fire", 8], ["ability", 5], ["brace", 2], ["ram", 2], ["stance", 2], ["wing", 3], ["undo", 28], ["command", 18], ["answer", 22],
-	["role", 12], ["end", 14], ["wrongend", 3], ["step", 16], ["kill", 4], ["fell", 14], ["way", 1]]
+	["role", 12], ["end", 14], ["step", 16], ["kill", 4], ["fell", 14], ["way", 1]]
 const OPENING := [["move", 3], ["rotate", 3], ["fire", 1], ["undo", 2]]   # orders before the only ship on the board falls
 const SPENDS := ["fire", "ram", "kill", "ability", "brace"]   # after one of these, or a Command, no move can be taken back
 const EMPTY_ROUNDS := 9   # one more than MAX_EMPTY_ROUNDS in battle_api.gd, written out so that raising it there fails here
@@ -35,8 +34,6 @@ var api:
 	get: return K.api
 var B: Dictionary:
 	get: return K.B
-var alt: bool:
-	get: return api._alt
 var bad := 0
 var _seed_offset: int = 0
 var trail := []   # your last moves and turns, as [ship id, the print from before it]
@@ -61,7 +58,7 @@ func _init() -> void:
 	_seed_offset = KIT.seed_offset(one)
 	if _seed_offset > 0: print("seed_offset=%d" % _seed_offset)
 	section("each law names the one bad state that breaks it, and a seed always plays the same", c_laws)
-	section("%d battles of %d calls, Alternating and Classic" % [BATTLES, STEPS], c_battles)
+	section("%d battles of %d calls" % [BATTLES, STEPS], c_battles)
 	section("%d fleets whose reserve has no room to come back" % HOLDERS.size(), c_blocked)
 	print("Issue 4696 turn flow fuzz: %d FAIL, %.1f s" % [bad, (Time.get_ticks_msec() - started) / 1000.0])
 	K.close(); quit(1 if bad > 0 else 0)
@@ -77,7 +74,7 @@ func section(what: String, test: Callable) -> void:
 func start(case: String, seed_n: int) -> void:
 	var spec: Dictionary = K.battle(seed_n); var dice := RandomNumberGenerator.new(); dice.seed = seed_n
 	var asks := seed_n % 8 in [0, 5] or seed_n % 12 in [3, 10]   # these admirals have questions, so their enemies hold out longer
-	spec.merge({"alt": seed_n % 2 == 0, "undo": true, "enemies": K.hulls(spec["fac"], 5 - 2 * (seed_n % 2), dice), "fleet": spec["fleet"].slice(0, 3)}, true)
+	spec.merge({"undo": true, "enemies": K.hulls(spec["fac"], 5 - 2 * (seed_n % 2), dice), "fleet": spec["fleet"].slice(0, 3)}, true)
 	if case == "blocked":
 		captain(spec, HOLDERS[seed_n], ["B:0:1"], 2, dice)
 		if seed_n > 3: spec["fleet"] = ["b_razor", "b_brood"]   # the Chorus only hold back a carrier
@@ -103,8 +100,8 @@ func c_battles() -> String:
 	for seed_n in BATTLES:
 		var eff: int = seed_n + stride
 		K.hunt("battle", eff, KIT.line(eff + 200, ORDERS, STEPS), func(line: Array) -> String: return play("battle", eff, line))
-	var floor_rows: Dictionary = {"refused calls": 300, "prompts": 60, "stale answers": 40, "made-up answers": 20, "moves taken back": 40, "Classic turns": 60, "battles that ended": 12, "deaths of the acting ship": 30, "enemies that died while queued": 10,
-		"turns of a wreck with others behind it": 5, "Commands": 60, "late orders": 150, "calls for the other mode": 40, "orders after which nothing can be taken back": 200, "ships that ended with nothing left": 5,
+	var floor_rows: Dictionary = {"refused calls": 300, "prompts": 60, "stale answers": 40, "made-up answers": 20, "moves taken back": 40, "battles that ended": 12, "deaths of the acting ship": 30, "enemies that died while queued": 10,
+		"turns of a wreck with others behind it": 5, "Commands": 60, "late orders": 150, "orders after which nothing can be taken back": 200, "ships that ended with nothing left": 5,
 		"undos that were not allowed": 200, "may answers, taken": 20, "may answers, not offered": 15, "role answers, taken": 12, "role answers, not offered": 4, "rolechange answers, taken": 5}
 	if _seed_offset != 0:
 		var note: String = K.floors(floor_rows)
@@ -183,11 +180,7 @@ func order(kind: String, id: String, a: int, b: int, said: String, events: Array
 		"answer": return api.answer(said)
 		"role": return api.roles_open() if b % 2 == 0 else api.change_role(id)
 		"end":
-			if not alt: api.end_turn()
-			elif b % 2 == 0: api.end_activation()
-			else: api.end_activation(id)
-		"wrongend":
-			if alt: api.end_turn()
+			if b % 2 == 0: api.end_activation()
 			else: api.end_activation(id)
 		"step": events.append_array(api.step())
 		"fell":   # an enemy that waits in the queue dies of what an earlier one set off, such as a chain blast
@@ -217,8 +210,7 @@ func way_on() -> String:
 		var next := "" if api.phase == "enemy" or ready_ships().is_empty() else ready_ships()[0]["id"] as String
 		var was := look("step" if api.phase == "enemy" else "end", next); var events := []
 		if api.phase == "enemy": events = api.step()
-		elif alt: api.end_activation(next)
-		else: api.end_turn()
+		else: api.end_activation(next)
 		var said := laws(was, null, events + api.take_events())
 		if said != "": return said
 	return "" if api.phase == "over" or B["round"] > from else "T4: %d calls in round %d, and it is still the %s phase of round %d" % [most, from, api.phase, B["round"]]
@@ -253,7 +245,7 @@ func print_now() -> int:   # cheap on purpose, because it runs twice for each ca
 func look(kind: String, id: String, said := "") -> Dictionary:   # said is the answer that is about to be given
 	var queue: Array = api._queue; var free: bool = api.phase == "player" and not R.jt(B.get("busy"))
 	return {"kind": kind, "id": id, "said": said, "takes": kind == "answer" and free and said in options(), "undoes": kind == "undo" and free and R.canUndo(api.unit(id)), "waits": waiting(), "print": print_now(), "phase": api.phase, "round": B["round"], "ask": api.ask(), "ship": B["activeUnit"] if B.get("activeUnit") != null else api.unit(id), "used": R.jt(B.get("cmdUsed")),
-		"wreck": alt and queue.size() > 1 and R.jt(queue[0].get("dead")) and not R.jt(B.get("over")), "throat": B["tr"].get("firstThroatUsed"), "rng": R.rng.rng_u32()}
+		"wreck": queue.size() > 1 and R.jt(queue[0].get("dead")) and not R.jt(B.get("over")), "throat": B["tr"].get("firstThroatUsed"), "rng": R.rng.rng_u32()}
 
 func laws(was: Dictionary, answer: Variant, events: Array) -> String:
 	for law in [turn_law, phase_law, answer_law.bind(answer), undo_law.bind(answer), prompt_law.bind(answer)]:
@@ -282,28 +274,21 @@ func turn_law(events: Array, was: Dictionary) -> String:   # T5 and T8, from wha
 	if ends > 0 and was["phase"] != "over": K.count("battles that ended")
 	return ""
 
-func phase_law(events: Array, was: Dictionary) -> String:   # T1, T3, the rounds of T4, the waiting ships of T5, and T9
+func phase_law(events: Array, was: Dictionary) -> String:   # T1, T3, the rounds of T4, and the waiting ships of T5
 	var u: Dictionary = {} if was["ship"] == null else was["ship"]; var kind: String = was["kind"]; var dead := R.jt(u.get("dead")) as bool
 	if api.halted != "" or not api.phase in ["player", "enemy", "over"]: return "T1: the phase is %s %s" % [api.phase, api.halted]
 	if was["phase"] == "over" and api.phase != "over": return "T1: %s left the end of the battle for the %s phase" % [kind, api.phase]
 	if was["phase"] == "player" and api.phase == "enemy" and not kind in ["end", "brace"]:
-		if not alt or not (dead or (not api.human_handoff and R.jt(u.get("activated")) and api._done_raw(u))): return "T1: %s ended your phase, and %s can still act" % [kind, u.get("id")]
+		if not (dead or (not api.human_handoff and R.jt(u.get("activated")) and api._done_raw(u))): return "T1: %s ended your phase, and %s can still act" % [kind, u.get("id")]
 		K.count("ships that ended with nothing left", int(not dead))
 	if kind == "kill" and was["phase"] == "player" and dead: K.count("deaths of the acting ship")
-	if kind == "end" and not alt and was["phase"] == "player": K.count("Classic turns")
-	if alt and api.phase == "player" and waiting().is_empty(): return "T3: it is your phase, and no ship can take an order"
-	if alt and B["round"] > was["round"]:
+	if api.phase == "player" and waiting().is_empty(): return "T3: it is your phase, and no ship can take an order"
+	if B["round"] > was["round"]:
 		for id in was["waits"]:
 			if id != u.get("id") and not events.any(func(e): return e["t"] == "death" and e["unit"] == id): return "T5: round %d ended, and %s was still waiting for its turn" % [was["round"], id]
 	if not K.living("player").is_empty(): empty = 0
 	elif api.phase != "over": empty += int(B["round"]) - int(was["round"])
 	if empty > EMPTY_ROUNDS: return "T4: %d rounds with no ship of yours on the board, and the battle goes on" % empty
-	if kind == "wrongend":
-		K.count("calls for the other mode")
-		if print_now() != was["print"]: return "T9: %s ended something in the other mode" % ("end_turn" if alt else "end_activation")
-	if not alt:
-		for x in K.P:
-			if R.jt(x.get("activated")): return "T9: %s is marked as done in Classic" % x["id"]
 	return ""
 
 func answer_law(_events: Array, was: Dictionary, answer: Variant) -> String:   # T2, and the late orders of T8
@@ -363,9 +348,9 @@ func c_laws() -> String:
 	var plants := {
 		"T1 stopped": func(_u): api.halted = "a planted stop", "T1 early": func(_u): api.phase = "enemy", "T2": func(u): u["facing"] = (int(u["facing"]) + 1) % 6, "T3": func(_u): for x in K.P: x["activated"] = true,
 		"T5 twice": func(u): for n in 2: R.emit({"t": "activation", "unit": u["id"], "side": "player"}), "T5 wreck": func(u): R.emit({"t": "death", "unit": u["id"]}); R.emit({"t": "activation", "unit": u["id"], "side": "player"}),
-		"T5 left out": func(_u): B["round"] += 1, "T7 empty": func(_u): B["treeAsk"] = {"kind": "may", "opts": []}, "T7 twice": func(_u): B["treeAsk"] = {"kind": "may", "opts": [{"id": "yes"}, {"id": "yes"}]}, "T8": func(_u): R.emit({"t": "end", "result": "win"}), "T9": func(u): u["activated"] = true}
+		"T5 left out": func(_u): B["round"] += 1, "T7 empty": func(_u): B["treeAsk"] = {"kind": "may", "opts": []}, "T7 twice": func(_u): B["treeAsk"] = {"kind": "may", "opts": [{"id": "yes"}, {"id": "yes"}]}, "T8": func(_u): R.emit({"t": "end", "result": "win"})}
 	for name in plants:
-		start("battle", 1 if name == "T9" else 2); api.take_events(); var u: Dictionary = K.P[0]; var was := look("rotate", u["id"]); var answer = false if name == "T2" else null; var clean := laws(was, answer, [])
+		start("battle", 2); api.take_events(); var u: Dictionary = K.P[0]; var was := look("rotate", u["id"]); var answer = false if name == "T2" else null; var clean := laws(was, answer, [])
 		if clean != "": return "fixture: before %s is planted: %s" % [name, clean]
 		plants[name].call(u); var said := laws(was, answer, api.take_events()); api.halted = ""
 		if KIT.law_of(said) != name.get_slice(" ", 0): return "%s was planted, and the suite says \"%s\"" % [name, said]

@@ -19,10 +19,9 @@ func _initialize() -> void:
 	if api.load_rules() != "":
 		quit(1)
 		return
-	for alt in [false, true]:
-		_ram_trade(alt)
-		_ram_run(alt)
-		_daybreak(alt)
+	_ram_trade()
+	_ram_run()
+	_daybreak()
 	_called()
 	_spinal()
 	_overshield()
@@ -43,13 +42,12 @@ func _check(ok: bool, label: String) -> void:
 	failures += int(not ok)
 
 
-func _setup(alt := false, enemies := ["c_reaver"], fleet := ["penitent"], more := {}) -> void:
+func _setup(enemies := ["c_reaver"], fleet := ["penitent"], more := {}) -> void:
 	var scenario := {"seed": 4296, "admiral": "vex", "fleet": fleet, "fac": "hullbreakers", "enemies": enemies,
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1}
 	scenario.merge(more, true)
 	api.new_battle_scenario(scenario)
 	r = api.R
-	r.B.alt = alt
 	r.B.terrain.clear()
 	r.B.event = null
 	r.AI_LEVEL = "standard"
@@ -68,22 +66,22 @@ func _gun(id: String) -> Dictionary:
 
 
 # A destroyer that dies in the ram, against a cruiser on its last point of hull.
-func _setup_trade(alt: bool) -> void:
-	_setup(alt)
+func _setup_trade() -> void:
+	_setup()
 	p.q = 10
 	p.hp = 1
 	u.hp = r.ramRunEstimate(u, r.ramInfo(u)).recoil
 
 
-func _ram_trade(alt: bool) -> void:
-	_setup_trade(alt)
+func _ram_trade() -> void:
+	_setup_trade()
 	_check(r._ai_would_ram(u, r.ramInfo(u)), "a fatal ram may trade up for a cruiser")
 	p.fx = p.fx.duplicate()
 	p.fx.lastStand = 1
 	_check(not r.tacticRam(u) and not u.dead and r.ramSetup(u, u, 3) == 0, "no fatal ram into an unused Last stand")
 	p.usedLastStand = true
 	_check(r._ai_would_ram(u, r.ramInfo(u)), "a spent Last stand leaves the trade open")
-	_setup_trade(alt)
+	_setup_trade()
 	r.RUN.relics = ["phylactery"]
 	r._runfx = null
 	_check(not r.tacticRam(u) and not u.dead, "no fatal ram into a fleet with its Backup frame ready")
@@ -94,15 +92,15 @@ func _ram_trade(alt: bool) -> void:
 	p.hp = 20
 	_check(r._ai_would_ram(u, r.ramInfo(u)), "a save does not stop a ram the attacker survives")
 	# Command cost comes from the hull table, so a unit template without one still prices the trade.
-	_setup_trade(alt)
+	_setup_trade()
 	p.t = p.t.duplicate()
 	p.t.erase("cp")
 	_check(r._ai_would_ram(u, r.ramInfo(u)), "a template without a command cost still trades")
 
 
-func _ram_run(alt: bool) -> void:
+func _ram_run() -> void:
 	for before in [0, 1]:
-		_setup(alt)
+		_setup()
 		p.q = 10
 		u.hexMoved = before
 		_check(r.shooterAimHit(u) == (6.0 if before == 0 else 0.0), "aim before the ram")
@@ -112,7 +110,7 @@ func _ram_run(alt: bool) -> void:
 
 
 func _called() -> void:
-	_setup(true)
+	_setup()
 	p.weapons = [_gun("battery")]
 	r.AI_LEVEL = "veteran"
 	p.shp = 999
@@ -126,7 +124,7 @@ func _called() -> void:
 
 # Turning toward a blast and firing it must agree on what the blast is worth.
 func _spinal() -> void:
-	_setup(true, ["ascendant"], ["penitent", "penitent"])
+	_setup(["ascendant"], ["penitent", "penitent"])
 	var second: Dictionary = r.caps("player")[1]
 	u.merge({"ab": "nova", "abCd": 0, "dmg": 1.0}, true)
 	second.merge({"q": 12, "r": 8, "weapons": [], "hp": 15, "shp": 0, "sh": [0, 0, 0, 0]}, true)
@@ -138,27 +136,26 @@ func _spinal() -> void:
 	r.syncShields(p)
 	_check(r._ai_nova_hex(u) == null and not _drawn([p, second]), "only the shield on the struck side counts")
 	# The blast hits the thick front shield from (6, 8), worth 24, and the thin side from (5, 9), worth 18.
-	for alt in [false, true]:
-		_setup(alt, ["ascendant"])
-		u.merge({"q": 5, "r": 8, "ab": "nova", "abCd": 0, "dmg": 0.952, "mp": 4, "weapons": []}, true)
-		p.merge({"q": 14, "r": 10, "facing": 4, "hp": 5, "shp": 20}, true)
-		r.syncShields(p)
-		var plan := r._ai_approach(u, [], [p], false)
-		var pose := u.duplicate()
-		pose.merge({"q": 5, "r": 9}, true)
-		_check(r.hdist(pose, p) == 9 and r._ai_bow_score(pose, plan) == 0, "no pull toward a hex whose shot falls short")
-		pose.merge({"q": 6, "r": 8}, true)
-		_check(r.hdist(pose, p) == 9 and r._ai_bow_score(pose, plan) > 0, "a pull toward the hex whose shot is worth firing")
-		r.aiUnit(u)
-		_check(p.dead and u.abCd > 0, "it flies to a hex where it fires and kills")
+	_setup(["ascendant"])
+	u.merge({"q": 5, "r": 8, "ab": "nova", "abCd": 0, "dmg": 0.952, "mp": 4, "weapons": []}, true)
+	p.merge({"q": 14, "r": 10, "facing": 4, "hp": 5, "shp": 20}, true)
+	r.syncShields(p)
+	var plan := r._ai_approach(u, [], [p], false)
+	var pose := u.duplicate()
+	pose.merge({"q": 5, "r": 9}, true)
+	_check(r.hdist(pose, p) == 9 and r._ai_bow_score(pose, plan) == 0, "no pull toward a hex whose shot falls short")
+	pose.merge({"q": 6, "r": 8}, true)
+	_check(r.hdist(pose, p) == 9 and r._ai_bow_score(pose, plan) > 0, "a pull toward the hex whose shot is worth firing")
+	r.aiUnit(u)
+	_check(p.dead and u.abCd > 0, "it flies to a hex where it fires and kills")
 	# The ship's own old hex is empty by the time it fires.
-	_setup(true, ["ascendant"])
+	_setup(["ascendant"])
 	u.merge({"ab": "nova", "abCd": 0, "dmg": 1.0}, true)
 	p.q = 9
-	var plan := r._ai_approach(u, [], [p], false)
+	var plan2 := r._ai_approach(u, [], [p], false)
 	var back := u.duplicate()
 	back.q = 4
-	_check(r.hdist(u, p) == 1 and r.hdist(back, p) >= 3 and r._ai_bow_score(back, plan) > 0, "backing off to fire is not blasting itself")
+	_check(r.hdist(u, p) == 1 and r.hdist(back, p) >= 3 and r._ai_bow_score(back, plan2) > 0, "backing off to fire is not blasting itself")
 
 
 # Whether the blast pulls the ship toward the pose it holds now.
@@ -166,14 +163,13 @@ func _drawn(targets: Array) -> bool:
 	return r._ai_bow_score(u, r._ai_approach(u, [], targets, false)) > 0
 
 
-func _daybreak(alt: bool) -> void:
-	_setup(alt, ["ascendant"], ["penitent"], {"kind": "boss", "fac": "sunward", "alt": alt, "noStar": true})
+func _daybreak() -> void:
+	_setup(["ascendant"], ["penitent"], {"kind": "boss", "fac": "sunward", "noStar": true})
 	p.merge({"q": 12, "armor": 0, "shMax": 0, "fx": {}}, true)
 	r.B.cmdENext = 2
 	api.round_saves = true
-	if alt: api.end_activation(p.id)
-	else: api.end_turn()
-	u.merge({"q": 5, "mp": 0, "turnsLeft": 0, "ab": "nova", "abCd": int(alt), "crit": -1000, "dmg": 1.0, "weapons": []}, true)
+	api.end_activation(p.id)
+	u.merge({"q": 5, "mp": 0, "turnsLeft": 0, "ab": "nova", "abCd": 1, "crit": -1000, "dmg": 1.0, "weapons": []}, true)
 	var events := api.step()
 	api.round_saves = false
 	var shot: Dictionary = api.view().locked_blast
@@ -189,22 +185,20 @@ func _daybreak(alt: bool) -> void:
 	for steps in [0, 1, 2]:
 		var fresh := API.new()
 		fresh.load_rules()
-		_check(fresh.restore_round(save.bytes, save.size, save.fp) == "" and fresh.view().locked_blast == shot and fresh._alt == alt, "Continue preserves the exact blast and turn mode")
+		_check(fresh.restore_round(save.bytes, save.size, save.fp) == "" and fresh.view().locked_blast == shot, "Continue preserves the exact blast")
 		var ship: Dictionary = fresh.unit(p.id)
 		ship.merge({"cls": "Dreadnought", "facing": 0}, true)
 		if steps > 0:
 			_check(fresh.move(ship.id, {"q": p.q + steps, "r": p.r, "f": 0, "cost": steps}), "a marked ship can move through and out of the blast")
-		if alt: fresh.end_activation(ship.id)
-		else: fresh.end_turn()
+		fresh.end_activation(ship.id)
 		var fired := fresh.step().filter(func(e): return e.t == "command" or (e.t == "ability" and e.ab == "nova"))
 		var boss: Dictionary = fresh.unit(u.id)
 		_check(fired.size() == 2 and fired[0].t == "command" and fired[1].hex == shot.center and fresh.view().locked_blast.is_empty(), "Wrath then one shell at the original center, even on a clean dodge")
-		_check(ship.hp == p.hp - [40, 20, 0][steps] and boss.abCd == fresh.R.abilityCd(boss) - int(alt), "one hit per long hull, normal cooldown at distance %d" % steps)
-	if alt:
-		r.B.tree = [{"k": "firstThroat", "key": "matriarch:C:0:0"}]
-		p.activated = true
-		r.aiUnit(u)
-		_check(r.B.tr.firstThroatUsed == 1 and api.view().locked_blast == shot, "a skipped activation preserves the mark")
+		_check(ship.hp == p.hp - [40, 20, 0][steps] and boss.abCd == fresh.R.abilityCd(boss) - 1, "one hit per long hull, normal cooldown at distance %d" % steps)
+	r.B.tree = [{"k": "firstThroat", "key": "matriarch:C:0:0"}]
+	p.activated = true
+	r.aiUnit(u)
+	_check(r.B.tr.firstThroatUsed == 1 and api.view().locked_blast == shot, "a skipped activation preserves the mark")
 	var wing := r.makeWing(u, {"q": 10, "r": 8}, "bomber")
 	wing.mp = 3
 	r.sqAct(wing)
@@ -223,17 +217,17 @@ func _daybreak(alt: bool) -> void:
 	_check(r.B.has("locked_blast"), "only a new warning can threaten the new center")
 	r.killUnit(u, p)
 	_check(api.view().locked_blast.is_empty(), "death clears Daybreak's mark")
-	_setup(alt, ["ascendant"], ["penitent"], {"kind": "boss", "fac": "sunward"})
+	_setup(["ascendant"], ["penitent"], {"kind": "boss", "fac": "sunward"})
 	u.merge({"ab": "nova", "abCd": 0, "hp": 70, "mp": 0, "turnsLeft": 0, "weapons": []}, true)
 	p.merge({"activated": true, "weapons": [_gun("doom").merged({"dmg": 200, "r": 9, "acc": 100}, true)]}, true)
 	r.B.tree = [{"k": "firstThroat", "key": "matriarch:C:0:0"}]
 	r.aiUnit(u)
-	_check(r.B.tr.firstThroatUsed == 1 if alt else u.braced, "Daybreak skips or braces with a loaded cannon")
-	_check(u.get("noNovaTarget", false) and not r.B.has("locked_blast"), "no unannounced shot after a skip or Brace")
+	_check(r.B.tr.firstThroatUsed == 1, "Daybreak skips with a loaded cannon")
+	_check(u.get("noNovaTarget", false) and not r.B.has("locked_blast"), "no unannounced shot after a skip")
 
 
 func _setup_shield(pool: float, skill := "", mastery := 0, boons := []) -> void:
-	_setup(true, ["c_reaver"], ["penitent"], {"admiral": "maren", "fac_player": "meridian", "fleet": ["h_vanguard"],
+	_setup(["c_reaver"], ["penitent"], {"admiral": "maren", "fac_player": "meridian", "fleet": ["h_vanguard"],
 		"boons": boons, "lineage": {"id": "maren", "picks": [], "capstone": 1, "mastery": mastery}})
 	r.B.tree = [] if skill == "" else [{"k": skill, "key": "maren:cap:1", "n": 0.1}]
 	r.B.treePending = []
@@ -299,7 +293,7 @@ func _sides(pool: float) -> Array:
 
 func _reserves() -> void:
 	for off in [false, true]:
-		_setup(true, ["c_reaver"], ["penitent", "penitent"])
+		_setup(["c_reaver"], ["penitent", "penitent"])
 		var second: Dictionary = r.caps("player")[1]
 		second.merge({"q": 20, "r": 14, "hp": 1, "shMax": 100, "shp": 100, "regen": 0, "treeOff": int(off)}, true)
 		r.syncShields(second)
@@ -320,7 +314,7 @@ func _reserves() -> void:
 
 
 func _setup_boss(hull: float) -> Array:
-	_setup(true, ["ascendant", "c_marauder", "c_reaver"], ["penitent"], {"kind": "boss"})
+	_setup(["ascendant", "c_marauder", "c_reaver"], ["penitent"], {"kind": "boss"})
 	var ships := r.caps("enemy")
 	for ship in ships: ship.merge({"boss": false, "hunterFlag": false}, true)
 	r.B.erase("escortsFled")

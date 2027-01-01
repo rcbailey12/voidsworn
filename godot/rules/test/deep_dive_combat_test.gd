@@ -84,7 +84,9 @@ func heals(u, source: String) -> Array: return R.events.filter(func(e): return e
 
 func burn(side := "enemy") -> Dictionary:   # one turn start; the hit record its fire left
 	var from: int = B.get("combat_events", []).size()
-	R.turnStart(side)
+	R.startSideTurn(side); R.flush_deferred()
+	if side == "player" and B != null and not R.jt(B.get("over")):
+		R.treeRoundFx(); R.flush_deferred()
 	var hits: Array = B.get("combat_events", []).slice(from)
 	want(hits.size() == 1, "fixture: one fire tick should leave one record, not %d" % hits.size())
 	return hits[0] if hits.size() == 1 else {}

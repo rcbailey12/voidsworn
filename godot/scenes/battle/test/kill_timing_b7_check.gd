@@ -594,7 +594,7 @@ func _skip() -> void:
 	var b = SCENE.instantiate()
 	b.set_script(Live)
 	b.external = true
-	b.args.merge({"scenario": "s22", "quality": "low", "noworld": true, "no-tips": true})
+	b.args.merge({"scenario": "s26", "quality": "low", "noworld": true, "no-tips": true})
 	root.add_child(b)
 	b.busy = true
 	b.start_default()

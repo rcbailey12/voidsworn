@@ -1,5 +1,5 @@
 # Issue 4743. The Debt Hunts, as its card reads: in the salvo round, a ship that starts its activation closer to its target than any
-# other friendly ship treats side hits on that target as rear hits. 400 seeded boards, half of them in Classic order.
+# other friendly ship treats side hits on that target as rear hits. 400 seeded boards.
 #   godot --headless --path godot --script res://rules/test/debt_hunts_timing_test.gd [-- --board=17]
 # The expected answer is worked out here from the card: a photo of where every ship stood when the activation started, and this
 # file's own count of the hexes between them. It never asks the rules who hunts whom, or how far apart two ships are.
@@ -16,7 +16,7 @@ const BOARDS := 400
 const CASES := ["friend", "leave", "undo", "kill", "late"]
 const FIRSTS := ["move", "turn", "shot", "focus fire", "phase jump", "spinal shell", "brace", "ram", "attack run", "bot", "bot ram", "bot fade", "pass"]
 const REFUSALS := ["ram that has no way", "turn it cannot make", "turn with no room", "shot from a fired gun", "shot out of range", "shell at its own hex",
-	"shell with no hex", "jump onto a ship", "bot ram not worth it", "bot fade with no movement"]
+	"shell with no hex", "jump onto a ship"]
 var api = API.new()
 var R
 var dice := RandomNumberGenerator.new()
@@ -138,7 +138,7 @@ func setup(n: int, skill := KEY) -> void:
 	dice.seed = 4743000 + n; began = {}
 	var spec := {"seed": 7, "admiral": "malek", "fac_player": "sunward", "fleet": ["penitent", "ascendant" if n % 3 else "harrow", "warden"],
 		"fac": "hullbreakers", "enemies": ["c_raider", "c_reaver", "ascendant" if n % 4 < 2 else "c_raider"], "obj": "rout", "shape": "open", "map": "open",
-		"dep": "line", "kind": "battle", "sector": 1, "alt": n % 2 == 0}
+		"dep": "line", "kind": "battle", "sector": 1}
 	var start: Dictionary = starts.get(spec, {})
 	if start.is_empty() or api.restore_round(start["bytes"], start["size"], start["fp"]) != "":
 		api.round_saves = true; api.new_battle_scenario(spec); starts[spec] = api.take_round_snapshot(); count("battles built")
@@ -187,8 +187,8 @@ func go(u, t, near: bool, when: String) -> bool:
 
 func play(n: int) -> void:
 	setup(n)
-	var alt := n % 2 == 0; var case: String = CASES[int(n / 2.0) % CASES.size()]
-	at = "board %d,%s in %s" % [n, " " + case, "Alternating" if alt else "Classic"]
+	var case: String = CASES[n % CASES.size()]
+	at = "board %d, %s" % [n, case]
 	var ships: Array = R.caps("player"); var first := dice.randi() % 3
 	ships = ships.slice(first) + ships.slice(0, first)
 	var now := photo(); var u = ships[0]
@@ -198,19 +198,18 @@ func play(n: int) -> void:
 	var friends: Array = ships.filter(func(x): return x["id"] != u["id"]); var friend = friends[0]
 	if case != "late": want(api.command(), "the Command was refused")
 	ask("at the start")
-	if not alt: refuse(u); ask("after orders it refused at the start")   # in Alternating they would make it the active ship, and no friend could go first
 	if case == "undo":
 		if not go(u, t, false, "before the undo"): return
 		ask("after its first move")
 		want(api.undo(u["id"]), "the undo was refused")
-		if alt: began.erase(u["id"])   # Classic has no activation to take back: the first order of the round stands
+		began.erase(u["id"])
 		ask("after the undo")
 	if case in ["friend", "undo"]:
 		if go(friend, t, true, "the friend's move"):
 			ask("after a friend moved closer")
-			if alt: api.end_activation(); enemy_turn()
+			api.end_activation(); enemy_turn()
 		ask("before the ship's own turn")
-		if case == "undo" and alt and n % 4 == 0:   # a pass is a whole activation
+		if case == "undo" and n % 4 == 0:   # a pass is a whole activation
 			begin(u); api.end_activation(u["id"]); count("passes after an undo"); ask("after a pass")
 			enemy_turn(); return
 	if n % 8 < 5: refuse(u); ask("after orders it refused")   # before the target is turned by hand, which would end a friend's undo
@@ -224,6 +223,7 @@ func play(n: int) -> void:
 	var forecast: Dictionary = api.forecast_at(u["id"], target["id"], to)   # asked before the first order
 	begin(u)
 	want(api.move(u["id"], to), "the ship could not move"); ask("after its move")
+	if n % 8 < 5 and api.can_undo(u["id"]): refuse(u); ask("after orders it refused while undoable")
 	if case == "kill":
 		var fallen = friends.filter(func(x): return not R.jt(x.get("pflag")))[0]
 		R.killUnit(fallen, t); R.flush_deferred(); want(R.jt(fallen.get("dead")), "the friend did not fall"); ask("after a friend fell")
@@ -232,14 +232,13 @@ func play(n: int) -> void:
 		forecast["rear"] = R.treeIsRear(u, target, forecast["quad"])
 	if not R.jt(R.B.get("over")): shoot(u, target, forecast, "from the planned place")
 	ask("after the shot")
-	if n % 16 < 2 and not R.jt(R.B.get("over")): next_round(u, t, alt)
+	if n % 16 < 2 and not R.jt(R.B.get("over")): next_round(u, t)
 
-func next_round(u, t, alt: bool) -> void:   # the note is for one round
+func next_round(u, t) -> void:   # the note is for one round
 	var round_n: int = R.B["round"]; var guard := 0
 	while R.B["round"] == round_n and api.phase != "over" and guard < 20:
 		guard += 1
 		if api.phase == "enemy": enemy_turn()
-		elif not alt: api.end_turn()
 		elif R.B.get("activeUnit") != null: api.end_activation()
 		else: api.end_activation(R.caps("player").filter(func(x): return not R.jt(x.get("activated")))[0]["id"])
 	if api.phase != "player": return
@@ -321,17 +320,18 @@ func hunter() -> Array:   # a ship with prey, and that prey
 		if not prey.is_empty(): return [x, api.unit(prey[0])]
 	return [R.caps("player")[0], R.caps("enemy")[0]]
 
-# The case from the review of PR 4756, in Classic, played with the refused order and without it. B moves onto the hex A planned to
+# The case from the review of PR 4756, played with the refused order and without it. B moves onto the hex A planned to
 # take, so A's old plan is refused. B can still take its move back. Then B goes on to stand as close to the target as A.
 func check_stale_plan() -> void:
 	var dealt := []
 	for refused in [false, true]:
-		setup(3); at = "a stale plan in Classic, %s" % ("sent" if refused else "never sent")
+		setup(3); at = "a stale plan, %s" % ("sent" if refused else "never sent")
 		var ships: Array = R.caps("player").filter(func(x): return x["cls"] != "Dreadnought"); var a = ships[0]; var b = ships[1]; var t = R.caps("enemy")[0]
 		var stage := [[a, 9, 6], [b, 7, 5], [t, 11, 6]]; var far: Array = R.boardHexes().filter(func(h): return gap([Vector2i(int(h.q), int(h.r))], [Vector2i(9, 6)]) > 6)
 		for x in R.B["units"]:
 			if not x in [a, b, t]: stage.append([x, int(far[4 * stage.size()].q), int(far[4 * stage.size()].r)])
 		for x in stage: stand(x[0], x[1], x[2], 0)
+		for e in R.caps("enemy"): e.merge({"speed": 0, "mp": 0, "turns": 0, "turnsLeft": 0}, true)
 		b.merge({"mp": 9, "turnsLeft": 9}, true)
 		want(api.command(), "the Command was refused")
 		var plan = to_hex(a, 9, 5); want(plan != null, "A has no way to (9,5)")
@@ -342,6 +342,7 @@ func check_stale_plan() -> void:
 			want(api.can_undo(b["id"]), "B cannot take its move back")
 			if lap == 0: want(api.undo(b["id"]) and [b["q"], b["r"]] == [7, 5], "the undo left B on %s,%s" % [b["q"], b["r"]])
 		want(api.move(b["id"], to_hex(b, 10, 5)), "B could not move to (10,5)")
+		api.end_activation(); enemy_turn()
 		flank(a, t, a); want(R.shieldQuad(t, a) in [1, 3], "the shot is not on a flank")
 		var hp: float = t["hp"]; begin(a); shoot(a, t, {"quad": R.shieldQuad(t, a), "rear": false}, "with B as close as A")
 		dealt.append(hp - t["hp"])
@@ -351,11 +352,11 @@ func to_hex(u, q: int, r: int) -> Variant:
 	var ways: Array = api.reach(u["id"]).filter(func(s): return int(s.q) == q and int(s.r) == r)
 	return ways[0] if not ways.is_empty() else null
 
-# Every other way an order can fail. In Classic a friend has just moved, and can still take that back.
+# Every other way an order can fail.
 func check_refusals() -> void:
-	for n in 8 * REFUSALS.size():
-		var what: String = REFUSALS[n % REFUSALS.size()]; var alt := n / REFUSALS.size() % 2 == 0
-		setup(1000 + 2 * n + int(not alt)); at = "board %d, a %s in %s" % [1000 + 2 * n + int(not alt), what, "Alternating" if alt else "Classic"]
+	for n in 4 * REFUSALS.size():
+		var what: String = REFUSALS[n % REFUSALS.size()]
+		setup(1000 + n); at = "board %d, a %s" % [1000 + n, what]
 		want(api.command(), "the Command was refused")
 		var pair := hunter(); var u = pair[0]; var t = pair[1]; var gun: Dictionary = u["weapons"][0]; var order := Callable(); var id: String = u["id"]
 		match what:
@@ -376,26 +377,14 @@ func check_refusals() -> void:
 			"shell at its own hex": u.merge({"ab": "nova", "abCd": 0}, true); order = func(): return api.ability(id, {"hex": {"q": u["q"], "r": u["r"]}})
 			"shell with no hex": u.merge({"ab": "nova", "abCd": 0}, true); order = func(): return api.ability(id)
 			"jump onto a ship": u.merge({"ab": "blink", "abCd": 0}, true); order = func(): return api.ability(id, {"hex": {"q": t["q"], "r": t["r"]}})
-			_:   # a bot's turn in which the ship finds nothing worth doing. In Alternating that is a pass
-				if alt or not line_up(u, t, 1): continue
-				var other = R.caps("enemy").filter(func(x): return x["id"] != t["id"] and x["cls"] != "Dreadnought").pop_back(); var near := spots(u, filled())
-				if other == null or near.is_empty(): continue
-				stand(other, near[0].x, near[0].y, 0); u.merge({"weapons": [], "noTurn": true, "m3NoBrace": R.B["round"], "mp": 1}, true)
-				if what == "bot fade with no movement": u.merge({"fac": "glasswrights", "postFire": true, "postMp": 0}, true)
-				elif R.ramInfo(u) == null: continue
-				order = func(): api.ai_activate(id); return false
-		var friend = R.caps("player").filter(func(x): return x["id"] != id and x["cls"] != "Dreadnought")[0]
-		if not alt and not go(friend, t, true, "the friend's move"): continue
-		want(alt or api.can_undo(friend["id"]), "the friend cannot take its move back")
 		declined(what, order); count("refused: " + what); ask("after the refused order")
-		if not alt: want(api.undo(friend["id"]), "the friend's move could not be taken back"); ask("after the friend's undo")
-		elif go(u, t, false, "its own move"): declined(what, order); ask("after its move and one more refused order")
+		if go(u, t, false, "its own move"): declined(what, order); ask("after its move and one more refused order")
 
 # Each kind of order, taken as the ship's first. A friend is then set down beside its prey, and the prey must not change.
 func check_firsts() -> void:
-	for n in 12 * FIRSTS.size():
-		var what: String = FIRSTS[n % FIRSTS.size()]; var alt := n / FIRSTS.size() % 2 == 0
-		setup(3000 + 2 * n + int(not alt)); at = "board %d, a %s first in %s" % [3000 + 2 * n + int(not alt), what, "Alternating" if alt else "Classic"]
+	for n in 6 * FIRSTS.size():
+		var what: String = FIRSTS[n % FIRSTS.size()]
+		setup(3000 + n); at = "board %d, a %s first" % [3000 + n, what]
 		want(api.command(), "the Command was refused")
 		var pair := hunter(); var u = pair[0]; var t = pair[1]; var id: String = u["id"]; var order := Callable()
 		var friend = R.caps("player").filter(func(x): return x["id"] != id and x["cls"] != "Dreadnought")[0]
@@ -437,7 +426,6 @@ func check_firsts() -> void:
 				var gun: Dictionary = R.mkWeapon("autocannon", "T", {}); gun.merge({"fired": false, "cdLeft": 0, "off": 0, "opt": 1, "r": 2}, true); t["weapons"] = [gun]
 				u.merge({"fac": "glasswrights", "weapons": [], "postFire": true, "postMp": 2, "mp": 4, "noTurn": true, "m3NoBrace": R.B["round"]}, true); order = bot_turn.bind(id)
 			"pass":
-				if not alt: continue
 				order = func(): api.end_activation(); return true
 		if n / FIRSTS.size() % 4 < 2 or what == "pass": refuse(u)
 		begin(u); var runs: int = R.z0(R.B.get("prog"))
@@ -469,5 +457,5 @@ func check_floors() -> void:
 	for what in FIRSTS: floors["started with a " + what] = 4
 	for what in REFUSALS: floors["refused: " + what] = 3
 	for case in CASES:
-		for order in ["Alternating", "Classic"]: floors[" %s in %s: the start and now differ" % [case, order]] = 10
+		floors[" %s: the start and now differ" % case] = 10
 	for what in floors: want(int(seen.get(what, 0)) >= floors[what], "%s: %d, want %d or more" % [what, seen.get(what, 0), floors[what]])
