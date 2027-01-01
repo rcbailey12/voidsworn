@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import re
 import zipfile
@@ -626,8 +627,12 @@ def _is_safe_owned_shard_name(name, prefix):
     return name.endswith(".npz") and name.startswith(str(prefix))
 
 
+def _norm_fname(name):
+    return str(name).casefold()
+
+
 def _shard_name_pattern(prefix):
-    return re.compile(rf"^{re.escape(str(prefix))}g\d{{3}}_p\d{{3}}_.+\.npz$")
+    return re.compile(rf"^{re.escape(str(prefix))}g\d{{3}}_p\d{{3}}_.+\.npz$", re.IGNORECASE)
 
 
 def _read_owned_shards_from_manifest(manifest_path, prefix, *, require_valid=True):
@@ -665,9 +670,17 @@ def _read_owned_shards_from_manifest(manifest_path, prefix, *, require_valid=Tru
 
 def _other_manifest_owned_shards(root, exclude_manifest_name):
     owned = set()
+    excl_path = root / exclude_manifest_name
+    excl_exists = excl_path.is_file()
     for mp in sorted(root.glob(f"*{MANIFEST_SUFFIX}")):
         if not mp.is_file() or mp.name == exclude_manifest_name:
             continue
+        if excl_exists:
+            try:
+                if os.path.samefile(mp, excl_path):
+                    continue
+            except OSError:
+                pass
         try:
             data = json.loads(mp.read_text(encoding="utf-8"))
         except Exception:
@@ -847,9 +860,10 @@ def write_shards(
         slug = _slug_group(group)
         for p_idx, chunk in enumerate(chunks):
             fname = f"{prefix}g{g_idx:03d}_p{p_idx:03d}_{slug}.npz"
-            if fname.lower() in seen_fnames:
+            folded = _norm_fname(fname)
+            if folded in seen_fnames:
                 raise ValueError(f"Shard filename collision detected: {fname!r}")
-            seen_fnames.add(fname.lower())
+            seen_fnames.add(folded)
             blob, manifest, arrays_sha = _encode_npz_bytes(chunk)
             if len(blob) > max_bytes:
                 raise ValueError(f"Shard {fname} size {len(blob)} exceeds hard cap {max_bytes} bytes")
@@ -887,15 +901,84 @@ def write_shards(
             prior_owned.add(fname)
 
     new_names = {fname for fname, *_ in planned}
-    stale = sorted(old_name for old_name in (prior_owned - new_names) if (root / old_name).is_file())
-    if stale and stale_policy == "error":
-        raise ValueError(f"Leftover stale shard file(s) from prior run: {stale}")
+    new_folded = {_norm_fname(fname): fname for fname in new_names}
 
+    # Reject case-insensitive shard filename collisions with other manifests sharing this directory.
+    other_owned = _other_manifest_owned_shards(root, manifest_name)
+    other_folded = {_norm_fname(fname): fname for fname in other_owned}
+    for fname in sorted(new_names):
+        clash = other_folded.get(_norm_fname(fname))
+        if clash is not None:
+            raise ValueError(f"Shard filename {fname!r} collides with another manifest's shard {clash!r}")
+
+    disk_exact = {fp.name for fp in root.iterdir() if fp.is_file()} if root.is_dir() else set()
+    disk_by_folded = {}
+    for dname in sorted(disk_exact):
+        disk_by_folded.setdefault(_norm_fname(dname), []).append(dname)
+    prior_folded = {_norm_fname(name) for name in prior_owned}
+
+    # Use case-folded subtraction so a case-only rename on Windows never enters post-write cleanup.
+    stale_removed = []
+    seen_stale_names = set()
+    for old_name in sorted(prior_owned):
+        if _norm_fname(old_name) in new_folded:
+            continue
+        old_path = root / old_name
+        if not old_path.is_file():
+            continue
+        actual_name = old_name
+        if old_name not in disk_exact:
+            for dname in disk_by_folded.get(_norm_fname(old_name), ()):
+                try:
+                    if os.path.samefile(old_path, root / dname):
+                        actual_name = dname
+                        break
+                except OSError:
+                    pass
+        if actual_name not in seen_stale_names:
+            seen_stale_names.add(actual_name)
+            stale_removed.append(actual_name)
+    stale_removed.sort()
+    case_renames = []
+    for new_name in sorted(new_names):
+        folded = _norm_fname(new_name)
+        for dname in disk_by_folded.get(folded, ()):
+            if dname == new_name:
+                continue
+            same_fs_entry = False
+            if (root / new_name).exists():
+                try:
+                    same_fs_entry = os.path.samefile(root / dname, root / new_name)
+                except OSError:
+                    same_fs_entry = False
+            if folded in prior_folded or same_fs_entry:
+                case_renames.append((dname, new_name))
+
+    if stale_policy == "error":
+        if stale_removed and case_renames:
+            leftover = sorted(stale_removed + [old_name for old_name, _ in case_renames])
+            raise ValueError(f"Leftover stale shard file(s) and case-only rename conflict from prior run: {leftover}")
+        if stale_removed:
+            raise ValueError(f"Leftover stale shard file(s) from prior run: {stale_removed}")
+        if case_renames:
+            old_cases = [old_name for old_name, _ in case_renames]
+            raise ValueError(
+                f"Case-only shard rename conflict from prior run (use stale_policy='clean'): {old_cases}"
+            )
+
+    # Snapshot existing digests only for exact-cased files not undergoing a case-only rename.
+    rename_targets = {new_name for _, new_name in case_renames}
     existing = {}
     for fname in new_names:
-        fp = root / fname
-        if fp.is_file():
-            existing[fname] = sha256_bytes(fp.read_bytes())
+        if fname in disk_exact and fname not in rename_targets:
+            existing[fname] = sha256_bytes((root / fname).read_bytes())
+
+    # Rename prior case-only colliding paths BEFORE writing new shards so Windows NTFS updates
+    # the directory entry to the exact new casing (and POSIX leaves no stale differently-cased file).
+    for old_name, new_name in case_renames:
+        old_path = root / old_name
+        if old_path.is_file():
+            os.replace(old_path, root / new_name)
 
     records = []
     changed_bytes = 0
@@ -915,8 +998,11 @@ def write_shards(
             "tris": sum(m["tris"] for m in manifest),
         })
 
-    for old_name in stale:
-        (root / old_name).unlink()
+    # Post-write cleanup ONLY removes truly stale shards whose case-folded name is NOT in new_folded.
+    for old_name in stale_removed:
+        old_path = root / old_name
+        if _norm_fname(old_name) not in new_folded and old_path.is_file():
+            old_path.unlink()
 
     contract = build_contract(
         records,
@@ -1179,29 +1265,33 @@ def verify_contract(out_dir, contract, *, max_bytes=MAX_BYTES, check_file_hash=T
         raise ValueError("Contract contains no shards")
     prefix = str(contract.get("prefix", ""))
     expected_files = [r["file"] for r in shards]
-    if len(set(expected_files)) != len(expected_files):
+    expected_folded = {_norm_fname(f): f for f in expected_files}
+    if len(set(expected_files)) != len(expected_files) or len(expected_folded) != len(expected_files):
         raise ValueError("Duplicate shard filename in contract")
     if contract.get("shard_order") is not None and expected_files != list(contract["shard_order"]):
         raise ValueError(f"Reordered shards detected: {expected_files} != contract shard_order {contract['shard_order']}")
     if reject_stale:
-        expected_set = set(expected_files)
+        expected_exact = set(expected_files)
         manifest_name = str(contract.get("manifest_file") or _manifest_filename(prefix))
         manifest_path = root / manifest_name
         manifest_owned = _read_owned_shards_from_manifest(manifest_path, prefix, require_valid=False)
+        manifest_owned_folded = {_norm_fname(f) for f in manifest_owned}
         other_owned = _other_manifest_owned_shards(root, manifest_name)
+        other_owned_folded = {_norm_fname(f) for f in other_owned}
         pat = _shard_name_pattern(prefix)
-        stale_set = {
-            fname for fname in (manifest_owned - expected_set)
-            if (root / fname).is_file()
-        }
+        stale_set = set()
         if root.is_dir():
             for fp in sorted(root.iterdir()):
                 if not fp.is_file():
                     continue
                 name = fp.name
-                if name in expected_set or name in other_owned:
+                folded = _norm_fname(name)
+                if name in expected_exact or folded in other_owned_folded:
                     continue
-                if pat.match(name):
+                if folded in expected_folded:
+                    stale_set.add(name)
+                    continue
+                if pat.match(name) or folded in manifest_owned_folded:
                     stale_set.add(name)
         stale = sorted(stale_set)
         if stale:

@@ -888,6 +888,79 @@ class TestShardPack(unittest.TestCase):
             self.assertTrue(sp.verify_contract(d, c1, reject_stale=True)["ok"])
             self.assertTrue(sp.verify_contract(d, c_other, reject_stale=True)["ok"])
 
+    def test_case_only_shard_rename_windows_safe_and_stale_policies(self):
+        v = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float32)
+        f = np.array([[0, 1, 2]], dtype=np.int32)
+        tri_lower = {"name": "tri_hull", "shard": "hull", "V": v, "F": f}
+        tri_upper = {"name": "tri_hull", "shard": "Hull", "V": v, "F": f}
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            c_lower = sp.write_shards(d, [tri_lower])
+            self.assertEqual(c_lower["shards"][0]["file"], "g000_p000_hull.npz")
+            self.assertIn("g000_p000_hull.npz", {p.name for p in root.iterdir()})
+            self.assertTrue(sp.verify_contract(d, c_lower, reject_stale=True)["ok"])
+
+            # stale_policy="error" rejects a case-only rename before touching disk, keeping c_lower intact.
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, [tri_upper], stale_policy="error")
+            self.assertIn("g000_p000_hull.npz", {p.name for p in root.iterdir()})
+            self.assertTrue(sp.verify_contract(d, c_lower, reject_stale=True)["ok"])
+
+            # Default stale_policy="clean" rewrites shard="hull" -> shard="Hull" safely on Windows and POSIX:
+            # exact new casing exists on disk, verify_contract(reject_stale=True) passes, and geometry is bit-exact.
+            c_upper = sp.write_shards(d, [tri_upper])
+            self.assertEqual(c_upper["shards"][0]["file"], "g000_p000_Hull.npz")
+            disk_names = {p.name for p in root.iterdir()}
+            self.assertIn("g000_p000_Hull.npz", disk_names)
+            self.assertNotIn("g000_p000_hull.npz", disk_names)
+            self.assertTrue((root / "g000_p000_Hull.npz").is_file())
+            self.assertTrue(sp.verify_contract(d, c_upper, reject_stale=True)["ok"])
+            loaded = sp.load_shards(d, c_upper)
+            self.assertEqual(len(loaded), 1)
+            self.assertEqual(loaded[0]["shard"], "Hull")
+            np.testing.assert_array_equal(loaded[0]["V"], v)
+            np.testing.assert_array_equal(loaded[0]["F"].astype(np.int32), f)
+
+            # Rewriting identical casing passes even under stale_policy="error" with 0 changed bytes.
+            c_repeat = sp.write_shards(d, [tri_upper], stale_policy="error")
+            self.assertEqual(c_repeat["changed_bytes"], 0)
+            self.assertTrue(sp.verify_contract(d, c_repeat, reject_stale=True)["ok"])
+
+            # Case-only duplicate shard filenames inside a tampered contract must fail verification.
+            c_dup = json.loads(json.dumps(c_upper))
+            dup_rec = dict(c_dup["shards"][0], file="g000_p000_hull.npz")
+            c_dup["shards"].append(dup_rec)
+            c_dup["shard_order"].append(dup_rec["file"])
+            with self.assertRaises(ValueError):
+                sp.verify_contract(d, c_dup)
+
+        # Combined case-only rename vs truly removed shard under stale_policy="error" and "clean".
+        rng = np.random.default_rng(91)
+        m0 = {"name": "part0", "shard": "hull", "V": rng.random((420, 3), dtype=np.float32), "F": f}
+        m1 = {"name": "part1", "shard": "hull", "V": rng.random((420, 3), dtype=np.float32), "F": f}
+        m0_upper = dict(m0, shard="Hull")
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            c_two = sp.write_shards(d, [m0, m1], target_bytes=6500, max_bytes=20000)
+            self.assertEqual(len(c_two["shards"]), 2)
+            # Truly removed shard under stale_policy="error" fails without deleting anything.
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, [m0], target_bytes=6500, max_bytes=20000, stale_policy="error")
+            self.assertTrue(sp.verify_contract(d, c_two, reject_stale=True)["ok"])
+            # Case-only rename + truly removed shard under stale_policy="error" fails without touching disk.
+            with self.assertRaises(ValueError):
+                sp.write_shards(d, [m0_upper], target_bytes=6500, max_bytes=20000, stale_policy="error")
+            self.assertTrue(sp.verify_contract(d, c_two, reject_stale=True)["ok"])
+            # Under stale_policy="clean", p000 is renamed to Hull and p001 is removed cleanly.
+            c_one_upper = sp.write_shards(d, [m0_upper], target_bytes=6500, max_bytes=20000, stale_policy="clean")
+            self.assertEqual([s["file"] for s in c_one_upper["shards"]], ["g000_p000_Hull.npz"])
+            disk_npz = sorted(p.name for p in root.glob("*.npz"))
+            self.assertEqual(disk_npz, ["g000_p000_Hull.npz"])
+            self.assertTrue(sp.verify_contract(d, c_one_upper, reject_stale=True)["ok"])
+            reloaded = sp.load_shards(d, c_one_upper)
+            self.assertEqual(len(reloaded), 1)
+            np.testing.assert_array_equal(reloaded[0]["V"], m0["V"])
+
     def test_mirror_mesh_mixed_slot_seam_corner_permutation_and_inverse_transpose_normals(self):
         # Asymmetric 2-face mixed-slot seam with non-uniform reflection matrix.
         V = np.array([[0.0, 0.5, 0.0], [1.0, 0.5, 0.0], [0.5, 1.5, 0.8], [0.5, 1.2, -0.6]], dtype=np.float32)
@@ -1131,6 +1204,114 @@ class TestGeometryGuards(unittest.TestCase):
         r_hidden = guards.check_surface_separation(va_cnt, fa_cnt, vb_all, fb_all, min_dt=0.015, tag="hidden_close")
         self.assertTrue(r_hidden["ok"], r_hidden)
         self.assertAlmostEqual(r_hidden["metric"], 0.022, places=6)
+
+    def test_surface_separation_and_geometry_guards_scale_invariance(self):
+        # Exact crossing triangles from test_surface_separation_catches_crossing_edges_and_bounded_memory.
+        v_cross_o = np.array([[-1.0, -0.2, 0.0], [1.0, 0.0, 0.0], [-1.0, 0.2, 0.0]], dtype=np.float64)
+        v_cross_i = np.array([[0.0, 0.0, -1.0], [0.0, 0.0, 1.0], [0.0, 1.5, 0.0]], dtype=np.float64)
+        f_one = np.array([[0, 1, 2]], dtype=np.int64)
+
+        # Astra R2 repro (5e-5, min_dt=7.5e-7), tiny scale (1e-6), large scale (1e4), and far-from-origin offset.
+        cases = [
+            (5e-5, 7.5e-7, np.zeros(3, dtype=np.float64)),
+            (1e-6, 1.5e-8, np.zeros(3, dtype=np.float64)),
+            (1e4, 150.0, np.zeros(3, dtype=np.float64)),
+            (5e-5, 7.5e-7, np.array([100.0, -50.0, 25.0], dtype=np.float64)),
+        ]
+        for scale, min_dt, offset in cases:
+            res = guards.check_surface_separation(
+                v_cross_o * scale + offset, f_one, v_cross_i * scale + offset, f_one,
+                min_dt=min_dt, tag=f"scaled_cross_{scale}",
+            )
+            self._assert_receipt(res)
+            self.assertFalse(res["ok"], f"Failed to detect crossing at scale={scale}: {res}")
+            self.assertEqual(res["metric"], 0.0)
+            self.assertGreaterEqual(res["details"]["intersection_count"], 1)
+
+        # Mixed-scale crossing: a 1e-5 triangle pierced by a unit-scale triangle.
+        r_mixed = guards.check_surface_separation(
+            v_cross_o * 1e-5, f_one, v_cross_i, f_one, min_dt=1e-7, tag="mixed_scale_cross",
+        )
+        self.assertFalse(r_mixed["ok"], r_mixed)
+        self.assertEqual(r_mixed["metric"], 0.0)
+        self.assertGreaterEqual(r_mixed["details"]["intersection_count"], 1)
+
+        # Coplanar overlapping triangles (nested AND crossing edges) across tiny and large scales.
+        v_cop_big = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]], dtype=np.float64)
+        v_cop_in = np.array([[0.2, 0.2, 0.0], [0.8, 0.2, 0.0], [0.2, 0.8, 0.0]], dtype=np.float64)
+        v_cop_star = np.array([[0.5, -0.5, 0.0], [0.5, 1.5, 0.0], [-0.5, 0.5, 0.0]], dtype=np.float64)
+        for scale, min_dt in ((5e-5, 7.5e-7), (1e-6, 1.5e-8), (1e4, 150.0)):
+            for vo_c, vi_c in ((v_cop_big, v_cop_in), (v_cop_big, v_cop_star)):
+                r_cop = guards.check_surface_separation(
+                    vo_c * scale, f_one, vi_c * scale, f_one, min_dt=min_dt, tag=f"coplanar_{scale}",
+                )
+                self.assertFalse(r_cop["ok"], f"Missed coplanar overlap at scale={scale}: {r_cop}")
+                self.assertEqual(r_cop["metric"], 0.0)
+                self.assertGreaterEqual(r_cop["details"]["intersection_count"], 1)
+
+        # Non-crossing small-scale clearance at 5e-5 scale (parallel passing, skew failing, and AABB-refined passing).
+        s_small = 5e-5
+        min_dt_small = 7.5e-7
+        v_in = np.array([[0, 0, 0], [2, 0, 0], [2, 2, 0], [0, 2, 0]], dtype=np.float64) * s_small
+        f_quad = np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int64)
+        r_clear = guards.check_surface_separation(
+            v_in + np.array([0.0, 0.0, 0.025 * s_small]), f_quad, v_in, f_quad,
+            min_dt=min_dt_small, tag="small_clear",
+        )
+        self.assertTrue(r_clear["ok"], r_clear)
+        self.assertEqual(r_clear["details"]["intersection_count"], 0)
+        self.assertAlmostEqual(r_clear["metric"], 0.025 * s_small, delta=1e-12)
+
+        v_skew_o = np.array([[-1.0, 0.0, 0.005], [1.0, 0.0, 0.005], [0.0, 1.0, 0.5]], dtype=np.float64) * s_small
+        v_skew_i = np.array([[0.0, -1.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, -0.5]], dtype=np.float64) * s_small
+        r_skew = guards.check_surface_separation(
+            v_skew_o, f_one, v_skew_i, f_one, min_dt=min_dt_small, tag="small_skew",
+        )
+        self.assertFalse(r_skew["ok"], r_skew)
+        self.assertEqual(r_skew["details"]["intersection_count"], 0)
+        self.assertAlmostEqual(r_skew["metric"], 0.005 * s_small, delta=1e-12)
+
+        va_cnt = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64) * s_small
+        vb_cnt = np.array([
+            [0.9, 0.9, 0.0], [1.0, 0.9, 0.0], [0.9, 1.0, 0.0],
+            [0.0, 0.0, 0.02], [1.0, 0.0, 0.02], [0.0, 1.0, 0.02],
+        ], dtype=np.float64) * s_small
+        fb_cnt = np.array([[0, 1, 2], [3, 4, 5]], dtype=np.int64)
+        r_ref = guards.check_surface_separation(
+            va_cnt, f_one, vb_cnt, fb_cnt, min_dt=min_dt_small, tag="small_refined",
+        )
+        self.assertTrue(r_ref["ok"], r_ref)
+        self.assertEqual(r_ref["details"]["intersection_count"], 0)
+        self.assertAlmostEqual(r_ref["metric"], 0.02 * s_small, delta=1e-12)
+
+        # Sibling geometry guards stay scale-invariant at 5e-5 and 1e-6 scales.
+        V_box, F_box = _unit_box()
+        for scale in (5e-5, 1e-6, 1e4):
+            vb = V_box.astype(np.float64) * scale
+            r_solid = guards.check_closed_solid(vb, F_box)
+            self.assertTrue(r_solid["ok"], f"Closed solid failed at scale={scale}: {r_solid}")
+            self.assertAlmostEqual(r_solid["details"]["signed_volume"], scale ** 3, delta=1e-9 * (scale ** 3))
+            r_ar = guards.check_aspect_ratios(
+                np.array([[0, 0, 0], [1, 0, 0], [0.5, math.sqrt(3) / 2, 0]], dtype=np.float64) * scale,
+                [[0, 1, 2]],
+            )
+            self.assertTrue(r_ar["ok"], f"Aspect ratio failed at scale={scale}: {r_ar}")
+            rad, h = math.radians(4.5), math.sqrt(0.5)
+            u = np.array([1.0, 1.0, 0.0]) / math.sqrt(2.0)
+            v2 = np.array([0.5, 0.5, 0.0]) + (h * math.cos(rad)) * u + np.array([0.0, 0.0, h * math.sin(rad)])
+            r_fold = guards.check_quad_fold(
+                np.array([[0, 0, 0], [1, 0, 0], v2, [0, 1, 0]], dtype=np.float64) * scale,
+                [[0, 1, 2, 3]], max_deg=1.0,
+            )
+            self.assertFalse(r_fold["ok"], f"Quad fold missed at scale={scale}: {r_fold}")
+            self.assertAlmostEqual(r_fold["metric"], 4.5, places=2)
+            v_hinge = np.array(
+                [[0, 0, 0], [1, 0, 0], [0.5, 1, 0], [0.5, -math.cos(math.radians(64)), math.sin(math.radians(64))]],
+                dtype=np.float64,
+            ) * scale
+            r_rim = guards.check_rolled_rim_dihedrals(v_hinge, [[0, 1, 2], [1, 0, 3]], max_deg=58.0, tag="rim")
+            self.assertFalse(r_rim["ok"], f"Rolled rim missed at scale={scale}: {r_rim}")
+            self.assertAlmostEqual(r_rim["metric"], 64.0, places=2)
 
     def test_calm_fraction_report_only_and_blown_pixels_clay_only(self):
         areas = np.ones(5)

@@ -20,10 +20,19 @@ def _result(ok, metric, limit, **details):
 
 def _tri_normals(V, F):
     v0, v1, v2 = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
-    cross = np.cross(v1 - v0, v2 - v0)
-    lens = np.linalg.norm(cross, axis=1)
-    safe = np.where(lens > 1e-12, lens, 1.0)
-    return cross / safe[:, None], 0.5 * lens
+    e1 = v1 - v0
+    e2 = v2 - v0
+    lmax = np.maximum(
+        np.maximum(np.linalg.norm(e1, axis=1), np.linalg.norm(e2, axis=1)),
+        np.linalg.norm(v2 - v1, axis=1),
+    )
+    safe_l = np.where(lmax > 0.0, lmax, 1.0)
+    cross_n = np.cross(e1 / safe_l[:, None], e2 / safe_l[:, None])
+    lens_n = np.linalg.norm(cross_n, axis=1)
+    valid = (lmax > 0.0) & (lens_n > 1e-12)
+    safe_n = np.where(valid, lens_n, 1.0)
+    normals = np.where(valid[:, None], cross_n / safe_n[:, None], 0.0)
+    return normals, 0.5 * lens_n, valid
 
 
 def _require_face_scope(n_faces, *, face_mask=None, tag=None, face_tags=None, caller="check"):
@@ -62,10 +71,12 @@ def check_aspect_ratios(V, F, max_ar=15.0, warn_ar=12.0):
     if len(F) == 0:
         return _result(True, 0.0, float(max_ar), warn_ar=float(warn_ar), warn_count=0, fail_count=0, degenerate_count=0, tri_count=0)
     p0, p1, p2 = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
-    lmax = np.maximum(np.maximum(np.linalg.norm(p1 - p0, axis=1), np.linalg.norm(p2 - p1, axis=1)), np.linalg.norm(p0 - p2, axis=1))
-    area = 0.5 * np.linalg.norm(np.cross(p1 - p0, p2 - p0), axis=1)
-    degen = area <= 1e-12
-    ar = np.where(degen, np.inf, (lmax * lmax) / np.where(degen, 1.0, 2.0 * area))
+    e1, e2, e3 = p1 - p0, p2 - p0, p2 - p1
+    lmax = np.maximum(np.maximum(np.linalg.norm(e1, axis=1), np.linalg.norm(e3, axis=1)), np.linalg.norm(e2, axis=1))
+    safe_l = np.where(lmax > 0.0, lmax, 1.0)
+    rel_area = 0.5 * np.linalg.norm(np.cross(e1 / safe_l[:, None], e2 / safe_l[:, None]), axis=1)
+    degen = (lmax <= 0.0) | (rel_area <= 1e-12)
+    ar = np.where(degen, np.inf, 1.0 / np.where(degen, 1.0, 2.0 * rel_area))
     fail_n = int(np.sum(ar > max_ar))
     return _result(
         fail_n == 0 and not np.any(degen), float(np.max(ar)), float(max_ar),
@@ -97,9 +108,19 @@ def check_closed_solid(V, F):
         raise ValueError(f"Face indices out of range for {len(V)} vertices")
 
     v0, v1, v2 = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
-    areas = 0.5 * np.linalg.norm(np.cross(v1 - v0, v2 - v0), axis=1)
+    c = V.mean(axis=0)
+    span = float(np.max(np.abs(V - c)))
     repeated = (F[:, 0] == F[:, 1]) | (F[:, 1] == F[:, 2]) | (F[:, 2] == F[:, 0])
-    degen_n = int(np.sum((areas <= 1e-12) | repeated))
+    if span > 0.0:
+        p0, p1, p2 = (v0 - c) / span, (v1 - c) / span, (v2 - c) / span
+        norm_areas = 0.5 * np.linalg.norm(np.cross(p1 - p0, p2 - p0), axis=1)
+        degen_n = int(np.sum((norm_areas <= 1e-12) | repeated))
+        norm_vol = float(np.sum(np.einsum("ij,ij->i", p0, np.cross(p1, p2))) / 6.0)
+        signed_vol = norm_vol * (span ** 3)
+    else:
+        degen_n = int(len(F))
+        norm_vol = 0.0
+        signed_vol = 0.0
 
     # Build all 3M directed half-edges (a -> b).
     a = np.concatenate([F[:, 0], F[:, 1], F[:, 2]])
@@ -121,12 +142,7 @@ def check_closed_solid(V, F):
     # Across a consistently oriented shared edge, the two half-edges run in opposite directions (sum == 0).
     inconsistent_n = int(np.sum((sd[shared_idx] + sd[shared_idx + 1]) != 0)) if len(shared_idx) else 0
 
-    # Translate by centroid before summing tetrahedra for numerical stability away from origin.
-    c = V.mean(axis=0)
-    p0, p1, p2 = v0 - c, v1 - c, v2 - c
-    signed_vol = float(np.sum(np.einsum("ij,ij->i", p0, np.cross(p1, p2))) / 6.0)
-
-    ok = (boundary_n == 0) and (non_man_n == 0) and (inconsistent_n == 0) and (degen_n == 0) and (signed_vol > 1e-12)
+    ok = (boundary_n == 0) and (non_man_n == 0) and (inconsistent_n == 0) and (degen_n == 0) and (norm_vol > 1e-12)
     return _result(
         ok, signed_vol, ">0",
         boundary_edge_count=boundary_n, non_manifold_edge_count=non_man_n,
@@ -146,9 +162,9 @@ def check_quad_fold(V, quads, max_deg=1.0):
         raise ValueError(f"Expected quads shape (Q, 4), got {Q.shape}")
 
     def _diag_deg(t0, t1):
-        n0, a0 = _tri_normals(V, t0)
-        n1, a1 = _tri_normals(V, t1)
-        bad = (a0 <= 1e-12) | (a1 <= 1e-12)
+        n0, _, ok0 = _tri_normals(V, t0)
+        n1, _, ok1 = _tri_normals(V, t1)
+        bad = (~ok0) | (~ok1)
         dots = np.clip(np.sum(n0 * n1, axis=1), -1.0, 1.0)
         return np.where(bad, 180.0, np.degrees(np.arccos(dots))), bad
 
@@ -180,7 +196,7 @@ def check_rolled_rim_dihedrals(V, F, max_deg=58.0, *, face_mask=None, tag=None, 
             True, 0.0, float(max_deg), fail_edge_count=0, interior_edge_count=0,
             boundary_edge_count=0, non_manifold_edge_count=0, selected_face_count=0, **scope_info,
         )
-    normals, areas = _tri_normals(V, F_sel)
+    normals, _, valid_tris = _tri_normals(V, F_sel)
     edges = np.vstack([np.sort(F_sel[:, [0, 1]], axis=1), np.sort(F_sel[:, [1, 2]], axis=1), np.sort(F_sel[:, [2, 0]], axis=1)])
     fids = np.tile(np.arange(len(F_sel), dtype=np.int64), 3)
     keys = edges[:, 0] * max(int(F_sel.max()) + 1, 1) + edges[:, 1]
@@ -198,7 +214,7 @@ def check_rolled_rim_dihedrals(V, F, max_deg=58.0, *, face_mask=None, tag=None, 
         )
     i0 = idx[interior]
     fa, fb = sf[i0], sf[i0 + 1]
-    degen = (areas[fa] <= 1e-12) | (areas[fb] <= 1e-12)
+    degen = (~valid_tris[fa]) | (~valid_tris[fb])
     degs = np.where(degen, 180.0, np.degrees(np.arccos(np.clip(np.sum(normals[fa] * normals[fb], axis=1), -1.0, 1.0))))
     fail_n = int(np.sum(degs > max_deg))
     return _result(
@@ -213,8 +229,10 @@ def _directed_nn_max(A, B, tol):
     Bs = B[np.argsort(B[:, 0])]
     bx = Bs[:, 0]
     worst, n_b = 0.0, len(Bs)
+    span_x = float(bx[-1] - bx[0]) if n_b > 1 else 0.0
+    r0 = max(tol * 2.0, span_x * 1e-4, 1e-12)
     for p in A:
-        r = max(tol * 2.0, 1e-4)
+        r = r0
         while True:
             lo = int(np.searchsorted(bx, p[0] - r, side="left"))
             hi = int(np.searchsorted(bx, p[0] + r, side="right"))
@@ -288,72 +306,132 @@ def check_mirror_symmetry(
     return _result(haus <= tol, haus, float(tol), port_count=int(len(vp)), stbd_count=int(len(vs)), mode="order_independent", **scope_info)
 
 
-def _point_to_tri_pair_dist2(P, A, B, C):
-    """Exact 3D squared distance from point P[k] to triangle (A[k], B[k], C[k]) (Ericson RTCD)."""
+def _point_to_seg_dist2(P, A, B):
+    """Scale-invariant squared distance from point P[k] to segment (A[k], B[k])."""
     ab = B - A
-    ac = C - A
-    bc = C - B
-    ap = P - A
-    bp = P - B
-    cp = P - C
-    d1 = np.einsum("ij,ij->i", ab, ap)
-    d2 = np.einsum("ij,ij->i", ac, ap)
-    d3 = np.einsum("ij,ij->i", ab, bp)
-    d4 = np.einsum("ij,ij->i", ac, bp)
-    d5 = np.einsum("ij,ij->i", ab, cp)
-    d6 = np.einsum("ij,ij->i", ac, cp)
-    vc = d1 * d4 - d3 * d2
-    vb = d5 * d2 - d1 * d6
-    va = d3 * d6 - d5 * d4
-    s = va + vb + vc
-    den = np.where(np.abs(s) > 1e-18, s, 1.0)
-    q = A + ab * (vb / den)[:, None] + ac * (vc / den)[:, None]
-    bc2 = np.einsum("ij,ij->i", bc, bc)
-    ac2 = np.einsum("ij,ij->i", ac, ac)
-    ab2 = np.einsum("ij,ij->i", ab, ab)
-    w_bc = np.clip((d4 - d3) / np.where(bc2 > 1e-18, bc2, 1.0), 0.0, 1.0)
-    q = np.where(((va <= 0.0) & ((d4 - d3) >= 0.0) & ((d5 - d6) >= 0.0))[:, None], B + bc * w_bc[:, None], q)
-    w_ac = np.clip(d2 / np.where(ac2 > 1e-18, ac2, 1.0), 0.0, 1.0)
-    q = np.where(((vb <= 0.0) & (d2 >= 0.0) & (d6 <= 0.0))[:, None], A + ac * w_ac[:, None], q)
-    v_ab = np.clip(d1 / np.where(ab2 > 1e-18, ab2, 1.0), 0.0, 1.0)
-    q = np.where(((vc <= 0.0) & (d1 >= 0.0) & (d3 <= 0.0))[:, None], A + ab * v_ab[:, None], q)
-    q = np.where(((d6 >= 0.0) & (d5 <= d6))[:, None], C, q)
-    q = np.where(((d3 >= 0.0) & (d4 <= d3))[:, None], B, q)
-    q = np.where(((d1 <= 0.0) & (d2 <= 0.0))[:, None], A, q)
-    diff = P - q
+    ab_len = np.linalg.norm(ab, axis=1)
+    safe_l = np.where(ab_len > 0.0, ab_len, 1.0)
+    u = ab / safe_l[:, None]
+    proj = np.einsum("ij,ij->i", P - A, u)
+    t = np.where(ab_len > 0.0, np.clip(proj / safe_l, 0.0, 1.0), 0.0)
+    diff = (P - A) - ab * t[:, None]
     return np.einsum("ij,ij->i", diff, diff)
 
 
+def _point_to_tri_pair_dist2(P, A, B, C):
+    """Scale-invariant exact 3D squared distance from point P[k] to triangle (A[k], B[k], C[k]) (Ericson RTCD)."""
+    ab = B - A
+    ac = C - A
+    bc = C - B
+    tri_scale = np.maximum.reduce([
+        np.linalg.norm(ab, axis=1),
+        np.linalg.norm(ac, axis=1),
+        np.linalg.norm(bc, axis=1),
+    ])
+    valid_tri = tri_scale > 0.0
+    inv_t = np.where(valid_tri, 1.0 / np.where(valid_tri, tri_scale, 1.0), 0.0)[:, None]
+    ab_n = ab * inv_t
+    ac_n = ac * inv_t
+    bc_n = bc * inv_t
+    ap_n = (P - A) * inv_t
+    bp_n = (P - B) * inv_t
+    cp_n = (P - C) * inv_t
+
+    d1 = np.einsum("ij,ij->i", ab_n, ap_n)
+    d2 = np.einsum("ij,ij->i", ac_n, ap_n)
+    d3 = np.einsum("ij,ij->i", ab_n, bp_n)
+    d4 = np.einsum("ij,ij->i", ac_n, bp_n)
+    d5 = np.einsum("ij,ij->i", ab_n, cp_n)
+    d6 = np.einsum("ij,ij->i", ac_n, cp_n)
+
+    ab2 = np.einsum("ij,ij->i", ab_n, ab_n)
+    ac2 = np.einsum("ij,ij->i", ac_n, ac_n)
+    bc2 = np.einsum("ij,ij->i", bc_n, bc_n)
+    ab_ac = np.einsum("ij,ij->i", ab_n, ac_n)
+    cross_n = np.cross(ab_n, ac_n)
+    det_tri = np.einsum("ij,ij->i", cross_n, cross_n)
+
+    # Linear-in-P barycentric numerators avoid O(|P|^2) cancellation when P is far from a small triangle.
+    vc = ab2 * d2 - ab_ac * d1
+    vb = ac2 * d1 - ab_ac * d2
+    va = det_tri - vb - vc
+
+    non_degen = valid_tri & (det_tri > 1e-24)
+    den = np.where(non_degen, det_tri, 1.0)
+    q_rel = ab_n * (vb / den)[:, None] + ac_n * (vc / den)[:, None]
+
+    bc_bp = np.einsum("ij,ij->i", bc_n, bp_n)
+    neg_bc_cp = -np.einsum("ij,ij->i", bc_n, cp_n)
+    w_bc = np.clip(bc_bp / np.where(bc2 > 1e-24, bc2, 1.0), 0.0, 1.0)
+    q_rel = np.where(((va <= 0.0) & (bc_bp >= 0.0) & (neg_bc_cp >= 0.0))[:, None], ab_n + bc_n * w_bc[:, None], q_rel)
+    w_ac = np.clip(d2 / np.where(ac2 > 1e-24, ac2, 1.0), 0.0, 1.0)
+    q_rel = np.where(((vb <= 0.0) & (d2 >= 0.0) & (d6 <= 0.0))[:, None], ac_n * w_ac[:, None], q_rel)
+    v_ab = np.clip(d1 / np.where(ab2 > 1e-24, ab2, 1.0), 0.0, 1.0)
+    q_rel = np.where(((vc <= 0.0) & (d1 >= 0.0) & (d3 <= 0.0))[:, None], ab_n * v_ab[:, None], q_rel)
+    q_rel = np.where(((d6 >= 0.0) & (d5 <= d6))[:, None], ac_n, q_rel)
+    q_rel = np.where(((d3 >= 0.0) & (d4 <= d3))[:, None], ab_n, q_rel)
+    q_rel = np.where(((d1 <= 0.0) & (d2 <= 0.0))[:, None], 0.0, q_rel)
+
+    diff = (P - A) - q_rel * tri_scale[:, None]
+    d2_out = np.einsum("ij,ij->i", diff, diff)
+
+    degen = ~non_degen
+    if np.any(degen):
+        pd, ad, bd, cd = P[degen], A[degen], B[degen], C[degen]
+        d2_deg = np.minimum(
+            np.minimum(_point_to_seg_dist2(pd, ad, bd), _point_to_seg_dist2(pd, bd, cd)),
+            _point_to_seg_dist2(pd, cd, ad),
+        )
+        d2_out = d2_out.copy()
+        d2_out[degen] = d2_deg
+    return d2_out
+
+
 def _segment_segment_dist2(P1, Q1, P2, Q2):
-    """Exact 3D squared distance between paired segments (P1[k], Q1[k]) and (P2[k], Q2[k]) (Ericson RTCD)."""
+    """Scale-invariant exact 3D squared distance between paired segments (P1[k], Q1[k]) and (P2[k], Q2[k])."""
     d1 = Q1 - P1
     d2 = Q2 - P2
     r = P1 - P2
-    a = np.einsum("ij,ij->i", d1, d1)
-    e = np.einsum("ij,ij->i", d2, d2)
-    f = np.einsum("ij,ij->i", d2, r)
-    c = np.einsum("ij,ij->i", d1, r)
-    b = np.einsum("ij,ij->i", d1, d2)
-    eps = 1e-18
-    both_pt = (a <= eps) & (e <= eps)
-    first_pt = (a <= eps) & (e > eps)
-    second_pt = (a > eps) & (e <= eps)
+    len1 = np.linalg.norm(d1, axis=1)
+    len2 = np.linalg.norm(d2, axis=1)
+    r_len = np.linalg.norm(r, axis=1)
+    seg_scale = np.maximum(np.maximum(len1, len2), r_len)
+    is_pt1 = (len1 <= 0.0) | (len1 <= 1e-15 * seg_scale)
+    is_pt2 = (len2 <= 0.0) | (len2 <= 1e-15 * seg_scale)
+    both_pt = is_pt1 & is_pt2
+    first_pt = is_pt1 & (~is_pt2)
+    second_pt = (~is_pt1) & is_pt2
 
-    denom = a * e - b * b
-    s = np.where(denom > eps, np.clip((b * f - c * e) / np.where(denom > eps, denom, 1.0), 0.0, 1.0), 0.0)
-    t = (b * s + f) / np.where(e > eps, e, 1.0)
+    safe_l1 = np.where(~is_pt1, len1, 1.0)
+    safe_l2 = np.where(~is_pt2, len2, 1.0)
+    u1 = np.where((~is_pt1)[:, None], d1 / safe_l1[:, None], 0.0)
+    u2 = np.where((~is_pt2)[:, None], d2 / safe_l2[:, None], 0.0)
+
+    cos_th = np.einsum("ij,ij->i", u1, u2)
+    cross_u = np.cross(u1, u2)
+    sin2_th = np.einsum("ij,ij->i", cross_u, cross_u)
+    c_u = np.einsum("ij,ij->i", u1, r)
+    f_u = np.einsum("ij,ij->i", u2, r)
+
+    non_parallel = sin2_th > 1e-24
+    s = np.where(
+        non_parallel,
+        np.clip((cos_th * f_u - c_u) / (safe_l1 * np.where(non_parallel, sin2_th, 1.0)), 0.0, 1.0),
+        0.0,
+    )
+    t = (cos_th * (s * len1) + f_u) / safe_l2
     t_lo = t < 0.0
     t_hi = t > 1.0
-    s = np.where(t_lo, np.clip(-c / np.where(a > eps, a, 1.0), 0.0, 1.0), s)
+    s = np.where(t_lo, np.clip(-c_u / safe_l1, 0.0, 1.0), s)
     t = np.where(t_lo, 0.0, t)
-    s = np.where(t_hi, np.clip((b - c) / np.where(a > eps, a, 1.0), 0.0, 1.0), s)
+    s = np.where(t_hi, np.clip((cos_th * len2 - c_u) / safe_l1, 0.0, 1.0), s)
     t = np.where(t_hi, 1.0, t)
 
     s = np.where(both_pt, 0.0, s)
     t = np.where(both_pt, 0.0, t)
     s = np.where(first_pt, 0.0, s)
-    t = np.where(first_pt, np.clip(f / np.where(e > eps, e, 1.0), 0.0, 1.0), t)
-    s = np.where(second_pt, np.clip(-c / np.where(a > eps, a, 1.0), 0.0, 1.0), s)
+    t = np.where(first_pt, np.clip(f_u / safe_l2, 0.0, 1.0), t)
+    s = np.where(second_pt, np.clip(-c_u / safe_l1, 0.0, 1.0), s)
     t = np.where(second_pt, 0.0, t)
 
     c1 = P1 + d1 * s[:, None]
@@ -363,41 +441,73 @@ def _segment_segment_dist2(P1, Q1, P2, Q2):
 
 
 def _segment_tri_intersect(P0, P1, A, B, C):
-    """Vectorized Moller-Trumbore test: True where segment (P0[k], P1[k]) pierces triangle (A[k], B[k], C[k])."""
+    """Scale-invariant vectorized Moller-Trumbore test: True where segment (P0[k], P1[k]) pierces (A[k], B[k], C[k])."""
     d = P1 - P0
     e1 = B - A
     e2 = C - A
-    h = np.cross(d, e2)
-    det = np.einsum("ij,ij->i", e1, h)
-    valid = np.abs(det) > 1e-12
-    inv_det = np.where(valid, 1.0 / np.where(valid, det, 1.0), 0.0)
+    d_len = np.linalg.norm(d, axis=1)
+    e1_len = np.linalg.norm(e1, axis=1)
+    e2_len = np.linalg.norm(e2, axis=1)
+    pos_lens = (d_len > 0.0) & (e1_len > 0.0) & (e2_len > 0.0)
+    safe_d = np.where(d_len > 0.0, d_len, 1.0)
+    safe_e1 = np.where(e1_len > 0.0, e1_len, 1.0)
+    safe_e2 = np.where(e2_len > 0.0, e2_len, 1.0)
+    dn = d / safe_d[:, None]
+    e1n = e1 / safe_e1[:, None]
+    e2n = e2 / safe_e2[:, None]
+
+    hn = np.cross(dn, e2n)
+    det_n = np.einsum("ij,ij->i", e1n, hn)
+    valid = pos_lens & (np.abs(det_n) > 1e-12)
+    inv_det_n = np.where(valid, 1.0 / np.where(valid, det_n, 1.0), 0.0)
     s = P0 - A
-    u = inv_det * np.einsum("ij,ij->i", s, h)
-    q = np.cross(s, e1)
-    v = inv_det * np.einsum("ij,ij->i", d, q)
-    t = inv_det * np.einsum("ij,ij->i", e2, q)
+    u = (inv_det_n * np.einsum("ij,ij->i", s, hn)) / safe_e1
+    qn = np.cross(s, e1n)
+    v = (inv_det_n * np.einsum("ij,ij->i", dn, qn)) / safe_e2
+    t = (inv_det_n * np.einsum("ij,ij->i", e2n, qn)) / safe_d
     eps = 1e-10
     return valid & (u >= -eps) & (v >= -eps) & (u + v <= 1.0 + eps) & (t >= -eps) & (t <= 1.0 + eps)
 
 
 def _tri_pair_exact_dist(A0, B0, C0, A1, B1, C1):
-    """Exact 3D distance between paired triangles (A0, B0, C0) and (A1, B1, C1); returns 0.0 on any intersection."""
-    hit = (
-        _segment_tri_intersect(A0, B0, A1, B1, C1)
-        | _segment_tri_intersect(B0, C0, A1, B1, C1)
-        | _segment_tri_intersect(C0, A0, A1, B1, C1)
-        | _segment_tri_intersect(A1, B1, A0, B0, C0)
-        | _segment_tri_intersect(B1, C1, A0, B0, C0)
-        | _segment_tri_intersect(C1, A1, A0, B0, C0)
+    """Scale-invariant exact 3D distance between paired triangles; returns 0.0 on any intersection."""
+    n = len(A0)
+    if n == 0:
+        return np.empty(0, dtype=np.float64), np.empty(0, dtype=np.bool_)
+
+    # Center and normalize each pair to [-1, 1]^3 to keep all tolerances invariant across scales.
+    origin = (A0 + B0 + C0 + A1 + B1 + C1) / 6.0
+    a0_c, b0_c, c0_c = A0 - origin, B0 - origin, C0 - origin
+    a1_c, b1_c, c1_c = A1 - origin, B1 - origin, C1 - origin
+    scale = np.maximum.reduce([
+        np.max(np.abs(a0_c), axis=1),
+        np.max(np.abs(b0_c), axis=1),
+        np.max(np.abs(c0_c), axis=1),
+        np.max(np.abs(a1_c), axis=1),
+        np.max(np.abs(b1_c), axis=1),
+        np.max(np.abs(c1_c), axis=1),
+    ])
+    collapsed = scale <= 0.0
+    inv_s = np.where(collapsed, 0.0, 1.0 / np.where(collapsed, 1.0, scale))[:, None]
+    na0, nb0, nc0 = a0_c * inv_s, b0_c * inv_s, c0_c * inv_s
+    na1, nb1, nc1 = a1_c * inv_s, b1_c * inv_s, c1_c * inv_s
+
+    hit = collapsed | (
+        _segment_tri_intersect(na0, nb0, na1, nb1, nc1)
+        | _segment_tri_intersect(nb0, nc0, na1, nb1, nc1)
+        | _segment_tri_intersect(nc0, na0, na1, nb1, nc1)
+        | _segment_tri_intersect(na1, nb1, na0, nb0, nc0)
+        | _segment_tri_intersect(nb1, nc1, na0, nb0, nc0)
+        | _segment_tri_intersect(nc1, na1, na0, nb0, nc0)
     )
-    d2 = np.full(len(A0), np.inf, dtype=np.float64)
-    d2 = np.where(hit, 0.0, d2)
+    d2_norm = np.full(n, np.inf, dtype=np.float64)
+    d2_norm = np.where(hit, 0.0, d2_norm)
     rem = ~hit
     if not np.any(rem):
-        return np.zeros(len(A0), dtype=np.float64), hit
+        return np.zeros(n, dtype=np.float64), hit
 
-    a0, b0, c0 = A0[rem], B0[rem], C0[rem]
-    a1, b1, c1 = A1[rem], B1[rem], C1[rem]
+    a0, b0, c0 = na0[rem], nb0[rem], nc0[rem]
+    a1, b1, c1 = na1[rem], nb1[rem], nc1[rem]
     best = _point_to_tri_pair_dist2(a0, a1, b1, c1)
     best = np.minimum(best, _point_to_tri_pair_dist2(b0, a1, b1, c1))
     best = np.minimum(best, _point_to_tri_pair_dist2(c0, a1, b1, c1))
@@ -411,9 +521,10 @@ def _tri_pair_exact_dist(A0, B0, C0, A1, B1, C1):
         for p1, q1 in edges1:
             best = np.minimum(best, _segment_segment_dist2(p0, q0, p1, q1))
 
-    d2[rem] = np.maximum(best, 0.0)
-    hit_all = hit | (d2 <= 1e-22)
-    return np.sqrt(d2), hit_all
+    d2_norm[rem] = np.maximum(best, 0.0)
+    hit_all = hit | (d2_norm <= 1e-22)
+    dists = np.where(hit_all, 0.0, np.sqrt(d2_norm) * scale)
+    return dists, hit_all
 
 
 def _aabb_sweep_candidates(
@@ -431,6 +542,12 @@ def _aabb_sweep_candidates(
     # Sort inner triangles by lower bound along the axis with widest spread.
     all_lo = np.minimum(lo_o.min(axis=0), lo_i.min(axis=0))
     all_hi = np.maximum(hi_o.max(axis=0), hi_i.max(axis=0))
+    scene_scale = max(
+        float(np.max(np.abs(all_lo))),
+        float(np.max(np.abs(all_hi))),
+        float(np.max(all_hi - all_lo)),
+        0.0,
+    )
     axis = int(np.argmax(all_hi - all_lo))
     other = [k for k in (0, 1, 2) if k != axis]
 
@@ -445,7 +562,11 @@ def _aabb_sweep_candidates(
     buf_o, buf_i = [], []
     buf_len = 0
     for oi in range(len(lo_o)):
-        cur_pad = (float(dynamic_bound[0]) + 1e-9) if dynamic_bound is not None else float(pad)
+        if dynamic_bound is not None:
+            base_pad = float(dynamic_bound[0])
+            cur_pad = base_pad + max(1e-12 * scene_scale, 1e-12 * abs(base_pad)) if np.isfinite(base_pad) else base_pad
+        else:
+            cur_pad = float(pad)
         if not np.isfinite(cur_pad):
             lo_pos, hi_pos = 0, len(lo_is)
         else:
@@ -464,7 +585,11 @@ def _aabb_sweep_candidates(
             gx = np.maximum(0.0, np.maximum(lo_o[oi, 0] - sub_hi[:, 0], sub_lo[:, 0] - hi_o[oi, 0]))
             gy = np.maximum(0.0, np.maximum(lo_o[oi, 1] - sub_hi[:, 1], sub_lo[:, 1] - hi_o[oi, 1]))
             gz = np.maximum(0.0, np.maximum(lo_o[oi, 2] - sub_hi[:, 2], sub_lo[:, 2] - hi_o[oi, 2]))
-            ok = (gx * gx + gy * gy + gz * gz) <= (cur_pad * cur_pad + 1e-18)
+            if cur_pad <= 0.0:
+                ok = (gx == 0.0) & (gy == 0.0) & (gz == 0.0)
+            else:
+                inv_p = 1.0 / cur_pad
+                ok = ((gx * inv_p) ** 2 + (gy * inv_p) ** 2 + (gz * inv_p) ** 2) <= (1.0 + 1e-12)
         else:
             ok = (
                 (sub_hi[:, axis] >= o_lo0)
@@ -556,12 +681,22 @@ def check_surface_separation(
     lo_o, hi_o = to.min(axis=1), to.max(axis=1)
     lo_i, hi_i = ti.min(axis=1), ti.max(axis=1)
 
+    all_lo = np.minimum(lo_o.min(axis=0), lo_i.min(axis=0))
+    all_hi = np.maximum(hi_o.max(axis=0), hi_i.max(axis=0))
+    scene_scale = max(
+        float(np.max(np.abs(all_lo))),
+        float(np.max(np.abs(all_hi))),
+        float(np.max(all_hi - all_lo)),
+        0.0,
+    )
+    pass1_pad = float(min_dt) + max(1e-12 * scene_scale, 1e-12 * abs(float(min_dt)))
+
     min_d = float("inf")
     viol_n = 0
     inter_n = 0
     cand_n = 0
     chunk = max(int(pair_chunk), 1)
-    for oi, ii in _aabb_sweep_candidates(lo_o, hi_o, lo_i, hi_i, float(min_dt) + 1e-9, max_chunk=chunk):
+    for oi, ii in _aabb_sweep_candidates(lo_o, hi_o, lo_i, hi_i, pass1_pad, max_chunk=chunk):
         dists, hits = _eval_pair_chunk(Vo, Fo_s, Vi, Fi_s, oi, ii)
         cand_n += len(oi)
         inter_n += int(np.sum(hits))
@@ -584,8 +719,6 @@ def check_surface_separation(
         ub_o_list = [int(sample_o[bi])]
         ub_i_list = [int(sample_i[bj])]
 
-        all_lo = np.minimum(lo_o.min(axis=0), lo_i.min(axis=0))
-        all_hi = np.maximum(hi_o.max(axis=0), hi_i.max(axis=0))
         sweep_ax = int(np.argmax(all_hi - all_lo))
         ci_ord = np.argsort(ci[:, sweep_ax], kind="mergesort")
         ci_ax = ci[ci_ord, sweep_ax]
