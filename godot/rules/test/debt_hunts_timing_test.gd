@@ -354,7 +354,7 @@ func to_hex(u, q: int, r: int) -> Variant:
 
 # Every other way an order can fail.
 func check_refusals() -> void:
-	for n in 4 * REFUSALS.size():
+	for n in 8 * REFUSALS.size():
 		var what: String = REFUSALS[n % REFUSALS.size()]
 		setup(1000 + n); at = "board %d, a %s" % [1000 + n, what]
 		want(api.command(), "the Command was refused")
@@ -382,7 +382,7 @@ func check_refusals() -> void:
 
 # Each kind of order, taken as the ship's first. A friend is then set down beside its prey, and the prey must not change.
 func check_firsts() -> void:
-	for n in 6 * FIRSTS.size():
+	for n in 12 * FIRSTS.size():
 		var what: String = FIRSTS[n % FIRSTS.size()]
 		setup(3000 + n); at = "board %d, a %s first" % [3000 + n, what]
 		want(api.command(), "the Command was refused")
@@ -433,7 +433,7 @@ func check_firsts() -> void:
 			want(what.begins_with("bot"), "the order was refused"); continue
 		if what in ["move", "turn"]: want(api.can_undo(id), "the ship cannot take its %s back" % what)
 		if what == "bot ram" and not R.jt(u.get("rammed")): continue   # it did something else first
-		if what == "bot fade" and (R.B["prog"] != runs + 1 or R.B.get("fstat", {}).get("glasswrights", {}).get("fade") != 1): continue
+		if what == "bot fade" and (R.z0(R.B.get("prog")) != runs + 1 or R.B.get("fstat", {}).get("glasswrights", {}).get("fade") != 1): continue
 		if R.jt(u.get("dead")) or R.jt(t.get("dead")): continue
 		var near := spots(t, filled())
 		if near.is_empty(): continue

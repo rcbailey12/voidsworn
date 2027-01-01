@@ -365,6 +365,15 @@ func _play(calm: bool, soft: bool) -> void:
 	var ram = api.ui_info(ids[5]).get("ram")
 	if _check(ram is Dictionary and ram.target == enemies[3].id and not ram.path.is_empty(), "ram preview finds the intended target"):
 		await _move(battle, ids[5], ram, "ram", ram.target)
+	api._enter()
+	api.phase = "player"
+	api._queue.clear()
+	api.R.B["side"] = "player"
+	api.R.B["activeUnit"] = null
+	api.unit(ids[0])["activated"] = false
+	api._leave(true)
+	battle.ending = false
+	battle._sync(api.view())
 	await _kills(battle, battle.views[ids[0]], victims, ids[1])
 	battle.queue_free()
 	await process_frame
