@@ -672,6 +672,13 @@ class TestShardPack(unittest.TestCase):
             ):
                 with self.assertRaises(ValueError, msg=f"float16 UV/bake attr {uv_attr!r} must be rejected"):
                     sp.write_shards(d, [dict(base, attrs={uv_attr: sp.field_spec(np.zeros((3, 2), dtype=np.float16), "POINT", "float16")})])
+            # Bake position/xyz/vector names and generic multi-component bake_* attributes MUST refuse float16.
+            for bake3_attr in (
+                "bake_xyz", "bakePosition", "bake_positions", "bake_pos",
+                "bake_point", "bake_points", "bake_origin", "bake_data",
+            ):
+                with self.assertRaises(ValueError, msg=f"float16 multi-component bake attr {bake3_attr!r} must be rejected"):
+                    sp.write_shards(d, [dict(base, attrs={bake3_attr: sp.field_spec(np.zeros((3, 3), dtype=np.float16), "POINT", "float16")})])
             # Same names declared as float32 MUST succeed.
             f32_uv_attrs = {
                 k: sp.field_spec(np.zeros((3, 2), dtype=np.float32), "POINT", "float32")
@@ -680,18 +687,33 @@ class TestShardPack(unittest.TestCase):
                     "bake_coordinates", "bakeCoordinates", "uvs", "lightmap_uvs", "bake_u", "uv", "UV0",
                 )
             }
+            f32_uv_attrs.update({
+                k: sp.field_spec(np.zeros((3, 3), dtype=np.float32), "POINT", "float32")
+                for k in ("bake_xyz", "bakePosition", "bake_positions")
+            })
             with tempfile.TemporaryDirectory() as d_f32:
                 c_uv32 = sp.write_shards(d_f32, [dict(base, attrs=f32_uv_attrs)])
                 self.assertTrue(sp.verify_contract(d_f32, c_uv32)["ok"])
-            # Non-UV attributes (including words containing 'uv' substring like maneuver_weight/louvre_mask and bake_ao)
-            # MUST still be allowed as float16.
+            # Non-UV attributes (including words containing 'uv' substring like maneuver_weight/louvre_mask and 1D bake_ao/mask/weight/roughness)
+            # and an explicitly opted-out non-coord multi-component bake attr (bake_coord=False) MUST still be allowed as float16.
             non_uv_f16 = {
                 k: sp.field_spec(np.zeros(3, dtype=np.float16), "POINT", "float16")
-                for k in ("gw_across", "maneuver_weight", "louvre_mask", "bake_ao", "roughness", "ao", "cavity")
+                for k in (
+                    "gw_across", "maneuver_weight", "louvre_mask",
+                    "bake_ao", "bake_mask", "bake_weight", "bake_roughness",
+                    "roughness", "ao", "cavity",
+                )
             }
+            non_uv_f16["bake_tint_rgb"] = sp.field_spec(
+                np.zeros((3, 3), dtype=np.float16), "POINT", "float16", bake_coord=False,
+            )
             with tempfile.TemporaryDirectory() as d_nonuv:
                 c_nonuv = sp.write_shards(d_nonuv, [dict(base, attrs=non_uv_f16)])
                 self.assertTrue(sp.verify_contract(d_nonuv, c_nonuv)["ok"])
+                loaded_nonuv = sp.load_shards(d_nonuv, c_nonuv)[0]
+                self.assertIs(loaded_nonuv["attrs"]["bake_tint_rgb"].get("bake_coord"), False)
+                mir_nonuv = sp.mirror_mesh(loaded_nonuv, axis=1, new_name="ok_nonuv_mir")
+                self.assertIs(mir_nonuv["attrs"]["bake_tint_rgb"].get("bake_coord"), False)
             with self.assertRaises(ValueError):
                 sp.write_shards(d, [dict(base, attrs={"custom_c": sp.field_spec(np.zeros((3, 2), dtype=np.float16), "POINT", "float16", bake_coord=True)})])
 
@@ -831,6 +853,68 @@ class TestShardPack(unittest.TestCase):
             # Reassembled solid MUST pass closed-solid check cleanly.
             closed = guards.check_closed_solid(out["V"], out["F"])
             self.assertTrue(closed["ok"], closed)
+
+        # Local sharp_edges invariant on individually loaded split pieces:
+        # (1) Large 3,000+ sharp-edge mesh, AND (2) small explicit [[0,1],[2,3],[4,5]] + cross-piece edge case.
+        all_mesh_edges = np.unique(
+            np.sort(np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0,
+        ).astype(np.int32)
+        self.assertGreaterEqual(len(all_mesh_edges), 3200)
+        large_sharp = all_mesh_edges[:3200].copy()
+        small_sharp = np.array([[0, 1], [2, 3], [4, 5], [0, len(V) - 1]], dtype=np.int32)
+
+        def _edge_coord_key(v_arr, u_idx, v_idx):
+            p0 = tuple(float(x) for x in v_arr[u_idx])
+            p1 = tuple(float(x) for x in v_arr[v_idx])
+            return (p0, p1) if p0 <= p1 else (p1, p0)
+
+        for label, sharp_in in (("large_3200_edges", large_sharp), ("small_explicit_edges", small_sharp)):
+            solid_se = dict(solid, name=f"split_{label}", sharp_edges=sharp_in)
+            src_coord_set = {_edge_coord_key(V, int(u), int(w)) for u, w in sharp_in}
+            with tempfile.TemporaryDirectory() as d_se:
+                c_se = sp.write_shards(d_se, [solid_se], target_bytes=45_000, max_bytes=65_000)
+                self.assertGreaterEqual(len(c_se["shards"]), 3, f"{label} should split into >=3 shards")
+                piece_coord_union = set()
+                for s_rec in c_se["shards"]:
+                    piece = sp.load_shard(Path(d_se) / s_rec["file"])[0]
+                    p_se = piece["sharp_edges"]
+                    n_pv = len(piece["V"])
+                    if len(p_se):
+                        self.assertGreaterEqual(int(p_se.min()), 0, f"{label}: negative local sharp_edge index")
+                        self.assertLess(int(p_se.max()), n_pv, f"{label}: local sharp_edge index >= len(piece['V'])")
+                        self.assertTrue(np.all(p_se[:, 0] < p_se[:, 1]), f"{label}: non-canonical local sharp_edge")
+                        for u_l, v_l in p_se:
+                            key = _edge_coord_key(piece["V"], int(u_l), int(v_l))
+                            self.assertIn(key, src_coord_set, f"{label}: piece sharp_edge 3D coords not in source")
+                            piece_coord_union.add(key)
+                    # mirror_mesh MUST succeed cleanly on every individually loaded split piece!
+                    mir_p = sp.mirror_mesh(piece, axis=1, new_name=f"{piece['name']}_mir")
+                    np.testing.assert_array_equal(mir_p["sharp_edges"], p_se)
+                self.assertEqual(piece_coord_union, src_coord_set, f"{label}: split pieces missed source sharp_edges")
+                # load_shards MUST reassemble the exact full set of canonical global sharp_edges!
+                reassembled = sp.load_shards(d_se, c_se, max_bytes=65_000)[0]
+                expected_canon = np.unique(np.sort(sharp_in, axis=1), axis=0)
+                np.testing.assert_array_equal(reassembled["sharp_edges"], expected_canon)
+
+        # Planted fault: tampering a split shard with out-of-range global sharp_edges MUST be rejected by load_shard.
+        with tempfile.TemporaryDirectory() as d_bad_se:
+            solid_small = dict(solid, name="split_tamper_se", sharp_edges=small_sharp)
+            c_bad = sp.write_shards(d_bad_se, [solid_small], target_bytes=45_000, max_bytes=65_000)
+            target_npz = Path(d_bad_se) / c_bad["shards"][0]["file"]
+            tampered_buf = sp.io.BytesIO()
+            with zipfile.ZipFile(target_npz, "r") as zin, zipfile.ZipFile(tampered_buf, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                for info in zin.infolist():
+                    raw = zin.read(info.filename)
+                    if info.filename == "m0000__sharp_edges.npy":
+                        arr_buf = sp.io.BytesIO()
+                        np.lib.format.write_array(
+                            arr_buf, np.array([[0, len(V) + 5]], dtype=np.int32), allow_pickle=False,
+                        )
+                        raw = arr_buf.getvalue()
+                    zout.writestr(info, raw)
+            target_npz.write_bytes(tampered_buf.getvalue())
+            with self.assertRaises(ValueError):
+                sp.load_shard(target_npz)
 
         # Also verify splitting a 65,537-vertex mesh into local uint16 pieces and reassembling to int32.
         n_v = 65537
@@ -1292,7 +1376,8 @@ class TestGeometryGuards(unittest.TestCase):
         self.assertAlmostEqual(r_hidden["metric"], 0.022, places=6)
 
         # Exact-boundary parallel triangles [(0,0,0),(7,0,0),(0,7,0)] separated by exact 0.015 MUST pass
-        # despite IEEE-754 scale-normalization rounding (0.014999999999999998), while 0.0149 and 0.015 - 1e-6 fail.
+        # despite IEEE-754 scale-normalization rounding (0.014999999999999998) AND float32 write_shards/load_shards
+        # round-trip (0.014999999664723871), while 0.0149 and 0.014999 fail on BOTH exact and sampled hint.
         v_bnd = np.array([[0.0, 0.0, 0.0], [7.0, 0.0, 0.0], [0.0, 7.0, 0.0]], dtype=np.float64)
         r_exact_bnd = guards.check_surface_separation(
             v_bnd + np.array([0.0, 0.0, 0.015]), f_one, v_bnd, f_one, min_dt=0.015, tag="exact_boundary",
@@ -1300,11 +1385,48 @@ class TestGeometryGuards(unittest.TestCase):
         self._assert_receipt(r_exact_bnd)
         self.assertTrue(r_exact_bnd["ok"], r_exact_bnd)
         self.assertAlmostEqual(r_exact_bnd["metric"], 0.015, places=12)
-        for bad_sep in (0.0149, 0.015 - 1e-6):
+
+        with tempfile.TemporaryDirectory() as d_f32_sep:
+            c_sep = sp.write_shards(
+                d_f32_sep,
+                [
+                    {"name": "outer_015", "shard": "sep", "V": v_bnd + np.array([0.0, 0.0, 0.015]), "F": f_one},
+                    {"name": "inner_000", "shard": "sep", "V": v_bnd, "F": f_one},
+                ],
+            )
+            loaded_sep = sp.load_shards(d_f32_sep, c_sep)
+            vo_f32, fo_f32 = loaded_sep[0]["V"], loaded_sep[0]["F"]
+            vi_f32, fi_f32 = loaded_sep[1]["V"], loaded_sep[1]["F"]
+            self.assertLess(float(vo_f32[0, 2]), 0.015)
+            r_f32_exact = guards.check_surface_separation(vo_f32, fo_f32, vi_f32, fi_f32, min_dt=0.015, tag="f32_boundary")
+            r_f32_hint = guards.check_surface_separation_sampled_hint(vo_f32, fo_f32, vi_f32, fi_f32, min_dt=0.015, tag="f32_boundary")
+            self.assertTrue(r_f32_exact["ok"], r_f32_exact)
+            self.assertTrue(r_f32_hint["ok"], r_f32_hint)
+
+        for bad_sep in (0.0149, 0.014999):
             r_below_bnd = guards.check_surface_separation(
                 v_bnd + np.array([0.0, 0.0, bad_sep]), f_one, v_bnd, f_one, min_dt=0.015, tag="below_boundary",
             )
-            self.assertFalse(r_below_bnd["ok"], f"Separation {bad_sep} below 0.015 must fail: {r_below_bnd}")
+            r_below_hint = guards.check_surface_separation_sampled_hint(
+                v_bnd + np.array([0.0, 0.0, bad_sep]), f_one, v_bnd, f_one, min_dt=0.015, tag="below_boundary",
+            )
+            self.assertFalse(r_below_bnd["ok"], f"Separation {bad_sep} below 0.015 must fail exact: {r_below_bnd}")
+            self.assertFalse(r_below_hint["ok"], f"Separation {bad_sep} below 0.015 must fail hint: {r_below_hint}")
+            with tempfile.TemporaryDirectory() as d_f32_bad:
+                c_bad_sep = sp.write_shards(
+                    d_f32_bad,
+                    [
+                        {"name": "outer_bad", "shard": "sep", "V": v_bnd + np.array([0.0, 0.0, bad_sep]), "F": f_one},
+                        {"name": "inner_000", "shard": "sep", "V": v_bnd, "F": f_one},
+                    ],
+                )
+                l_bad = sp.load_shards(d_f32_bad, c_bad_sep)
+                self.assertFalse(
+                    guards.check_surface_separation(l_bad[0]["V"], l_bad[0]["F"], l_bad[1]["V"], l_bad[1]["F"], min_dt=0.015, tag="f32_below")["ok"]
+                )
+                self.assertFalse(
+                    guards.check_surface_separation_sampled_hint(l_bad[0]["V"], l_bad[0]["F"], l_bad[1]["V"], l_bad[1]["F"], min_dt=0.015, tag="f32_below")["ok"]
+                )
 
     def test_surface_separation_and_geometry_guards_scale_invariance(self):
         # Exact crossing triangles from test_surface_separation_catches_crossing_edges_and_bounded_memory.
@@ -1538,6 +1660,21 @@ class TestGeometryGuards(unittest.TestCase):
             guards.check_rolled_rim_dihedrals(v_hinge, f_hinge, max_deg=58.0, tag="typo_rim", face_tags=["rim", "rim"])
         with self.assertRaises(ValueError):
             guards.check_rolled_rim_dihedrals(v_hinge, f_hinge, max_deg=58.0, face_mask=[False, False])
+        # Zero shared interior edges (single face or disjoint triangles) MUST raise ValueError (never vacuous ok=True).
+        with self.assertRaises(ValueError):
+            guards.check_rolled_rim_dihedrals(v_hinge, f_hinge, max_deg=58.0, face_mask=[True, False])
+        v_disjoint = np.array(
+            [[0, 0, 0], [1, 0, 0], [0, 1, 0], [5, 0, 0], [6, 0, 0], [5, 1, 0]], dtype=np.float64,
+        )
+        f_disjoint = np.array([[0, 1, 2], [3, 4, 5]], dtype=np.int64)
+        with self.assertRaises(ValueError):
+            guards.check_rolled_rim_dihedrals(v_disjoint, f_disjoint, max_deg=58.0, tag="disjoint_rim")
+        # Three faces sharing one non-manifold edge (0 manifold interior edges, 1 non-manifold edge) MUST fail ok=False.
+        v_nm = np.array([[0, 0, 0], [1, 0, 0], [0.5, 1, 0], [0.5, -1, 0], [0.5, 0, 1]], dtype=np.float64)
+        f_nm = np.array([[0, 1, 2], [1, 0, 3], [0, 1, 4]], dtype=np.int64)
+        r_nm = guards.check_rolled_rim_dihedrals(v_nm, f_nm, max_deg=58.0, tag="nm_rim")
+        self.assertFalse(r_nm["ok"])
+        self.assertEqual(r_nm["details"]["non_manifold_edge_count"], 1)
         with self.assertRaises(ValueError):
             guards.check_surface_separation(
                 v_outer, f_tri, v_tri, f_tri, min_dt=0.015,

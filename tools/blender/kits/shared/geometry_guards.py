@@ -250,10 +250,14 @@ def check_rolled_rim_dihedrals(V, F, max_deg=58.0, *, face_mask=None, tag=None, 
     boundary_n = int(np.sum(counts == 1))
     non_man_n = int(np.sum(counts > 2))
     if not np.any(interior):
-        return _result(
-            non_man_n == 0, 0.0, float(max_deg), fail_edge_count=0, interior_edge_count=0,
-            boundary_edge_count=boundary_n, non_manifold_edge_count=non_man_n,
-            selected_face_count=int(len(F_sel)), **scope_info,
+        if non_man_n > 0:
+            return _result(
+                False, 180.0, float(max_deg), fail_edge_count=0, interior_edge_count=0,
+                boundary_edge_count=boundary_n, non_manifold_edge_count=non_man_n,
+                selected_face_count=int(len(F_sel)), **scope_info,
+            )
+        raise ValueError(
+            "check_rolled_rim_dihedrals: selected faces share 0 interior edges (refusing vacuous pass)"
         )
     i0 = idx[interior]
     fa, fb = sf[i0], sf[i0 + 1]
@@ -737,7 +741,7 @@ def check_surface_separation(
         0.0,
     )
     pass1_pad = float(min_dt) + max(1e-12 * scene_scale, 1e-12 * abs(float(min_dt)))
-    dt_eps = min(1e-6 * abs(float(min_dt)), max(1e-12 * abs(float(min_dt)), 1e-14 * scene_scale)) if min_dt > 0.0 else 0.0
+    dt_eps = _surface_sep_eps(min_dt, scene_scale)
     dt_thresh = max(0.0, float(min_dt) - dt_eps)
 
     min_d = float("inf")
@@ -810,6 +814,15 @@ def check_surface_separation(
     )
 
 
+def _surface_sep_eps(min_dt, scene_scale=0.0):
+    md = abs(float(min_dt))
+    if md <= 0.0:
+        return 0.0
+    f32_ulp = float(np.spacing(np.float32(md))) if md >= float(np.finfo(np.float32).tiny) else 0.0
+    base = max(1e-12 * md, 1e-14 * float(scene_scale), 4.0 * f32_ulp)
+    return min(1e-6 * md, base)
+
+
 def _point_to_tris_min_dist_bounded(pts, V, F, *, tri_chunk=512, pt_chunk=64):
     """Bounded-memory point-to-triangle minimum distance helper (never allocates N x M x 3 float64)."""
     mins = np.full(len(pts), np.inf, dtype=np.float64)
@@ -859,7 +872,7 @@ def check_surface_separation_sampled_hint(
     all_d = np.concatenate([d_o, d_i])
     if not np.all(np.isfinite(all_d)):
         raise ValueError("check_surface_separation_sampled_hint produced non-finite distance")
-    dt_eps = 1e-12 * abs(float(min_dt)) if min_dt > 0.0 else 0.0
+    dt_eps = _surface_sep_eps(min_dt)
     dt_thresh = max(0.0, float(min_dt) - dt_eps)
     viol = int(np.sum(all_d < dt_thresh))
     return _result(viol == 0, float(np.min(all_d)), min_dt, violation_count=viol, sample_count=int(len(all_d)), hint_only=True)

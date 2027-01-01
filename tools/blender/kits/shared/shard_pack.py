@@ -32,12 +32,15 @@ _UV_DIRECT_TOKENS = frozenset({
     "uvcoord", "uvcoords", "uvcoordinate", "uvcoordinates", "uvset", "uvsets",
     "texcoord", "texcoords", "lightmap", "lightmaps", "lightmapuv", "lightmapuvs",
     "bakeuv", "bakeuvs", "bakecoord", "bakecoords", "bakecoordinate", "bakecoordinates",
+    "bakexyz", "bakepos", "bakeposition", "bakepositions",
 })
 _BAKE_CONTEXT_TOKENS = frozenset({"bake", "baked"})
 _BAKE_COORD_TOKENS = frozenset({
-    "u", "v", "uv", "uvs", "uvw", "st", "xy",
+    "u", "v", "w", "x", "y", "z",
+    "uv", "uvs", "uvw", "st", "xy", "yz", "xz", "xyz",
+    "pos", "position", "positions", "point", "points", "pt", "pts", "origin", "origins",
     "coord", "coords", "coordinate", "coordinates",
-    "texcoord", "texcoords", "map", "maps", "atlas", "pos", "space",
+    "tex", "texcoord", "texcoords", "map", "maps", "atlas", "space",
 })
 _TEX_CONTEXT_TOKENS = frozenset({"tex", "texture", "atlas", "lm", "light"})
 _TEX_COORD_TOKENS = frozenset({
@@ -97,6 +100,20 @@ def _is_uv_or_bake_coord(name, spec=None):
     return False
 
 
+def _forbids_float16_bake_vector(name, spec=None, shape=None):
+    if isinstance(spec, dict) and spec.get("bake_coord") is False:
+        return False
+    stems = _attr_name_stems(name)
+    if not (stems & _BAKE_CONTEXT_TOKENS):
+        return False
+    if shape is None and isinstance(spec, dict):
+        if "data" in spec:
+            shape = np.asarray(spec["data"]).shape
+        elif spec.get("shape") is not None:
+            shape = tuple(spec["shape"])
+    return shape is not None and len(shape) >= 2 and int(shape[-1]) >= 2
+
+
 def _expected_domain_count(domain, n_verts, n_faces):
     if domain == "POINT":
         return int(n_verts)
@@ -107,7 +124,7 @@ def _expected_domain_count(domain, n_verts, n_faces):
     raise ValueError(f"Invalid field domain {domain!r}; expected one of {VALID_DOMAINS}")
 
 
-def field_spec(data, domain, dtype, *, bake_coord=False, is_uv=False):
+def field_spec(data, domain, dtype, *, bake_coord=None, is_uv=False):
     """Build an explicit field descriptor carrying domain (POINT/FACE/CORNER) and exact dtype."""
     _need_np()
     if domain not in VALID_DOMAINS:
@@ -117,8 +134,10 @@ def field_spec(data, domain, dtype, *, bake_coord=False, is_uv=False):
     if arr.dtype != np.dtype(dt_name):
         raise ValueError(f"Field array dtype {arr.dtype.name!r} does not match declared dtype {dt_name!r}")
     out = {"data": arr, "domain": str(domain), "dtype": dt_name}
-    if bake_coord:
+    if bake_coord is True:
         out["bake_coord"] = True
+    elif bake_coord is False:
+        out["bake_coord"] = False
     if is_uv:
         out["is_uv"] = True
     return out
@@ -130,8 +149,10 @@ def _public_attr_spec(data, spec):
         "domain": spec["domain"],
         "dtype": spec["dtype"],
     }
-    if spec.get("bake_coord"):
+    if spec.get("bake_coord") is True:
         out["bake_coord"] = True
+    elif spec.get("bake_coord") is False:
+        out["bake_coord"] = False
     if spec.get("is_uv"):
         out["is_uv"] = True
     return out
@@ -396,10 +417,17 @@ def _normalize_mesh(mesh):
         arr, dom, dt_name = _unpack_declared_field(
             spec, f"Mesh {name!r}: attr {key!r}", n_verts, n_faces, force_float32=force_f32,
         )
+        if dt_name == "float16" and _forbids_float16_bake_vector(key, spec, shape=arr.shape):
+            raise ValueError(
+                f"Mesh {name!r}: attr {key!r} multi-component bake attribute refuses float16 "
+                "(use float32 or set bake_coord=False explicitly)"
+            )
         rec["attrs"][key] = np.ascontiguousarray(arr)
         attr_spec = {"domain": dom, "dtype": dt_name, "shape": list(arr.shape), "count": int(arr.shape[0])}
-        if isinstance(spec, dict) and spec.get("bake_coord"):
+        if isinstance(spec, dict) and spec.get("bake_coord") is True:
             attr_spec["bake_coord"] = True
+        elif isinstance(spec, dict) and spec.get("bake_coord") is False:
+            attr_spec["bake_coord"] = False
         if isinstance(spec, dict) and spec.get("is_uv"):
             attr_spec["is_uv"] = True
         rec["attr_specs"][key] = attr_spec
@@ -529,7 +557,21 @@ def _slice_field(arr, spec, orig_v, f0, f1):
     return sliced, new_spec
 
 
-def _build_split_piece(m, f0, f1, part_idx, part_count, *, extra_verts=None, edges_slice=None):
+def _extract_local_sharp_edges(all_edges, orig_v, n_verts_total):
+    if len(all_edges) == 0 or len(orig_v) == 0:
+        return np.empty((0, 2), dtype=np.int32)
+    e64 = all_edges.astype(np.int64, copy=False)
+    present = np.zeros(n_verts_total, dtype=np.bool_)
+    present[orig_v] = True
+    both = present[e64[:, 0]] & present[e64[:, 1]]
+    if not np.any(both):
+        return np.empty((0, 2), dtype=np.int32)
+    matched = e64[both]
+    local_e = np.searchsorted(orig_v, matched).astype(np.int32)
+    return np.ascontiguousarray(local_e, dtype=np.int32)
+
+
+def _build_split_piece(m, f0, f1, part_idx, part_count, *, extra_verts=None):
     n_verts_total = len(m["V"])
     n_faces_total = len(m["F"])
     f_slice = m["F"][f0:f1].astype(np.int64, copy=False)
@@ -542,6 +584,7 @@ def _build_split_piece(m, f0, f1, part_idx, part_count, *, extra_verts=None, edg
     f_local_i64 = np.searchsorted(orig_v, f_slice) if len(f_slice) else np.empty((0, 3), dtype=np.int64)
     idx_dtype = np.uint16 if len(orig_v) <= UINT16_MAX_VERTS else np.int32
     f_local = np.ascontiguousarray(f_local_i64, dtype=idx_dtype)
+    local_sharp = _extract_local_sharp_edges(m["sharp_edges"], orig_v, n_verts_total)
     piece = {
         "name": f"{m['name']}__part{part_idx:04d}",
         "shard": m["shard"],
@@ -551,7 +594,7 @@ def _build_split_piece(m, f0, f1, part_idx, part_count, *, extra_verts=None, edg
         "material_slots": list(m["material_slots"]),
         "material_index": np.ascontiguousarray(m["material_index"][f0:f1], dtype=np.int32),
         "smooth": np.ascontiguousarray(m["smooth"][f0:f1], dtype=np.bool_),
-        "sharp_edges": np.empty((0, 2), dtype=np.int32) if edges_slice is None else np.ascontiguousarray(edges_slice, dtype=np.int32),
+        "sharp_edges": local_sharp,
         "V": v_local,
         "F": f_local,
         "orig_v": orig_v.astype(np.int32),
@@ -594,15 +637,12 @@ def _split_oversized_mesh(m, target_bytes, max_bytes):
     ranges = []
     f0 = 0
     all_edges = m["sharp_edges"]
-    n_edges = len(all_edges)
     while f0 < n_faces:
         rem = n_faces - f0
         est = max(1, min(rem, int(rem * (target_bytes * 0.85) / max(full_size * (rem / n_faces), 1.0))))
-        # Probe current estimate (including proportional sharp_edges share) and binary-search largest count <= target_bytes.
+        # Probe current estimate (with exact local sharp_edges) and binary-search largest count <= target_bytes.
         def _fits(cnt):
-            e_cnt = min(n_edges, max(1, int(round(n_edges * cnt / n_faces)))) if n_edges else 0
-            e_est = all_edges[:e_cnt] if e_cnt else None
-            p = _build_split_piece(m, f0, f0 + cnt, 0, 1, edges_slice=e_est)
+            p = _build_split_piece(m, f0, f0 + cnt, 0, 1)
             b, _, _ = _encode_npz_bytes([p])
             return len(b) <= target_bytes, len(b)
 
@@ -668,27 +708,61 @@ def _split_oversized_mesh(m, target_bytes, max_bytes):
     else:
         extra_chunks = [None] * len(ranges)
 
-    # Distribute sharp_edges proportionally to face ranges (stored in global vertex indices for exact reassembly).
-    part_count = len(ranges)
-    if n_edges:
-        counts = [max(b - a, 0) for a, b in ranges]
-        total_c = sum(counts) or 1
-        cuts = []
-        acc = 0
-        for i_r, c_r in enumerate(counts[:-1]):
-            acc += c_r
-            cuts.append(int(round(n_edges * acc / total_c)))
-        edge_splits = np.split(all_edges, cuts)
-    else:
-        edge_splits = [np.empty((0, 2), dtype=np.int32)] * part_count
+    # Ensure every sharp edge has both endpoints present together in at least one split piece (local indices).
+    if len(all_edges):
+        e64 = all_edges.astype(np.int64, copy=False)
+        covered = np.zeros(len(e64), dtype=np.bool_)
+        present = np.zeros(n_verts, dtype=np.bool_)
+        for (a, b), ext_v in zip(ranges, extra_chunks):
+            present.fill(False)
+            if b > a:
+                present[m["F"][a:b].astype(np.int64, copy=False)] = True
+            if ext_v is not None and len(ext_v):
+                present[np.asarray(ext_v, dtype=np.int64)] = True
+            covered |= present[e64[:, 0]] & present[e64[:, 1]]
+        if not np.all(covered):
+            uncovered = e64[~covered]
+            lf0, lf1 = ranges[-1]
+            prev_ext = extra_chunks[-1]
+            cand_ext = np.unique(
+                np.concatenate([np.asarray(prev_ext, dtype=np.int64), uncovered.ravel()])
+                if prev_ext is not None and len(prev_ext) else uncovered.ravel()
+            )
+            test_last = _build_split_piece(m, lf0, lf1, len(ranges) - 1, len(ranges), extra_verts=cand_ext)
+            if len(_encode_npz_bytes([test_last])[0]) <= target_bytes:
+                extra_chunks[-1] = cand_ext
+            else:
+                u0 = 0
+                while u0 < len(uncovered):
+                    step = max(1, min(len(uncovered) - u0, int(max(target_bytes // 64, 1))))
+                    while step > 1:
+                        ev = np.unique(uncovered[u0:u0 + step].ravel())
+                        tp = _build_split_piece(m, n_faces, n_faces, 0, 1, extra_verts=ev)
+                        if len(_encode_npz_bytes([tp])[0]) <= target_bytes:
+                            break
+                        step //= 2
+                    ranges.append((n_faces, n_faces))
+                    extra_chunks.append(np.unique(uncovered[u0:u0 + step].ravel()))
+                    u0 += step
 
+    part_count = len(ranges)
     pieces = []
-    for idx, ((a, b), ext_v, e_slice) in enumerate(zip(ranges, extra_chunks, edge_splits)):
-        piece = _build_split_piece(m, a, b, idx, part_count, extra_verts=ext_v, edges_slice=e_slice)
+    remapped_edges = []
+    for idx, ((a, b), ext_v) in enumerate(zip(ranges, extra_chunks)):
+        piece = _build_split_piece(m, a, b, idx, part_count, extra_verts=ext_v)
         blob, _, _ = _encode_npz_bytes([piece])
         if len(blob) > max_bytes:
             raise ValueError(f"Split piece {idx} of mesh {m['name']!r} ({len(blob)} B) exceeds hard cap {max_bytes}")
+        if len(piece["sharp_edges"]):
+            remapped_edges.append(piece["orig_v"][piece["sharp_edges"].astype(np.int64, copy=False)])
         pieces.append(piece)
+    if len(all_edges):
+        if remapped_edges:
+            got_edges = np.unique(np.sort(np.vstack(remapped_edges).astype(np.int32), axis=1), axis=0)
+        else:
+            got_edges = np.empty((0, 2), dtype=np.int32)
+        if not np.array_equal(got_edges, all_edges):
+            raise ValueError(f"Split mesh {m['name']!r}: local sharp_edges failed round-trip coverage invariant")
     return pieces
 
 
@@ -1140,11 +1214,25 @@ def _load_shard_internal(path):
                 "attr_specs": {k: dict(v) for k, v in m["attr_specs"].items()},
                 "meta": dict(m.get("meta") or {}),
             }
+            se = rec["sharp_edges"]
+            if se.ndim != 2 or se.shape[1] != 2:
+                raise ValueError(f"Shard mesh {m['name']!r}: invalid sharp_edges shape {se.shape}")
+            if len(se):
+                if int(se.min()) < 0 or int(se.max()) >= len(rec["V"]):
+                    raise ValueError(
+                        f"Shard mesh {m['name']!r}: sharp_edges index out of range for {len(rec['V'])} verts"
+                    )
+                if np.any(se[:, 0] == se[:, 1]):
+                    raise ValueError(f"Shard mesh {m['name']!r}: sharp_edges contains self-edge")
             for ak, aarr in rec["attrs"].items():
                 aspec = rec["attr_specs"].get(ak)
                 if _is_uv_or_bake_coord(ak, aspec) and aarr.dtype != np.float32:
                     raise ValueError(
                         f"Shard mesh {m['name']!r}: attr {ak!r} UV/bake coordinate dtype must be float32, got {aarr.dtype}"
+                    )
+                if aarr.dtype == np.float16 and _forbids_float16_bake_vector(ak, aspec, shape=aarr.shape):
+                    raise ValueError(
+                        f"Shard mesh {m['name']!r}: attr {ak!r} multi-component bake attribute refuses float16"
                     )
             if m.get("has_orig_v"):
                 rec["orig_v"] = z[f"{p}orig_v"].astype(np.int32, copy=False)
@@ -1253,7 +1341,17 @@ def _reassemble_split_group(parent_name, pieces):
             mat_idx[f0:f1] = pc["material_index"]
             smooth[f0:f1] = pc["smooth"]
         if len(pc["sharp_edges"]):
-            edge_chunks.append(pc["sharp_edges"])
+            se_local = pc["sharp_edges"].astype(np.int64, copy=False)
+            if se_local.ndim != 2 or se_local.shape[1] != 2:
+                raise ValueError(f"Split solid {parent_name!r}: invalid sharp_edges shape {se_local.shape}")
+            if int(se_local.min()) < 0 or int(se_local.max()) >= len(orig_v):
+                raise ValueError(
+                    f"Split solid {parent_name!r}: split piece sharp_edges index out of local range [0, {len(orig_v)})"
+                )
+            se_global = orig_v[se_local]
+            if np.any(se_global[:, 0] == se_global[:, 1]):
+                raise ValueError(f"Split solid {parent_name!r}: remapped sharp_edges contains self-edge")
+            edge_chunks.append(se_global.astype(np.int32))
 
         def _place_field(target, piece_arr, dom, label):
             if dom == "POINT":
