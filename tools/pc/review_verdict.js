@@ -334,12 +334,19 @@ function signals(lines) {
     return [{ signer: stops[1] ? VOICES.get(name) ?? 'board' : 'chair', round: Number(/\bround=(\d+)/.exec(line)?.[1] ?? 0), verdict: 'HOLD', sha: /\bat=([a-f0-9]{40})\b/.exec(line)?.[1], all: true }];
   });
 }
-// R603: <!-- vs-chair action=allow_size at=SHA --> lets one commit over the 300 added source lines of pr_preflight.js. It counts in full, on the
-// last line of a comment and outside a code example or another hidden comment. It is no hold and no clear, so it says nothing about the code or the rounds.
-const chairAllowsSize = (comments, sha) => timeline(comments).some(({ body }) => {
-  const lines = String(body || '').replace(/\r\n?/g, '\n').trimEnd().split('\n'), above = lines.slice(0, -1).join('\n'), shown = uncommented(above, '');
-  return lines.at(-1) === `<!-- vs-chair action=allow_size at=${sha} -->` && ![above, shown].some(unclosed) && !shown.includes('<!--');
-});
+// R603 (Bundle A3a, issue 5347): <!-- vs-chair action=allow_size --> (or legacy at=<40-hex> or matching pr=<N>) allows a PR over the added
+// source line cap of pr_preflight.js across follow-up fix pushes on the same PR. When pr=<N> is present it must match the current PR number.
+// It counts on the last line of an owner comment outside a code example or open hidden comment. It is no hold, no clear, and no verdict.
+const ALLOW_SIZE = /^<!-- vs-chair action=allow_size(?: (?:at=[a-f0-9]{40}|pr=([1-9]\d*)))? -->$/;
+const chairAllowsSize = (comments, _sha, prNumber) => {
+  const prNum = /^[1-9]\d*$/.test(String(prNumber ?? '')) ? Number(prNumber) : null;
+  return timeline(comments).some(({ body }) => {
+    const lines = String(body || '').replace(/\r\n?/g, '\n').trimEnd().split('\n'), above = lines.slice(0, -1).join('\n'), shown = uncommented(above, '');
+    const m = ALLOW_SIZE.exec(lines.at(-1));
+    if (!m || [above, shown].some(unclosed) || shown.includes('<!--')) return false;
+    return m[1] === undefined || (prNum !== null && Number(m[1]) === prNum);
+  });
+};
 // The verdict that line 1 gives: its reviewer, the words after the header, whether it holds the PR, and the first commit on it. The header may
 // have a version ("Astra 6.3 blind review R3: ..."). A FIX FIRST counts in every form that the Chair gate reads. Null for any other line.
 function headline(raw = '') {
@@ -935,8 +942,8 @@ function dispatchSeats({ comments, reviews = [], sha, ref = '', pr }) {
   const reviewer = name => families.has(name) && !authors.has(name), blocking = [...holds.keys()].filter(reviewer).sort();
   const others = [...holds].filter(([name]) => !reviewer(name)).map(([name, word]) => `${name} ${word}`).join(' and '), also = others && ` Also held by ${others}, and only its own word lifts that.`;
   const passed = [...new Set([...latest, ...here].filter(([name, word]) => word === 'CODE PASS' && reviewer(name) && !holds.has(name)).map(([name]) => name))].sort(), older = passed.filter(name => here.get(name) !== 'CODE PASS');
-  const { round, blocked } = round4ChairGate(comments, reviews, sha);
-  if (blocked) return { seats: [], why: 'Nobody looks again until the Board Chair has split the PR or named its one root cause (R597).' + also };
+  const { round, held } = round4ChairGate(comments, reviews, sha);
+  if (held) return { seats: [], why: 'Nobody looks again until the Board Chair lifts the hold (R597).' + also };
   if (blocking.length) return { seats: blocking, why: `R${round + 1}: only a seat that blocks looks at the fixes.${passed.length ? ` Do not send ${passed.join(' or ')} again before that block is cleared.` : ''}${also}` };
   if (others) return { seats: [], why: `Held by ${others}, and only its own word lifts that.` };
   if (older.length) return { seats: older, why: 'No block is left. A seat that passed an older commit looks once more at this head, unless rebase_equiv.js proves a pure rebase (R594).' };
@@ -1250,7 +1257,7 @@ function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMai
   // a code-only PR has no visual work); MERGE and APPROVE are the separate merge-authorization verdicts.
   // ONLY MERGE and APPROVE post a GitHub approval through this helper and request squash auto-merge.
   // PASS and CODE PASS post head-pinned verdict comments on the PR without approval, so a single reviewer
-  // cannot merge a PR before the two-model cross-review (facts.json review.defaultCount: 2) completes.
+  // cannot merge a PR before the required review tier (RULEBOOK 2.10) completes.
   // Keep the reviewer's exact verdict in the first line for the waiting-work list.
   // CARRY FORWARD (R594) records that earlier CODE PASS verdicts hold after a pure rebase. It is a comment too.
   if (carries) {
@@ -1362,8 +1369,7 @@ function batchReady({ pr, sha, tierFor, authorFamily, api, wait }) {
   if (checks !== 'green') throw new Error(`All checks is ${checks} at ${sha}`);
   const all = route => api(`repos/${REPO}/${route}`, ['--paginate', '--slurp']).flat(), reviews = all(`pulls/${pr}/reviews`);
   if (approvalHeld(reviews)) throw new Error('the Board has requested changes');
-  const { round, held, failing } = round4ChairGate(all(`issues/${pr}/comments`), reviews, sha);
-  if (failing) throw new Error(`round ${round} ended in FIX FIRST and the Board Chair has not ruled (R597)`);
+  const { held } = round4ChairGate(all(`issues/${pr}/comments`), reviews, sha);
   if (held) throw new Error('the Board Chair holds it with a vs-chair tag (R597)');
   const { level, seats } = tierFor(info.head.ref), passed = checkPasses({ receipt: { old: sha }, sha, pr, ref: info.head.ref, authors: authorFamilies(info.head.ref, authorFamily), api, need: seats, what: `Tier ${level}` });
   if (level === 2 && !passed.some(name => ['claude', 'codex'].includes(name))) throw new Error(`Tier 2 needs Opus or Astra as one of its two reviewers (RULEBOOK 2.10). Found: ${passed.join(', ')}`);
@@ -1405,8 +1411,7 @@ function postBatch({ prs, signoff, notes, tier0 = [], tier1 = [], tier2 = [], ma
     const says = `its diff is tier ${read.tier} (${read.reasons?.[0] ?? 'no reason given'})`;
     if (named.get(pr) < own) throw new Error(`it is named tier ${named.get(pr)}, and ${says}`);
     if (level > maxTier) throw new Error(`--max-tier is ${maxTier}, and ${raised ? 'it is named tier ' + level : says}`);
-    // The 10% audit sample (RULEBOOK 2.10) is of every tier 1 PR, so a PR that was raised to it is asked the same.
-    const sample = level === 1 && /0$/.test(issue ?? '') ? 2 : 0, known = { level, seats: Math.max(TIERS[raised ? level : read.tier].seats, read.seats ?? 0, sample), says: raised ? 'it is named tier ' + level : says };
+    const known = { level, seats: Math.max(TIERS[raised ? level : read.tier].seats, read.seats ?? 0), says: raised ? 'it is named tier ' + level : says };
     if (bases.has(pr)) tiers.set(pr, known);
     return known;
   };

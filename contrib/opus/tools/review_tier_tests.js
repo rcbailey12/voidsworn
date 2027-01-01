@@ -135,8 +135,20 @@ function battery({ classifyDiff, TIERS }) {
   is('a picture with text in it', [file('docs/a.png')], '2', { why: /unknown kind of file/ });
 
   // ---------- deletions, renames, links and modes ----------
-  for (const name of [...TIER_0A, ...TIER_0B, ...TIER_1, ARC]) is('deleted ' + name, [gone(name)], '2', { why: /a deleted file/ });
-  is('a renamed document', [gone('docs/a.md'), fresh('docs/b.md')], '2', { why: /^docs\/a\.md: a deleted file/ });
+  // Bundle A3a (issue 5347): deletions outside high-risk Bucket C paths keep their path tier; Bucket C deletions stay Tier 2.
+  for (const name of TIER_0A) is('deleted ' + name, [gone(name)], '0A');
+  for (const name of ['godot/fx/test/plume_check.gd', 'godot/ui/campaign/test/desk_check.gd', 'contrib/opus/tools/ui_spec_tests.js', 'tools/pc/review_verdict_tests.js', 'contrib/opus/tools/check_em_dashes.js', 'contrib/opus/tools/job_bat_lint.js']) {
+    is('deleted ' + name, [gone(name)], '0B');
+  }
+  for (const name of TIER_1.filter(n => !n.startsWith('tools/ci/'))) is('deleted ' + name, [gone(name)], '1');
+  is('deleted isolated json', [gone('godot/audio/old_clip.json')], '1');
+  for (const name of ['godot/rules/rules.gd', 'godot/rules/test/odds_test.gd', 'godot/campaign/campaign.gd', 'godot/campaign/test/parity_test.gd',
+    'godot/ui/save_menu.gd', 'tools/ci/gd_graph.js', 'tools/ci/ui_font_lint.js', '.github/workflows/checks.yml', 'tools/pc/review_verdict.js',
+    'godot/scenes/battle/battle.gd', ARC, CHECKS]) {
+    is('deleted Bucket C ' + name, [gone(name)], '2');
+  }
+  is('a renamed document', [gone('docs/a.md'), fresh('docs/b.md')], '0A');
+  is('a deleted link', [file('docs/b.md', { status: 'D', oldMode: '120000', newMode: '000000', added: 0, deleted: 1 })], '2', { why: /a link/ });
   is('a link', [fresh('docs/a.md'), file('docs/b.md', { status: 'A', oldMode: '000000', newMode: '120000' })], '2', { why: /a link/ });
   is('a submodule', [file('docs/b.md', { status: 'A', oldMode: '000000', newMode: '160000' })], '2');
   is('a changed mode', [file('docs/b.md', { newMode: '100755' })], '2', { why: /file mode/ });
@@ -147,18 +159,35 @@ function battery({ classifyDiff, TIERS }) {
   is('151 lines of documents', [file('docs/a.md', { added: 100, deleted: 51 })], '1', { why: /151 changed lines/ });
   is('150 lines over two files', [fresh('docs/a.md', 100), fresh('godot/fx/test/a_check.gd', 50)], '0B');
   is('151 lines over two files', [fresh('docs/a.md', 100), fresh('godot/fx/test/a_check.gd', 51)], '1');
-  is('300 source lines', [fresh('godot/ui/a.gd', 300)], '1');
-  is('301 source lines', [fresh('godot/ui/a.gd', 301)], '2', { why: /301 added source lines/ });
-  is('301 source lines over three files', [fresh('godot/ui/a.gd', 100), fresh('tools/b.py', 100), fresh('godot/fx/c.gdshader', 101)], '2');
-  is('removed lines are not added ones', [file('godot/ui/a.gd', { added: 300, deleted: 900 })], '1');
-  is('a long linter is source', [fresh('tools/ci/new_lint.js', 301)], '2');
-  is('a test folder outside the game hides nothing', [fresh('tools/test/a.js', 301)], '2');
+  const at500 = is('500 source lines', [fresh('godot/ui/a.gd', 500)], '1');
+  assert.deepEqual(at500.warnings, [], '500 source lines emits no warning');
+  const at501 = is('501 source lines warns without escalating', [fresh('godot/ui/a.gd', 501)], '1');
+  assert.equal(at501.warnings.length, 1, '501 source lines emits a non-blocking warning');
+  is('1000 source lines', [fresh('godot/ui/a.gd', 1000)], '1');
+  is('1001 source lines', [fresh('godot/ui/a.gd', 1001)], '2', { why: /1001 added source lines/ });
+  is('1001 source lines over three files', [fresh('godot/ui/a.gd', 400), fresh('tools/b.py', 400), fresh('godot/fx/c.gdshader', 201)], '2');
+  is('removed lines are not added ones', [file('godot/ui/a.gd', { added: 1000, deleted: 900 })], '1');
+  is('a long linter is source', [fresh('tools/ci/new_lint.js', 1001)], '2');
+  is('a test folder outside the game hides nothing', [fresh('tools/test/a.js', 1001)], '2');
   const big = is('long tests are not source', [fresh('godot/ui/test/a_check.gd', 2000), fresh('contrib/opus/tools/b_tests.js', 900), fresh('godot/ui/a.gd', 20)], '1');
   assert.deepEqual([big.changed_lines, big.added_source_lines], [2920, 20]);
+  // Bundle A3a (issue 5347): ship build sheets, kit scripts, audio manifests, and tables.json are exempt from added_source_lines.
+  const exempt = is('ship/kit/audio/table exemptions do not count as source lines', [
+    fresh('tools/blender/build_sheets/ships/corsair_A16.py', 900),
+    fresh('tools/blender/kits/hullbreakers/parts.py', 800),
+    file('godot/audio/cues.json', { status: 'A', oldMode: '000000', added: 700, deleted: 0, after: '{}' }),
+    file('godot/audio/clips/gun.json', { status: 'A', oldMode: '000000', added: 600, deleted: 0, after: '{}' }),
+    file('tools/data/tables.json', { status: 'A', oldMode: '000000', added: 500, deleted: 0, after: '{}' }),
+    fresh('godot/ui/a.gd', 25),
+  ], '1');
+  assert.equal(exempt.added_source_lines, 25);
+  const rulesTable = is('godot/rules/data/tables.json stays Tier 2 by path while exempt from source line count', [
+    file('godot/rules/data/tables.json', { added: 1500, deleted: 0 }),
+  ], '2', { why: /battle rules/ });
+  assert.equal(rulesTable.added_source_lines, 0);
 
-  // ---------- the audit sample ----------
-  for (const issue of [10, '4730', 4740, 100]) is('sampled issue ' + issue, [file('godot/ui/a.gd')], '1', { issue, sampled: true, why: /audit sample/ });
-  for (const issue of [1, 4737, '4731', 101, undefined, null]) is('unsampled issue ' + issue, [file('godot/ui/a.gd')], '1', { issue });
+  // ---------- no arbitrary issue % 10 === 0 audit sample ----------
+  for (const issue of [10, '4730', 4740, 100, 1, 4737, '4731', 101, undefined, null]) is('unsampled issue ' + issue, [file('godot/ui/a.gd')], '1', { issue });
   is('no sample on tier 0A', [file('docs/a.md')], '0A', { issue: 4740 });
   is('no sample on tier 0B', [file('tools/ci/date_near.js')], '0B', { issue: 4740 });
   is('tier 2 has two seats anyway', [file('godot/rules/rules.gd')], '2', { issue: 4740 });
@@ -315,20 +344,19 @@ function battery({ classifyDiff, TIERS }) {
     for (let n = 1 + pick(5); n; n--) {
       const level = pick(top + 1), name = pools[level][pick(pools[level].length)];
       if (files.some(f => f.path === name)) continue;
-      files.push(file(name, { added: pick(pick(3) ? 30 : 260), deleted: pick(20) }));
+      files.push(file(name, { added: pick(pick(3) ? 30 : 450), deleted: pick(20) }));
       want = Math.max(want, level);
     }
     if (total(files, f => f.added + f.deleted) > 150) want = Math.max(want, 2);
-    if (total(files.filter(f => !/\.md$|\/test\/|_tests\.js$/.test(f.path)), f => f.added) > 300) want = 3;
-    const issue = pick(2) ? 4700 + pick(40) : undefined, sampled = want === 2 && issue !== undefined && issue % 10 === 0;
-    const { tier } = is(`round ${round}: ${JSON.stringify(files.map(f => [f.path, f.added, f.deleted]))}`, files, LEVELS[want], { issue, sampled });
-    const kind = tier + (sampled ? ' sampled' : '');
-    seen[kind] = (seen[kind] ?? 0) + 1;
+    if (total(files.filter(f => !/\.md$|\/test\/|_tests\.js$|(?:^|\/)tables\.json$/i.test(f.path)), f => f.added) > 1000) want = 3;
+    const issue = pick(2) ? 4700 + pick(40) : undefined;
+    const { tier } = is(`round ${round}: ${JSON.stringify(files.map(f => [f.path, f.added, f.deleted]))}`, files, LEVELS[want], { issue, sampled: false });
+    seen[tier] = (seen[tier] ?? 0) + 1;
     // The order of the files changes nothing, and one more file never lowers the tier.
     assert.equal(classifyDiff([...files].reverse(), { issue }).tier, tier);
     assert(LEVELS.indexOf(classifyDiff([...files, file('docs/zz.md')], { issue }).tier) >= want);
   }
-  for (const kind of [...LEVELS, '1 sampled']) assert(seen[kind] > 20, `the random diffs reach ${kind}: ${JSON.stringify(seen)}`);
+  for (const kind of LEVELS) assert(seen[kind] > 20, `the random diffs reach ${kind}: ${JSON.stringify(seen)}`);
   assert.deepEqual(Object.keys(TIERS).sort(), LEVELS);
   return cases;
 }
@@ -386,7 +414,7 @@ const rows = n => Array.from({ length: n }, (_, i) => `row ${i}\n`).join('');
 const GLASS = 'godot/render/squadron_craft.gd', DARK = 'godot/ui/theme/dark.gd', CHECKS_PATH = 'godot/tools/ci/godot_checks.txt';
 const CHECKS_BASE = '# header\nheadless|fx/test/a_check.gd|-|-|a\nheadless|ui/test/b_check.gd|-|-|b\n';
 const root = commit([], { [GLASS]: 'const COCKPIT_GLASS := Color("101c29")\n', [DARK]: "const DARK := Color('#111611')\n", 'docs/a.md': rows(40), 'docs/b.md': 'b\n', 'godot/ui/a.gd': rows(20), 'godot/ui/theme/glass_shell.gd': 'const HUNTER := Color("#ff6050")\n',
-  'godot/fx/test/a_check.gd': 'a\n', 'tools/ci/campaign_checks.sh': 'bad=1\n', 'godot/audio/cues.json': '{\n  "gain": 0.42\n}\n', 'tools/pc/facts.json': '{\n  "a": 1\n}\n',
+  'godot/fx/test/a_check.gd': 'a\n', 'godot/rules/test/odds_test.gd': 'a\n', 'tools/ci/gd_graph.js': 'a\n', 'tools/ci/campaign_checks.sh': 'bad=1\n', 'godot/audio/cues.json': '{\n  "gain": 0.42\n}\n', 'tools/pc/facts.json': '{\n  "a": 1\n}\n',
   'godot/bench/look_bench.gd': 'extends Node\n', [CHECKS_PATH]: CHECKS_BASE, 'SECURITY.md': '# Security\n', [ARC]: arc });
 const main = commit([root], { 'godot/rules/rules.gd': 'main moved\n' });
 const from = (name, files, tier, why) => ({ name, head: commit([root], files), start: root, tier, why });
@@ -399,9 +427,11 @@ const REPO = [
   from('godot_checks deletes a row', { [CHECKS_PATH]: '# header\nheadless|fx/test/a_check.gd|-|-|a\n' }, '2', /deletes or modifies/),
   from('godot_checks modifies a row', { [CHECKS_PATH]: CHECKS_BASE.replace('|-|a', '|-|changed') }, '2', /deletes or modifies/),
   from('godot_checks adds a retired row', { [CHECKS_PATH]: CHECKS_BASE + 'retired|ui/test/c_check.gd|-|-|skip\n' }, '2', /only headless rows/),
-  from('a renamed document', { 'docs/a.md': null, 'docs/c.md': rows(40) }, '2', /docs\/a\.md: a deleted file/),
-  from('a document moved over another', { 'docs/a.md': null, 'docs/b.md': rows(40) }, '2', /docs\/a\.md: a deleted file/),
-  from('a screen renamed into a test folder', { 'godot/ui/a.gd': null, 'godot/ui/test/a_check.gd': rows(20) }, '2', /godot\/ui\/a\.gd: a deleted file/),
+  from('a renamed document', { 'docs/a.md': null, 'docs/c.md': rows(40) }, '0A'),
+  from('a document moved over another', { 'docs/a.md': null, 'docs/b.md': rows(40) }, '0A'),
+  from('a screen renamed into a test folder', { 'godot/ui/a.gd': null, 'godot/ui/test/a_check.gd': rows(20) }, '1'),
+  from('a deleted rules test', { 'godot/rules/test/odds_test.gd': null }, '2', /deleted battle rules/),
+  from('a deleted CI tool', { 'tools/ci/gd_graph.js': null }, '2', /deleted CI or merge gate/),
   from('story words', { [ARC]: edited((d, a) => { a.title = 'The Second Frame'; }) }, '0A', /only words changed/),
   from('a story flag', { [ARC]: edited((d, a) => { a.title = 'The Second Frame'; a.options[0].flag = 'x'; }) }, '2', /flag/),
   from('one constant', { 'godot/ui/theme/glass_shell.gd': 'const HUNTER := Color("#ff559e")\n' }, '0B', /one constant/),
@@ -416,8 +446,8 @@ const REPO = [
   from('a tool table without its last bracket', { 'tools/pc/facts.json': '{\n  "a": 1\n' }, '2', /could not be read/),
   from('a new broken table', { 'tools/pc/new.json': '{\n' }, '2', /could not be read/),
   from('tests, one with an unusual name', { 'godot/fx/test/a_check.gd': 'b\n', 'godot/fx/test/\u00fc ber_check.gd': 'b\n' }, '0B'),
-  from('300 source lines', { 'godot/ui/b.gd': rows(300) }, '1'),
-  from('301 source lines', { 'godot/ui/b.gd': rows(301) }, '2', /301 added source lines/),
+  from('1000 source lines', { 'godot/ui/b.gd': rows(1000) }, '1'),
+  from('1001 source lines', { 'godot/ui/b.gd': rows(1001) }, '2', /1001 added source lines/),
   from('a link', { 'docs/c.md': ['120000', '../HANDOFF.md'] }, '2', /a link/),
   from('a changed mode', { 'docs/a.md': ['100755', rows(40)] }, '2', /file mode/),
   from('a script with a zero byte', { 'godot/ui/a.gd': rows(20) + '\0' }, '2', /binary file/),
@@ -453,18 +483,16 @@ function plant(right, wrong) {
 const RULES = source.split('\n').filter(text => /^  \[\/.*'\],$/.test(text));
 const FAULTS = [
   ...RULES.map(rule => ['no rule for ' + /'([^']+)'\],$/.exec(rule)[1], rule + '\n', '']),
-  ['deleted files pass', "if (status === 'D')", "if (status === 'X')"],
-  ['links and modes pass', "if (!['A', 'M'].includes(status) || !/^100(?:644|755)$/.test(newMode) || (status === 'M' && oldMode !== newMode))", 'if (false)'],
+  ['deleted links pass', "if (!/^100(?:644|755)$/.test(oldMode) || newMode !== '000000')", 'if (false)'],
+  ['links and modes pass', "else if (!['A', 'M'].includes(status) || !/^100(?:644|755)$/.test(newMode) || (status === 'M' && oldMode !== newMode))", 'else if (false)'],
   ['paths are not folded', 'low = name.toLowerCase()', 'low = name'],
   ['151 small lines', 'MAX_SMALL = 150', 'MAX_SMALL = 151'],
-  ['301 source lines', 'MAX_SOURCE = 300', 'MAX_SOURCE = 301'],
+  ['501 warn source lines', 'WARN_SOURCE = 500', 'WARN_SOURCE = 501'],
+  ['1001 source lines', 'MAX_SOURCE = 1000', 'MAX_SOURCE = 1001'],
   ['the lowest tier wins', '.at(-1);\n    const reasons', '.at(0);\n    const reasons'],
   ['an unknown file is tier 1', "return ['2', 'no rule places this file']", "return ['1', 'no rule places this file']"],
   ['an unknown kind of file is fine', 'if (!(binary ? BINARY : TEXT).test(low))', 'if (false)'],
   ['an error is tier 1', "return answer('2', { error", "return answer('1', { error"],
-  ['no audit sample', '/0$/.test(String(issue', '/x$/.test(String(issue'],
-  ['a sample without its seat', '{ seats: 2, audit_sample: true }', '{ audit_sample: true }'],
-  ['the sample reaches tier 0', "const sample = tier === '1' &&", 'const sample ='],
   ['a batch of six at tier 2', 'property_test: true, max_batch: 3', 'property_test: true, max_batch: 6'],
   ['story values are free', 'if (!WORDS.test(where) ||', 'if ('],
   ['placeholders are free', 'if (marks(a) !== marks(b) ||', 'if ('],
@@ -511,7 +539,7 @@ try {
 
   const real = require(CLI), cases = battery(real) + everyStoryValue(real), reads = onGit(real) + unread(real);
   battery(load(source)); // a copy without a fault passes, so the fault is what fails each copy below
-  assert.equal(RULES.length, 11, 'every high risk rule is dropped once');
+  assert.equal(RULES.length, 14, 'every high risk and delete high risk rule is dropped once');
   // Every copy is made first, outside assert.throws, so a fault that no longer fits the script stops the run and is never counted.
   const copies = [...FAULTS, ...GIT_FAULTS].map(([name, right, wrong, row]) => [name, plant(right, wrong), row && REPO.filter(at => at.name === row)]);
   assert(copies.every(([, , rows]) => !rows || rows.length === 1), 'each Git fault names one branch');
@@ -526,10 +554,11 @@ try {
     assert.equal(r.stderr, '');
     return [r.status, r.stdout];
   };
-  const pins = ['--base', id(main), '--head', id(REPO.find(({ name }) => name === '300 source lines').head)];
+  const pins = ['--base', id(main), '--head', id(REPO.find(({ name }) => name === '1000 source lines').head)];
   const [code, json] = run(...pins, '--issue', '4740', '--json'), got = JSON.parse(json);
-  assert.deepEqual([code, got.tier, got.seats, got.audit_sample, got.max_batch, got.issue, got.added_source_lines], [0, '1', 2, true, 6, 4740, 300]);
-  assert.match(run(...pins)[1], /^Tier 1: 1 blind review, R600 pre-audit\. Up to 6 PRs[^]*Pass --issue N/);
+  assert.deepEqual([code, got.tier, got.seats, got.audit_sample, got.max_batch, got.issue, got.added_source_lines], [0, '1', 1, false, 6, 4740, 1000]);
+  assert.match(run(...pins)[1], /^Tier 1: 1 blind review, R600 pre-audit\. Up to 6 PRs[^]*WARN: 1000 added source lines/);
+  assert.doesNotMatch(run(...pins)[1], /Pass --issue N/);
   for (const args of [[], ['--bad'], [...pins, '--issue', 'x'], ['--base', 'nowhere', '--head', 'e'.repeat(40)], [...pins, 'extra']]) {
     const [status, out] = run(...args, '--json'), { tier, error } = JSON.parse(out);
     assert.deepEqual([status, tier, Boolean(error)], [2, '2', true], args.join(' '));

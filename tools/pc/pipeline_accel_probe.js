@@ -60,11 +60,12 @@ const builders = pr => new Set(pr.head.ref.toLowerCase().split(/[^a-z]+/).map(wo
 
 // R603: tools/ci/review_tier.js says how many seats a PR needs. GitHub's file list holds no whole file text, so a story, JSON or project file is not
 // proved harmless here and gets two seats, and so does a list that was cut. A late alert is better than code called ready too early.
-const STATUS = { added: 'A', modified: 'M' };
+const STATUS = { added: 'A', modified: 'M', removed: 'D' };
 function tierOf(pr) {
   const files = (pr.files?.length === pr.changed_files && pr.files || []).map(({ filename, status, additions, deletions, patch }) => {
     const text = additions + deletions > 0 || patch !== undefined;
-    return { path: filename, status: STATUS[status], oldMode: '100644', newMode: '100644', added: text ? additions : null, deleted: text ? deletions : null };
+    const mapped = STATUS[status];
+    return { path: filename, status: mapped, oldMode: '100644', newMode: mapped === 'D' ? '000000' : '100644', added: text ? additions : null, deleted: text ? deletions : null };
   });
   return classifyDiff(files, { issue: jobIssues(pr)[0] });
 }
@@ -80,7 +81,7 @@ function owed(pr, posts) {
   const own = ownNumbers(pr), here = verdictsAt(posts, pr.head.sha, own);
   const said = [...here, ...looseAt(posts, [pr.head.sha], own), ...verdictsAt(posts, undefined, own, [pr.head.sha])];
   const asked = posts.findLast(({ state }) => ['APPROVED', 'CHANGES_REQUESTED'].includes(state));
-  if (said.some(([, word]) => word !== 'CODE PASS') || asked?.state === 'CHANGES_REQUESTED' || gate(pr, posts).blocked) return null;
+  if (said.some(([, word]) => word !== 'CODE PASS') || asked?.state === 'CHANGES_REQUESTED' || gate(pr, posts).held) return null;
   const authors = builders(pr), passes = [...here.keys()].filter(family => family !== 'board' && !authors.has(family));
   const { tier, seats, files } = pr.review, coder = tier === '2' || (tier === '1' && files.some(file => !NO_CODE.test(file.path)));
   return Math.max(seats - passes.length, coder && !passes.some(family => ['claude', 'codex'].includes(family)) ? 1 : 0);
@@ -223,20 +224,20 @@ function evaluate(data) {
   }
 
   const loops = pulls.flatMap(pr => {
-    const post = madeTrue(pr.posts, posts => gate(pr, posts).blocked);
-    // A FIX FIRST counts from the last edit of its post, as in review_verdict.js.
+    const post = madeTrue(pr.posts, posts => gate(pr, posts).held);
+    // A Chair hold counts from the last edit of its post, as in review_verdict.js.
     const age = post && now - Math.max(time(post.created_at ?? post.submitted_at), time(post.updated_at) || 0);
     return age > LIMITS.loopMinutes * MINUTE ? [{ pr, age }] : [];
   }).sort((a, b) => b.age - a.age);
   if (loops.length) {
-    alert('R3_LOOP', `${loops.slice(0, 4).map(({ pr, age }) => `#${pr.number} R${round4ChairGate(pr.posts).round} FIX FIRST ${minutes(age)}m`).join(', ')}` +
-      `${loops.length > 4 ? ` and ${loops.length - 4} more` : ''} with no Chair ruling. Chair: rule or split.`);
+    alert('R3_LOOP', `${loops.slice(0, 4).map(({ pr, age }) => `#${pr.number} R${round4ChairGate(pr.posts).round} CHAIR HOLD ${minutes(age)}m`).join(', ')}` +
+      `${loops.length > 4 ? ` and ${loops.length - 4} more` : ''} held by Chair. Chair: clear or split.`);
   }
 
-  // R603: the seats that open PRs still owe. The Chair stops launches on this number, so every digest shows it.
+  // R603 (Bundle A3a, issue 5347): the seats that open PRs still owe, reported as a per-family queue warning rather than a global launch freeze.
   const waiting = pulls.filter(pr => actionable(pr, labels)).map(pr => owed(pr, pr.posts) ?? 0), debt = waiting.reduce((sum, seats) => sum + seats, 0);
   if (debt >= LIMITS.debtStopTier2) {
-    alert('REVIEW_DEBT', `${debt} reviews owed on ${waiting.filter(Boolean).length} PRs. Chair: stop ${debt >= LIMITS.debtStopAll ? 'all new' : 'new Tier 2'} launches until it is ${LIMITS.debtResume} or less.`);
+    alert('REVIEW_DEBT', `${debt} reviews owed on ${waiting.filter(Boolean).length} PRs (${debt >= LIMITS.debtStopAll ? 'high' : 'elevated'} per-family queue warning; clear backed-up reviewer queues until ${LIMITS.debtResume} or less, keep unaffected tracks moving).`);
   }
 
   const waits = queueWaits(data.jobs, now), slow = p90(waits);
@@ -259,7 +260,7 @@ function evaluate(data) {
     alert('merge_bypass', `${bypasses.slice(0, 4).join(', ')}${bypasses.length > 4 ? ` and ${bypasses.length - 4} more` : ''} landed on main without squash review_verdict.js receipt. Read only: report to Chair.`);
   }
 
-  const summary = `main ${main.red ? 'red' : 'green'} at ${main.latest.head_sha.slice(0, 9)}, ${pulls.length} open PRs, ${ready.length} ready, review_debt=${debt}${debt > LIMITS.debtResume ? ` (a running brake holds until ${LIMITS.debtResume})` : ''}, ` +
+  const summary = `main ${main.red ? 'red' : 'green'} at ${main.latest.head_sha.slice(0, 9)}, ${pulls.length} open PRs, ${ready.length} ready, review_debt=${debt}${debt > LIMITS.debtResume ? ` (per-family queue warning until ${LIMITS.debtResume})` : ''}, ` +
     `runner wait p90 ${waits.length ? `${Math.round(slow)}s` : 'none'} over ${waits.length} jobs, ${friction.rows.length} friction entries in ${LIMITS.frictionHours}h` +
     (friction.broken ? `, ${friction.broken} broken lines` : '');
   return { alerts, summary, debt };
