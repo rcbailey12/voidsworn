@@ -141,6 +141,7 @@ public static class Fake873 {
     if (name == "detail_check.py") {
       // issue 1739: the surface-detail check (issues 1291, 1517) that stage 5 runs for every paint-stack ship
       if (Env("FAKE_DETAIL_FAIL", "") == "1") { Console.WriteLine("FAIL detail check: flat clay surface (fake)"); return FailCode(); }
+      if (Env("FAKE_DETAIL_WARN", "") == "1") { Console.WriteLine("WARNING: detail check ceiling (normal 9.5000 above 4.000 guide, R555 warning only)"); }
       Console.WriteLine("PASS detail check");
       return 0;
     }
@@ -320,6 +321,13 @@ stage5Case('surfacefail', { FAKE_SHIP_BAKE: 'bake_sheet.py', FAKE_SURFACE_FAIL: 
 stage5Case('detailfail', { FAKE_SHIP_BAKE: 'bake_sheet.py', FAKE_DETAIL_FAIL: '1', FAKE_FAIL_CODE: '5' }, r =>
   // the fake check's own FAIL line proves the stage ran detail_check.py, not a missing copy of it (issue 1739)
   expectFail('stage 5 stops a ship under its surface-detail floor', r, ['FAIL detail check: flat clay surface (fake)', 'Stage 5 FAILED: the surface-detail check failed']));
+stage5Case('detailwarn', { FAKE_SHIP_BAKE: 'bake_sheet.py', FAKE_DETAIL_WARN: '1' }, (r, job) => {
+  check(r.code === 0 && r.text.includes('Stage 5 done'), 'stage 5 ceiling warning failed: ' + r.text);
+  const log = read(path.join(job, 'log_detail.txt'));
+  check(log.includes('WARNING: detail check ceiling') && log.includes('PASS detail check'),
+    'stage 5 detailwarn must keep both warning and PASS detail check in log_detail.txt');
+  pass('stage 5 accepts R555 detail ceiling warnings alongside PASS detail check');
+});
 stage5Case('sheetviews', { FAKE_SHIP_BAKE: 'bake_sheet.py', FAKE_SHIP_SHEET: 'corsair_A17', FAKE_SHEET_VIEWS: '1' }, r => {
   check(r.code === 0 && r.text.includes('Stage 5 done'), 'sheet paint views failed: ' + r.text);
   pass('stage 5 sheet ships select the paint views and finish all three passes');

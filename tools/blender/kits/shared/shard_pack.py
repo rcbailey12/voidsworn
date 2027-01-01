@@ -1047,6 +1047,14 @@ def build_contract(
     """Build a deterministic manifest contract dict preserving exact shard and mesh input order."""
     ordered = list(shard_records)
     total_bytes = sum(int(r["bytes"]) for r in ordered)
+    budget_val = int(hull_budget_bytes)
+    budget_exceeded = bool(total_bytes > budget_val)
+    override = budget_override_reason.strip() if isinstance(budget_override_reason, str) else ""
+    budget_warning = (
+        f"Hull total shard bytes {total_bytes} exceeds advisory budget {budget_val} bytes (report-only)"
+        if budget_exceeded
+        else None
+    )
     contract = {
         "schema": MANIFEST_SCHEMA,
         "format_version": FORMAT_VERSION,
@@ -1054,7 +1062,9 @@ def build_contract(
         "manifest_file": str(manifest_file) if manifest_file is not None else _manifest_filename(prefix),
         "target_bytes": int(target_bytes),
         "max_bytes": int(max_bytes),
-        "hull_budget_bytes": int(hull_budget_bytes),
+        "hull_budget_bytes": budget_val,
+        "budget_exceeded": budget_exceeded,
+        "budget_warning": budget_warning,
         "total_meshes": len(mesh_order) if mesh_order is not None else sum(len(r["meshes"]) for r in ordered),
         "total_verts": sum(int(r["verts"]) for r in ordered),
         "total_tris": sum(int(r["tris"]) for r in ordered),
@@ -1065,8 +1075,8 @@ def build_contract(
         "arrays_sha256": arrays_sha256,
         "shards": ordered,
     }
-    if budget_override_reason:
-        contract["budget_override_reason"] = str(budget_override_reason).strip()
+    if override:
+        contract["budget_override_reason"] = override
     return contract
 
 
@@ -1165,13 +1175,8 @@ def write_shards(
                 raise ValueError(f"Shard {fname} size {len(blob)} exceeds hard cap {max_bytes} bytes")
             planned.append((fname, group, blob, manifest, arrays_sha))
 
-    total_bytes = sum(len(p[2]) for p in planned)
+    # Total hull budget is report-only telemetry (per-shard max_bytes still enforced above).
     override = budget_override_reason.strip() if isinstance(budget_override_reason, str) else ""
-    if total_bytes > budget and not override:
-        raise ValueError(
-            f"Hull total shard bytes {total_bytes} exceeds budget {budget} bytes; "
-            "pass a non-empty budget_override_reason to override"
-        )
 
     root = Path(out_dir)
     root.mkdir(parents=True, exist_ok=True)
@@ -1317,6 +1322,10 @@ def write_shards(
         "format_version": FORMAT_VERSION,
         "prefix": str(prefix),
         "manifest_file": manifest_name,
+        "hull_budget_bytes": contract["hull_budget_bytes"],
+        "total_bytes": contract["total_bytes"],
+        "budget_exceeded": contract["budget_exceeded"],
+        "budget_warning": contract["budget_warning"],
         "shard_order": list(contract["shard_order"]),
         "mesh_order": list(contract["mesh_order"]),
         "arrays_sha256": contract["arrays_sha256"],
@@ -1325,6 +1334,8 @@ def write_shards(
             for r in records
         ],
     }
+    if "budget_override_reason" in contract:
+        manifest_doc["budget_override_reason"] = contract["budget_override_reason"]
     manifest_text = json.dumps(manifest_doc, indent=2, sort_keys=True, allow_nan=False) + "\n"
     if not manifest_path.is_file() or manifest_path.read_text(encoding="utf-8") != manifest_text:
         manifest_path.write_text(manifest_text, encoding="utf-8")

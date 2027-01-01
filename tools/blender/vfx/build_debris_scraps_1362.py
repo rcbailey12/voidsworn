@@ -42,8 +42,6 @@ for _p in (str(KITS), str(KITS / "shared"), str(R209)):
 TEX_RES = 512
 TARGET_RADIUS = 0.976
 MIN_TRIS = 1200
-MAX_TRIS = 6000
-MAX_BYTES = 1_800_000
 SHEETS = KITS.parent / "build_sheets" / "ships"
 sys.path.insert(0, str(SHEETS))
 sys.path.insert(0, str(SHEETS.parent))
@@ -333,8 +331,8 @@ def build_chunk(rows, faction, index):
         pieces = connected(parts, span * factor, span)
         count = sum(len(p[1]) for p in pieces)
         print("LOD", factor, count, len(pieces), [p[3][0] for p in pieces[:4]], flush=True)
-        # Allow room for the projecting ribs and avoid a marginal export.
-        if MIN_TRIS <= count <= 5710:
+        # R553: keep lower detail floor only, no artificial upper triangle cap.
+        if count >= MIN_TRIS:
             return pieces
     raise ValueError(f"No usable cut for {faction}/{PIECES[index]}")
 
@@ -1019,10 +1017,10 @@ def audit_glb(glb_path: Path, faction: str):
                 raise RuntimeError(f"{glb_path}: primitive {pi} missing authored material")
 
     bin_tris, bin_open, bin_nm, shells = _audit_glb_binary_topology(gltf, bin_data, glb_path)
-    if len(data) >= MAX_BYTES:
-        raise RuntimeError(f"{glb_path}: {len(data)} bytes exceeds file budget")
-    if not MIN_TRIS <= bin_tris <= MAX_TRIS:
-        raise RuntimeError(f"{glb_path}: binary triangle count {bin_tris} outside {MIN_TRIS}..{MAX_TRIS}")
+    # R553: log triangles and byte size as telemetry only (keep MIN_TRIS floor against empty cuts).
+    print(f"[debris_scraps] {glb_path.name} telemetry: triangles={bin_tris} bytes={len(data)}", flush=True)
+    if bin_tris < MIN_TRIS:
+        raise RuntimeError(f"{glb_path}: binary triangle count {bin_tris} below {MIN_TRIS}")
 
     def img_bytes(img_idx):
         im = images[img_idx]
@@ -1118,8 +1116,10 @@ def export_piece(ob, builders_used: list, stack_refs: dict, out_path: Path, fact
     tris = len(me.loop_triangles)
     verts = len(me.vertices)
     radius = max((v.co.length for v in me.vertices), default=0.0)
-    if not MIN_TRIS <= tris <= MAX_TRIS:
-        raise RuntimeError(f"{out_path}: triangle count {tris} outside {MIN_TRIS}..{MAX_TRIS}")
+    # R553: log triangle count as telemetry only (keep MIN_TRIS floor against empty cuts).
+    print(f"[debris_scraps] {out_path.name} pre-export telemetry: triangles={tris} verts={verts}", flush=True)
+    if tris < MIN_TRIS:
+        raise RuntimeError(f"{out_path}: triangle count {tris} below {MIN_TRIS}")
     if radius > 0.98 or radius < 0.78:
         raise RuntimeError(f"{out_path}: radius {radius:.4f} outside normalized [0.78, 0.98]")
 

@@ -23,8 +23,8 @@ def packet(game):
         v, keep = data['V'], data['keep']
         t, owner = data['T'][keep].astype(np.int64), data['owner'][keep]
         meta = json.loads(str(data['pieces']))
-    if len(t) >= 200000:
-        raise ValueError('H9 budget exceeded')
+    # R553: ships have no triangle cap; log triangle count as telemetry only.
+    print(f'[h9_hybrid] {code} triangles (telemetry): {len(t)}', flush=True)
     return manifest, v, t, owner, meta
 
 

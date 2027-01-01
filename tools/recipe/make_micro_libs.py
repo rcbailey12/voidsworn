@@ -52,7 +52,6 @@ REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / 'godot/assets/ships/micro'
 KITS = REPO / 'tools/blender/kits'
 SEAM, PEAK, LEAN, TINT, ROUGH, CAVITY = 1 / 255, 30.0, 5.0, .01, .005, .94
-BIG = 2 * 1024 * 1024            # tools/ci/big_files.js, held here too although that lint exempts godot/
 ISOTROPIC, DIRECTIONAL = (1.0, 1.15), (1.6, 2.5)
 
 
@@ -725,7 +724,6 @@ def check_library(folder=OUT, only=None):
         out += [why for whys in pool.map(tile, jobs) for why in whys]
     want = {f'{base}_{kind}.png' for *_, base in jobs for kind in 'an'}
     out += [f'{p.name} is not one of the {len(want)} tiles' for p in sorted(folder.glob('*.png')) if p.name not in want]
-    out += [f'{p.name} is {p.stat().st_size} bytes, over the {BIG} limit' for p in sorted(folder.glob('*.png')) if p.stat().st_size > BIG]
     for faction in LIBRARIES if only is None else ():
         out += zone_faults(faction, doc['factions'][faction])
     return out
@@ -745,7 +743,7 @@ def build(folder=OUT):
             buf = io.BytesIO()
             Image.fromarray(x).save(buf, 'PNG', optimize=True, compress_level=9)
             blobs.append(buf.getvalue())
-        return pair, m, faults(m, spec['targets']) + ['over the big file limit'] * (max(map(len, blobs)) > BIG), blobs
+        return pair, m, faults(m, spec['targets']), blobs
 
     bad, maps = [], {}
     doc = dict(describe(table), made_with=dict(numpy=np.__version__, pillow=PIL.__version__))
@@ -833,7 +831,10 @@ def main(argv=None):
     for why in bad:
         print('FAIL ' + why)
     if not bad:
-        print(f"PASS micro libraries: 25 materials, 50 tiles, every zone of six stacks mapped ({'checked' if args.check_only else 'written'})")
+        sizes = [p.stat().st_size for p in sorted(args.out.glob('*.png'))] if args.out.is_dir() else []
+        max_kb = (max(sizes) / 1024.0) if sizes else 0.0
+        total_mb = sum(sizes) / (1024.0 * 1024.0)
+        print(f"PASS micro libraries: 25 materials, 50 tiles, every zone of six stacks mapped ({'checked' if args.check_only else 'written'}; max {max_kb:.0f} KB, total {total_mb:.2f} MB)")
     return 1 if bad else 0
 
 

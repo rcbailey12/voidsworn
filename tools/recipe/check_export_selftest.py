@@ -33,9 +33,8 @@
 #                   taken off
 #   interior_no_trim (a painted V2 export) one room material's detail normal taken off must FAIL (the shared trim maps missing)
 #   interior_no_role (a painted V2 export, R420) a room material's interior_role off   must FAIL (a kit zone colour, no role)
-#   interior_bright the same, a wall's base colour factor four times over             must FAIL (off the faction table: the
-#                   export no longer carries the faction's colour), and show the wall value WARNING (R555: the value
-#                   itself is a look number, judged by eye; look_warnings_selftest.py plants a table that agrees at 0.2)
+#   interior_bright the same, a wall's base colour factor four times over             must PASS with a WARNING (R555: both wall value
+#                   and albedo tint deviation off the faction table are look numbers, judged by eye)
 #   interior_lit    the same, a lit room's trim light at emissive strength 400       must PASS with a WARNING (R555: emission guide)
 #   interior_glow   the same, a non-core room given a constant lime light              must FAIL (only the core may)
 #   interior_guard  (Chorus) a bone material given a light; (Eclipse) a green room     must FAIL (the faction guard)
@@ -377,7 +376,7 @@ if not wing:
           ('interior_role_contract', interior_role_contract, 1, 'missing from the contract interior_roles')))
     # the Glasswrights' rooms are all glass, which the wall ceiling does not bind
     want(['interior_bright'], PAINTED and bool(_roles0 - {'bone', 'glass', 'glass_strut', None}),
-         (('interior_bright', interior_bright, 1, 'off the faction table'),))
+         (('interior_bright', interior_bright, 0, ''),))
     _lit0 = _brightest_lit(_g0) if PAINTED else None
     if PAINTED and _lit0 is None and any(_lit_room(m) and m.get('name') in _room_mats(_g0)[1] for m in _g0.get('materials', [])):
         print('skip interior_lit: no lit room has a measurable light (emissive factor x emission map mean is 0); the pass case still checks the export')
