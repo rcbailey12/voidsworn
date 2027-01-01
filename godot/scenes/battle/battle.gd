@@ -639,6 +639,7 @@ func _build_world() -> void:
 		gfx.name = "GFx"
 		add_child(gfx)
 		gfx.torpedo_shot_down.connect(_on_torpedo_shot_down)
+		gfx.pd_intercept_fired.connect(_on_pd_intercept_fired)
 	cam = CamRig.new()
 	cam.name = "Camera"
 	cam.front_fill_distance = true
@@ -660,6 +661,20 @@ func _build_world() -> void:
 func _on_torpedo_shot_down(pos: Vector3) -> void:
 	if sfx != null:
 		sfx.play("evt_torp_intercept", {"pos": pos})
+
+
+func _on_pd_intercept_fired(defender_id: String, muzzle: Vector3, release_at: float) -> void:
+	if sfx == null or gfx == null or defender_id.is_empty() or not muzzle.is_finite() or not is_finite(release_at):
+		return
+	var u: Dictionary = VU.get(defender_id, {})
+	if u.is_empty() or bool(u.get("dead", false)) or bool(u.get("fled", false)) or float(u.get("hp", 0.0)) <= 0.0:
+		return
+	if FactionIds.canon(u.get("fac", "")) != "sunward":
+		return
+	var delay := maxf(0.0, release_at - float(gfx.now))
+	_at_fx(delay, func() -> void:
+		if sfx != null:
+			sfx.play("pd_spark_release", {"pos": muzzle, "gap_key": defender_id}))
 
 
 # the Graphics setting: max (everything but SSIL since issue 1262), high (no SSIL, smaller shadows), low (no MSAA, SSAO or volumetric haze)

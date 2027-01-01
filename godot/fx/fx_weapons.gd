@@ -4118,8 +4118,10 @@ static func _pd_clearance(fx, muzzle: Vector3) -> float:
 	return 0.5 * extent + maxf(0.10 * fx.unit, 0.05)
 
 
-static func pd_flak(fx, muzzle: Vector3, toward: Vector3, at: float, faction: String, fitted := false, normal := Vector3.ZERO) -> void:
+static func pd_flak(fx, muzzle: Vector3, toward: Vector3, at: float, faction: String, fitted := false, normal := Vector3.ZERO) -> bool:
 	# A single firing cue per defender in a salvo. Bound the live and pending puffs across overlapping salvos, too.
+	if not muzzle.is_finite():
+		return false
 	var ends: Array = fx.dstate.get_or_add("pd_puff_ends", [])
 	for i in range(ends.size() - 1, -1, -1):
 		if float(ends[i]) <= fx.now:
@@ -4149,6 +4151,7 @@ static func pd_flak(fx, muzzle: Vector3, toward: Vector3, at: float, faction: St
 		var seed := float(posmod(hash(Vector4(p.x, p.y, p.z, start)), 4096)) / 4096.0
 		_burst(fx, p, dir, start, 1.15, "cool", PD_PUFF_LIFE, tint, 0.65, 13.0, Vector3.ZERO, 0.72, 1.0, true, false, seed)
 		_gun_motes(fx, faction, p, dir + side * float(j - 1) * 0.5, start, 1.0, 0.30, 0.8, spark_tint)
+	return count > 0
 
 
 static func _pd_fire(fx, p: Dictionary, defender = null, cue := false) -> void:
@@ -4174,7 +4177,10 @@ static func _pd_fire(fx, p: Dictionary, defender = null, cue := false) -> void:
 			continue  # no dart can leave before the mount bears
 		release = maxf(release, tb)
 		if cue and muzzle.is_finite() and (j == 0 or fitted):
-			pd_flak(fx, muzzle, pp, maxf(tb, float(fx.now)), defender.faction, fitted, mount["n"])
+			var pop_at := maxf(tb, float(fx.now))
+			var admitted := pd_flak(fx, muzzle, pp, pop_at, defender.faction, fitted, mount["n"])
+			if admitted and String(p.get("lk", "")) == "rockets" and defender != null and not String(defender.id).is_empty():
+				fx.pd_intercept_fired.emit(String(defender.id), muzzle, pop_at)
 			cue = false
 		fx.flight_streak(src, tb, ft, PD_TRACER, 7.0, 5.0 * k, 0.22 * k, BOLT_ENERGY, (aim - src) / ft, 0.0, 0.0, 3.0, 18.0)
 	if fitted:

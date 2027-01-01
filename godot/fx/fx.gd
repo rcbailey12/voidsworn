@@ -168,6 +168,7 @@ enum BreachStyle {
 }
 
 signal torpedo_shot_down(pos: Vector3)
+signal pd_intercept_fired(defender_id: String, muzzle: Vector3, release_at: float)
 
 # Faction colours and styles come from data (fx/faction_looks.json via fx/faction_look.gd; API.md 15), so a faction's
 # palette can change without touching code. Styles are Claude's calls (vetoable).
