@@ -105,8 +105,7 @@ function makePlan({ paths = [], branchPaths = paths, main = false, pin = '', prH
     game_shards: JSON.stringify(game ? selection.gameShards : []),
     game_core_shard: game ? selection.gameCoreShard : 0,
     game_shard_count: selection.gameShards.length,
-    skip_rows: !eligible ? '' : (!ahead || forceFull
-      ? select(paths).browserSkips : selection.skipRows).join(','),
+    skip_rows: !eligible || !ahead || forceFull ? '' : selection.skipRows.join(','),
   };
   // The live envelope opts in after this planner lands on main. Standing only needs the source tree.
   if (prepare) Object.assign(outputs, { run_prepare: eligible, run_godot_prepare: needsGodot(outputs), merged_tree: tree });

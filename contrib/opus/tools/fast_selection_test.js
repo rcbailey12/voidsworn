@@ -13,7 +13,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { buildChecks, fastSelected, selectionSkips, windowsSkipAllowed, ROOT } = require('./run_all_checks.js');
-const { BROWSER_ROWS, ROW_GROUPS } = require('../../../tools/ci/select_checks.js');
+const { ROW_GROUPS } = require('../../../tools/ci/select_checks.js');
 
 const failures = [];
 function check(label, ok) {
@@ -47,7 +47,9 @@ check('PILOT3124 rejects skips on Windows and unexpected skips on Linux',
   Boolean(pilot3124) && !windowsSkipAllowed(pilot3124.file, pilot3124Skip, 'win32') &&
   !windowsSkipAllowed(pilot3124.file, pilot3124Skip + '\nSKIP missing dependency', 'linux'));
 
-for (const n of ['nem_assign_enum', 'save_fuzz', 'softlock_sweep', 'fleet_invariants', 'table_xref', 'oracle_drift_guard']) {
+for (const n of ['nem_assign_enum', 'save_fuzz', 'softlock_sweep', 'fleet_invariants', 'table_xref', 'oracle_drift_guard',
+  'b1_tests', 'r1_tests', 'oracle_copy_test', 'checks', 'findings_tests', 'fixture_check',
+  'tree_handoff_test', 'tree_table_walk_test', 'smoke_safety_test', 'commission_test', 'export_campaign_target_test', 'campaign_start_test']) {
   check('retired browser row absent: ' + n, !names.includes(n));
 }
 
@@ -58,12 +60,11 @@ check('fastSelected returns exactly the marked rows plus the gate',
 const unmarkedGate = { name: 'fixture_gate', gate: true, fast: false };
 check('gate rows are selected without a fast mark', fastSelected([unmarkedGate])[0] === unmarkedGate);
 
-const mustRun = ['b1_tests', 'gpu_slots_tests',
-  'checks', 'findings_tests', 'fixture_check',
+const mustRun = ['checks_truth_tests', 'gpu_slots_tests',
   'tree_last_rows_test', 'fast_selection_test'];
 for (const n of mustRun) check('selected under --fast: ' + n, selected.has(n));
 
-const mustSkip = ['r1_tests', 'tree_effects_test', 'naming_lint_game',
+const mustSkip = ['tree_effects_test', 'naming_lint_game',
   'picture_provenance_tests', 'runner_job_tests', 'runner_selftest', 'stage5_fail_selftest'];
 for (const n of mustSkip) check('skipped under --fast: ' + n, names.includes(n) && !selected.has(n));
 
@@ -72,19 +73,18 @@ function cliProbe(only) {
     { cwd: ROOT, encoding: 'utf8', timeout: 120000 });
   return { status: r.status, output: (r.stdout || '') + (r.stderr || '') };
 }
-const slowProbe = cliProbe('r1_tests');
-check('CLI: --fast --only r1_tests prints SKIP: fast', slowProbe.status === 0 && slowProbe.output.includes('SKIP: fast'));
+const slowProbe = cliProbe('naming_lint_game');
+check('CLI: --fast --only naming_lint_game prints SKIP: fast', slowProbe.status === 0 && slowProbe.output.includes('SKIP: fast'));
 
 // Issue 2383: the changes job's --skip-rows list names only real, non-gate rows from tools/ci/select_checks.js.
-for (const name of [...ROW_GROUPS.flatMap(g => g.rows), ...BROWSER_ROWS]) {
+for (const name of ROW_GROUPS.flatMap(g => g.rows)) {
   const row = checks.find(c => c.name === name);
   check('selection row exists and is not a gate: ' + name, Boolean(row) && !row.gate);
 }
-const skips = selectionSkips(checks, 'naming_lint_game, r1_tests');
+const skips = selectionSkips(checks, 'naming_lint_game, ship_job_tests');
 check('selectionSkips gives each named row its reason', skips.size === 2 && /^SKIP: naming lint not needed: /.test(skips.get('naming_lint_game')));
 check('an empty --skip-rows list skips nothing', selectionSkips(checks, '').size === 0);
 const refused = name => { try { selectionSkips(checks, name); return false; } catch (e) { return true; } };
-// B1 is a frozen browser row. Keep the rejection probe on a live standing row.
 const neverSkipped = 'fast_selection_test';
 check('a row the selection never skips is refused', refused(neverSkipped));
 check('an unknown row is refused', refused('no_such_row'));
@@ -101,8 +101,6 @@ function cliRun(args, env = process.env, script = path.join(__dirname, 'run_all_
 }
 const skipProbe = cliRun(['--only', 'naming_lint_game', '--skip-rows', 'naming_lint_game']);
 check('CLI: a selection skip prints its reason and passes', skipProbe.status === 0 && /^SKIP: naming_lint_game .*naming lint not needed/m.test(skipProbe.output));
-const browserProbe = cliRun(['--only', 'b1_tests', '--skip-rows', 'b1_tests']);
-check('CLI: a frozen browser row can be skipped', browserProbe.status === 0 && /^SKIP: b1_tests .*Frozen browser fixture not needed/m.test(browserProbe.output));
 const badProbe = cliRun(['--only', neverSkipped, '--skip-rows', neverSkipped]);
 check('CLI: a skip outside the selection fails before any row runs', badProbe.status === 1 &&
   badProbe.output.includes('--skip-rows may only name rows tools/ci/select_checks.js skips: ' + neverSkipped) && !/^Running /m.test(badProbe.output));
@@ -132,49 +130,38 @@ const vfxRows = ['death_pick_a_3562_tests', 'combat_vfx_3563_tests'];
 const tools = [...pcRows, ...windowsRows, ...whereRows, ...slotRows, ...ciRows, 'build_manifest_tests', ...exportRows, ...shipRows,
   ...hullDecimateRows, ...phase0KitRows, ...vfxRows, 'guard.test.cjs'];
 const bookkeepingRows = ['seat_facts_tests', 'retired_names_lint'];
-// This fixture is independent of the selector so an accidental addition cannot hide in both CLIs.
-const browserRows = [
-  'b1_tests', 'b3_tests', 'b4_tests', 'backlog_tests', 'campaign_saves_1556_tests', 'campaign_start_test',
-  'capstone_mastery_tests', 'chorus_biomass_1484_tests', 'chorus_eat_core_tests', 'cinder_prizes_tests',
-  'core_sync_tests', 'effect_caps_tests', 'event_fight_retreat_1628_tests', 'free_exit_tests', 'heat_tests',
-  'inheritance_tests', 'ion_pulse_ai_tests', 'ion_tests', 'late_campaign_1384_tests', 'late_stock_1290_tests',
-  'lineage_tests', 'montecarlo_bot_tests', 'nem_unknown_key_tests', 'nemesis_121_tests', 'nemesis_395_tests',
-  'nemesis_clash_tests', 'nemesis_teach_tests', 'relic_trade_1449_tests', 'retreat_nemesis_1480_tests',
-  'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'shadow_xp_tests', 'shield_pool_tests',
-  'squadron_auto_tests', 'story_beat3_tests', 'teaching_strip_1393_tests', 'tree_handoff_test', 'tree_table_walk_test',
-];
 const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skip-row-plan-'));
 const changedFile = path.join(fixtureDir, 'changed.txt');
 try {
   const rowCases = [
-    ['docs only', 'docs/fixture.md', [...tools, 'r1_tests', 'naming_lint_game', 'seat_facts_tests', ...browserRows]],
-    ['live plan', 'docs/plans/pc/guard.md', [...tools, 'r1_tests', 'naming_lint_game', ...browserRows]],
+    ['docs only', 'docs/fixture.md', [...tools, 'naming_lint_game', 'seat_facts_tests']],
+    ['live plan', 'docs/plans/pc/guard.md', [...tools, 'naming_lint_game']],
     ['effects only', 'godot/fx/fx_weapons.gd', [...pcRows, ...windowsRows, ...whereRows, 'janitor_ephemeral_tests', ...ciRows, 'build_manifest_tests', ...shipRows,
-      ...hullDecimateRows, ...phase0KitRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', ...bookkeepingRows, ...browserRows]],
+      ...hullDecimateRows, ...phase0KitRows, ...vfxRows, 'guard.test.cjs', ...bookkeepingRows]],
     ['bench shot list', 'godot/bench/where_ryan_plays.json', [...pcRows, ...windowsRows, ...slotRows, ...ciRows, 'build_manifest_tests',
-      ...exportRows, ...shipRows, ...hullDecimateRows, ...phase0KitRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', ...bookkeepingRows, ...browserRows]],
+      ...exportRows, ...shipRows, ...hullDecimateRows, ...phase0KitRows, ...vfxRows, 'guard.test.cjs', ...bookkeepingRows]],
     ['recipe only', 'tools/recipe/stage5_fail_selftest.js', [...pcRows, ...whereRows, ...slotRows, ...ciRows, 'build_manifest_tests',
-      ...hullDecimateRows, ...phase0KitRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
+      ...hullDecimateRows, ...phase0KitRows, ...vfxRows, 'guard.test.cjs', 'naming_lint_game', ...bookkeepingRows]],
     ['PC tools only', 'tools/pc/lane_tools_refresh.ps1', ['build_manifest_tests', ...exportRows, ...hullDecimateRows, ...phase0KitRows,
-      'guard.test.cjs', 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
+      'guard.test.cjs', 'naming_lint_game', ...bookkeepingRows]],
     ['phase0 kit plumbing', 'tools/blender/kits/shared/shard_pack.py', [...pcRows, ...windowsRows, ...whereRows, ...slotRows, ...ciRows,
-      ...hullDecimateRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
+      ...hullDecimateRows, ...vfxRows, 'guard.test.cjs', 'naming_lint_game', ...bookkeepingRows]],
     ['browser rules', 'battle.js', [...tools, ...bookkeepingRows]],
     // Issue 4735: a linter or helper in tools/ci/ runs its own readers. The CI core still runs every live row.
-    ['CI linter only', 'tools/ci/ui_voice_lint.js', [...tools, 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
-    ['CI date helper', 'tools/ci/date_near.js', [...tools.filter(row => row !== 'where_ryan_plays_tests'), 'r1_tests', 'naming_lint_game', 'retired_names_lint', ...browserRows]],
-    ['pre-push lint', 'tools/ci/pre_push_lint.js', [...tools.filter(row => !['prepush_check_tests', 'board_events_review_tests', 'where_ryan_plays_tests'].includes(row)), 'r1_tests',
-      'naming_lint_game', ...bookkeepingRows, ...browserRows]],
-    ['CI core', 'tools/ci/plan.js', browserRows],
-    ['CI core with a linter', 'tools/ci/ui_voice_lint.js\ntools/ci/docs_only.js', browserRows],
-    ['a new CI file', 'tools/ci/brand_new_helper.js', browserRows],
-    ['a workflow', '.github/workflows/checks.yml', browserRows],
-    ['Claude rules', '.claude/rules/ships.md', [...tools, 'r1_tests', 'naming_lint_game', ...browserRows]],
-    ['a skill', '.agents/skills/ship-kit/SKILL.md', [...tools, 'r1_tests', 'naming_lint_game', ...browserRows]],
-    ['a skill copy', '.claude/skills/ship-kit/SKILL.md', [...tools, 'r1_tests', 'naming_lint_game', 'retired_names_lint', ...browserRows]],
-    ['a story arc', 'godot/story/data/arcs/chorus.json', [...tools, 'r1_tests', ...bookkeepingRows, ...browserRows]],
+    ['CI linter only', 'tools/ci/ui_voice_lint.js', [...tools, 'naming_lint_game', ...bookkeepingRows]],
+    ['CI date helper', 'tools/ci/date_near.js', [...tools.filter(row => row !== 'where_ryan_plays_tests'), 'naming_lint_game', 'retired_names_lint']],
+    ['pre-push lint', 'tools/ci/pre_push_lint.js', [...tools.filter(row => !['prepush_check_tests', 'board_events_review_tests', 'where_ryan_plays_tests'].includes(row)),
+      'naming_lint_game', ...bookkeepingRows]],
+    ['CI core', 'tools/ci/plan.js', []],
+    ['CI core with a linter', 'tools/ci/ui_voice_lint.js\ntools/ci/docs_only.js', []],
+    ['a new CI file', 'tools/ci/brand_new_helper.js', []],
+    ['a workflow', '.github/workflows/checks.yml', []],
+    ['Claude rules', '.claude/rules/ships.md', [...tools, 'naming_lint_game']],
+    ['a skill', '.agents/skills/ship-kit/SKILL.md', [...tools, 'naming_lint_game']],
+    ['a skill copy', '.claude/skills/ship-kit/SKILL.md', [...tools, 'naming_lint_game', 'retired_names_lint']],
+    ['a story arc', 'godot/story/data/arcs/chorus.json', [...tools, ...bookkeepingRows]],
     ['a Godot test', 'godot/fx/test/death_seam_check.gd', [...pcRows, ...windowsRows, ...whereRows, 'janitor_ephemeral_tests', ...ciRows,
-      'build_manifest_tests', ...shipRows, ...hullDecimateRows, ...phase0KitRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', ...bookkeepingRows, ...browserRows]],
+      'build_manifest_tests', ...shipRows, ...hullDecimateRows, ...phase0KitRows, ...vfxRows, 'guard.test.cjs', ...bookkeepingRows]],
   ];
   for (const [label, changed, expected] of rowCases) {
     fs.writeFileSync(changedFile, changed + '\n');

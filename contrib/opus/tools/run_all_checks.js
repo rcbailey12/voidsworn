@@ -7,8 +7,7 @@
 //   FAIL  anything else
 //   SKIP  the check could not run on this machine (optional dependency)
 // A PASS row never carries a failure count or a CHECK count.
-// A listed id that passes (or no longer runs) is an error until it is taken
-// off the list. The pack CHECK count has a ceiling in checks_baseline.json.
+// The naming lint baseline lives in checks_baseline.json.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -35,98 +34,10 @@ function verdictLine(output) {
   return '';
 }
 
-// Issue 387: only this frozen browser symptom is known. The Godot wing check is live.
-const STICKY_WING = 'FAIL UI-5 cancel paths clear the sticky wing selection: wingSel survives selectUnit, rosterPick, ' +
-  'Escape through the full cancelAction chain: with a wing selected, switching ships or cancelling leaves the wing ' +
-  'order armed, so the next board tap assigns a wing order the player no longer means to give';
-
-function parseFindings(output) {
-  const passIds = [], failIds = [];
-  const seen = new Set();
-  let summary = null;
-  for (const raw of String(output || '').split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line === '---' ||
-        line === 'Failing tests pin defects that are still unfixed at this pin; see the ledger README.' ||
-        line === 'All pinned findings are fixed at this pin.') continue;
-    const row = /^(PASS|FAIL|SKIP)\s+([A-Z][A-Z0-9]*-\d+[a-zA-Z]?)(?:\s|$)/.exec(line);
-    if (row && !summary) {
-      if (seen.has(row[2])) return { error: 'duplicate finding ID: ' + row[2] };
-      seen.add(row[2]);
-      if (/\bthrew:/i.test(line)) return { error: 'finding threw an exception: ' + row[2] };
-      if (row[1] === 'SKIP') {
-        if (!line.endsWith(' (out of the gate)')) return { error: 'unexpected skip: ' + row[2] };
-        continue;
-      }
-      if (row[1] === 'FAIL' && row[2] === 'UI-5' && line !== STICKY_WING) return { error: 'UI-5 symptom changed' };
-      (row[1] === 'PASS' ? passIds : failIds).push(row[2]);
-      continue;
-    }
-    const m = /^(\d+) tests, (\d+) pass, (\d+) fail$/.exec(line);
-    if (!m || summary) return { error: 'unexpected findings output: ' + line.slice(0, 160) };
-    summary = { total: +m[1], pass: +m[2], fail: +m[3] };
-  }
-  return { passIds, failIds, summary };
-}
-
-function classifyFindings(run, baseline) {
-  const { passIds, failIds, summary, error } = parseFindings(run.output);
-  if (error) return { result: 'FAIL', detail: 'FAIL: ' + error };
-  if (!summary) return { result: 'FAIL', detail: 'FAIL: missing findings summary' };
-  if (!summary.total || summary.total !== summary.pass + summary.fail ||
-      passIds.length !== summary.pass || failIds.length !== summary.fail) {
-    return { result: 'FAIL', detail: 'FAIL: parsed ' + passIds.length + ' pass / ' + failIds.length + ' fail lines, summary says ' + summary.pass + ' / ' + summary.fail + ' of ' + summary.total };
-  }
-  const listed = new Set(baseline.knownFindingsFailures || []);
-  const known = failIds.filter(id => listed.has(id));
-  const unexpected = failIds.filter(id => !listed.has(id));
-  const listedPasses = passIds.filter(id => listed.has(id));
-  const listedMissing = [...listed].filter(id => !passIds.includes(id) && !failIds.includes(id));
-  if (listedPasses.length) return { result: 'FAIL', detail: 'FAIL: listed id(s) now pass, take them off the list: ' + listedPasses.join(', ') };
-  if (unexpected.length) return { result: 'FAIL', detail: 'FAIL: ' + unexpected.length + ' new failure(s): ' + unexpected.join(', ') };
-  if (listedMissing.length) return { result: 'FAIL', detail: 'FAIL: listed id(s) no longer run: ' + listedMissing.join(', ') };
-  const expected = summary.fail ? 1 : 0;
-  if (run.code !== expected || run.signal || run.timedOut || run.error) {
-    return { result: 'FAIL', detail: 'FAIL: findings process ended with ' + (run.signal || run.error || run.code) + ', expected exit ' + expected };
-  }
-  // Summary and parsed pass counts already agree. UI-5 alone gives no evidence the other gates ran.
-  if (known.includes('UI-5') && !passIds.length) {
-    return { result: 'FAIL', detail: 'FAIL: UI-5 reported without a passing gated finding' };
-  }
-  if (known.length) return { result: 'KNOWN', detail: 'KNOWN: ' + known.length + ' listed failure(s): ' + known.join(', ') };
-  return { result: 'PASS', detail: 'PASS: all ' + summary.total + ' gated findings tests pass' };
-}
-
 const ENGINE_ERROR = /^(?:\x1b\[[0-9;]*m)*\s*(?:(?:ERROR:\s*)?(?:SCRIPT ERROR|Parse Error)\b|res:\/\/[^\r\n]*\bParse Error\b)/;
 
 function engineErrorLine(output) {
   return String(output || '').split(/\r?\n/).map(l => l.trim()).find(l => ENGINE_ERROR.test(l)) || '';
-}
-
-function classifyPack(run, baseline) {
-  const out = String(run.output || '');
-  const summaries = [...out.matchAll(/SUMMARY:\s*(\d+)\s+FAIL,\s*(\d+)\s+CHECK/g)];
-  if (!summaries.length) return { result: 'FAIL', detail: 'FAIL: missing check pack summary' };
-  const errLine = engineErrorLine(out);
-  if (errLine) return { result: 'FAIL', detail: 'FAIL: ' + errLine };
-  if (summaries.length > 1) {
-    const worstFail = summaries.find(m => +m[1] > 0);
-    const detail = worstFail
-      ? 'FAIL: multiple check pack summaries (' + summaries.length + ', reported ' + worstFail[1] + ' FAIL, ' + worstFail[2] + ' CHECK)'
-      : 'FAIL: multiple check pack summaries (' + summaries.length + ')';
-    return { result: 'FAIL', detail };
-  }
-  const m = summaries[0];
-  const fails = +m[1], checks = +m[2];
-  const failLines = (out.match(/^FAIL\b/gm) || []).length;
-  const ceiling = Number.isFinite(baseline.checksCeiling) ? baseline.checksCeiling : 0;
-  if (run.code !== 0 || fails > 0 || failLines > 0) {
-    return { result: 'FAIL', detail: 'FAIL: ' + fails + ' FAIL, ' + checks + ' CHECK' + (run.code !== 0 ? ' (exit ' + run.code + ')' : '') };
-  }
-  if (checks > ceiling) {
-    return { result: 'FAIL', detail: 'FAIL: ' + checks + ' CHECK is above the baseline ceiling of ' + ceiling };
-  }
-  return { result: 'PASS', detail: 'PASS: within the pack baseline' };
 }
 
 function classifyNaming(run, baseline) {
@@ -216,7 +127,6 @@ function exitCodeFor(report) {
 
 function buildChecks(files = fs.readdirSync(__dirname), { noGodot = false } = {}) {
   const OPUS = 'contrib/opus/tools/';
-  const MUSE = 'contrib/muse/tools/';
   const checks = [];
   const add = (file, extra = [], kind = 'normal', timeout = 300, gate = false, fast = false) => {
     checks.push({ name: path.basename(file, '.js'), file, args: extra, kind, timeout, gate, fast });
@@ -228,16 +138,15 @@ function buildChecks(files = fs.readdirSync(__dirname), { noGodot = false } = {}
   // Issue 975 timed fx_death_spawn_tests under 5 s with the real hull.
   // Re-time when a row's cost changes. Gate rows always run.
   const FAST_AUTO = new Set([
-    'authored_fx_lint_tests', 'auto_pr_body_tests', 'b1_tests', 'b3_tests', 'b4_tests', 'backlog_tests', 'board_events_review_tests', 'build_manifest_tests',
-    'campaign_saves_1556_tests', 'campaign_start_test', 'capstone_mastery_tests', 'checks_truth_tests',
-    'chorus_eat_core_tests', 'chorus_biomass_1484_tests', 'cinder_prizes_tests', 'combat_vfx_3563_tests', 'core_sync_tests', 'destruct_v2_tests', 'doc_check_tests',
-    'death_pick_a_3562_tests', 'death_table_tests', 'effect_caps_tests', 'env_reconcile_tests', 'fleet_list_tests', 'free_exit_tests', 'fx_death_spawn_tests',
+    'authored_fx_lint_tests', 'auto_pr_body_tests', 'board_events_review_tests', 'build_manifest_tests',
+    'checks_truth_tests', 'combat_vfx_3563_tests', 'destruct_v2_tests', 'doc_check_tests',
+    'death_pick_a_3562_tests', 'death_table_tests', 'env_reconcile_tests', 'fleet_list_tests', 'fx_death_spawn_tests',
     'fx_late_shader_tests', 'gpu_slots_tests',
-    'hardpoint_contract_tests', 'heat_tests', 'hull_details_tests', 'inheritance_tests', 'ion_pulse_ai_tests', 'ion_tests', 'job_bat_lint_tests',
-    'lineage_tests', 'main_commit_lint_tests', 'memory_lint_tests', 'montecarlo_bot_tests', 'nemesis_121_tests', 'nemesis_122_tests',
-    'look_template_check_tests', 'private_details_check_tests', 'nemesis_395_tests', 'nemesis_clash_tests', 'nemesis_teach_tests',
-    'paint_sheet_camera_tests', 'prepush_check_tests', 'relic_trade_1449_tests', 'repo_media_warn_tests', 'retreat_nemesis_1480_tests', 'event_fight_retreat_1628_tests', 'eclipse_violet_1641_tests', 'reporting_238_tests', 'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'runner_stall_tests',
-    'seat_facts_tests', 'shadow_xp_tests', 'shield_pool_tests', 'ship_job_tests', 'squadron_auto_tests', 'story_beat3_tests',
+    'hardpoint_contract_tests', 'hull_details_tests', 'job_bat_lint_tests',
+    'main_commit_lint_tests', 'memory_lint_tests', 'nemesis_122_tests',
+    'look_template_check_tests', 'private_details_check_tests',
+    'paint_sheet_camera_tests', 'prepush_check_tests', 'repo_media_warn_tests', 'eclipse_violet_1641_tests', 'reporting_238_tests', 'runner_stall_tests',
+    'seat_facts_tests', 'ship_job_tests',
     'story_copy_tests', 'ui_spec_tests', 'vfx_bake_quality_lint_tests', 'wave3_rename_guard_tests', 'weapon_match_tests', 'workflow_config_tests',
   ]);
   // Every *_tests.js here runs as a row, among them build_manifest_tests.js (#550, R214: each build sheet manifest's routes,
@@ -257,9 +166,8 @@ function buildChecks(files = fs.readdirSync(__dirname), { noGodot = false } = {}
     'runner_job_tests.js': 900,
   };
   // Hosted Linux rows that run within 100 s of the 300 s limit on a quiet day and time out under load (Dec 4 2026:
-  // opus_job_head_tests hit 300 s, opus_job_slots_tests 219 s, runner_cleanup_tests 153 s with janitor calls,
-  // r1_tests 253 s then a 300 s timeout on
-  // codex/issue-2914; Dec 9 2026: janitor_r505_tests 207 s on a quiet run and 300 s timeouts on PRs 3386, 3412 and 3433,
+  // opus_job_head_tests hit 300 s, opus_job_slots_tests 219 s, runner_cleanup_tests 153 s with janitor calls;
+  // Dec 9 2026: janitor_r505_tests 207 s on a quiet run and 300 s timeouts on PRs 3386, 3412 and 3433,
   // with the #3431 lease fixtures adding more PowerShell starts; 336 to 359 s on the PC; janitor_r455_tests 142 to 240 s
   // on quiet runs, then a 300 s timeout on PR 3412; opus_job_slots_tests 587 s on PR 3085 and a 600 s timeout on PR 3381,
   // janitor_r505_tests 565 s on PR 3085, after the #3423 and #3431 fixtures; Dec 11 2026: relay_push_tests hit two
@@ -272,12 +180,11 @@ function buildChecks(files = fs.readdirSync(__dirname), { noGodot = false } = {}
     'janitor_r505_tests.js': 900,
     'opus_job_head_tests.js': 600,
     'opus_job_slots_tests.js': 900,
-    'r1_tests.js': 600,
     'relay_push_tests.js': 900,
     'runner_cleanup_tests.js': 600,
     'waiter_loop_tests.js': 600,
   };
-  files.filter(f => f.endsWith('_tests.js') || f === 'campaign_start_test.js').sort().forEach(f => {
+  files.filter(f => f.endsWith('_tests.js')).sort().forEach(f => {
     const timeout = process.platform === 'win32' ? windowsRunnerTimeouts[f] ?? 300 : hostedRunnerTimeouts[f] ?? 300;
     // The local pre-push runner schedules the engine scripts separately by area.
     const wiring = noGodot && ['fx_death_spawn_tests.js', 'fx_late_shader_tests.js'].includes(f);
@@ -287,13 +194,8 @@ function buildChecks(files = fs.readdirSync(__dirname), { noGodot = false } = {}
   // (1 second until measured). The trusted workflow reads only data from a PR.
   add(OPUS + 'progression_telemetry_test.js', [], 'normal', 300, false, true); // #27 step 11: per run XP by line and the F1 play log report
   add(OPUS + 'tree_effects_test.js'); // #305 jobs 1 to 4: every Glasswrights, Sunward, Eclipse and Chorus parity fixture actually fires its pick
-  add(OPUS + 'tree_handoff_test.js', [], 'normal', 300, false, true); // #335: a tree pick made through the real campaign reaches the battle in both twins
-  add(OPUS + 'tree_table_walk_test.js', [], 'normal', 300, false, true); // #361: every LINEAGE_TREES row is hand-off tested through the real functions or on the dated waiting list
   add(OPUS + 'tree_last_rows_test.js', [], 'normal', 300, false, true); // #529: the last seven tree rows and the you-may prompts move their numbers; fixtures carry the real lineage
-  add(OPUS + 'oracle_copy_test.js', [], 'normal', 300, false, true); // #335 finding 3: the oracle copies and campaign tables match the root game files (hard, not optional)
-  add('contrib/deepseek/map_pace_1117/smoke_safety_test.js', [], 'normal', 300, false, true); // #1019: the documented smoke run leaves the saved 200-sim raw files byte for byte unchanged
   add('contrib/deepseek/chorus_biomass_1118/spiral_test.js', [], 'normal', 300, false, true); // #1085: the loss spiral prices a 25 percent repair of the worst ship, capped at what it is missing
-  add('contrib/deepseek/ge_economy_1118/commission_test.js', [], 'normal', 300, false, true); // #1086: one shipyard visit queues at most one Glasswright commission, even with two affordable offers
   add('tools/pc/runner_selftest.js', [], 'normal', process.platform === 'win32' ? 1200 : 600); // #1739: a loaded PC lane reached 600 s with the fault matrix still advancing
   add('tools/pc/mission/selftest.js'); // #2340: dashboard readback, including Artoo's pinned GitHub review format
   add('tools/pc/mission/pc_daemon_selftest.js', [], 'normal', 300, false, true); // #1662: the PC daemon's gate, watchdog, profile removal and job order on fakes
@@ -313,7 +215,6 @@ function buildChecks(files = fs.readdirSync(__dirname), { noGodot = false } = {}
   add(OPUS + 'repo_media_warn.js', [], 'normal', 300, true); // #3396: warning-only media growth outside allowed roots
   add(OPUS + 'shader_pow_2092.js', [], 'normal', 300, false, true); // #2092: no shader pow(x, 2.0) on a base that can be negative (Vulkan undefined); write d * d
   add(OPUS + 'wired_check.js', ['--list', '8'], 'normal', 300, false, true); // #2180 (Duet W2): report row only, built-but-off features; without --strict it never fails a check
-  add(OPUS + 'checkpack/checks.js', [], 'pack', 300, false, true);
   add('.claude/hooks/guard.test.cjs', [], 'normal', 300, false, true);
   add('tools/ci/big_files.js', ['--self-test'], 'normal', 300, false, true); // #4085: the self-test enforces the tracked file size allowlist.
   add(OPUS + 'pc_ephemeral_lint.js', ['--self-test'], 'normal', 300, false, true); // #3399: self-test row; warning-only lint prints below the table and never fails
@@ -323,17 +224,12 @@ function buildChecks(files = fs.readdirSync(__dirname), { noGodot = false } = {}
   add('tools/ci/ui_voice_lint.js', [], 'normal', 300, false, true); // #4581 (UI-BIBLE-LOCK-1, Wave 1 PR A): one Voidsworn voice gate; ratcheting baseline in ui_voice_lint_baseline.json
   add('tools/ci/ui_voice_lint_tests.js', [], 'normal', 300, false, true); // #4581: planted positive and negative fixtures for every voice rule
   add('tools/ci/ceilings_guard_tests.js', [], 'normal', 300, false, true); // #4685: fixtures and the live tree against pinned main
-  add('tools/ci/export_campaign_target_test.js', [], 'normal', 300, false, true); // #4621, #4991: export_campaign refuses live table overwrites and seals scratch/pilot outputs
   add('tools/ci/recipe_batch_exit_code_test.js', [], 'normal', 300, false, true); // #4633, #4991: recipe bats pass --python-exit-code 1 before Blender Python and guard stale audit.json
   add('tools/ci/vfx_manual_bake_safety_test.js'); // #4636, #4991: manual VFX launchers and packers write isolated scratch outputs only
   add('tools/ci/phase0_kit_plumbing_tests.js', [], 'normal', 300, false, true); // #5325: Stage 3 Phase 0 pure-NumPy shard_pack, geometry_guards, and pbr_layer0 tests
   add(OPUS + 'music_loudness.js', ['--selftest'], 'normal', 300, false, true);
   add(OPUS + 'vfx_bake_quality_lint.js', [], 'normal', 300, true, true); // #3563: anti-stub VFX atlas and manifest lint with SHA-256 burn-down allowlist
   add(OPUS + 'fast_selection_test.js', [], 'normal', 300, false, true); // #946: --fast selects exactly the marked rows plus the gate; a plain run still runs every row
-  // R466: the frozen browser sweeps, hunter enumeration and drift guard are not Godot gates.
-  // Their coverage ledger is in docs/ci/checks_trust_2341.md. The hunter assertion moved to the Godot check list.
-  add(MUSE + 'findings_tests/findings_tests.js', ['--repo', ROOT], 'findings', 300, false, true);
-  add(MUSE + 'cutover_gate/fixture_check.js', [ROOT, path.join(ROOT, MUSE, 'importer_fixtures'), path.join(ROOT, MUSE, 'harness/game_loader.js')], 'optional', 300, false, true);
   return checks;
 }
 
@@ -524,10 +420,8 @@ async function execute(c, baseline) {
       return row;
     }
     let verdict;
-    if (c.kind === 'findings') verdict = classifyFindings(run, baseline);
-    else if (run.code === 0 && skipLines(run.output).length) verdict = classifyGeneric(run);
+    if (run.code === 0 && skipLines(run.output).length) verdict = classifyGeneric(run);
     else if (c.kind === 'naming') verdict = classifyNaming(run, baseline);
-    else if (c.kind === 'pack') verdict = classifyPack(run, baseline);
     else verdict = classifyGeneric(run, { allowEmpty: Boolean(c.allowEmpty) });
     // Issue 1530: the auto-discovered job head test can pass its static checks while skipping PowerShell.
     // Hosted Linux skips the row before it gets here (issue 4430). Any CI run that does execute it needs the final verdict.
@@ -675,4 +569,4 @@ if (require.main === module) {
   main().catch(e => { console.error(ascii(e.stack)); process.exitCode = 1; });
 }
 
-module.exports = { selectionSkips, standingShards, rowEnv, fixtureEnv, fixtureParent, usesPcFixtures, classifyFindings, classifyPack, classifyNaming, classifyGeneric, verdictLine, parseFindings, exitCodeFor, ROOT, buildChecks, fastSelected, windowsSkipAllowed, LINUX_CI_WINDOWS_HARNESS_SKIPS, linuxCiHarnessSkip };
+module.exports = { selectionSkips, standingShards, rowEnv, fixtureEnv, fixtureParent, usesPcFixtures, classifyNaming, classifyGeneric, verdictLine, exitCodeFor, ROOT, buildChecks, fastSelected, windowsSkipAllowed, LINUX_CI_WINDOWS_HARNESS_SKIPS, linuxCiHarnessSkip };

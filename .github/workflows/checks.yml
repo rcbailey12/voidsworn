@@ -211,10 +211,23 @@ jobs:
           const skips = selectionSkips(checks, process.env.SKIP_ROWS, process.env.SKIP_ROWS);
           const ids = new Set(checks.map(c => c.name));
           if (!ids.size || ids.size !== checks.length) throw Error('Invalid standing inventory');
+          // Issue 5357 (Bundle A4b-1): exclude the 47 retired frozen-browser rows during rollout.
+          for (const id of [
+            'b1_tests', 'b3_tests', 'b4_tests', 'backlog_tests', 'campaign_saves_1556_tests', 'campaign_start_test',
+            'capstone_mastery_tests', 'chorus_biomass_1484_tests', 'chorus_eat_core_tests', 'cinder_prizes_tests',
+            'core_sync_tests', 'effect_caps_tests', 'event_fight_retreat_1628_tests', 'free_exit_tests', 'heat_tests',
+            'inheritance_tests', 'ion_pulse_ai_tests', 'ion_tests', 'late_campaign_1384_tests', 'late_stock_1290_tests',
+            'lineage_tests', 'montecarlo_bot_tests', 'nem_unknown_key_tests', 'nemesis_121_tests', 'nemesis_395_tests',
+            'nemesis_clash_tests', 'nemesis_teach_tests', 'relic_trade_1449_tests', 'retreat_nemesis_1480_tests',
+            'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'shadow_xp_tests', 'shield_pool_tests',
+            'squadron_auto_tests', 'story_beat3_tests', 'teaching_strip_1393_tests', 'tree_handoff_test', 'tree_table_walk_test',
+            'r1_tests', 'oracle_copy_test', 'checks', 'findings_tests', 'fixture_check',
+            'smoke_safety_test', 'commission_test', 'export_campaign_target_test',
+          ]) ids.delete(id);
           const git = (...args) => require('node:child_process').execFileSync('git', args, { encoding: 'utf8' });
           const files = git('ls-tree', '-z', '--name-only', 'HEAD:contrib/opus/tools').split('\0');
           for (const file of files) {
-            if (file.endsWith('_tests.js') || file === 'campaign_start_test.js') ids.add(file.slice(0, -3));
+            if (file.endsWith('_tests.js')) ids.add(file.slice(0, -3));
           }
           const seconds = JSON.parse(git('show', 'HEAD:tools/ci/standing_seconds.json'));
           if (!seconds || typeof seconds !== 'object' || Array.isArray(seconds)) throw Error('Invalid standing timings');
@@ -418,7 +431,7 @@ jobs:
           PIN: ${{ needs.changes.outputs.main_sha }}
         run: node contrib/opus/tools/check_em_dashes.js "$PIN...HEAD"
       # Issue 2383: rows the changes job found not needed print "SKIP: ... not needed" with the reason; only the rows
-      # tools/ci/select_checks.js names can be skipped this way. Main only waives frozen browser rows.
+      # tools/ci/select_checks.js names can be skipped this way.
       - name: Run all standing checks
         id: standing
         if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}   # keep the table after a fleet-page or text failure

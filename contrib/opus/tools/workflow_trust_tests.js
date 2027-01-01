@@ -154,11 +154,11 @@ try {
     'runner_job_tests,janitor_r505_tests,helper_clone_tests,relay_push_tests,mirror_lock_tests,lane_tools_refresh_selftest';
   const bookkeeping = ',seat_facts_tests,retired_names_lint';
   const plans = [
-    ['an fx-only PR', 'godot/fx/fx_weapons.gd', 'godot/fx/fx_weapons.gd', 'rules=false\nskip_rows=' + tools + ',r1_tests' + bookkeeping],
+    ['an fx-only PR', 'godot/fx/fx_weapons.gd', 'godot/fx/fx_weapons.gd', 'rules=false\nskip_rows=' + tools + bookkeeping],
     ['main moved an edited path into rules', 'godot/fx/old.gd', 'godot/rules/new.gd', 'rules=true\nskip_rows=' + tools + bookkeeping],
     ['main moved an edited path out of rules', 'godot/rules/old.gd', 'godot/fx/new.gd', 'rules=true\nskip_rows=' + tools + bookkeeping],
     ['a tables PR', 'godot/rules/data/tables.json', 'godot/rules/data/tables.json', 'rules=true\nskip_rows=' + tools + bookkeeping],
-    ['a tools/pc PR', 'tools/pc/runner_common.ps1', 'tools/pc/runner_common.ps1', 'rules=false\nskip_rows=r1_tests,naming_lint_game' + bookkeeping],
+    ['a tools/pc PR', 'tools/pc/runner_common.ps1', 'tools/pc/runner_common.ps1', 'rules=false\nskip_rows=naming_lint_game' + bookkeeping],
     ['bookkeeping and rules', 'HANDOFF.md', 'godot/rules/data/tables.json', 'rules=true\nskip_rows=' + tools],
     ['a workflow PR', '.github/workflows/checks.yml', '.github/workflows/checks.yml', 'rules=true\nskip_rows='],
   ];
@@ -174,7 +174,7 @@ try {
   r = run(classify, { EVENT: 'push', FIXTURE_BRANCH_PATHS: at('branch.txt') });
   assert.equal(r.status, 0, r.log);
   assert.equal(read(output), 'main_sha=' + pin + '\npr_head_sha=' + head +
-    '\nrules=false\nskip_rows=' + tools + ',r1_tests,naming_lint_game\ngodot=false\n');
+    '\nrules=false\nskip_rows=' + tools + ',naming_lint_game\ngodot=false\n');
   assert.match(read(summary), /seat_facts_tests run: docs\/plans\/pc\/guard\.md/);
   console.log('Patched changes: ' + plans.length + ' skip plans from branch and merged paths, including main moving an edited path into rules');
 

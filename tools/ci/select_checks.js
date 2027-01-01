@@ -409,29 +409,6 @@ const PC_TOOL_INPUTS = [
 ];
 const OLD_GAME_FILES = ['data.js', 'core.js', 'battle.js', 'campaign_meta.js', 'campaign_run.js', 'campaign3d.js', 'ui3d.js',
   'main3d.js', 'head.html'];
-// R405: these fixtures exercise the retired browser game. Do not waive rows that also check live Godot
-// behavior or saved Godot output (for example eclipse_violet, nemesis_122, and the saved tree fixtures).
-const BROWSER_ROWS = [
-  'b1_tests', 'b3_tests', 'b4_tests', 'backlog_tests', 'campaign_saves_1556_tests', 'campaign_start_test',
-  'capstone_mastery_tests', 'chorus_biomass_1484_tests', 'chorus_eat_core_tests', 'cinder_prizes_tests',
-  'core_sync_tests', 'effect_caps_tests', 'event_fight_retreat_1628_tests', 'free_exit_tests', 'heat_tests',
-  'inheritance_tests', 'ion_pulse_ai_tests', 'ion_tests', 'late_campaign_1384_tests', 'late_stock_1290_tests',
-  'lineage_tests', 'montecarlo_bot_tests', 'nem_unknown_key_tests', 'nemesis_121_tests', 'nemesis_395_tests',
-  'nemesis_clash_tests', 'nemesis_teach_tests', 'relic_trade_1449_tests', 'retreat_nemesis_1480_tests',
-  'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'shadow_xp_tests', 'shield_pool_tests',
-  'squadron_auto_tests', 'story_beat3_tests', 'teaching_strip_1393_tests', 'tree_handoff_test', 'tree_table_walk_test',
-];
-const BROWSER_INPUTS = [...OLD_GAME_FILES, 'fx3d.js', 'gfx3d.js', 'meshopt3d.js', 'perf3d.js', 'scene3d.js',
-  'sfx.js', 'sfx_data.js', 'ships3d.js', 'sim3d.js', 'tbot3.js', 'vfx3d.js', 'wfx3d.js',
-  ...opusFiles(BROWSER_ROWS),
-  'contrib/opus/tools/sparse_check_inputs.js', 'godot/campaign/test/node/env.js',
-  'contrib/muse/design/story_beat3_2026_11/', 'contrib/muse/design/nemesis_writing_2026_11/crusade_voice.md',
-  'godot/rules/test/ion_pulse_ai_cases.json',
-  'godot/campaign/test/fixtures/issue_1290/old_yard.json',
-  'godot/campaign/test/fixtures/issue_1449/relic_trade.json',
-  'godot/campaign/test/fixtures/issue_1480/retreat_nemesis.json',
-  'godot/campaign/test/fixtures/issue_1628/event_fight_retreat.json',
-  'contrib/muse/tools/montecarlo/'];
 // naming_lint_game.js scans the old game files and godot/, with the rename map and lore bible as its word lists; its
 // allow list and baseline live in contrib/opus/tools/.
 const WORD_LISTS = ['contrib/opus/compute/rename_map_final.md', 'contrib/opus/compute/lore_bible_r9.md'];
@@ -553,9 +530,6 @@ const ROW_GROUPS = [
     ['tools/blender/vfx/', 'tools/pc/', ...opusFiles(['find_python', 'job_bat_lint', 'pc_ephemeral_lint'])]),
   { what: 'Claude hook tests', rows: ['guard.test.cjs'], inputs: ['.claude/hooks/', '.claude/settings.json',
     'godot/tools/ci/load_all.gd', ...opusFiles(['board_logs', 'memory_lint_tests', 'doc_check_tests', 'seat_facts_tests'])] },
-  // R1 is browser-only. Keep its existing full-suite slot on main and CI edits:
-  // removing it starts four heavy PowerShell fixtures together on the second runner.
-  opusGroup('R1 browser tests', ['r1_tests'], OLD_GAME_FILES),
   { what: 'naming lint', inputs: NAMING_INPUTS, rows: ['naming_lint_game'] },
   ...BOOKKEEPING.filter(([, inputs]) => !inputs.includes('**'))
     .map(([row, inputs]) => ({ what: row, inputs, rows: [row] })),
@@ -576,10 +550,8 @@ const named = list => list.slice(0, 3).join(', ') + (list.length > 3 ? ' and ' +
 function select(paths, areaEnabled = false, read = readIndex) {
   const list = paths.filter(Boolean);
   const { why: gameWhy, ...game } = hostedGamePlan(list, areaEnabled, read);
-  const browserSkips = list.length && !list.some(p => covers(BROWSER_INPUTS, p)) ? BROWSER_ROWS : [];
-  const browserWhy = browserSkips.length ? ['Frozen browser rows skipped: none of their inputs changed.'] : [];
-  const everything = why => ({ rules: true, runGame: true, skipRows: browserSkips, browserSkips, ...game,
-    why: [why, ...browserWhy, ...gameWhy] });
+  const everything = why => ({ rules: true, runGame: true, skipRows: [], ...game,
+    why: [why, ...gameWhy] });
   if (!list.length) return everything('no changed files found, so every check runs');
   const allowlistOnly = isAllowlistOnlyDiff(list);
   const trigger = allowlistOnly ? null : list.find(p => covers(RUN_EVERYTHING, p));
@@ -606,13 +578,12 @@ function select(paths, areaEnabled = false, read = readIndex) {
     }
   }
   const runGame = !allowlistOnly && !docsOrToolsOnly(list);
-  return { rules: Boolean(rulesHit), runGame, skipRows: [...skipRows, ...browserSkips], browserSkips, ...game,
-    why: [...why, ...browserWhy, ...(runGame ? gameWhy : ['Godot game skipped: only docs or non-game tools changed.'])] };
+  return { rules: Boolean(rulesHit), runGame, skipRows, ...game,
+    why: [...why, ...(runGame ? gameWhy : ['Godot game skipped: only docs or non-game tools changed.'])] };
 }
 
 // The reason a row is skipped, for run_all_checks.js; undefined for a row the selection never skips.
 function skipReason(row) {
-  if (BROWSER_ROWS.includes(row)) return 'Frozen browser fixture not needed: none of its inputs changed';
   const group = ROW_GROUPS.find(g => g.rows.includes(row));
   return group && `${group.what} not needed: nothing changed under ${named(group.inputs)}`;
 }
@@ -655,10 +626,9 @@ function selfTest() {
     [['contrib/opus/tools/helper_clone_tests.js'], false, [pc, ci]],
     [['contrib/opus/tools/test_teardown.js'], false, [pc, windows, 'ephemeral cleanup', 'GPU slots', ci]],
     [['contrib/opus/pc/sky/sky_2662_files.py'], false, [pc]],
-    [['contrib/opus/tools/r1_tests.js'], false, [ci, 'R1 browser tests']],
     [['contrib/opus/tools/naming_lint_allow.json'], false, [ci, naming]],
     [['contrib/opus/tools/authored_fx_allow.json'], false, [ci]],
-    [['ui3d.js'], false, ['R1 browser tests', naming]],
+    [['ui3d.js'], false, [naming]],
     [['contrib/opus/compute/rename_map_final.md'], false, [naming]],
     [['contrib/opus/compute/lore_bible_r9.md'], false, [naming]],
     [['docs/a.md', '.github/workflows/checks.yml'], true],
@@ -700,7 +670,6 @@ function selfTest() {
   for (const [paths, rules, run] of cases) {
     const got = select(paths);
     const want = ROW_GROUPS.filter(g => run && !run.includes(g.what)).flatMap(g => g.rows).filter(row => !run.includes(row));
-    if (paths.length && !paths.some(p => covers(BROWSER_INPUTS, p))) want.push(...BROWSER_ROWS);
     if (got.rules !== rules || got.skipRows.join() !== want.join()) {
       bad++;
       console.log(`FAIL: ${paths} gave rules=${got.rules} skip_rows=${got.skipRows.join()}, want rules=${rules} skip_rows=${want.join()}`);
@@ -821,7 +790,7 @@ function selfTest() {
 
 // Export before the replay CLI loads the planner, which uses this module.
 module.exports = { select, checksForShard, testLane, STORY_LANE, SOURCE_SCANS, NODE_TOOLS, localGameChecks, skipReason, covers, a16InputChanged, a16HashedInputChanged, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS,
-  RULES_INPUTS, ROW_GROUPS, BROWSER_ROWS, BROWSER_INPUTS, headlessRows };
+  RULES_INPUTS, ROW_GROUPS, headlessRows };
 
 if (require.main === module) {
   const [mode, arg] = process.argv.slice(2);

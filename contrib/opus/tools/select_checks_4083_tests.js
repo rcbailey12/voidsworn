@@ -156,7 +156,7 @@ const index = files => ({ tracked: files, ...live });
 const isNarrow = plan => plan.runGame && plan.gameMode === 'area' && plan.gameCoreShard === 0;
 const inLane = plan => isNarrow(plan) && plan.gameShards.join() === '1' && !plan.rules;
 const isFull = plan => plan.runGame && plan.gameMode === 'full' && plan.gameShards.join() === FULL && plan.gameCoreShard === 1;
-const runsAll = plan => isFull(plan) && plan.rules && plan.skipRows.every(row => real.BROWSER_ROWS.includes(row));
+const runsAll = plan => isFull(plan) && plan.rules && plan.skipRows.length === 0;
 const isArc = file => /^godot\/story\/data\/arcs\/[^/]+\.json$/.test(file);
 const ARC = 'godot/story/data/arcs/chorus.json', TEST = 'godot/fx/test/seam_4735_check.gd';
 const NODE_ONLY_JSON = ['ui_voice_lint_baseline.json', 'big_files_allowlist.json'].map(name => 'tools/ci/' + name);
@@ -599,8 +599,7 @@ for (const file of [NODE_ONLY[0], ...NODE_ONLY_JSON, '.claude/rules/ships.md']) 
       solo.run_parity === parity && solo.run_rules_safety === parity && solo.run_a16 === a16,
     file + ' gave mode=' + solo.game_mode + ' parity=' + solo.run_parity + ' a16=' + solo.run_a16);
     if (file.startsWith('tools/ci/')) {
-      assert(solo.skip_rows.split(',').filter(Boolean).every(row => real.BROWSER_ROWS.includes(row)),
-        file + ' must skip no live standing row');
+      assert.equal(solo.skip_rows, '', file + ' must skip no live standing row');
     }
   }
   for (const json of NODE_ONLY_JSON) {
@@ -622,7 +621,7 @@ for (const file of [NODE_ONLY[0], ...NODE_ONLY_JSON, '.claude/rules/ships.md']) 
         assert(mixedPr.run_game && mixedPr.run_godot_prepare && mixedPr.game_mode === 'full' && mixedPr.game_shards === `[${FULL}]` &&
           mixedPr.game_core_shard === 1 && mixedPr.run_parity && mixedPr.run_rules_safety && mixedPr.run_a16 === prA16,
         'PR ' + paths.join(' + ') + ' gave mode=' + mixedPr.game_mode + ' parity=' + mixedPr.run_parity + ' a16=' + mixedPr.run_a16);
-        assert(mixedPr.skip_rows.split(',').filter(Boolean).every(row => real.BROWSER_ROWS.includes(row)),
+        assert.equal(mixedPr.skip_rows, '',
           'PR ' + paths.join(' + ') + ' must skip no live standing row');
         const mixedMain = mainPush(paths);
         assert(mixedMain.run_game && mixedMain.run_godot_prepare && mixedMain.game_mode === 'full' && mixedMain.game_shards === `[${FULL}]` &&
@@ -644,7 +643,7 @@ for (const paths of [[], [ARC], ['.claude/rules/ships.md'], [NODE_ONLY[0]], ...N
     const plan = hostedPlan({ main, paths, branchPaths: null, prHead: 'b'.repeat(40), forceFull: true, prepare: true }).outputs;
     assert(plan.game_mode === 'full' && plan.game_shards === `[${FULL}]` && plan.game_core_shard === 1 && plan.run_parity &&
       plan.run_rules_safety && plan.run_a16 && plan.run_godot_prepare, 'a full run is never narrowed: ' + paths);
-    assert(plan.skip_rows.split(',').filter(Boolean).every(row => real.BROWSER_ROWS.includes(row)), 'a full run skips no live row');
+    assert.equal(plan.skip_rows, '', 'a full run skips no live row');
   }
 }
 // The rule plan.js uses for a main push, with the live list: a CI input beside an arc or a test asks for the full run.
