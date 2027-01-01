@@ -73,7 +73,7 @@ var _gun_turn := {}                # per slot: the rotating first point (HARDPOI
 
 # LOAD38: share seed-free geometry and immutable sample sets across loads. Mesh
 # references keep key identities alive. Both caches are bounded.
-const GEO_LIMIT := 32
+const GEO_LIMIT := 64
 const SAMPLE_SEED_LIMIT := 8
 # Issue 3499: main sets this after joining a complete geometry build including its sample set.
 # Until then the first execution of untyped operators runs alone. The bytecode stays primed across battles.

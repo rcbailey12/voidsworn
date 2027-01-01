@@ -223,8 +223,8 @@ var _rank_chime_gen := 0   # issue 5152: invalidates pending delayed rank chimes
 const MAP_MUSIC_PAGES := ["map"]
 const YARD_MUSIC_PAGES := ["shipyard", "drydock"]
 const FX_DEATH_SCRIPT := "res://fx/fx_death.gd"
-const SESSION_CUT_PRUNE_BYTES := 192 * 1024 * 1024
-const SESSION_CUT_PRUNE_COUNT := 10
+const SESSION_CUT_PRUNE_BYTES := 768 * 1024 * 1024
+const SESSION_CUT_PRUNE_COUNT := 24
 static func _prune_session_cuts(factions: Array) -> void:
 	if ResourceLoader.has_cached(FX_DEATH_SCRIPT): load(FX_DEATH_SCRIPT).prune_session_cuts(factions, SESSION_CUT_PRUNE_BYTES, SESSION_CUT_PRUNE_COUNT)
 static func music_key(kind: String, run, modal = null) -> String:

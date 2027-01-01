@@ -286,7 +286,7 @@ func _rewrite(path: String, bytes: PackedByteArray) -> void:
 
 
 func _signed(key: String, data: Variant) -> PackedByteArray:
-	var bytes := var_to_bytes(data)
+	var bytes := CACHE.encode_entry(data)
 	return CACHE.checksum(key, bytes) + bytes
 
 
@@ -345,9 +345,12 @@ func _disk_parts() -> void:
 		return
 	_check(_own_dir(scratch).is_empty(), "a folder that is already there is never claimed again")
 	CACHE.directory = scratch
+	_own_file(scratch.path_join(CACHE.USED_INDEX))
 	CACHE.reset_counts()
 	DEATH.clear_static()
 	_check(not CACHE.code_print().is_empty(), "the cut code fingerprint reads the cut scripts")
+	_check(CACHE.VERSION == "2" and CACHE.MAX_BYTES == 512 * 1024 * 1024 and CACHE.MAX_CACHE_BYTES == 8192 * 1024 * 1024,
+		"v2 compressed cache defaults: 512 MiB entry cap and 8 GiB folder cap")
 
 	# 1. cold, then a fresh launch's read
 	var tc := Time.get_ticks_usec()
@@ -396,6 +399,7 @@ func _disk_parts() -> void:
 	_check(not capital_dir.is_empty(), "the capital's folder is this run's own")
 	if not capital_dir.is_empty():
 		CACHE.directory = capital_dir
+		_own_file(capital_dir.path_join(CACHE.USED_INDEX))
 		DEATH.clear_static()
 		var cap_writes := CACHE.count("writes")
 		await _prep(["c1"], [CAPITAL])
@@ -428,7 +432,22 @@ func _disk_parts() -> void:
 	var bad_sum := good.duplicate()
 	bad_sum[3] = bad_sum[3] ^ 0xff
 	cases["a checksum mismatch"] = bad_sum
-	var data = bytes_to_var(payload_bytes)
+	var data = CACHE.unpack(payload_bytes)
+	var raw_bytes := var_to_bytes(data)
+	_check(data is Array and data.size() == 3 and payload_bytes.size() < raw_bytes.size(),
+		"v2 payload compresses smaller on disk (%d < %d bytes)" % [payload_bytes.size(), raw_bytes.size()])
+	cases["legacy uncompressed v1 bytes"] = CACHE.checksum(keys["meridian"], raw_bytes) + raw_bytes
+	var corrupt_comp := payload_bytes.duplicate()
+	corrupt_comp[CACHE.COMP_HEADER_BYTES + 1] = corrupt_comp[CACHE.COMP_HEADER_BYTES + 1] ^ 0xff
+	cases["a corrupt compressed payload"] = CACHE.checksum(keys["meridian"], corrupt_comp) + corrupt_comp
+	var trunc_comp := payload_bytes.slice(0, CACHE.COMP_HEADER_BYTES + maxi(1, (payload_bytes.size() - CACHE.COMP_HEADER_BYTES) / 2))
+	cases["a truncated compressed payload"] = CACHE.checksum(keys["meridian"], trunc_comp) + trunc_comp
+	var zero_orig := payload_bytes.duplicate()
+	zero_orig.encode_s64(8, 0)
+	cases["a zero declared uncompressed size"] = CACHE.checksum(keys["meridian"], zero_orig) + zero_orig
+	var huge_orig := payload_bytes.duplicate()
+	huge_orig.encode_s64(8, CACHE.MAX_BYTES + 1024)
+	cases["an oversized declared uncompressed size"] = CACHE.checksum(keys["meridian"], huge_orig) + huge_orig
 	cases["an entry of another version"] = _signed(keys["meridian"], ["0", data[1], data[2]])
 	cases["an entry made for another key"] = _signed(keys["meridian"], [data[0], keys["hullbreakers"], data[2]])
 	cases["a payload of the wrong type"] = _signed(keys["meridian"], [data[0], data[1], "junk"])
@@ -730,6 +749,7 @@ func _disk_parts() -> void:
 		CACHE.directory = CACHE.DIRECTORY
 		return
 	CACHE.directory = cap_dir
+	_own_file(cap_dir.path_join(CACHE.USED_INDEX))
 	var names := PackedStringArray()
 	for i in 3:
 		names.append(CACHE.key_for({"cap": i}))
@@ -756,6 +776,47 @@ func _disk_parts() -> void:
 	CACHE.file_limit = 512
 	_check(not CACHE.write(names[1], blob) and not FileAccess.file_exists(CACHE.path_for(names[1])), "an entry over the per-file cap is never written")
 	CACHE.file_limit = CACHE.MAX_BYTES
+
+	# 3d. true used.json LRU eviction (issue 5341): reading A refreshes recency above B so writing C evicts B.
+	var lru_dir := _own_dir(scratch.path_join("lru"))
+	_check(not lru_dir.is_empty(), "the LRU folder is this run's own")
+	if not lru_dir.is_empty():
+		CACHE.directory = lru_dir
+		_own_file(lru_dir.path_join(CACHE.USED_INDEX))
+		var lru_payload: Dictionary = (data[2] as Dictionary).duplicate(true)
+		var key_a := CACHE.key_for({"lru": "A"})
+		var key_b := CACHE.key_for({"lru": "B"})
+		var key_c := CACHE.key_for({"lru": "C"})
+		var key_d := CACHE.key_for({"lru": "D"})
+		var bytes_a := CACHE.pack(key_a, lru_payload)
+		var bytes_b := CACHE.pack(key_b, lru_payload)
+		var bytes_c := CACHE.pack(key_c, lru_payload)
+		var bytes_d := CACHE.pack(key_d, lru_payload)
+		CACHE.cache_limit = CACHE.MAX_CACHE_BYTES
+		_check(CACHE.write(key_a, bytes_a) and CACHE.write(key_b, bytes_b), "LRU writes A then B")
+		_own_file(CACHE.path_for(key_a))
+		_own_file(CACHE.path_for(key_b))
+		var hit_a := CACHE.read(key_a)
+		_check(not hit_a.is_empty() and hit_a == lru_payload, "LRU read(A) hits bit-identically and refreshes recency")
+		var size_a := FileAccess.get_size(CACHE.path_for(key_a))
+		CACHE.cache_limit = size_a + bytes_c.size() + 32 + 64
+		_check(CACHE.write(key_c, bytes_c), "LRU write(C) triggers prune")
+		_own_file(CACHE.path_for(key_c))
+		var lru_left := CACHE.entries()
+		_check(lru_left.size() == 2 and lru_left.has(CACHE.path_for(key_a)) and lru_left.has(CACHE.path_for(key_c))
+			and not lru_left.has(CACHE.path_for(key_b)) and not lru_left.has(lru_dir.path_join(CACHE.USED_INDEX)),
+			"LRU evicts unread B while keeping recently read A and new C")
+		_check(FileAccess.file_exists(lru_dir.path_join(CACHE.USED_INDEX)), "used.json persists beside cache entries")
+		_rewrite(lru_dir.path_join(CACHE.USED_INDEX), "{corrupt".to_utf8_buffer())
+		_check(CACHE.read(key_a) == lru_payload, "corrupt used.json rebuilds cleanly on read(A)")
+		CACHE.cache_limit = size_a + bytes_d.size() + 32 + 64
+		_check(CACHE.write(key_d, bytes_d), "write(D) succeeds after corrupt used.json recovery")
+		_own_file(CACHE.path_for(key_d))
+		var rec_left := CACHE.entries()
+		_check(rec_left.size() == 2 and rec_left.has(CACHE.path_for(key_a)) and rec_left.has(CACHE.path_for(key_d))
+			and not rec_left.has(CACHE.path_for(key_c)),
+			"after corrupt used.json recovery, refreshed A and new D survive while C is evicted")
+		CACHE.cache_limit = CACHE.MAX_CACHE_BYTES
 	CACHE.directory = CACHE.DIRECTORY
 
 
@@ -1172,6 +1233,7 @@ func _run() -> void:
 			sf.close()
 			_check(CACHE.write(owned_key, PackedByteArray([1, 2, 3, 4])), "owned cache entry written for cleanup check")
 			_own_file(owned_path)
+			_own_file(sent_dir.path_join(CACHE.USED_INDEX))
 			var listed := _listing()
 			_check(listed.has(sentinel_bin) and listed.has(owned_path),
 				"cache enumeration sees both the owned entry and the unrelated cache-shaped sentinel")

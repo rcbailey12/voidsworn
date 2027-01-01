@@ -745,7 +745,8 @@ func _check_open_bay_cache(job: Dictionary, pieces: Array) -> void:
 	_check(CUT_CACHE.valid_payload(payload), "the open-bay frigate cut passes disk validation")
 	var key := CUT_CACHE.key_for({"escort": "meridian"})
 	var packed := CUT_CACHE.pack(key, payload)
-	var decoded: Array = bytes_to_var(packed) if not packed.is_empty() else []
+	var decoded_v: Variant = CUT_CACHE.unpack(packed) if not packed.is_empty() else []
+	var decoded: Array = decoded_v if decoded_v is Array else []
 	_check(decoded.size() == 3 and decoded[1] == key and CUT_CACHE.valid_payload(decoded[2])
 		and decoded[2]["pieces"].size() == pieces.size() and decoded[2]["pieces"][0].get("small_open_bay") == true,
 		"the packed frigate cut unpacks with its small_open_bay flag")

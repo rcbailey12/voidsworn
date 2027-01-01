@@ -9,8 +9,8 @@ const VERSION := "2"
 # Issue 4108 (Ship Pipeline V4): offline pre-baked shield cage ArrayMeshes in gen/shields/<code>.res.
 const PREBAKE_VER := 1
 const PREBAKE_CACHE_LIMIT := 64
-const MAX_BYTES := 32 * 1024 * 1024
-const MAX_CACHE_BYTES := 128 * 1024 * 1024
+const MAX_BYTES := 64 * 1024 * 1024
+const MAX_CACHE_BYTES := 512 * 1024 * 1024
 # Checks only (issue 3197): true makes every skin a cache miss and writes nothing, so a check sees a cold bake.
 static var off := false
 static var _prebaked_arrays := {}   # not GPU: prebaked path|stamp|shape -> CPU mesh arrays (PackedVector3Array/PackedInt32Array)

@@ -147,8 +147,8 @@ func _store_stats() -> Dictionary:
 
 func _check_stored_bytes_unit() -> void:
 	DEATH.clear_static()
-	_check(DEATH.SESSION_CUT_LIMIT == 24, "SESSION_CUT_LIMIT remains 24")
-	_check(DEATH.SESSION_CUT_BYTES == 448 * 1024 * 1024, "SESSION_CUT_BYTES is 448 MiB (469.8 MB)")
+	_check(DEATH.SESSION_CUT_LIMIT == 48, "SESSION_CUT_LIMIT is 48")
+	_check(DEATH.SESSION_CUT_BYTES == 1536 * 1024 * 1024, "SESSION_CUT_BYTES is 1536 MiB")
 	_check(DEATH.session_cut_byte_limit == DEATH.SESSION_CUT_BYTES, "session_cut_byte_limit defaults to SESSION_CUT_BYTES")
 
 	var v3 := PackedVector3Array(); v3.resize(100)
@@ -306,8 +306,9 @@ func _check_oversized_and_recovery() -> void:
 
 func _check_count_cap() -> void:
 	DEATH.clear_static()
+	var total_entries := DEATH.SESSION_CUT_LIMIT + 6
 	var saved_inputs: Array[Dictionary] = []
-	for i in 30:
+	for i in total_entries:
 		var mat := RefCounted.new()
 		var seeds := PackedVector3Array([Vector3(float(i), 1.0, 0.0)])
 		var inputs := _make_inputs(FACTIONS[i % FACTIONS.size()], 10.0, seeds, 16, float(i + 10), mat)
@@ -319,12 +320,12 @@ func _check_count_cap() -> void:
 		if _find_entry(saved_inputs[i]).is_empty():
 			evicted_old += 1
 	var kept_new := 0
-	for i in range(6, 30):
+	for i in range(6, total_entries):
 		if not _find_entry(saved_inputs[i]).is_empty():
 			kept_new += 1
 	_check(DEATH._session_cut_count == DEATH.SESSION_CUT_LIMIT and int(st["count"]) == DEATH.SESSION_CUT_LIMIT
-		and int(st["recount_bytes"]) == DEATH._session_cut_bytes and evicted_old == 6 and kept_new == 24,
-		"SESSION_CUT_LIMIT = 24 still bounds count when well under byte cap (evicted=%d kept=%d)" % [evicted_old, kept_new])
+		and int(st["recount_bytes"]) == DEATH._session_cut_bytes and evicted_old == 6 and kept_new == DEATH.SESSION_CUT_LIMIT,
+		"SESSION_CUT_LIMIT = %d still bounds count when well under byte cap (evicted=%d kept=%d)" % [DEATH.SESSION_CUT_LIMIT, evicted_old, kept_new])
 
 
 func _check_lru_refresh() -> void:

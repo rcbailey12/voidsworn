@@ -561,6 +561,8 @@ func _check_debris_band_y() -> void:
 			var kf := kept_key + ".bin"
 			if dir.file_exists(kf) and not dir.is_link(kf):
 				dir.remove(kf)
+		if dir.file_exists(CACHE.USED_INDEX) and not dir.is_link(CACHE.USED_INDEX):
+			dir.remove(CACHE.USED_INDEX)
 	CACHE.directory = CACHE.DIRECTORY
 	CACHE.cache_limit = CACHE.MAX_CACHE_BYTES
 	dir = null

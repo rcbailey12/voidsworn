@@ -8,11 +8,15 @@ extends RefCounted
 ## _swap_piece_mats) and anything with an Object, RID or Callable in it is never written or keyed.
 
 const DIRECTORY := "user://death_cuts"
+const USED_INDEX := "used.json"   # Windows freezes file atimes, so LRU recency lives here (as world_bake.gd)
 # The code fingerprint covers the cut scripts across exports. Bump for a layout or input change outside those scripts.
-const VERSION := "1"
+const VERSION := "2"
 const BASE_MAX_BYTES := 96 * 1024 * 1024
-const MAX_BYTES := 256 * 1024 * 1024         # one entry (dense 4K hulls such as I15_11 exceed 96 MiB uncompressed)
-const MAX_CACHE_BYTES := 1536 * 1024 * 1024  # the whole folder; the oldest entries go first
+const MAX_BYTES := 512 * 1024 * 1024         # one entry (uncompressed cap; dense 4K hulls compress cleanly on disk)
+const MAX_CACHE_BYTES := 8192 * 1024 * 1024  # 8 GiB folder cap; least-recently-used entries go first
+const COMP_MAGIC := 0x32434456               # "VDC2" little-endian compressed entry header
+const COMP_HEADER_BYTES := 16                # u32 magic + u32 compression mode + s64 uncompressed byte size
+const COMP_MODE := FileAccess.COMPRESSION_ZSTD
 # Both cut routes, the death cutter's preloads and this file. Board debris also chooses its own seeds and paint slots.
 const CODE := ["res://fx/fx_death.gd", "res://fx/fx_death_cut_cache.gd", "res://fx/fx_death_cut_types.gd",
 	"res://fx/fx_death_plan_math.gd", "res://fx/fx_death_section.gd", "res://fx/fx_death_peel.gd",   # issue 4249 leaves
@@ -45,8 +49,9 @@ static var _async_queue: Array[Dictionary] = []   # not GPU: plain cache payload
 static var _async_pending_keys := {}   # not GPU: cache keys currently queued or writing on the background worker
 static var _async_task := -1   # not GPU: active background write worker task id
 static var _async_reap_ids: Array[int] = []   # not GPU: completed background write task ids waiting to be joined
-static var _write_order := {}   # not GPU: entry path -> its turn among this launch's writes; the file clock only counts seconds
+static var _write_order := {}   # not GPU: entry path -> its turn among this launch's writes; fallback when used.json is missing
 static var _write_turn := 0   # not GPU: the last turn given
+static var _lru_last := 0   # not GPU: monotonic ms-scale access stamp persisted in used.json (guarded by _write_lock)
 static var _async_seq := 0   # not GPU: monotonic temp filename sequence counter
 
 
@@ -187,6 +192,44 @@ static func pure(v: Variant) -> bool:
 	return true
 
 
+static func _compress_raw(raw: PackedByteArray) -> PackedByteArray:
+	if raw.is_empty():
+		return PackedByteArray()
+	var compressed := raw.compress(COMP_MODE)
+	if compressed.is_empty():
+		return PackedByteArray()
+	var out := PackedByteArray()
+	out.resize(COMP_HEADER_BYTES)
+	out.encode_u32(0, COMP_MAGIC)
+	out.encode_u32(4, COMP_MODE)
+	out.encode_s64(8, raw.size())
+	out.append_array(compressed)
+	return out
+
+
+static func encode_entry(data: Variant) -> PackedByteArray:
+	return _compress_raw(var_to_bytes(data))
+
+
+static func _declared_orig_size(bytes: PackedByteArray) -> int:
+	if bytes.size() <= COMP_HEADER_BYTES:
+		return 0
+	if bytes.decode_u32(0) != COMP_MAGIC or bytes.decode_u32(4) != COMP_MODE:
+		return 0
+	return bytes.decode_s64(8)
+
+
+static func unpack(bytes: PackedByteArray, max_file: int = -1) -> Variant:
+	var cap := file_limit if max_file < 0 else max_file
+	var orig_size := _declared_orig_size(bytes)
+	if orig_size <= 0 or orig_size > cap:
+		return null
+	var raw := bytes.slice(COMP_HEADER_BYTES).decompress(orig_size, COMP_MODE)
+	if raw.size() != orig_size:
+		return null
+	return bytes_to_var(raw)
+
+
 # The entry's bytes, made on the cut worker or background write worker (nothing mutates the plain payload). Empty when
 # the payload is not plain data or is over the per-file cap: such a cut stays in the session store only.
 static func pack(key: String, payload: Dictionary) -> PackedByteArray:
@@ -196,8 +239,11 @@ static func pack(key: String, payload: Dictionary) -> PackedByteArray:
 static func _pack_with(key: String, payload: Dictionary, ver: String, max_file: int) -> PackedByteArray:
 	if key.length() != 64 or not valid_payload(payload):
 		return PackedByteArray()
-	var bytes := var_to_bytes([ver, key, payload])
-	if bytes.size() + 32 > max_file:
+	var raw := var_to_bytes([ver, key, payload])
+	if raw.is_empty() or raw.size() > max_file:
+		return PackedByteArray()
+	var bytes := _compress_raw(raw)
+	if bytes.is_empty() or bytes.size() + 32 > max_file:
 		return PackedByteArray()
 	return bytes
 
@@ -212,7 +258,7 @@ static func write(key: String, bytes: PackedByteArray) -> bool:
 
 
 static func _write_with(key: String, bytes: PackedByteArray, dir_path: String, max_file: int, max_cache: int) -> bool:
-	if key.length() != 64 or bytes.is_empty() or bytes.size() + 32 > max_file:
+	if key.length() != 64 or bytes.is_empty() or bytes.size() + 32 > max_file or _declared_orig_size(bytes) > max_file:
 		return false
 	_write_lock.lock()
 	var ok := _write_locked(key, bytes, dir_path, max_cache)
@@ -365,16 +411,71 @@ static func flush_writes() -> void:
 			WorkerThreadPool.wait_for_task_completion(tid)
 
 
-static func _write_locked(key: String, bytes: PackedByteArray, dir_path: String, max_cache: int) -> bool:
-	if DirAccess.make_dir_recursive_absolute(dir_path) != OK:
-		return false
-	var path := dir_path.path_join(key + ".bin")
+static func _next_seq() -> int:
 	_async_lock.lock()
 	_async_seq += 1
 	var seq := _async_seq
 	_async_lock.unlock()
+	return seq
+
+
+static func _read_used_locked(dir_path: String) -> Dictionary:
+	var dir := DirAccess.open(dir_path)
+	if is_same(dir, null) or not dir.file_exists(USED_INDEX) or dir.is_link(USED_INDEX):
+		return {}
+	var text := FileAccess.get_file_as_string(dir_path.path_join(USED_INDEX))
+	if text.is_empty():
+		return {}
+	var parser := JSON.new()
+	if parser.parse(text) != OK or not (parser.data is Dictionary):
+		return {}
+	var out := {}
+	for k in (parser.data as Dictionary):
+		var v: Variant = (parser.data as Dictionary)[k]
+		if typeof(k) == TYPE_STRING and (k as String).length() == 64 and typeof(v) in [TYPE_INT, TYPE_FLOAT] \
+				and is_finite(float(v)) and int(v) > 0:
+			out[k] = int(v)
+	return out
+
+
+static func _write_used_locked(dir_path: String, used: Dictionary) -> void:
+	var path := dir_path.path_join(USED_INDEX)
+	var temp := "%s.%d.%d.%d.%d.tmp" % [path, OS.get_process_id(), OS.get_thread_caller_id(), Time.get_ticks_usec(), _next_seq()]
+	var file := FileAccess.open(temp, FileAccess.WRITE)
+	if is_same(file, null):
+		return
+	var written := file.store_string(JSON.stringify(used))
+	file.flush()
+	written = written and file.get_error() == OK
+	file.close()
+	if not written or DirAccess.rename_absolute(temp, path) != OK:
+		DirAccess.remove_absolute(temp)
+
+
+static func _next_stamp_locked(used: Dictionary) -> int:
+	var floor_val := _lru_last
+	for v in used.values():
+		floor_val = maxi(floor_val, int(v))
+	var stamp := maxi(int(Time.get_unix_time_from_system() * 1000.0) + 1, floor_val + 1)
+	_lru_last = stamp
+	return stamp
+
+
+static func _touch_used(dir_path: String, key: String) -> void:
+	_write_lock.lock()
+	if DirAccess.dir_exists_absolute(dir_path):
+		var used := _read_used_locked(dir_path)
+		used[key] = _next_stamp_locked(used)
+		_write_used_locked(dir_path, used)
+	_write_lock.unlock()
+
+
+static func _write_locked(key: String, bytes: PackedByteArray, dir_path: String, max_cache: int) -> bool:
+	if DirAccess.make_dir_recursive_absolute(dir_path) != OK:
+		return false
+	var path := dir_path.path_join(key + ".bin")
 	# The process, the writing thread, the clock and a monotonic sequence: no two writers ever share a temp name.
-	var temp := "%s.%d.%d.%d.%d.tmp" % [path, OS.get_process_id(), OS.get_thread_caller_id(), Time.get_ticks_usec(), seq]
+	var temp := "%s.%d.%d.%d.%d.tmp" % [path, OS.get_process_id(), OS.get_thread_caller_id(), Time.get_ticks_usec(), _next_seq()]
 	var file := FileAccess.open(temp, FileAccess.WRITE)
 	if is_same(file, null):
 		return false
@@ -388,7 +489,7 @@ static func _write_locked(key: String, bytes: PackedByteArray, dir_path: String,
 		return false
 	_write_turn += 1
 	_write_order[path] = _write_turn
-	_prune_in(dir_path, max_cache, path)
+	_prune_in(dir_path, max_cache, path, key)
 	return true
 
 
@@ -399,7 +500,8 @@ static func read(key: String) -> Dictionary:
 		return {}
 	_flush_key(key)
 	note("reads")
-	var path := _path(key)
+	var dir_path := directory
+	var path := dir_path.path_join(key + ".bin")
 	if not FileAccess.file_exists(path):
 		note("misses")
 		return {}
@@ -407,8 +509,9 @@ static func read(key: String) -> Dictionary:
 	if is_same(file, null):
 		note("misses")
 		return {}
+	var cap := file_limit
 	var length := file.get_length()
-	if length <= 32 or length > file_limit:
+	if length <= 32 or length > cap:
 		file.close()
 		note("rejects")
 		return {}
@@ -418,11 +521,12 @@ static func read(key: String) -> Dictionary:
 	if checksum.size() != 32 or bytes.size() != length - 32 or checksum != _checksum(key, bytes):
 		note("rejects")
 		return {}
-	var data = bytes_to_var(bytes)
+	var data: Variant = unpack(bytes, cap)
 	if not data is Array or (data as Array).size() != 3 or typeof(data[0]) != TYPE_STRING or data[0] != version \
 			or typeof(data[1]) != TYPE_STRING or data[1] != key or not data[2] is Dictionary or not valid_payload(data[2]):
 		note("rejects")
 		return {}
+	_touch_used(dir_path, key)
 	note("hits")
 	return data[2]
 
@@ -637,9 +741,9 @@ static func _indices_inside(indices: PackedInt32Array, count: int) -> bool:
 	return sorted[0] >= 0 and sorted[sorted.size() - 1] < count
 
 
-# Holds the folder under cache_limit, oldest first (by modified time, then the order this launch wrote them, an earlier
-# launch's first, then name), never removing `keep` or anything that is not a finished entry of this cache (a temp file of
-# a write in flight, a stray file).
+# Holds the folder under cache_limit, least-recently-used first (by used.json stamp, falling back to modified time and
+# this launch's write order, then name), never removing `keep` or anything that is not a finished entry of this cache
+# (used.json, a temp file of a write in flight, a stray file).
 static func prune(keep: String) -> void:
 	_write_lock.lock()
 	_prune_in(directory, cache_limit, keep)
@@ -647,34 +751,52 @@ static func prune(keep: String) -> void:
 
 
 # Called under _write_lock.
-static func _prune_in(dir_path: String, max_cache: int, keep: String) -> void:
+static func _prune_in(dir_path: String, max_cache: int, keep: String, fresh_key: String = "") -> void:
 	var dir := DirAccess.open(dir_path)
 	if is_same(dir, null):
 		return
+	var used := _read_used_locked(dir_path)
+	var dirty := not fresh_key.is_empty()
+	if dirty:
+		used[fresh_key] = _next_stamp_locked(used)
 	var entries: Array[Array] = []
+	var live_keys := {}
 	var total := 0
 	for name in dir.get_files():
-		if not _entry_name(name) or dir.is_link(name):   # never follow a link out of the folder (Arm B on issue 3990)
+		if not _entry_name(name) or dir.is_link(name):   # never follow a link or touch used.json / stray files
 			continue
 		var path := dir_path.path_join(name)
 		var size := FileAccess.get_size(path)
 		if size <= 0:
 			continue
+		var entry_key := name.get_basename()
+		live_keys[entry_key] = true
 		total += size
 		if path != keep:
-			entries.append([FileAccess.get_modified_time(path), int(_write_order.get(path, 0)), path, size])
-	if total <= max_cache:
-		return
-	entries.sort_custom(func(a: Array, b: Array) -> bool:
-		if a[0] != b[0]:
-			return a[0] < b[0]
-		return a[1] < b[1] if a[1] != b[1] else a[2] < b[2])
-	for entry in entries:
-		if total <= max_cache:
-			break
-		if DirAccess.remove_absolute(entry[2]) == OK:
-			_write_order.erase(entry[2])
-			total -= int(entry[3])
+			var stamp := int(used.get(entry_key, 0))
+			if stamp <= 0:
+				stamp = int(FileAccess.get_modified_time(path)) * 1000
+			entries.append([stamp, int(_write_order.get(path, 0)), path, size, entry_key])
+	if total > max_cache:
+		entries.sort_custom(func(a: Array, b: Array) -> bool:
+			if a[0] != b[0]:
+				return a[0] < b[0]
+			return a[1] < b[1] if a[1] != b[1] else a[2] < b[2])
+		for entry in entries:
+			if total <= max_cache:
+				break
+			if DirAccess.remove_absolute(entry[2]) == OK:
+				_write_order.erase(entry[2])
+				live_keys.erase(entry[4])
+				used.erase(entry[4])
+				total -= int(entry[3])
+				dirty = true
+	var live_used := {}
+	for k in live_keys:
+		if used.has(k):
+			live_used[k] = used[k]
+	if dirty or live_used.size() != used.size():
+		_write_used_locked(dir_path, live_used)
 
 
 static func entries() -> PackedStringArray:
