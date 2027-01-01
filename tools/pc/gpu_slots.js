@@ -544,7 +544,7 @@ function needsFor(label, weight = 1, ram = '', vram = '') {
   const declared = (value, label_) => value === '' ? 0 : amount(value, label_);
   const r = declared(ram, 'GPU RAM need'), v = declared(vram, 'GPU VRAM need');
   return {
-    ram: r > 0 ? r : (/trellis/i.test(label) ? policy.trellisRamGiB : policy.defaultRamGiB),
+    ram: r > 0 ? r : policy.defaultRamGiB,
     vram: v > 0 ? v : policy.defaultVramGiB * weight
   };
 }

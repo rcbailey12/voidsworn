@@ -10,11 +10,10 @@ A ruling that changes how ships are built is not landed until the same pull requ
 Each line below is a ruling Ryan made; the source is named so anyone can check it.
 
 1. **Parts and hull.** Hand-built parts by default; AI-made parts only through a reviewed part library per faction (R96 Q5).
-   The hull is traced in clean faceted sections from an AI shape reference made from the concept (recipe stages 2 and 3):
-   the AI mesh is a tracing guide and a grime source, never shipped (RECIPE.md stage 2). A ship with an approved build sheet
-   (item 5) is not traced again: the sheet is its hull, the recipe builds the sheet through one build contract and reads every
-   fact from it (RECIPE.md "Ships built from a build sheet", issue 592); stage 2's reference still comes from the accepted
-   concept, for the outline score and the grime.
+   Active ship builds use procedural pure-NumPy/Blender Phase 1 build sheets (item 5): the sheet is the ship's hull, and the
+   recipe builds the sheet through one build contract and reads every fact from it directly in stage 3 (RECIPE.md "Ships
+   built from a build sheet", issue 592). Mandatory Stage-2 TRELLIS.2 AI shape-reference tracing is retired; legacy stage 2
+   references (never shipped) remain optional only for historical traced hulls or outline/grime comparison.
 
    **Opt-in hull methods from the Astra Picket (R443, issue 1888).** Import these inside a sheet's `build(K)` from
    `tools/recipe/hull_methods.py`. They run through the usual sheet recipe. Use the faction sheet's shapes, spacing and
@@ -778,8 +777,9 @@ still current is not rebaked at all (R584).
 Captures and benches use the new builds (R368, Ryan, Nov 20 2026: "we need to start using the actual new ships for references rather than the old builds"): `godot/render/hull_age.gd` labels each ship NEW or OLD from the tracked manifest, `HullAge.guard` refuses old hulls in a reference run unless ALLOW_OLD_HULLS=1, and O1_37 is the named teaching exception (issues 1767, 1791). NEW means the layout only, not the approved model (issue 1291).
 
 The seven recipe stages, each a double-click file that stops with FAILED and a non-zero exit when it should:
-1 concept in, 2 the AI shape reference (TRELLIS.2, a shape and grime source only, never shipped), 3 the traced hull and the
-outline overlap, 4 the faction parts kit and its audit, 5 the paint bake, 6 the LOD chain and its cost, 7 the game export with
+1 concept in, 2 optional legacy shape reference (mandatory Stage-2 TRELLIS.2 AI shape-reference tracing is retired; active
+ship builds use procedural pure-NumPy/Blender Phase 1 build sheets directly in stage 3), 3 the build-sheet hull and outline
+overlap, 4 the faction parts kit and its audit, 5 the paint bake, 6 the LOD chain and its cost, 7 the game export with
 hard points.
 
 ## 4. The checks that prove it
@@ -963,12 +963,16 @@ Fit each course to its own face and split the space between frames evenly. Check
    PR #3699 (issue 1988) verifies exported turret ownership, slot firing arcs and hangar exits against Godot's weapon and
    hangar tables; PR #3715 (issues 3122, 3124) sets Meridian Directorate's Stage 5 detail normal floor to `1.00` for R558
    brushed alloy.
-5. **Colab Pro A100 bulk-bake (`#3245`, PRs #3688, #3709, #3721).** For full-fleet rebakes after Ryan signs off local RTX
-   5080 spot-checks, `tools/colab/colab_bake_runner.py` runs headless Blender stages in Linux Colab with pre-flight
-   input/bundle guards and build-sheet fallbacks for missing reference sheets; launch in regular Windows Chrome (not T3's
-   embedded browser) and verify synced outputs locally with `tools/colab/SYNC_FROM_DRIVE_CHECK.bat` `--strict` before
-   publishing into `build\godot`. Before publishing or pinning a rebake, list saved bakes that a later shared fix makes
-   stale with `python tools/colab/stale_bakes.py --pin <main sha> <run folders>` (#3839; tools/colab/README.md).
+5. **Local RTX 5080 proofs and Colab bulk-bake (`#3245`, PRs #3688, #3709, #3721, #5078, #5109).** Local RTX 5080 solo
+   proofs and anchor bakes (tracked in `tools/colab/anchor_pins.json`) stay on the PC under `DO_NOT_BAKE` and visual proof
+   gates. For full-fleet rebakes after Ryan signs off local RTX 5080 spot-checks, run `tools/colab/colab_queue.py` (1-3
+   parallel Colab L4/A100 tabs) or `tools/colab/voidsworn_a100_bulk_bake.ipynb` via `tools/colab/colab_bake_runner.py`
+   with pre-flight input/bundle guards and procedural Phase 1 build-sheet fallbacks; launch in regular Windows Chrome (not
+   T3's embedded browser) and verify synced outputs locally with `tools/colab/SYNC_FROM_DRIVE_CHECK.bat` `--strict` before
+   publishing into `build\godot`. GCP Spot L4 bulk baking (`tools/colab/gcp_bake_launch.py`) is deprecated under
+   `COLAB-5080-DROP-GCP` per `tools/colab/README.md`. Before publishing or pinning a rebake, list saved bakes that a later
+   shared fix makes stale with `python tools/colab/stale_bakes.py --pin <main sha> <run folders>` (#3839;
+   tools/colab/README.md).
 
 Priorities Ryan set: P1 engine and lighting first, no rebakes (1678 import fixes and LODs, 1679 AO light and reflection
 gradient, sharing its sheet with 1463 SG); P2 folds into active bakes (1680 map bands and re-exports, 1422 Eclipse relief,
@@ -1028,9 +1032,10 @@ pattern in its pull request.
    audit item until it meets the bar or the pull request says why it is exempt (for example a light the game darkens until
    ignition).
 8. **The pre-bake preview.** A bake keeps every geometry defect exactly, so cohesion is judged before baking. Before any
-   Colab review bake or final bake, the job posts unbaked CPU Cycles close renders, before and after at the same camera
-   (sheets at most 720 px tall plus native 1:1 crops, as #3955 and #3956 did), of every join and light it touched, and
-   answers this list with one line each:
+   local RTX 5080 or Colab (`colab_queue.py` / `voidsworn_a100_bulk_bake.ipynb`) review bake or final bake (and respecting
+   `DO_NOT_BAKE` and `tools/colab/anchor_pins.json`), the job posts unbaked CPU Cycles close renders, before and after at
+   the same camera (sheets at most 720 px tall plus native 1:1 crops, as #3955 and #3956 did), of every join and light it
+   touched, and answers this list with one line each:
    - blunt cutoff or a strand that stops short of a host;
    - gap, open seam, backface or hollow at a join;
    - second surface: collar, patch, disc or skin laid over the body;

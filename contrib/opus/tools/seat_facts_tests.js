@@ -226,6 +226,9 @@ function checkPolicy(root, facts) {
     same(at, 'disk.floorGb', cooldown[2], facts.disk.floorGb);
     same(at, 'gpu.warmSlotGiB', cooldown[3], facts.gpu.warmSlotGiB);
   }
+  if (Object.hasOwn(facts.gpu || {}, 'trellisRamGiB')) {
+    fails.push('G ' + FACTS + ' still sets retired gpu.trellisRamGiB');
+  }
   const patterns = [
     ['ramFloorGb', /(\d+)\s*Gi?B (?:of )?(?:free (?:physical )?RAM|of RAM free)\b|\b(?:free RAM is under|(?:free )?RAM floor (?:is|of))\s*(\d+)\s*Gi?B\b/gi, facts.ramFloorGb, Number],
     ['disk.floorGb', /\b(\d+)\s*Gi?B (?:(?:job|disk) floor|floor plus)\b/gi, facts.disk.floorGb, Number],
@@ -425,6 +428,11 @@ if (require.main === module) {
     const found = policyFails(claimLines.map((line, k) => k === i ? bad : line));
     return found.length !== 1 || !found[0].includes(' for ' + key + ', but ');
   }).map(([key]) => key));
+  const retiredTrellisFacts = { ...FIXTURE_FACTS, gpu: { ...FIXTURE_FACTS.gpu, trellisRamGiB: 18 } };
+  const retiredTrellisFails = checkPolicy(plant({
+    [FACTS]: JSON.stringify(retiredTrellisFacts), 'docs/playbooks/claims.md': claimLines.join('\n')
+  }), retiredTrellisFacts).filter(f => f.includes('retired gpu.trellisRamGiB'));
+  report('G rejects retired gpu.trellisRamGiB in facts.json', retiredTrellisFails.length === 1 ? [] : ['expected retired gpu.trellisRamGiB failure']);
   // Issue 4619: a date with no year belongs to the New Year nearest the day the check runs.
   report('D reads seat dates across New Year', [
     ['2026-12-25', 'until Jan 2', ''], ['2026-12-31', 'until Jan 2', ''], ['2027-01-02', 'until Jan 2', ''],
