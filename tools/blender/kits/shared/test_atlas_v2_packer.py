@@ -417,6 +417,394 @@ class AuthoredUVHookTests(unittest.TestCase):
         self.assertEqual(called, [(['mesh_a'], 4096, True)])
 
 
+class SeamBarrierRegressionTests(unittest.TestCase):
+    def test_respect_uv_seams_preserved_across_develop_pass(self):
+        # Two coplanar flat triangles sharing diagonal (0, 2) with split existing UVs.
+        xyz = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64)
+        tris = np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int64)
+        split_uv = np.array([
+            [0.0, 0.0], [1.0, 0.0], [1.0, 1.0],
+            [2.0, 0.0], [3.0, 1.0], [2.0, 1.0],
+        ], dtype=np.float64)
+        out = A.merge_charts(xyz, tris, angle_deg=60.0, existing_uv=split_uv, respect_uv_seams=True, develop_merges=True)
+        self.assertEqual(out['stats']['island_count'], 2)
+        self.assertNotEqual(int(out['chart_ids'][0]), int(out['chart_ids'][1]))
+
+    def test_transitive_seam_fan_never_welds_marked_sharp_edge(self):
+        # 4 coplanar triangles in a closed fan around center vertex 0; mark spoke (0, 1) between tri 0 and tri 3 sharp.
+        xyz = np.array([
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0],
+        ], dtype=np.float64)
+        tris = np.array([
+            [0, 1, 2],
+            [0, 2, 3],
+            [0, 3, 4],
+            [0, 4, 1],
+        ], dtype=np.int64)
+        out = A.merge_charts(xyz, tris, angle_deg=60.0, sharp_edges=[(0, 1)], develop_merges=True)
+        cids = out['chart_ids']
+        self.assertGreaterEqual(out['stats']['island_count'], 2)
+        self.assertNotEqual(int(cids[0]), int(cids[3]), 'marked sharp edge (0, 1) was transitively welded around fan')
+
+    def test_merge_slivers_never_welds_0001_sliver_across_marked_sharp_edge(self):
+        xs = (0.0, 1.0, 1.001)
+        xyz = np.array([(x, y, 0.0) for x in xs for y in (0.0, 1.0)], dtype=np.float64)
+        vert = [0, 2, 3, 1, 2, 4, 5, 3]
+        uv = np.array([
+            [0.05, 0.05], [0.35, 0.05], [0.35, 0.35], [0.05, 0.35],
+            [0.45, 0.05], [0.4503, 0.05], [0.4503, 0.35], [0.45, 0.35],
+        ], dtype=np.float64)
+        # Without sharp edge, sliver unfolds onto plate
+        net_open = A.Net([4, 4], vert, xyz, uv.copy())
+        res_open = A.merge_slivers(net_open, 1024)
+        self.assertEqual(res_open['merged'], 1)
+        self.assertEqual(len(set(net_open.islands())), 1)
+        # With marked sharp edge (2, 3), sliver must NOT weld across seam
+        net_sharp = A.Net([4, 4], vert, xyz, uv.copy())
+        res_sharp = A.merge_slivers(net_sharp, 1024, sharp_edges=[(2, 3)])
+        self.assertEqual(res_sharp['merged'], 0)
+        self.assertEqual(len(set(net_sharp.islands())), 2)
+
+
+class OverlapAndFloat32GutterTests(unittest.TestCase):
+    def test_intra_island_folded_square_abc_acb_detected_and_rejected(self):
+        xyz = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], dtype=np.float64)
+        tris = np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int64)
+        # Two triangles mapped onto identical footprint ABC and ACB in one island
+        folded_uv = np.array([
+            [0.10, 0.10], [0.40, 0.10], [0.10, 0.40],
+            [0.10, 0.10], [0.10, 0.40], [0.40, 0.10],
+        ], dtype=np.float64)
+        net = A.Net([3, 3], tris.ravel(), xyz, folded_uv)
+        tel = A.measure_uv_layout(net, tex_size=4096)
+        self.assertEqual(tel['island_count'], 1)
+        self.assertGreaterEqual(tel['intra_overlap_count'], 1)
+        self.assertGreaterEqual(tel['tri_overlap_count'], 1)
+        self.assertGreaterEqual(tel['overlap_count'], 1)
+        for mode in ('passthrough', 'lock', 'pack'):
+            with self.subTest(mode=mode):
+                with self.assertRaises(ValueError):
+                    A.pack_uv_charts(
+                        xyz, tris, tex_size=4096, gutter_px=16,
+                        authored_uv=folded_uv, authored_mode=mode, preserve_authored_uv=True,
+                    )
+        # Explicit opt-in flag allows reporting without raising
+        ok = A.pack_uv_charts(
+            xyz, tris, tex_size=4096, gutter_px=16,
+            authored_uv=folded_uv, authored_mode='passthrough', preserve_authored_uv=True,
+            allow_invalid_authored=True,
+        )
+        self.assertGreaterEqual(ok['telemetry']['intra_overlap_count'], 1)
+
+    def test_float32_gutter_rounding_0497_050090625_rejected_at_4k(self):
+        # 0.50090625 - 0.497 == 16 / 4096 in float64, but shrinks to 15.999878 px in float32.
+        xyz = np.array([
+            [0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0],
+            [2, 0, 0], [3, 0, 0], [3, 1, 0], [2, 1, 0],
+        ], dtype=np.float64)
+        tris = np.array([[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]], dtype=np.int64)
+        uv = np.array([
+            [0.10, 0.10], [0.497, 0.10], [0.497, 0.40],
+            [0.10, 0.10], [0.497, 0.40], [0.10, 0.40],
+            [0.50090625, 0.10], [0.90, 0.10], [0.90, 0.40],
+            [0.50090625, 0.10], [0.90, 0.40], [0.50090625, 0.40],
+        ], dtype=np.float64)
+        net = A.Net([3, 3, 3, 3], tris.ravel(), xyz, uv)
+        tel = A.measure_uv_layout(net, tex_size=4096)
+        self.assertLess(tel['min_gutter_px'], 16.0)
+        for mode in ('passthrough', 'lock'):
+            with self.subTest(mode=mode):
+                with self.assertRaises(ValueError):
+                    A.pack_uv_charts(
+                        xyz, tris, tex_size=4096, gutter_px=16,
+                        authored_uv=uv, authored_mode=mode, preserve_authored_uv=True,
+                    )
+        # Opt-in allow_invalid_authored=True succeeds and surfaces exact sub-16 float32 gap
+        ok = A.pack_uv_charts(
+            xyz, tris, tex_size=4096, gutter_px=16,
+            authored_uv=uv, authored_mode='passthrough', preserve_authored_uv=True,
+            allow_invalid_authored=True,
+        )
+        self.assertLess(ok['telemetry']['min_gutter_px'], 16.0)
+
+
+class ConcavePolygonTests(unittest.TestCase):
+    def test_concave_u_polygon_true_area_and_uniform_density_beside_unit_square(self):
+        # Concave U-shape has exact area 3*3 - 1*2 = 7.0 (naive vertex-0 fan sums to 11.0).
+        u_pts = [
+            (0.0, 0.0, 0.0), (3.0, 0.0, 0.0), (3.0, 3.0, 0.0), (2.0, 3.0, 0.0),
+            (2.0, 1.0, 0.0), (1.0, 1.0, 0.0), (1.0, 3.0, 0.0), (0.0, 3.0, 0.0),
+        ]
+        sq_pts = [(5.0, 0.0, 0.0), (6.0, 0.0, 0.0), (6.0, 1.0, 0.0), (5.0, 1.0, 0.0)]
+        xyz = np.array(u_pts + sq_pts, dtype=np.float64)
+        faces = [list(range(8)), [8, 9, 10, 11]]
+        res = A.pack_uv_charts(xyz, faces, tex_size=1024, gutter_px=16, verify_raster=True)
+        net = res['net']
+        tel = res['telemetry']
+        # Verify exact ear-clipped 3D areas (7.0 and 1.0)
+        p = net.xyz[net.vert[net.tri]]
+        tri_w = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1) * 0.5
+        tri_f = net.face[net.tri[:, 0]]
+        self.assertAlmostEqual(float(tri_w[tri_f == 0].sum()), 7.0, places=9)
+        self.assertAlmostEqual(float(tri_w[tri_f == 1].sum()), 1.0, places=9)
+        # Verify uniform texel density: UV area ratio U / square == 7.0 (zero fan inflation)
+        uv_areas = np.abs(net.areas())
+        self.assertAlmostEqual(float(uv_areas[0] / uv_areas[1]), 7.0, delta=0.02)
+        self.assertLess(tel['texel_density_ratio_max_min'], 1.01)
+        self.assertEqual(tel['overlap_count'], 0)
+        self.assertEqual(tel['intra_overlap_count'], 0)
+        self.assertEqual(tel['raster_overlap_px'], 0)
+        self.assertGreaterEqual(tel['min_gutter_px'], 16.0)
+        self.assertGreaterEqual(tel['raster_gap_px'], 16)
+
+
+class _StubAttrData:
+    def __init__(self, arr):
+        self._arr = np.asarray(arr)
+
+    def __len__(self):
+        return len(self._arr)
+
+    def foreach_get(self, name, out):
+        out[:] = self._arr.ravel()
+
+    def foreach_set(self, name, vals):
+        self._arr = np.asarray(vals, dtype=self._arr.dtype).reshape(self._arr.shape)
+
+
+class _StubAttr:
+    def __init__(self, arr):
+        self.data = _StubAttrData(arr)
+
+
+class _StubAttrs:
+    def __init__(self, n_poly):
+        self._n_poly = n_poly
+        self._map = {}
+
+    def get(self, name):
+        return self._map.get(name)
+
+    def new(self, name, kind, domain):
+        arr = np.zeros(self._n_poly, dtype=np.int32)
+        at = _StubAttr(arr)
+        self._map[name] = at
+        return at
+
+    def remove(self, at):
+        for k, v in list(self._map.items()):
+            if v is at:
+                del self._map[k]
+
+
+class _StubCollection:
+    def __init__(self, items, fields):
+        self._items = items
+        self._fields = fields
+
+    def __len__(self):
+        return len(self._items)
+
+    def __getitem__(self, idx):
+        return self._items[idx]
+
+    def __iter__(self):
+        return iter(self._items)
+
+    def foreach_get(self, name, out):
+        out[:] = np.asarray(self._fields[name]).ravel()
+
+
+class _StubPoly:
+    def __init__(self, verts, loop_start):
+        self.vertices = tuple(verts)
+        self.loop_start = loop_start
+        self.loop_total = len(verts)
+        self.material_index = 0
+
+
+class _StubUVLayer:
+    def __init__(self, uv):
+        self.data = _StubAttrData(np.asarray(uv, dtype=np.float32).reshape(-1, 2))
+
+
+class _StubUVLayers(list):
+    @property
+    def active(self):
+        return self[0] if self else None
+
+    def new(self, name='UVMap'):
+        layer = _StubUVLayer(np.zeros((self._n_loops, 2), dtype=np.float32))
+        self.append(layer)
+        return layer
+
+
+class _StubMesh:
+    def __init__(self, name, co, faces, uv):
+        self.name = name
+        co = np.asarray(co, dtype=np.float32)
+        self.vertices = _StubCollection(list(range(len(co))), {'co': co})
+        polys, loop_verts, loop_starts, loop_totals = [], [], [], []
+        edge_set = set()
+        for f in faces:
+            loop_starts.append(len(loop_verts))
+            loop_totals.append(len(f))
+            polys.append(_StubPoly(f, loop_starts[-1]))
+            loop_verts.extend(f)
+            for a, b in zip(f, f[1:] + f[:1]):
+                edge_set.add((a, b) if a < b else (b, a))
+        edges_arr = np.array(sorted(edge_set), dtype=np.int64).reshape(-1, 2)
+        self.edges = _StubCollection(list(range(len(edges_arr))), {'vertices': edges_arr})
+        self.polygons = _StubCollection(polys, {'loop_start': np.array(loop_starts, dtype=np.int64),
+                                                'loop_total': np.array(loop_totals, dtype=np.int64)})
+        self.loops = _StubCollection(list(range(len(loop_verts))), {'vertex_index': np.array(loop_verts, dtype=np.int64)})
+        tri_loops, tri_polys = [], []
+        for fi, f in enumerate(faces):
+            s = loop_starts[fi]
+            for k in range(1, len(f) - 1):
+                tri_loops.append((s, s + k, s + k + 1))
+                tri_polys.append(fi)
+        self.loop_triangles = _StubCollection(list(range(len(tri_loops))), {
+            'loops': np.array(tri_loops, dtype=np.int64).reshape(-1, 3),
+            'polygon_index': np.array(tri_polys, dtype=np.int64),
+        })
+        self.materials = []
+        self.attributes = _StubAttrs(len(faces))
+        self.uv_layers = _StubUVLayers([_StubUVLayer(uv)])
+        self.uv_layers._n_loops = len(loop_verts)
+
+    def calc_loop_triangles(self):
+        return None
+
+
+class _StubObj:
+    def __init__(self, name, mesh, props=None):
+        self.name = name
+        self.data = mesh
+        self.matrix_world = np.eye(4, dtype=np.float64)
+        self.modifiers = []
+        self._props = dict(props or {})
+
+    def get(self, key, default=None):
+        return self._props.get(key, default)
+
+
+def _make_dome_rivet(n=8, r=0.003, h=0.002, offset=(0.2, 0.2, 0.05)):
+    ang = np.arange(n, dtype=np.float64) * 2.0 * math.pi / n
+    r0 = np.stack((r * np.cos(ang), r * np.sin(ang), np.zeros(n)), axis=1)
+    r1 = np.stack((0.7 * r * np.cos(ang), 0.7 * r * np.sin(ang), np.full(n, 0.7 * h)), axis=1)
+    co = np.concatenate((r0, r1, np.array([[0.0, 0.0, h]]))) + np.asarray(offset, dtype=np.float64)
+    faces = [(k, (k + 1) % n, n + (k + 1) % n, n + k) for k in range(n)]
+    faces += [(n + k, n + (k + 1) % n, 2 * n) for k in range(n)]
+    return co, faces
+
+
+class AuthoredEdgeAndStubAtlasTests(unittest.TestCase):
+    def test_explicit_all_false_authored_faces_packs_normally(self):
+        xyz, tris = make_subdivided_plate(1.5, 1.0, nx=3, ny=2)
+        # Provide intentionally out-of-range authored_uv with an explicit all-False authored_faces mask.
+        ignored_uv = np.full((len(tris) * 3, 2), 9.0, dtype=np.float64)
+        mask = np.zeros(len(tris), dtype=bool)
+        res = A.pack_uv_charts(
+            xyz, tris, tex_size=1024, gutter_px=16,
+            authored_uv=ignored_uv, authored_faces=mask, authored_mode='passthrough',
+        )
+        self.assertTrue(((res['uv'] > 0.0) & (res['uv'] < 1.0)).all())
+        self.assertEqual(res['telemetry']['overlap_count'], 0)
+
+    def _build_stub_hull_with_dome(self, hull_uv_box=(0.05, 0.05, 0.45, 0.45)):
+        # Hull plate + one valid dome rivet fastener in one mesh object.
+        plate_co = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.6, 0.0], [0.0, 0.6, 0.0]], dtype=np.float64)
+        plate_faces = [(0, 1, 2, 3)]
+        dome_co, dome_faces = _make_dome_rivet(offset=(0.5, 0.3, 0.02))
+        base = len(plate_co)
+        co = np.vstack((plate_co, dome_co))
+        faces = plate_faces + [tuple(base + v for v in f) for f in dome_faces]
+        # Assign clean non-overlapping authored UVs: hull in hull_uv_box, dome in [0.60, 0.80] x [0.60, 0.80]
+        u0, v0, u1, v1 = hull_uv_box
+        uv = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+        got = A.fastener(dome_co, dome_faces, 1.0)
+        self.assertIsNotNone(got)
+        for offsets in got['uv']:
+            for ox, oy in offsets:
+                uv.append((0.70 + 0.08 * float(ox), 0.25 + 0.08 * float(oy)))
+        mesh = _StubMesh('hull', co, faces, uv)
+        obj = _StubObj('hull', mesh)
+        masks = {'hull': np.zeros(len(faces), dtype=bool)}
+        return obj, masks, np.asarray(uv, dtype=np.float32)
+
+    def test_atlas_cpu_stub_passthrough_with_dome_fastener_has_zero_unwritten_studs(self):
+        from unittest.mock import patch
+        obj, masks, authored = self._build_stub_hull_with_dome()
+        with patch.object(A, '_moving_or_inside', lambda o: False), patch.object(A, '_open', lambda s, l: 1.0):
+            rep = A._atlas([obj], 1024, masks, 1.0, strip=True, authored_uv=True)
+        self.assertEqual(rep['method'], 'authored_passthrough')
+        self.assertIsNone(rep['strip'])
+        self.assertEqual(rep['fasteners'], {'dome': 0, 'hex': 0, 'slot': 0, 'weld': 0})
+        self.assertTrue((A._flags(obj.data) == 0).all(), 'no unwritten PAINTED/PARKED stud flags allowed')
+        self.assertEqual(rep['overlap_px'], 0)
+        self.assertEqual(rep['overlap_count'], 0)
+        self.assertGreaterEqual(rep['gap_px'], 16)
+        uv_after = A._get(obj.data.uv_layers.active.data, 'uv', np.float32, 2)
+        np.testing.assert_array_equal(uv_after, authored)
+
+    def test_atlas_cpu_stub_lock_with_dome_fastener_reserves_strip_and_raises_if_full(self):
+        from unittest.mock import patch
+        # Case 1: free space available -> dome is folded, strip reserved, UVs written, 0 overlap, >= 16 px gutter
+        obj, masks, _ = self._build_stub_hull_with_dome(hull_uv_box=(0.05, 0.05, 0.45, 0.45))
+        with patch.object(A, '_moving_or_inside', lambda o: False), patch.object(A, '_open', lambda s, l: 1.0):
+            rep = A._atlas([obj], 1024, masks, 1.0, strip=True, authored_uv='lock')
+        self.assertEqual(rep['fasteners']['dome'], 1)
+        self.assertIsNotNone(rep['strip'])
+        self.assertEqual(rep['overlap_px'], 0)
+        self.assertGreaterEqual(rep['gap_px'], 16)
+        # Verify dome fastener UVs actually landed inside the reserved dome strip cell
+        cells = A.strip_cells(1024, rep['strip']['px'], rep['strip']['turned'])
+        dome_center = np.array(cells['dome'])
+        uv_after = A._get(obj.data.uv_layers.active.data, 'uv', np.float32, 2)
+        stud_loops = np.repeat(A._flags(obj.data) > 0, A._get(obj.data.polygons, 'loop_total', np.int64))
+        self.assertTrue(stud_loops.any())
+        self.assertLessEqual(float(np.abs(uv_after[stud_loops] - dome_center).max()) * 1024.0, A.CELL * 0.5)
+        # Case 2: locked authored hull fills [0.02, 0.98]^2 -> no room for STRIP_PX -> must raise ValueError
+        obj_full, masks_full, _ = self._build_stub_hull_with_dome(hull_uv_box=(0.02, 0.02, 0.98, 0.98))
+        with patch.object(A, '_moving_or_inside', lambda o: False), patch.object(A, '_open', lambda s, l: 1.0):
+            with self.assertRaises(ValueError):
+                A._atlas([obj_full], 1024, masks_full, 1.0, strip=True, authored_uv='lock')
+
+
+class NonFiniteValidationTests(unittest.TestCase):
+    def test_nan_and_inf_vertices_rejected_in_all_entry_points(self):
+        base_xyz = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64)
+        tris = np.array([[0, 1, 2]], dtype=np.int64)
+        good_uv = np.array([[0.1, 0.1], [0.5, 0.1], [0.1, 0.5]], dtype=np.float64)
+        for bad_val in (np.nan, np.inf, -np.inf):
+            bad_xyz = base_xyz.copy()
+            bad_xyz[1, 0] = bad_val
+            with self.subTest(bad_val=bad_val):
+                with self.assertRaisesRegex(ValueError, 'non-finite'):
+                    A.merge_charts(bad_xyz, tris)
+                with self.assertRaisesRegex(ValueError, 'non-finite'):
+                    A.pack_uv_charts(bad_xyz, tris)
+                net = A.Net([3], tris.ravel(), bad_xyz, good_uv.copy())
+                with self.assertRaisesRegex(ValueError, 'non-finite'):
+                    A.pack_net(net)
+                with self.assertRaisesRegex(ValueError, 'non-finite'):
+                    A.measure_uv_layout(net)
+                with self.assertRaisesRegex(ValueError, 'non-finite'):
+                    A.merge_charts_net(net)
+                with self.assertRaisesRegex(ValueError, 'non-finite'):
+                    A.develop_charts(net)
+        # Non-finite authored_uv must also raise upfront
+        bad_uv = good_uv.copy()
+        bad_uv[0, 1] = np.nan
+        with self.assertRaisesRegex(ValueError, 'non-finite'):
+            A.pack_uv_charts(base_xyz, tris, authored_uv=bad_uv, preserve_authored_uv=True)
+
+
 class DeterminismAndPropertyTests(unittest.TestCase):
     def test_repeated_runs_are_bit_identical(self):
         xyz, tris, tags = build_warship_stress_mesh()

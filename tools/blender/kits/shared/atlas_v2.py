@@ -206,6 +206,106 @@ def fastener(co, faces, length, out=(0, 0, 1)):
     return got
 
 
+def _triangulate_polygon_2d(poly, loop_ids):
+    """Ear-clipping triangulation of a simple (possibly concave) 2D polygon; preserves winding."""
+    n = len(loop_ids)
+    if n < 3:
+        return []
+    if n == 3:
+        return [(int(loop_ids[0]), int(loop_ids[1]), int(loop_ids[2]))]
+    pts = np.asarray(poly, dtype=np.float64)
+    if not np.isfinite(pts).all():
+        return [(int(loop_ids[0]), int(loop_ids[k]), int(loop_ids[k + 1])) for k in range(1, n - 1)]
+    nxt = np.roll(pts, -1, axis=0)
+    area2 = float(np.sum(pts[:, 0] * nxt[:, 1] - pts[:, 1] * nxt[:, 0]))
+    if abs(area2) <= 1e-18:
+        return [(int(loop_ids[0]), int(loop_ids[k]), int(loop_ids[k + 1])) for k in range(1, n - 1)]
+    orient = 1.0 if area2 > 0.0 else -1.0
+    eps = 1e-12
+    active = list(range(n))
+    out = []
+
+    def pt_in_tri(p, a, b, c):
+        c1 = orient * ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]))
+        c2 = orient * ((c[0] - b[0]) * (p[1] - b[1]) - (c[1] - b[1]) * (p[0] - b[0]))
+        c3 = orient * ((a[0] - c[0]) * (p[1] - c[1]) - (a[1] - c[1]) * (p[0] - c[0]))
+        return c1 >= -eps and c2 >= -eps and c3 >= -eps
+
+    while len(active) > 3:
+        m = len(active)
+        best_k = -1
+        best_score = -1.0
+        for k in range(m):
+            ip, ic, inx = active[k - 1], active[k], active[(k + 1) % m]
+            a, b, c = pts[ip], pts[ic], pts[inx]
+            cross = orient * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+            if cross <= eps:
+                continue
+            blocked = False
+            for j in range(m):
+                iv = active[j]
+                if iv == ip or iv == ic or iv == inx:
+                    continue
+                p = pts[iv]
+                if (max(abs(p[0] - a[0]), abs(p[1] - a[1])) < eps
+                        or max(abs(p[0] - b[0]), abs(p[1] - b[1])) < eps
+                        or max(abs(p[0] - c[0]), abs(p[1] - c[1])) < eps):
+                    continue
+                if pt_in_tri(p, a, b, c):
+                    blocked = True
+                    break
+            if not blocked:
+                denom = (
+                    (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2
+                    + (c[0] - b[0]) ** 2 + (c[1] - b[1]) ** 2
+                    + (a[0] - c[0]) ** 2 + (a[1] - c[1]) ** 2
+                )
+                score = cross / max(denom, 1e-30)
+                if score > best_score:
+                    best_score = score
+                    best_k = k
+        if best_k < 0:
+            # Relax for collinear boundary vertex, else fall back cleanly.
+            for k in range(m):
+                ip, ic, inx = active[k - 1], active[k], active[(k + 1) % m]
+                a, b, c = pts[ip], pts[ic], pts[inx]
+                cross = orient * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+                if cross >= -eps:
+                    best_k = k
+                    break
+            if best_k < 0:
+                best_k = 1
+        ip, ic, inx = active[best_k - 1], active[best_k], active[(best_k + 1) % m]
+        out.append((int(loop_ids[ip]), int(loop_ids[ic]), int(loop_ids[inx])))
+        active.pop(best_k)
+    out.append((int(loop_ids[active[0]]), int(loop_ids[active[1]]), int(loop_ids[active[2]])))
+    return out
+
+
+def _triangulate_face(xyz, uv, vert, start, n):
+    """Triangulate one polygon face using 3D Newell-plane ear clipping (or 2D UV fallback)."""
+    lids = list(range(start, start + n))
+    if n == 3:
+        return [(lids[0], lids[1], lids[2])]
+    pts3 = xyz[vert[start:start + n]]
+    if np.isfinite(pts3).all():
+        nrm = np.cross(pts3 - pts3[0], np.roll(pts3, -1, axis=0) - pts3[0]).sum(axis=0)
+        nlen = float(np.linalg.norm(nrm))
+        if nlen > 1e-12:
+            unit_n = nrm / nlen
+            ax = int(np.argmin(np.abs(unit_n)))
+            ref = np.zeros(3, dtype=np.float64)
+            ref[ax] = 1.0
+            t = _unit(np.cross(ref, unit_n))
+            b = np.cross(unit_n, t)
+            poly2 = np.column_stack(((pts3 - pts3[0]) @ t, (pts3 - pts3[0]) @ b))
+            return _triangulate_polygon_2d(poly2, lids)
+    pts2 = uv[start:start + n]
+    if np.isfinite(pts2).all():
+        return _triangulate_polygon_2d(pts2, lids)
+    return [(lids[0], lids[k], lids[k + 1]) for k in range(1, n - 1)]
+
+
 # ---------------------------------------------------------------------------------------------------------- islands
 class Net:
     """The faces of one atlas: loops (face corners) in face order. vert: a vertex id per loop, xyz: a point per vertex, uv:
@@ -222,7 +322,11 @@ class Net:
         if len(self.total):
             self.next[self.start + self.total - 1] = self.start
         if tri is None:
-            tri = [(s, s + k, s + k + 1) for s, n in zip(self.start, self.total) for k in range(1, n - 1)]
+            if len(self.total) and bool((self.total == 3).all()):
+                tri = np.column_stack((self.start, self.start + 1, self.start + 2))
+            else:
+                tri = [t for s, n in zip(self.start.tolist(), self.total.tolist())
+                       for t in _triangulate_face(self.xyz, self.uv, self.vert, s, n)]
         self.tri = np.asarray(tri, np.int64).reshape(-1, 3)
         a, b = self.vert, self.vert[self.next]
         key = np.minimum(a, b) * (np.int64(a.max(initial=0)) + 1) + np.maximum(a, b)
@@ -356,7 +460,7 @@ def _within(points, uv, density):
 class _Merge:
     """Step 4 at work. Plain lists: it lays out thousands of single faces, where numpy's call cost is the whole time."""
 
-    def __init__(self, net, res, scale):
+    def __init__(self, net, res, scale, sharp_edges=None):
         self.net, self.res, self.scale = net, res, scale
         self.vert, self.next, self.face = net.vert.tolist(), net.next.tolist(), net.face.tolist()
         self.xyz, self.uv, self.kind = net.xyz.tolist(), [tuple(q) for q in net.uv.tolist()], net.kind.tolist()
@@ -364,6 +468,7 @@ class _Merge:
         self.tris = [[] for _ in self.loops]
         for t in net.tri.tolist():
             self.tris[self.face[t[0]]].append(t)
+        self.blocked = _edge_set(sharp_edges)
         self.across = {}
         for a, b in zip(net.i.tolist(), net.j.tolist()):
             self.across[a], self.across[b] = b, a
@@ -373,6 +478,14 @@ class _Merge:
         self.members = {}
         for f, k in enumerate(self.island):
             self.members.setdefault(k, []).append(f)
+        self.forbid = {k: set() for k in self.members}
+        if self.blocked:
+            for a, b in zip(net.i.tolist(), net.j.tolist()):
+                u, v = self.vert[a], self.vert[self.next[a]]
+                if ((u, v) if u <= v else (v, u)) in self.blocked:
+                    fa, fb = self.face[a], self.face[b]
+                    self.forbid[self.island[fa]].add(fb)
+                    self.forbid[self.island[fb]].add(fa)
         self.cover = {k: self.triangles(m, self.uv) for k, m in self.members.items()}
         self.refused = {}                       # {(island, neighbour): their sizes when it did not fit}
 
@@ -430,8 +543,14 @@ class _Merge:
             for a in self.loops[f]:
                 b = self.across.get(a)
                 if b is not None and self.island[self.face[b]] != k:
+                    if self.blocked:
+                        u, v = self.vert[a], self.vert[self.next[a]]
+                        if ((u, v) if u <= v else (v, u)) in self.blocked:
+                            continue
                     touching.setdefault(self.island[self.face[b]], []).append(a)
         for other in sorted(touching, key=lambda o: (-sum(self.long[a] for a in touching[o]), o)):
+            if self.forbid[k] and not self.forbid[k].isdisjoint(self.members[other]):
+                continue
             kind = self.kind[self.members[other][0]]
             scale = self.scale.get(kind, 1.)
             sizes = len(faces), len(self.members[other])
@@ -456,6 +575,7 @@ class _Merge:
                 for f in faces:
                     self.island[f], self.kind[f] = other, kind
                 self.members[other] += self.members.pop(k)
+                self.forbid[other] |= self.forbid.pop(k)
                 self.cover[other] = tuple(map(np.concatenate, zip(self.cover[other], flat)))
                 del self.cover[k]
                 return True
@@ -463,10 +583,10 @@ class _Merge:
         return False
 
 
-def merge_slivers(net, res, scale=None):
+def merge_slivers(net, res, scale=None, sharp_edges=None):
     """Step 4, in place on net. scale: {kind: density factor}. A thin break-only island may join a full-size neighbour and
     then takes its density: at BREAK_SCALE it would save fewer pixels than its own gutter costs. Returns the counts."""
-    work = _Merge(net, res, scale or {})
+    work = _Merge(net, res, scale or {}, sharp_edges=sharp_edges)
     first = {k: work.width(k) for k in work.members}
     thin = sorted((k for k in first if first[k] < SLIVER), key=lambda k: (first[k], k))
     todo, merged = thin, 0
@@ -541,6 +661,13 @@ def parked(uv, flags, face):
 
 
 # ---------------------------------------------------------------------------------------------------------- chart merge and uniform packer
+def _validate_finite(arr, name):
+    """Raise ValueError if arr contains any NaN or Inf values."""
+    a = np.asarray(arr)
+    if a.size and not np.isfinite(a).all():
+        raise ValueError(f'non-finite values in {name}')
+
+
 def _edge_set(edges):
     """Normalize vertex index pairs into a frozenset of ordered (lo, hi) integer tuples."""
     if edges is None:
@@ -583,6 +710,90 @@ def _normalize_uv_input(authored_uv, net):
     if arr.ndim == 2 and arr.shape == (len(net.xyz), 2):
         return arr[net.vert].copy()
     raise ValueError(f'authored_uv shape {arr.shape} does not match loops ({n_loops}, 2) or vertices ({len(net.xyz)}, 2)')
+
+
+def _tri_pairs_overlap_mask(t1, t2, eps=1e-9):
+    """Vectorized SAT test: True where triangle pair (t1[k], t2[k]) strictly overlaps in 2D."""
+    apart = np.zeros(len(t1), dtype=bool)
+    for sides in (t1, t2):
+        d = np.roll(sides, -1, axis=1) - sides
+        axis = np.stack((-d[..., 1], d[..., 0]), axis=-1)
+        axis /= np.maximum(np.linalg.norm(axis, axis=-1, keepdims=True), 1e-30)
+        p1 = np.einsum('kax,kvx->kav', axis, t1)
+        p2 = np.einsum('kax,kvx->kav', axis, t2)
+        gap = np.maximum(p2.min(axis=2) - p1.max(axis=2), p1.min(axis=2) - p2.max(axis=2))
+        apart |= (gap >= -eps).any(axis=1)
+    return ~apart
+
+
+def _count_tri_overlaps(tri_uv, eps=1e-9):
+    """Count strictly overlapping 2D triangle pairs within tri_uv (catches intra-island folds like ABC/ACB)."""
+    tri_uv = np.asarray(tri_uv, dtype=np.float64).reshape(-1, 3, 2)
+    m = len(tri_uv)
+    if m <= 1:
+        return 0
+    e1 = tri_uv[:, 1] - tri_uv[:, 0]
+    e2 = tri_uv[:, 2] - tri_uv[:, 0]
+    area = np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) * 0.5
+    live = np.flatnonzero(area > 1e-15)
+    if len(live) <= 1:
+        return 0
+    tris = tri_uv[live]
+    lo = tris.min(axis=1)
+    hi = tris.max(axis=1)
+    gmin = lo.min(axis=0)
+    span = np.maximum(hi.max(axis=0) - gmin, 1e-12)
+    grid = min(64, max(4, int(math.sqrt(len(tris)))))
+    c0 = np.clip(np.floor((lo - gmin) / span * grid).astype(np.int64), 0, grid - 1)
+    c1 = np.clip(np.floor((hi - gmin) / span * grid).astype(np.int64), 0, grid - 1)
+    buckets = {}
+    for idx in range(len(tris)):
+        x0, y0 = int(c0[idx, 0]), int(c0[idx, 1])
+        x1, y1 = int(c1[idx, 0]), int(c1[idx, 1])
+        for gx in range(x0, x1 + 1):
+            for gy in range(y0, y1 + 1):
+                buckets.setdefault((gx, gy), []).append(idx)
+    pairs = set()
+    for cell in buckets.values():
+        k = len(cell)
+        if k < 2:
+            continue
+        for a in range(k):
+            ia = cell[a]
+            la0, la1 = float(lo[ia, 0]), float(lo[ia, 1])
+            ha0, ha1 = float(hi[ia, 0]), float(hi[ia, 1])
+            for b in range(a + 1, k):
+                ib = cell[b]
+                if lo[ib, 0] < ha0 - eps and hi[ib, 0] > la0 + eps and lo[ib, 1] < ha1 - eps and hi[ib, 1] > la1 + eps:
+                    pairs.add((ia, ib) if ia < ib else (ib, ia))
+    if not pairs:
+        return 0
+    pair_arr = np.array(sorted(pairs), dtype=np.int64)
+    return int(_tri_pairs_overlap_mask(tris[pair_arr[:, 0]], tris[pair_arr[:, 1]], eps=eps).sum())
+
+
+def _count_inter_tri_overlaps(tri_a, tri_b, eps=1e-9):
+    """Count strictly overlapping 2D triangle pairs between two distinct triangle sets."""
+    tri_a = np.asarray(tri_a, dtype=np.float64).reshape(-1, 3, 2)
+    tri_b = np.asarray(tri_b, dtype=np.float64).reshape(-1, 3, 2)
+    if not len(tri_a) or not len(tri_b):
+        return 0
+    lo_a, hi_a = tri_a.min(axis=1), tri_a.max(axis=1)
+    lo_b, hi_b = tri_b.min(axis=1), tri_b.max(axis=1)
+    # Broadcast bbox filter in chunks to bound memory on large islands.
+    count = 0
+    for i0 in range(0, len(tri_a), 256):
+        la, ha = lo_a[i0:i0 + 256], hi_a[i0:i0 + 256]
+        hit = (
+            (lo_b[None, :, 0] < ha[:, None, 0] - eps)
+            & (hi_b[None, :, 0] > la[:, None, 0] + eps)
+            & (lo_b[None, :, 1] < ha[:, None, 1] - eps)
+            & (hi_b[None, :, 1] > la[:, None, 1] + eps)
+        )
+        ia, ib = np.nonzero(hit)
+        if len(ia):
+            count += int(_tri_pairs_overlap_mask(tri_a[i0 + ia], tri_b[ib], eps=eps).sum())
+    return count
 
 
 def _chart_overlapping_faces(tri_uv, tri_faces, eps=1e-9):
@@ -683,7 +894,9 @@ def develop_charts(
 ):
     """Join adjacent charts rigidly across shared hinge edges when both charts stay in disjoint
     closed half-planes and the merged bounding box plus gutter stays within max_cost_ratio.
-    Preserves net.kind boundaries, sharp_edges, and preserve_faces (authored UVs)."""
+    Preserves net.kind boundaries, sharp_edges (including transitive barriers), and preserve_faces."""
+    _validate_finite(net.xyz, 'net.xyz')
+    _validate_finite(net.uv, 'net.uv')
     n_faces = len(net.total)
     if not n_faces:
         return dict(initial_charts=0, merged=0, island_count=0)
@@ -701,6 +914,19 @@ def develop_charts(
     blocked = _edge_set(sharp_edges)
     fi_all = net.face[net.i]
     fj_all = net.face[net.j]
+    chart_faces = {cid: set(net.face[g].tolist()) for cid, g in loops.items()}
+    forbid_faces = {cid: set() for cid in loops}
+    if blocked:
+        va_all = net.vert[net.i]
+        vb_all = net.vert[net.next[net.i]]
+        for idx in range(len(net.i)):
+            u, v = int(va_all[idx]), int(vb_all[idx])
+            if ((u, v) if u <= v else (v, u)) in blocked:
+                fa, fb = int(fi_all[idx]), int(fj_all[idx])
+                ca, cb = int(chart[net.i[idx]]), int(chart[net.j[idx]])
+                forbid_faces[ca].add(fb)
+                forbid_faces[cb].add(fa)
+
     seam = (chart[net.i] != chart[net.j]) & (net.kind[fi_all] == net.kind[fj_all]) & (~preserve[fi_all]) & (~preserve[fj_all])
     if max_dihedral_deg is not None and seam.any():
         unit_n, _ = _net_face_normals(net)
@@ -739,6 +965,8 @@ def develop_charts(
         p, q = int(chart[i]), int(chart[j])
         if p == q:
             continue
+        if forbid_faces[p] and not forbid_faces[p].isdisjoint(chart_faces[q]):
+            continue
         A, B = loops[p], loops[q]
         if len(A) > len(B) or (len(A) == len(B) and p > q):
             i, j, p, q, A, B = j, i, q, p, B, A
@@ -773,6 +1001,8 @@ def develop_charts(
         uv[A] = laid
         chart[A] = q
         loops[q] = np.r_[A, B]
+        chart_faces[q] |= chart_faces.pop(p)
+        forbid_faces[q] |= forbid_faces.pop(p)
         del loops[p]
     return dict(initial_charts=before, merged=before - len(loops), island_count=len(loops))
 
@@ -791,26 +1021,45 @@ def merge_charts_net(
     gutter_px=GUTTER,
 ):
     """Merge adjacent faces across smooth/coplanar creases into low-distortion tangent-projected
-    charts, honoring sharp_edges, uv_seams, net.kind groups, and preserve_faces (authored UVs).
+    charts, honoring sharp_edges, uv_seams, existing UV splits (when respect_uv_seams=True),
+    transitive seam barriers, net.kind groups, and preserve_faces (authored UVs).
     Optionally runs develop_charts() to hinge-unfold remaining developable seams."""
+    _validate_finite(net.xyz, 'net.xyz')
     n_faces = len(net.total)
     if not n_faces:
         return dict(initial_faces=0, island_count=0, chart_merges=0, develop_merges=0,
                     shared_edges=0, split_edges=0, raw_split_pct=0.0)
     preserve = np.zeros(n_faces, dtype=bool) if preserve_faces is None else np.asarray(preserve_faces, dtype=bool)
-    blocked = _edge_set(sharp_edges) | _edge_set(uv_seams)
-    unit_n, face_area = _net_face_normals(net)
+    if respect_uv_seams:
+        _validate_finite(net.uv, 'net.uv')
+    blocked_mut = set(_edge_set(sharp_edges) | _edge_set(uv_seams))
     joined_existing = net.joined() if respect_uv_seams and len(net.i) else None
+    if joined_existing is not None:
+        va_s = net.vert[net.i]
+        vb_s = net.vert[net.next[net.i]]
+        for idx in np.flatnonzero(~joined_existing):
+            u, v = int(va_s[idx]), int(vb_s[idx])
+            blocked_mut.add((u, v) if u <= v else (v, u))
+    blocked = frozenset(blocked_mut)
+    unit_n, face_area = _net_face_normals(net)
 
     cos_angle = math.cos(math.radians(float(angle_deg))) - 1e-9
     cos_cone = math.cos(math.radians(min(float(max_cone_deg), 84.0)))
 
+    forbid_faces = [set() for _ in range(n_faces)]
     candidates = []
     if len(net.i):
         fi_all = net.face[net.i]
         fj_all = net.face[net.j]
         va_all = net.vert[net.i]
         vb_all = net.vert[net.next[net.i]]
+        if blocked:
+            for idx in range(len(net.i)):
+                u, v = int(va_all[idx]), int(vb_all[idx])
+                if ((u, v) if u <= v else (v, u)) in blocked:
+                    f1, f2 = int(fi_all[idx]), int(fj_all[idx])
+                    forbid_faces[f1].add(f2)
+                    forbid_faces[f2].add(f1)
         dots = np.clip(np.einsum('ij,ij->i', unit_n[fi_all], unit_n[fj_all]), -1.0, 1.0)
         valid = (net.kind[fi_all] == net.kind[fj_all]) & (~preserve[fi_all]) & (~preserve[fj_all]) & (dots >= cos_angle)
         if joined_existing is not None:
@@ -830,6 +1079,7 @@ def merge_charts_net(
     n_min = unit_n.copy()
     n_max = unit_n.copy()
     members = [[f] for f in range(n_faces)]
+    member_sets = [{f} for f in range(n_faces)]
 
     def find(x):
         while parent[x] != x:
@@ -844,6 +1094,8 @@ def merge_charts_net(
             continue
         if len(members[ra]) < len(members[rb]) or (len(members[ra]) == len(members[rb]) and ra > rb):
             ra, rb = rb, ra
+        if forbid_faces[ra] and not forbid_faces[ra].isdisjoint(member_sets[rb]):
+            continue
         cand_sum = sum_n[ra] + sum_n[rb]
         clen = float(np.linalg.norm(cand_sum))
         if clen < 1e-12:
@@ -862,6 +1114,10 @@ def merge_charts_net(
         n_max[ra] = hi
         members[ra].extend(members[rb])
         members[rb] = []
+        member_sets[ra] |= member_sets[rb]
+        member_sets[rb].clear()
+        forbid_faces[ra] |= forbid_faces[rb]
+        forbid_faces[rb].clear()
         chart_merges += 1
 
     face_tris = [[] for _ in range(n_faces)]
@@ -968,6 +1224,7 @@ def merge_charts(
     """Build a Net from 3D (xyz, faces) and run smooth/developable chart merging.
     Returns dict(uv, chart_ids, net, stats)."""
     xyz_arr = np.asarray(xyz, dtype=np.float64)
+    _validate_finite(xyz_arr, 'xyz')
     if isinstance(faces, np.ndarray) and faces.ndim == 2:
         total = np.full(len(faces), faces.shape[1], dtype=np.int64)
         vert = faces.astype(np.int64).ravel()
@@ -979,6 +1236,7 @@ def merge_charts(
     net = Net(total, vert, xyz_arr, init_uv, kind=kind)
     if existing_uv is not None:
         net.uv = _normalize_uv_input(existing_uv, net)
+        _validate_finite(net.uv, 'existing_uv')
     stats = merge_charts_net(
         net,
         angle_deg=angle_deg,
@@ -1202,8 +1460,11 @@ def pack_rectangles(boxes, size, allow_rotate=None, free_rects=None, min_rem=1):
 
 
 def measure_uv_layout(net, tex_size=FULL, scale_by_kind=None, verify_raster=False):
-    """Measure UV chart telemetry on net: island_count, raw_split_pct, occupancy_pct,
-    overlap_count, min_gutter_px, border_margin_px, and uniform texel density stats."""
+    """Measure UV chart telemetry on net after float32 quantization: island_count, raw_split_pct,
+    occupancy_pct, overlap_count (bbox + intra-island triangle folds), tri_overlap_count,
+    min_gutter_px, border_margin_px, and uniform texel density stats."""
+    _validate_finite(net.xyz, 'net.xyz')
+    _validate_finite(net.uv, 'net.uv')
     n_faces = len(net.total)
     if not n_faces:
         return dict(
@@ -1213,11 +1474,16 @@ def measure_uv_layout(net, tex_size=FULL, scale_by_kind=None, verify_raster=Fals
             raw_split_pct=0.0,
             occupancy_pct=0.0,
             overlap_count=0,
+            bbox_overlap_count=0,
+            intra_overlap_count=0,
+            inter_tri_overlap_count=0,
+            tri_overlap_count=0,
             min_gutter_px=None,
             border_margin_px=None,
             texel_density_px_per_unit=0.0,
             texel_density_ratio_max_min=1.0,
         )
+    uv_f32 = net.uv.astype(np.float32).astype(np.float64)
     island = net.islands()
     keys, inv = np.unique(island, return_inverse=True)
     n_islands = len(keys)
@@ -1228,18 +1494,19 @@ def measure_uv_layout(net, tex_size=FULL, scale_by_kind=None, verify_raster=Fals
     loop_isl = inv[net.face]
     lo = np.full((n_islands, 2), np.inf, dtype=np.float64)
     hi = np.full((n_islands, 2), -np.inf, dtype=np.float64)
-    np.minimum.at(lo, loop_isl, net.uv)
-    np.maximum.at(hi, loop_isl, net.uv)
+    np.minimum.at(lo, loop_isl, uv_f32)
+    np.maximum.at(hi, loop_isl, uv_f32)
     px_lo = lo * float(tex_size)
     px_hi = hi * float(tex_size)
 
-    # Exact sweep-line pairwise bbox separation in pixels (L-infinity / Chebyshev distance).
+    # Exact sweep-line pairwise bbox separation in pixels on float32-quantized UVs.
     order = np.argsort(px_lo[:, 0], kind='stable')
     x0 = px_lo[:, 0]
     y0 = px_lo[:, 1]
     x1 = px_hi[:, 0]
     y1 = px_hi[:, 1]
-    overlap_count = 0
+    bbox_overlap_count = 0
+    overlap_pairs = []
     best_gap = float('inf')
     for idx_a in range(n_islands):
         a = int(order[idx_a])
@@ -1252,14 +1519,29 @@ def measure_uv_layout(net, tex_size=FULL, scale_by_kind=None, verify_raster=Fals
             dy = max(float(y0[b]) - ay1, ay0 - float(y1[b]))
             sep = dx if dx >= dy else dy
             if sep < 0.0:
-                overlap_count += 1
+                bbox_overlap_count += 1
+                overlap_pairs.append((a, b))
             if sep < best_gap:
                 best_gap = sep
 
-    min_gutter_px = None if n_islands < 2 else round(float(best_gap), 4)
-    border_margin_px = round(float(min(px_lo.min(), float(tex_size) - px_hi.max())), 4)
+    min_gutter_px = None if n_islands < 2 else float(best_gap)
+    border_margin_px = float(min(px_lo.min(), float(tex_size) - px_hi.max()))
 
-    tri_uv = net.uv[net.tri]
+    tri_uv = uv_f32[net.tri]
+    tri_isl = inv[net.face[net.tri[:, 0]]] if len(net.tri) else np.zeros(0, dtype=np.int64)
+    isl_tri_groups = {int(tri_isl[g[0]]): g for g in _groups(tri_isl)} if len(tri_isl) else {}
+    intra_overlap_count = 0
+    for g in isl_tri_groups.values():
+        if len(g) > 1:
+            intra_overlap_count += _count_tri_overlaps(tri_uv[g], eps=1e-9)
+    inter_tri_overlap_count = 0
+    for a, b in overlap_pairs:
+        ga, gb = isl_tri_groups.get(a), isl_tri_groups.get(b)
+        if ga is not None and gb is not None:
+            inter_tri_overlap_count += _count_inter_tri_overlaps(tri_uv[ga], tri_uv[gb], eps=1e-9)
+    tri_overlap_count = int(intra_overlap_count + inter_tri_overlap_count)
+    overlap_count = int(bbox_overlap_count + intra_overlap_count)
+
     e1 = tri_uv[:, 1] - tri_uv[:, 0]
     e2 = tri_uv[:, 2] - tri_uv[:, 0]
     uv_tri_area = np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) * 0.5
@@ -1267,7 +1549,6 @@ def measure_uv_layout(net, tex_size=FULL, scale_by_kind=None, verify_raster=Fals
 
     p = net.xyz[net.vert[net.tri]]
     world_area = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1) * 0.5
-    tri_isl = inv[net.face[net.tri[:, 0]]]
     mass = np.bincount(tri_isl, weights=world_area, minlength=n_islands)
     ink = np.bincount(tri_isl, weights=uv_tri_area, minlength=n_islands)
     scales = scale_by_kind or {}
@@ -1288,7 +1569,11 @@ def measure_uv_layout(net, tex_size=FULL, scale_by_kind=None, verify_raster=Fals
         split_edges=int(split_edges),
         raw_split_pct=round(float(raw_split_pct), 4),
         occupancy_pct=round(float(occupancy_pct), 4),
-        overlap_count=int(overlap_count),
+        overlap_count=overlap_count,
+        bbox_overlap_count=int(bbox_overlap_count),
+        intra_overlap_count=int(intra_overlap_count),
+        inter_tri_overlap_count=int(inter_tri_overlap_count),
+        tri_overlap_count=tri_overlap_count,
         min_gutter_px=min_gutter_px,
         border_margin_px=border_margin_px,
         texel_density_px_per_unit=round(td_med, 4),
@@ -1314,10 +1599,13 @@ def pack_net(
     reserve_strip=False,
     binary_steps=20,
     verify_raster=False,
+    allow_invalid_authored=False,
 ):
     """Pack all UV islands of net into [0, 1] x [0, 1] with uniform physical texel density,
-    multi-angle minimum-bbox orientation, strict pixel gutters, and authored_uv pass-through/lock.
-    Returns (strip_spot, telemetry)."""
+    multi-angle minimum-bbox orientation, strict post-float32 pixel gutters, and authored_uv
+    pass-through/lock validation. Returns (strip_spot, telemetry)."""
+    _validate_finite(net.xyz, 'net.xyz')
+    _validate_finite(net.uv, 'net.uv')
     tex_size = int(tex_size)
     gutter_px = int(gutter_px)
     if tex_size <= 0 or gutter_px < 0:
@@ -1326,7 +1614,12 @@ def pack_net(
     if not n_faces:
         return None, measure_uv_layout(net, tex_size=tex_size, scale_by_kind=scale_by_kind, verify_raster=verify_raster)
 
-    authored = np.zeros(n_faces, dtype=bool) if authored_faces is None else np.asarray(authored_faces, dtype=bool)
+    if authored_faces is None:
+        authored = np.zeros(n_faces, dtype=bool)
+    else:
+        authored = np.asarray(authored_faces, dtype=bool)
+        if authored.ndim != 1 or len(authored) != n_faces:
+            raise ValueError(f'authored_faces length {len(authored)} != face count {n_faces}')
     if authored_mode not in ('pack', 'lock', 'passthrough'):
         raise ValueError(f'unknown authored_mode {authored_mode!r}')
 
@@ -1335,6 +1628,16 @@ def pack_net(
             raise ValueError('authored passthrough UVs must be finite and within [0, 1]')
         net.uv = net.uv.astype(np.float32).astype(np.float64)
         tel = measure_uv_layout(net, tex_size=tex_size, scale_by_kind=scale_by_kind, verify_raster=verify_raster)
+        if not allow_invalid_authored:
+            if tel['overlap_count'] > 0 or tel['tri_overlap_count'] > 0:
+                raise ValueError(
+                    f'authored passthrough UVs contain overlaps (overlap_count={tel["overlap_count"]}, '
+                    f'tri_overlap_count={tel["tri_overlap_count"]})'
+                )
+            if tel['min_gutter_px'] is not None and tel['min_gutter_px'] < float(gutter_px):
+                raise ValueError(
+                    f'authored passthrough UV gutter {tel["min_gutter_px"]:.6f} px < required {gutter_px} px after float32 quantization'
+                )
         tel['px_per_unit'] = tel['texel_density_px_per_unit']
         return None, tel
 
@@ -1352,6 +1655,15 @@ def pack_net(
     is_authored = np.zeros(n_islands, dtype=bool)
     np.logical_or.at(is_authored, inv, authored)
     locked_isl = is_authored if authored_mode in ('lock', 'passthrough') else np.zeros(n_islands, dtype=bool)
+
+    # Reject folded/self-overlapping authored islands upfront unless explicitly allowed.
+    if is_authored.any() and not allow_invalid_authored and len(net.tri):
+        tri_isl_pre = inv[net.face[net.tri[:, 0]]]
+        uv_pre_f32 = net.uv.astype(np.float32).astype(np.float64)
+        for k in np.flatnonzero(is_authored):
+            sel = tri_isl_pre == k
+            if int(sel.sum()) > 1 and _count_tri_overlaps(uv_pre_f32[net.tri[sel]], eps=1e-9) > 0:
+                raise ValueError(f'authored UV island {int(keys[k])} has self-overlapping or folded triangles')
 
     # Flip negative-area non-authored islands so all packed charts have positive orientation.
     isl_signed = np.bincount(inv, weights=net.areas(), minlength=n_islands)
@@ -1388,18 +1700,35 @@ def pack_net(
         locked_loops = locked_isl[loop_isl]
         if not (np.isfinite(net.uv[locked_loops]).all() and net.uv[locked_loops].min() >= 0.0 and net.uv[locked_loops].max() <= 1.0):
             raise ValueError('locked authored UVs must be finite and within [0, 1]')
+        # Quantize locked UVs to float32 before obstacle subtraction and pairwise gutter validation.
+        net.uv[locked_loops] = net.uv[locked_loops].astype(np.float32).astype(np.float64)
+        locked_ids = np.flatnonzero(locked_isl)
+        locked_boxes = []
         free_rects = [(0, 0, pack_size, pack_size)]
         half_g = gutter_px * 0.5 + GUTTER_GUARD_PX
-        for k in np.flatnonzero(locked_isl):
+        for k in locked_ids:
             pts = net.uv[loop_isl == k]
-            u0, v0 = pts.min(axis=0) * tex_size
-            u1, v1 = pts.max(axis=0) * tex_size
+            u0, v0 = pts.min(axis=0) * float(tex_size)
+            u1, v1 = pts.max(axis=0) * float(tex_size)
+            locked_boxes.append((float(u0), float(v0), float(u1), float(v1)))
             ox0 = max(0, int(math.floor(u0 - half_g)) - pad_extra)
             oy0 = max(0, int(math.floor(v0 - half_g)) - pad_extra)
             ox1 = min(pack_size, int(math.ceil(u1 + half_g)) - pad_extra)
             oy1 = min(pack_size, int(math.ceil(v1 + half_g)) - pad_extra)
             if ox1 > ox0 and oy1 > oy0:
                 free_rects = _subtract_rect(free_rects, (ox0, oy0, ox1 - ox0, oy1 - oy0), min_dim=max(1, gutter_px))
+        if not allow_invalid_authored and len(locked_boxes) >= 2:
+            for a_idx in range(len(locked_boxes)):
+                ax0, ay0, ax1, ay1 = locked_boxes[a_idx]
+                for b_idx in range(a_idx + 1, len(locked_boxes)):
+                    bx0, by0, bx1, by1 = locked_boxes[b_idx]
+                    sep = max(bx0 - ax1, ax0 - bx1, by0 - ay1, ay0 - by1)
+                    if sep < 0.0:
+                        raise ValueError(f'locked authored UV islands overlap (sep={sep:.6f} px)')
+                    if sep < float(gutter_px):
+                        raise ValueError(
+                            f'locked authored UV gutter {sep:.6f} px < required {gutter_px} px after float32 quantization'
+                        )
 
     if not len(pack_ids) and not reserve_strip:
         net.uv = net.uv.astype(np.float32).astype(np.float64)
@@ -1407,7 +1736,7 @@ def pack_net(
         tel['px_per_unit'] = tel['texel_density_px_per_unit']
         return None, tel
 
-    est_area = max(float((mass[pack_mask] * (weights[pack_mask] ** 2)).sum()), 1e-12)
+    est_area = max(float((mass[pack_mask] * (weights[pack_mask] ** 2)).sum()), 1e-12) if len(pack_ids) else 1.0
     free_area = float(pack_size * pack_size) if free_rects is None else float(sum(w * h for _, _, w, h in free_rects))
     est_px = math.sqrt(0.75 * max(free_area, 1.0) / est_area)
     local_uv, all_spans, _ = orient_islands(
@@ -1452,20 +1781,26 @@ def pack_net(
         placed = pack_rectangles(boxes, pack_size, allow_rotate=rot_all, free_rects=free_rects, min_rem=max(1, gutter_px))
         return placed, boxes
 
-    for _ in range(int(binary_steps)):
-        mid = 0.5 * (lo + hi)
-        placed, boxes = try_scale(mid)
-        if placed is not None:
-            lo = mid
-            best_placed, best_boxes, best_scale = placed, boxes, mid
-        else:
-            hi = mid
-
-    if best_placed is None:
-        placed, boxes = try_scale(lo * 0.5)
+    if not len(pack_spans) and reserve_strip:
+        placed, boxes = try_scale(1.0)
         if placed is None:
-            raise ValueError('islands and gutters do not fit in atlas')
-        best_placed, best_boxes, best_scale = placed, boxes, lo * 0.5
+            raise ValueError('fastener strip does not fit around locked authored UVs')
+        best_placed, best_boxes, best_scale = placed, boxes, 1.0
+    else:
+        for _ in range(int(binary_steps)):
+            mid = 0.5 * (lo + hi)
+            placed, boxes = try_scale(mid)
+            if placed is not None:
+                lo = mid
+                best_placed, best_boxes, best_scale = placed, boxes, mid
+            else:
+                hi = mid
+
+        if best_placed is None:
+            placed, boxes = try_scale(lo * 0.5)
+            if placed is None:
+                raise ValueError('islands and gutters do not fit in atlas')
+            best_placed, best_boxes, best_scale = placed, boxes, lo * 0.5
 
     spot = None
     if reserve_strip:
@@ -1504,6 +1839,16 @@ def pack_net(
     if not (np.isfinite(net.uv).all() and net.uv.min() >= 0.0 and net.uv.max() <= 1.0):
         raise ValueError('packed UVs out of [0, 1] bounds')
     tel = measure_uv_layout(net, tex_size=tex_size, scale_by_kind=scale_by_kind, verify_raster=verify_raster)
+    if not allow_invalid_authored:
+        if tel['overlap_count'] > 0 or tel['tri_overlap_count'] > 0:
+            raise ValueError(
+                f'packed UV layout has overlaps after float32 quantization '
+                f'(overlap_count={tel["overlap_count"]}, tri_overlap_count={tel["tri_overlap_count"]})'
+            )
+        if tel['min_gutter_px'] is not None and tel['min_gutter_px'] < float(gutter_px):
+            raise ValueError(
+                f'packed UV gutter {tel["min_gutter_px"]:.6f} px < required {gutter_px} px after float32 quantization'
+            )
     tel['px_per_unit'] = round(float(best_scale), 4)
     return spot, tel
 
@@ -1529,10 +1874,12 @@ def pack_uv_charts(
     develop_merges=True,
     develop_angle_deg=None,
     verify_raster=False,
+    allow_invalid_authored=False,
 ):
     """Standalone pure-NumPy pipeline: chart-merge + uniform multi-angle rect packer + authored_uv hook.
     Works cleanly outside Blender for CPU preflights and Phase 1 procedural ship builds."""
     xyz_arr = np.asarray(xyz, dtype=np.float64)
+    _validate_finite(xyz_arr, 'xyz')
     if isinstance(faces, np.ndarray) and faces.ndim == 2:
         total = np.full(len(faces), faces.shape[1], dtype=np.int64)
         vert = faces.astype(np.int64).ravel()
@@ -1547,8 +1894,13 @@ def pack_uv_charts(
         net.uv = _normalize_uv_input(authored_uv, net)
         if authored_faces is None:
             preserve_mask = np.ones(n_faces, dtype=bool) if (preserve_authored_uv or authored_mode in ('passthrough', 'lock', 'pack')) else np.zeros(n_faces, dtype=bool)
+            _validate_finite(net.uv, 'authored_uv')
         else:
             preserve_mask = np.asarray(authored_faces, dtype=bool)
+            if preserve_mask.ndim != 1 or len(preserve_mask) != n_faces:
+                raise ValueError(f'authored_faces length {len(preserve_mask)} != face count {n_faces}')
+            if preserve_mask.any():
+                _validate_finite(net.uv[preserve_mask[net.face]], 'authored_uv')
     else:
         preserve_mask = np.zeros(n_faces, dtype=bool)
 
@@ -1579,7 +1931,7 @@ def pack_uv_charts(
             raw_split_pct=round(100.0 * split_edges / max(1, shared_edges), 4),
         )
 
-    eff_mode = 'passthrough' if (preserve_authored_uv and authored_uv is not None and authored_faces is None and authored_mode == 'passthrough') else authored_mode
+    eff_mode = 'pack' if not preserve_mask.any() else authored_mode
     _, telemetry = pack_net(
         net,
         tex_size=tex_size,
@@ -1587,10 +1939,11 @@ def pack_uv_charts(
         border_px=border_px,
         scale_by_kind=tag_weights,
         angle_step_deg=angle_step_deg,
-        authored_faces=preserve_mask if preserve_mask.any() else None,
+        authored_faces=preserve_mask,
         authored_mode=eff_mode,
         reserve_strip=False,
         verify_raster=verify_raster,
+        allow_invalid_authored=allow_invalid_authored,
     )
     return dict(
         uv=net.uv.astype(np.float32),
@@ -1955,7 +2308,19 @@ def _resolve_authored_uv(objs, authored_uv):
     return (combined if combined.any() else None), mode
 
 
-def _atlas(objs, res, masks, length, strip, *, packer='v2', authored_uv=None, angle_deg=DEFAULT_CHART_ANGLE, gutter_px=GUTTER):
+def _atlas(
+    objs,
+    res,
+    masks,
+    length,
+    strip,
+    *,
+    packer='v2',
+    authored_uv=None,
+    angle_deg=DEFAULT_CHART_ANGLE,
+    gutter_px=GUTTER,
+    allow_invalid_authored=False,
+):
     """Steps 2 to 5 for one atlas; returns its line of the report."""
     if callable(authored_uv):
         return authored_uv(objs, res, masks, length, strip)
@@ -1968,10 +2333,19 @@ def _atlas(objs, res, masks, length, strip, *, packer='v2', authored_uv=None, an
     objs = _meshes(objs)
     if not objs:
         return dict(faces=0)
-    studs = _studs(objs, length) if strip else []
-    counts = _fold_studs(studs, length)
     kinds = {o.name: masks[o.name].astype(np.int64) for o in objs}
-    authored_mask, authored_mode = _resolve_authored_uv(objs, authored_uv)
+    pre_authored_mask, authored_mode = _resolve_authored_uv(objs, authored_uv)
+    full_passthrough = bool(pre_authored_mask is not None and pre_authored_mask.all() and authored_mode == 'passthrough')
+
+    if full_passthrough:
+        # Full passthrough leaves every face (including fastener geometry) on its authored UVs.
+        studs = []
+        counts = {s: 0 for s in SHAPES}
+        authored_mask = pre_authored_mask
+    else:
+        studs = _studs(objs, length) if strip else []
+        counts = _fold_studs(studs, length)
+        authored_mask, authored_mode = _resolve_authored_uv(objs, authored_uv)
 
     if packer == 'legacy' and authored_mask is None:
         # Legacy Blender smart_project + pack_islands path kept opt-in for A/B comparison.
@@ -1999,37 +2373,57 @@ def _atlas(objs, res, masks, length, strip, *, packer='v2', authored_uv=None, an
     else:
         net, home = _net(objs, kinds)
         seams = _blender_seams(objs)
-        if authored_mask is not None and authored_mask.all() and authored_mode == 'passthrough':
-            spot, tel = pack_net(net, tex_size=res, gutter_px=gutter_px, scale_by_kind={1: BREAK_SCALE},
-                                 authored_faces=authored_mask, authored_mode='passthrough', reserve_strip=False)
+        if full_passthrough:
+            spot, tel = pack_net(
+                net,
+                tex_size=res,
+                gutter_px=gutter_px,
+                scale_by_kind={1: BREAK_SCALE},
+                authored_faces=authored_mask,
+                authored_mode='passthrough',
+                reserve_strip=False,
+                allow_invalid_authored=allow_invalid_authored,
+            )
             made = dict(folds=0, slivers=0, merged=0, islands=tel['island_count'])
             method = 'authored_passthrough'
         else:
-            mstats = merge_charts_net(
-                net,
-                angle_deg=angle_deg,
-                sharp_edges=seams,
-                preserve_faces=authored_mask,
-                develop_merges=True,
-                develop_angle_deg=95.0,
-                tex_size=res,
-                gutter_px=gutter_px,
-            )
+            if authored_mask is not None and authored_mask.all():
+                mstats = dict(chart_merges=0, develop_merges=0, island_count=int(len(np.unique(net.islands()))))
+            else:
+                mstats = merge_charts_net(
+                    net,
+                    angle_deg=angle_deg,
+                    sharp_edges=seams,
+                    preserve_faces=authored_mask,
+                    develop_merges=True,
+                    develop_angle_deg=95.0,
+                    tex_size=res,
+                    gutter_px=gutter_px,
+                )
             # Run sliver unfolding for any remaining sub-SLIVER faces when non-authored faces exist.
             sliver_stats = dict(slivers=0, merged=0, islands=mstats['island_count'])
             if authored_mask is None:
                 spot0, _ = pack_net(net, tex_size=res, gutter_px=gutter_px, scale_by_kind={1: BREAK_SCALE},
-                                    reserve_strip=bool(studs), binary_steps=14)
-                sliver_stats = merge_slivers(net, res, {1: BREAK_SCALE})
+                                    reserve_strip=bool(studs), binary_steps=14,
+                                    allow_invalid_authored=allow_invalid_authored)
+                sliver_stats = merge_slivers(net, res, {1: BREAK_SCALE}, sharp_edges=seams)
                 if sliver_stats['merged']:
                     spot, tel = pack_net(net, tex_size=res, gutter_px=gutter_px, scale_by_kind={1: BREAK_SCALE},
-                                         reserve_strip=bool(studs))
+                                         reserve_strip=bool(studs), allow_invalid_authored=allow_invalid_authored)
                 else:
                     spot = spot0
                     tel = measure_uv_layout(net, tex_size=res, scale_by_kind={1: BREAK_SCALE})
             else:
-                spot, tel = pack_net(net, tex_size=res, gutter_px=gutter_px, scale_by_kind={1: BREAK_SCALE},
-                                     authored_faces=authored_mask, authored_mode=authored_mode, reserve_strip=bool(studs))
+                spot, tel = pack_net(
+                    net,
+                    tex_size=res,
+                    gutter_px=gutter_px,
+                    scale_by_kind={1: BREAK_SCALE},
+                    authored_faces=authored_mask,
+                    authored_mode=authored_mode,
+                    reserve_strip=bool(studs),
+                    allow_invalid_authored=allow_invalid_authored,
+                )
             _store(net, home, kinds)
             if studs and spot is not None:
                 _write_studs(studs, strip_cells(res, *spot[:2]), res)
