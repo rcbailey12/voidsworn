@@ -19,7 +19,8 @@ Status per ship, most work first:
   PICTURES  only review pictures are stale (render, framing, concept camera, contact sheet): GLB and maps unchanged
   CHECKS    only a check step's file changed: the saved bake is the same model; re-run the checks if wanted
   CURRENT   nothing that feeds it changed
-  DO_NOT_BAKE locked anchor in tools/colab/anchor_pins.json (frozen_do_not_bake or graft_do_not_bake): never rebake
+  DO_NOT_BAKE locked anchor in tools/colab/anchor_pins.json (frozen_do_not_bake or graft_do_not_bake /
+              "graft, do not bake"): never rebake; graft-only anchors are also broken out in summary/JSON output
 --prove rebuilds a REBAKE ship at both pins (bake_sheet, then export7) and compares the exports. A difference proves
 the rebake. A match flips it to CURRENT only at the production bake size and samples (--prove-res, --prove-samples);
 the default 512 px / 4 sample proxy can hide map changes, so a proxy match only narrows the follow-up. Needs BLENDER
@@ -132,8 +133,18 @@ LOOK = "godot/render/look.gd"
 PAINT_COLORS = SHARED + "/paint_colors.py"
 LIFT_ROW = r'"%s":\s*\{[^}]*"lift":\s*([0-9.]+)'  # as battle_lift in PAINT_COLORS spells it
 ANCHOR_PINS = "tools/colab/anchor_pins.json"
-DO_NOT_BAKE_POLICIES = frozenset(("frozen_do_not_bake", "graft_do_not_bake"))
+GRAFT_DO_NOT_BAKE_POLICIES = frozenset(("graft_do_not_bake", "graft, do not bake"))
+FROZEN_DO_NOT_BAKE_POLICIES = frozenset(("frozen_do_not_bake", "frozen, do not bake"))
+DO_NOT_BAKE_POLICIES = FROZEN_DO_NOT_BAKE_POLICIES | GRAFT_DO_NOT_BAKE_POLICIES
+SHARD_MANIFEST_NAMES = frozenset(("manifest.json", "pack.json", "shard_pack_manifest.json"))
+SHARD_MANIFEST_SUFFIX = "shard_pack_manifest.json"
 RANK = ("DO_NOT_BAKE", "CURRENT", "CHECKS", "PICTURES", "REBAKE")
+
+
+def _norm_policy(policy):
+    if not isinstance(policy, str):
+        return ""
+    return re.sub(r"\s+", " ", policy.strip().lower())
 
 
 def load_anchor_pins(rev=None):
@@ -154,21 +165,60 @@ def load_anchor_pins(rev=None):
     return data
 
 
-def do_not_bake_reason(name, rev=None):
-    """Return lock reason when name (runner name or ship code) has a DO_NOT_BAKE policy, else None."""
+def anchor_policy(name, rev=None):
+    """Return normalized anchor policy metadata for name (runner name or ship code), else None."""
     data = load_anchor_pins(rev) if name else {}
-    policies = set(data.get("do_not_bake_policies", ())) | DO_NOT_BAKE_POLICIES
+    policies = {_norm_policy(p) for p in data.get("do_not_bake_policies", ())} | DO_NOT_BAKE_POLICIES
     for code, entry in data.get("anchors", {}).items():
         if not isinstance(entry, dict):
             continue
         ship_code, runner_name = entry.get("ship_code", code), entry.get("runner_name")
         if name in {code, ship_code, runner_name} - {None, ""}:
-            policy = entry.get("bake_policy")
-            if policy not in policies:
-                return None
-            label = f", {entry['pass_label']}" if entry.get("pass_label") else ""
-            return f"{ANCHOR_PINS}: {ship_code} ({runner_name or code}) bake_policy={policy}{label}"
+            raw_policy = entry.get("bake_policy") or ""
+            norm_pol = _norm_policy(raw_policy)
+            is_graft = norm_pol in GRAFT_DO_NOT_BAKE_POLICIES
+            is_frozen = norm_pol in FROZEN_DO_NOT_BAKE_POLICIES
+            is_dnb = norm_pol in policies
+            if is_graft:
+                canonical = "graft_do_not_bake"
+                state = "graft, do not bake"
+            elif is_frozen:
+                canonical = "frozen_do_not_bake"
+                state = "frozen, do not bake"
+            elif is_dnb:
+                canonical = norm_pol
+                state = "do_not_bake"
+            else:
+                canonical = norm_pol or None
+                state = None
+            return {
+                "code": code,
+                "ship_code": ship_code,
+                "runner_name": runner_name,
+                "bake_policy": raw_policy,
+                "canonical_policy": canonical,
+                "pass_label": entry.get("pass_label") or "",
+                "is_do_not_bake": is_dnb,
+                "is_graft_only": is_graft,
+                "anchor_state": state,
+            }
     return None
+
+
+def is_graft_do_not_bake(name, rev=None):
+    """True when name is an allowlisted graft-only anchor (graft_do_not_bake / 'graft, do not bake')."""
+    info = anchor_policy(name, rev)
+    return bool(info and info["is_graft_only"])
+
+
+def do_not_bake_reason(name, rev=None):
+    """Return lock reason when name (runner name or ship code) has a DO_NOT_BAKE policy, else None."""
+    info = anchor_policy(name, rev)
+    if not info or not info["is_do_not_bake"]:
+        return None
+    label = f", {info['pass_label']}" if info["pass_label"] else ""
+    tag = " [graft, do not bake]" if info["is_graft_only"] and "graft, do not bake" not in info["bake_policy"].lower() else ""
+    return f"{ANCHOR_PINS}: {info['ship_code']} ({info['runner_name'] or info['code']}) bake_policy={info['bake_policy']}{label}{tag}"
 
 
 def anchor_pin_mismatches(pins_data, manifest_data):
@@ -217,11 +267,140 @@ def tree(rev):
 
 
 @lru_cache(maxsize=None)
+def _show_bytes_cached(root_str, rev, path):
+    return subprocess.run(["git", "-C", root_str, "show", f"{rev}:{path}"], check=True,
+                          capture_output=True).stdout
+
+
+def show_bytes(rev, path):
+    if path not in tree(rev):
+        return None
+    return _show_bytes_cached(str(ROOT), rev, path)
+
+
+@lru_cache(maxsize=None)
 def show(rev, path):
     if path not in tree(rev):
         return None
     return subprocess.run(["git", "-C", str(ROOT), "show", f"{rev}:{path}"], check=True,
                           capture_output=True).stdout.decode("utf-8", "replace")
+
+
+def is_shard_manifest(path):
+    """True when path is a shard manifest (manifest.json, pack.json, or *shard_pack_manifest.json)."""
+    name = PurePosixPath(path).name
+    return (name in SHARD_MANIFEST_NAMES or name.endswith(SHARD_MANIFEST_SUFFIX)
+            or name.endswith(("_manifest.json", "_pack.json")))
+
+
+def is_shard_asset(path):
+    return path.endswith(".npz") or is_shard_manifest(path)
+
+
+def _manifest_shard_paths(rev, manifest_path):
+    """Resolve tracked .npz shard paths declared inside a shard manifest JSON at rev."""
+    text = show(rev, manifest_path)
+    if text is None:
+        return ()
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        return ()
+    if not isinstance(doc, dict):
+        return ()
+    have = tree(rev)
+    parent = PurePosixPath(manifest_path).parent.as_posix()
+    names = []
+    for key in ("shard_order",):
+        val = doc.get(key)
+        if isinstance(val, list):
+            names.extend(v for v in val if isinstance(v, str))
+    shards_val = doc.get("shards")
+    if isinstance(shards_val, list):
+        for item in shards_val:
+            if isinstance(item, str):
+                names.append(item)
+            elif isinstance(item, dict):
+                for fk in ("file", "path"):
+                    if isinstance(item.get(fk), str):
+                        names.append(item[fk])
+    files_val = doc.get("files")
+    if isinstance(files_val, list):
+        names.extend(v for v in files_val if isinstance(v, str))
+    elif isinstance(files_val, dict):
+        names.extend(k for k in files_val if isinstance(k, str))
+
+    out = set()
+    for rel in names:
+        cand = norm(f"{parent}/{rel}" if parent and parent != "." else rel)
+        if cand and cand in have and cand.endswith(".npz") and not excluded(cand):
+            out.add(cand)
+        else:
+            direct = norm(rel)
+            if direct and direct in have and direct.endswith(".npz") and not excluded(direct):
+                out.add(direct)
+    # If a manifest.json or pack.json sits in a dedicated shard folder without an explicit file list,
+    # include tracked .npz files directly inside that folder (never the shared ships/ root).
+    if not out and parent not in ("", ".", "tools/blender/build_sheets/ships", "tools/recipe/ships"):
+        if PurePosixPath(manifest_path).name in ("manifest.json", "pack.json"):
+            prefix = parent + "/"
+            for p in have:
+                if p.startswith(prefix) and p.endswith(".npz") and not excluded(p):
+                    out.add(p)
+    return tuple(sorted(out))
+
+
+def _sheet_shard_paths(rev, sheet_name, recipe_data=None):
+    """Tracked .npz shards and shard manifests colocated in this ship's build-sheet dir or shards/ folder."""
+    if not sheet_name:
+        return ()
+    have = tree(rev)
+    ships_root = "tools/blender/build_sheets/ships"
+    prefixes = [
+        f"{ships_root}/{sheet_name}/",
+        f"{ships_root}/{sheet_name}_shards/",
+        f"{ships_root}/shards/{sheet_name}/",
+    ]
+    if "/" in sheet_name:
+        sheet_dir = PurePosixPath(sheet_name).parent.as_posix()
+        if sheet_dir and sheet_dir != ".":
+            prefixes.append(f"{ships_root}/{sheet_dir}/")
+
+    found = set()
+    for p in have:
+        if excluded(p):
+            continue
+        if any(p.startswith(pref) for pref in prefixes) and is_shard_asset(p):
+            found.add(p)
+            continue
+        if PurePosixPath(p).parent.as_posix() == ships_root:
+            fname = PurePosixPath(p).name
+            if fname == f"{sheet_name}.npz" or (fname.startswith(sheet_name + "_") and is_shard_asset(p)):
+                found.add(p)
+
+    if isinstance(recipe_data, dict):
+        raw_refs = []
+        for rk in ("shards", "shard_dir", "shard_manifest", "pack_manifest", "pack"):
+            val = recipe_data.get(rk)
+            if isinstance(val, str) and val.strip():
+                raw_refs.append(val.strip())
+            elif isinstance(val, list):
+                raw_refs.extend(v.strip() for v in val if isinstance(v, str) and v.strip())
+        for ref in raw_refs:
+            for base in ("", ships_root):
+                c = norm(f"{base}/{ref}" if base else ref)
+                if not c:
+                    continue
+                if c in have and not excluded(c):
+                    found.add(c)
+                pref = c.rstrip("/") + "/"
+                for p in have:
+                    if p.startswith(pref) and is_shard_asset(p) and not excluded(p):
+                        found.add(p)
+
+    for mp in sorted(p for p in found if is_shard_manifest(p)):
+        found.update(_manifest_shard_paths(rev, mp))
+    return tuple(sorted(found))
 
 
 def changed(old, new):
@@ -551,6 +730,9 @@ def seeds(name, rev):
             files[c] = kind
     body = show(rev, sheet + ".py") or ""
     kits |= set(re.findall(r"^KIT\s*=\s*['\"](\w+)['\"]", body, re.M))
+    # Tracked .npz shards and shard manifests colocated with this ship's build sheet or shards/ folder.
+    for spath in _sheet_shard_paths(rev, s.get("sheet"), s):
+        files.setdefault(spath, "model")
     # other build sheets or cameras the sheet names (variants built on a base sheet, extra camera files)
     for word in set(re.findall(r"['\"]([A-Za-z]+_[A-Za-z0-9]+(?:_\w+)?)['\"]", body)):
         for c, kind in ((f"tools/blender/build_sheets/ships/{word}.py", "model"),
@@ -594,12 +776,34 @@ def feeds(name, rev, explain=None):
                     seen.add(ref)
                     via.setdefault(ref, path)
                     queue.append(ref)
+            elif is_shard_manifest(path) and not excluded(path):
+                for ref in _manifest_shard_paths(rev, path):
+                    if ref not in seen:
+                        seen.add(ref)
+                        via.setdefault(ref, path)
+                        queue.append(ref)
     for p in folder:  # Include faction assets while preserving any traced check or picture classification.
         if not p.startswith(SHARED + "/"):
             kind.setdefault(p, "model")
     if explain is not None:
         explain.update(via)
     return {p: k for p, k in kind.items() if p in start or not excluded(p)}
+
+
+def shard_files(name, rev, fed=None):
+    """Sorted list of tracked .npz shards and shard manifests feeding ship name at rev."""
+    mapping = feeds(name, rev) if fed is None else fed
+    return sorted(p for p, k in mapping.items() if k == "model" and is_shard_asset(p))
+
+
+def shard_digests(name, rev, fed=None):
+    """Return {repo_path: sha256_hex} over raw bytes of all tracked shard assets feeding name at rev."""
+    out = {}
+    for path in shard_files(name, rev, fed=fed):
+        raw = show_bytes(rev, path)
+        if raw is not None:
+            out[path] = hashlib.sha256(raw).hexdigest()
+    return out
 
 
 def why_chain(name, rev, path):
@@ -663,6 +867,11 @@ def judge(name, pin, target):
         if reviewed_kit_edit(name, pin, target, path):
             continue
         hits[next(k for k in ("model", "pictures", "check") if k in kinds)].append(path)
+    # Verify tracked .npz geometry shards and shard manifests by raw-byte SHA-256 digest.
+    old_shards, new_shards = shard_digests(name, pin, fed=a), shard_digests(name, target, fed=b)
+    for spath in sorted(set(old_shards) | set(new_shards)):
+        if old_shards.get(spath) != new_shards.get(spath) and spath not in hits["model"]:
+            hits["model"].append(spath)
     # The runner: each pin's own step list, then the functions behind it (run_steps env, contact sheet, VERSION).
     old, new = plan(name, pin), plan(name, target)
     for tag in ("model", "pictures", "check"):
@@ -893,7 +1102,18 @@ def main(argv=None):
             why = short(hits[status_kind(status)]) if status != "CURRENT" else ""
             if status == "REBAKE" and name in proving and name != "station":
                 status, why = prove(name, pin, target, Path(args.scratch), blender, args.prove_res, args.prove_samples)
-            rows.append(dict(run=label, ship=name, pin=pin, status=status, why=why, **hits))
+            pol = anchor_policy(name, target)
+            rows.append(dict(
+                run=label,
+                ship=name,
+                pin=pin,
+                status=status,
+                why=why,
+                anchor_state=pol["anchor_state"] if pol else None,
+                bake_policy=pol["bake_policy"] if pol else None,
+                graft_only=bool(pol and pol["is_graft_only"]),
+                **hits,
+            ))
     print(f"Judged against {target[:8]} ({args.pin})")
     print("| run | ship | baked at | status | why |")
     print("|---|---|---|---|---|")
@@ -905,6 +1125,9 @@ def main(argv=None):
     dnb = sorted({r["ship"] for r in rows if r["status"] == "DO_NOT_BAKE"})
     if dnb:
         print(f"DO_NOT_BAKE ({len(dnb)}): " + ",".join(dnb))
+    graft = sorted({r["ship"] for r in rows if r["graft_only"]})
+    if graft:
+        print(f"GRAFT_DO_NOT_BAKE ({len(graft)}): " + ",".join(graft))
     if args.json:
         Path(args.json).write_text(json.dumps(dict(pin=target, rows=rows), indent=1) + "\n", encoding="utf-8")
     return 0

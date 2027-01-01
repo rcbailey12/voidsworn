@@ -128,10 +128,13 @@ class StaleBakes(unittest.TestCase):
     def change(self, edits):
         """Commit edits on a branch from base, return the new sha, and reset to base afterwards."""
         self.git("checkout", "-q", "--detach", self.base)
-        for rel, text in edits.items():
+        for rel, content in edits.items():
             p = self.repo / rel
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text, encoding="utf-8", newline="\n")
+            if isinstance(content, (bytes, bytearray)):
+                p.write_bytes(bytes(content))
+            else:
+                p.write_text(content, encoding="utf-8", newline="\n")
         sha = self.commit("change")
         self.git("checkout", "-q", "--detach", self.base)
         return sha
@@ -643,6 +646,149 @@ class StaleBakes(unittest.TestCase):
             with patch.object(farm.runner, "select", return_value={"deathless_E15": "E15"}), \
                  self.assertRaisesRegex(ValueError, "DO_NOT_BAKE"):
                 farm.main(["--pilot", "--dry-run"])
+
+    def test_npz_shards_and_manifests_mark_non_anchored_ships_stale(self):
+        import stale_bakes
+        self.assertEqual(stale_bakes.ROOT, self.repo)
+        shard_dir = "tools/blender/build_sheets/ships/voidsworn_S1/shards"
+        shard_a = f"{shard_dir}/g000_p000_hull.npz"
+        shard_manifest = f"{shard_dir}/shard_pack_manifest.json"
+        pack_json = "tools/blender/build_sheets/ships/voidsworn_S1/pack.json"
+        sibling_npz = "tools/blender/build_sheets/ships/voidsworn_S1_extra.npz"
+        # Ensure sibling prefix boundary does not leak into another ship (S1 vs S10).
+        other_npz = "tools/blender/build_sheets/ships/voidsworn_S10_extra.npz"
+        base_shards = {
+            shard_a: b"PK\x03\x04npz_payload_v1",
+            shard_manifest: json.dumps({"schema": "voidsworn.shard_pack.manifest.v2", "shard_order": ["g000_p000_hull.npz"]}),
+            pack_json: json.dumps({"version": 1}),
+            sibling_npz: b"PK\x03\x04sibling_v1",
+            other_npz: b"PK\x03\x04other_ship_v1",
+        }
+        old = self.change(base_shards)
+        self.assertIn(shard_a, stale_bakes.shard_files("voidsworn_S1", old))
+        self.assertIn(shard_manifest, stale_bakes.shard_files("voidsworn_S1", old))
+        self.assertIn(pack_json, stale_bakes.shard_files("voidsworn_S1", old))
+        self.assertIn(sibling_npz, stale_bakes.shard_files("voidsworn_S1", old))
+        self.assertNotIn(other_npz, stale_bakes.shard_files("voidsworn_S1", old))
+        self.assertNotIn(shard_a, stale_bakes.shard_files("deathless_E11", old))
+
+        # Editing the binary .npz shard changes its SHA-256 digest and marks only voidsworn_S1 REBAKE.
+        edited_npz = self.change({**base_shards, shard_a: b"PK\x03\x04npz_payload_v2"})
+        d_old = stale_bakes.shard_digests("voidsworn_S1", old)
+        d_new = stale_bakes.shard_digests("voidsworn_S1", edited_npz)
+        self.assertEqual(d_old[shard_a], hashlib.sha256(b"PK\x03\x04npz_payload_v1").hexdigest())
+        self.assertEqual(d_new[shard_a], hashlib.sha256(b"PK\x03\x04npz_payload_v2").hexdigest())
+        status, hits = stale_bakes.judge("voidsworn_S1", old, edited_npz)
+        self.assertEqual(status, "REBAKE")
+        self.assertIn(shard_a, hits["model"])
+        self.assertEqual(stale_bakes.judge("deathless_E11", old, edited_npz)[0], "CURRENT")
+
+        # Editing colocated pack.json or shard_pack_manifest.json marks voidsworn_S1 REBAKE.
+        edited_pack = self.change({**base_shards, pack_json: json.dumps({"version": 2})})
+        status_p, hits_p = stale_bakes.judge("voidsworn_S1", old, edited_pack)
+        self.assertEqual(status_p, "REBAKE")
+        self.assertIn(pack_json, hits_p["model"])
+
+        # Editing an unrelated ship's shard (voidsworn_S10_extra.npz) keeps voidsworn_S1 CURRENT.
+        edited_other = self.change({**base_shards, other_npz: b"PK\x03\x04other_ship_v2"})
+        self.assertEqual(stale_bakes.judge("voidsworn_S1", old, edited_other)[0], "CURRENT")
+
+        # Editing a manifest-referenced .npz in a custom folder marks the ship REBAKE and traces via --why.
+        custom_manifest = "tools/blender/build_sheets/ships/custom_pack/manifest.json"
+        custom_npz = "tools/blender/build_sheets/ships/custom_pack/g000_p000_body.npz"
+        sheet_ref = FILES["tools/blender/build_sheets/ships/voidsworn_S1.py"] + "MANIFEST = 'custom_pack/manifest.json'\n"
+        c_old = self.change({
+            "tools/blender/build_sheets/ships/voidsworn_S1.py": sheet_ref,
+            custom_manifest: json.dumps({"shards": [{"file": "g000_p000_body.npz"}]}),
+            custom_npz: b"PK\x03\x04custom_v1",
+        })
+        c_new = self.change({
+            "tools/blender/build_sheets/ships/voidsworn_S1.py": sheet_ref,
+            custom_manifest: json.dumps({"shards": [{"file": "g000_p000_body.npz"}]}),
+            custom_npz: b"PK\x03\x04custom_v2",
+        })
+        st_c, hits_c = stale_bakes.judge("voidsworn_S1", c_old, c_new)
+        self.assertEqual(st_c, "REBAKE")
+        self.assertIn(custom_npz, hits_c["model"])
+        why_out = self.run_tool("--pin", c_new, "x", "--why", "voidsworn_S1", custom_npz)
+        self.assertIn(f"{custom_npz} <- {custom_manifest}", why_out)
+
+    def test_graft_do_not_bake_anchor_state_and_shard_protection(self):
+        import stale_bakes
+        rec = lambda s, f, c, cell: json.dumps(dict(ship=s, faction=f, game_code=c, sheet=s, cell=cell, hull="sheet_hull", bake="stack"))
+        pins_doc = json.loads((HERE / "anchor_pins.json").read_text(encoding="utf-8"))
+        # Add a synthetic anchor spelled with human-readable "graft, do not bake" alongside E15's "graft_do_not_bake".
+        pins_doc["anchors"]["V1_23"] = {
+            "ship_code": "V1_23",
+            "runner_name": "voidsworn_S1",
+            "faction": "sunward",
+            "pass_label": "Pass 12 graft allowlist",
+            "bake_policy": "graft, do not bake",
+            "files": {},
+        }
+        e15_shard = "tools/blender/build_sheets/ships/deathless_E15/shards/g000_p000_graft.npz"
+        s1_shard = "tools/blender/build_sheets/ships/voidsworn_S1/shards/g000_p000_graft.npz"
+        e11_shard = "tools/blender/build_sheets/ships/deathless_E11/shards/g000_p000_hull.npz"
+        base_files = {
+            stale_bakes.ANCHOR_PINS: json.dumps(pins_doc, indent=1),
+            "tools/blender/kits/eclipse/stack.py": "E = 1\n",
+            "tools/recipe/ships/deathless_E11.json": rec("deathless_E11", "eclipse", "E11_23", "E11"),
+            "tools/recipe/ships/deathless_E15.json": rec("deathless_E15", "eclipse", "E15", "E15"),
+            "tools/blender/build_sheets/ships/deathless_E15.py": "KIT = 'eclipse'\n",
+            "tools/recipe/ships/ithar_CD5.json": rec("ithar_CD5", "ithar", "I8_37", "CD5"),
+            "tools/blender/build_sheets/ships/ithar_CD5.py": "KIT = 'ithar'\n",
+            e15_shard: b"PK\x03\x04e15_v1",
+            s1_shard: b"PK\x03\x04s1_v1",
+            e11_shard: b"PK\x03\x04e11_v1",
+        }
+        old = self.change(base_files)
+        new = self.change({
+            **base_files,
+            e15_shard: b"PK\x03\x04e15_v2",
+            s1_shard: b"PK\x03\x04s1_v2",
+            e11_shard: b"PK\x03\x04e11_v2",
+        })
+
+        # Both "graft_do_not_bake" and "graft, do not bake" stay DO_NOT_BAKE even when their .npz shards change!
+        for ship in ("deathless_E15", "voidsworn_S1"):
+            self.assertTrue(stale_bakes.is_graft_do_not_bake(ship, new), ship)
+            pol = stale_bakes.anchor_policy(ship, new)
+            self.assertEqual(pol["canonical_policy"], "graft_do_not_bake")
+            self.assertEqual(pol["anchor_state"], "graft, do not bake")
+            status, hits = stale_bakes.judge(ship, old, new)
+            self.assertEqual((status, hits["model"]), ("DO_NOT_BAKE", []), ship)
+            self.assertIn("graft, do not bake", hits["policy"][0])
+
+        # Frozen anchor is DO_NOT_BAKE but NOT graft_only; unanchored sister ship E11 is REBAKE on shard change.
+        self.assertFalse(stale_bakes.is_graft_do_not_bake("ithar_CD5", new))
+        self.assertEqual(stale_bakes.anchor_policy("ithar_CD5", new)["anchor_state"], "frozen, do not bake")
+        st_e11, hits_e11 = stale_bakes.judge("deathless_E11", old, new)
+        self.assertEqual(st_e11, "REBAKE")
+        self.assertIn(e11_shard, hits_e11["model"])
+
+        # CLI summary & JSON report preserve DO_NOT_BAKE while cleanly distinguishing GRAFT_DO_NOT_BAKE.
+        json_out = Path(self.tmp.name) / "graft_report.json"
+        out = self.run_tool(
+            "--pin", new, "--json", str(json_out),
+            f"run@{old}=deathless_E15,voidsworn_S1,ithar_CD5,deathless_E11",
+        )
+        self.assertIn("REBAKE (1): deathless_E11", out)
+        self.assertIn("DO_NOT_BAKE (3): deathless_E15,ithar_CD5,voidsworn_S1", out)
+        self.assertIn("GRAFT_DO_NOT_BAKE (2): deathless_E15,voidsworn_S1", out)
+        report = json.loads(json_out.read_text(encoding="utf-8"))
+        by_ship = {r["ship"]: r for r in report["rows"]}
+        self.assertEqual(by_ship["deathless_E15"]["status"], "DO_NOT_BAKE")
+        self.assertTrue(by_ship["deathless_E15"]["graft_only"])
+        self.assertEqual(by_ship["deathless_E15"]["anchor_state"], "graft, do not bake")
+        self.assertEqual(by_ship["voidsworn_S1"]["status"], "DO_NOT_BAKE")
+        self.assertTrue(by_ship["voidsworn_S1"]["graft_only"])
+        self.assertEqual(by_ship["voidsworn_S1"]["anchor_state"], "graft, do not bake")
+        self.assertEqual(by_ship["ithar_CD5"]["status"], "DO_NOT_BAKE")
+        self.assertFalse(by_ship["ithar_CD5"]["graft_only"])
+        self.assertEqual(by_ship["ithar_CD5"]["anchor_state"], "frozen, do not bake")
+        self.assertEqual(by_ship["deathless_E11"]["status"], "REBAKE")
+        self.assertFalse(by_ship["deathless_E11"]["graft_only"])
+        self.assertIsNone(by_ship["deathless_E11"]["anchor_state"])
 
 
 if __name__ == "__main__":
