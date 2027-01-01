@@ -11,8 +11,11 @@ const KeyBindings := preload("res://ui/theme/key_bindings.gd")
 
 const IDLE_STATUS := "Click a key, then press its new key. Esc stays fixed."
 const SPACE_STATUS := " Space confirms a plan, or ends the ship when nothing is planned."
+const LISTEN_TEXT := "Press key..."
 const ROW_H := 44.0
 const BIND_BTN_W := 136.0
+const BIND_BTN_EXTRA_PAD := 8.0
+const BIND_BTN_SAMPLES := [LISTEN_TEXT, "Backspace", "PageDown", "PageUp"]
 const RESET_BTN_W := 76.0
 const BTN_H := 34.0
 const DRAWER_W := 1080.0
@@ -47,6 +50,7 @@ var _back_btn: Button = null
 var _listening: StringName = &""
 var _closing := false
 var _capture: Node = null
+var _bind_btn_w := 136
 
 
 class _InputCapture extends Node:
@@ -171,6 +175,7 @@ func _build() -> void:
 		col_b = _make_column()
 		cols.add_child(col_b)
 
+	_bind_btn_w = _calc_bind_btn_w()
 	_bind_buttons.clear()
 	_reset_buttons.clear()
 	for grp in KeyBindings.GROUPS:
@@ -267,7 +272,7 @@ func _make_row(action: StringName, text: String, hairline: bool) -> PanelContain
 	var bind_btn := Button.new()
 	bind_btn.name = "Bind_" + String(action)
 	bind_btn.set_meta("bind_action", String(action))
-	bind_btn.custom_minimum_size = Vector2(_s(BIND_BTN_W), _s(BTN_H))
+	bind_btn.custom_minimum_size = Vector2(_bind_btn_w, _s(BTN_H))
 	bind_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_style_bind_button(bind_btn, false)
 	Kit.wire_sound(bind_btn, "quiet")
@@ -324,15 +329,43 @@ func _set_status(msg: String, ember := false) -> void:
 		status_lbl.add_theme_color_override("font_color", T3.colour(&"act") if ember else GS.TEXT2)
 
 
+func _calc_bind_btn_w() -> int:
+	var f: Font = GS.num()
+	var fs: int = T3.px(17.0, k)
+	var max_text_w := 0.0
+	var labels: Array[String] = []
+	for sample in BIND_BTN_SAMPLES:
+		labels.append(str(sample))
+	for disp in KeyBindings.DISPLAY_NAMES.values():
+		labels.append(str(disp))
+	for row in KeyBindings.all_specs():
+		labels.append(KeyBindings.key_label(row[0]))
+	if f != null:
+		for text in labels:
+			max_text_w = maxf(max_text_w, f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
+	var normal_box: StyleBox = T3.art_box("t3_cmd_normal", k)
+	var active_box: StyleBox = T3.art_box("t3_cmd_active", k)
+	var normal_pad := normal_box.content_margin_left + normal_box.content_margin_right
+	var active_pad := active_box.content_margin_left + active_box.content_margin_right
+	var pad_x := maxf(normal_pad, active_pad) + float(_s(BIND_BTN_EXTRA_PAD))
+	return maxi(_s(BIND_BTN_W), int(ceilf(max_text_w + pad_x)))
+
+
+func bind_button_width() -> int:
+	return _bind_btn_w
+
+
 func _refresh_all() -> void:
+	_bind_btn_w = _calc_bind_btn_w()
 	for row in KeyBindings.all_specs():
 		var act: StringName = row[0]
 		var name := String(act)
 		var is_listen := (_listening == act)
 		var b := _bind_buttons.get(name) as Button
 		if b != null and is_instance_valid(b):
+			b.custom_minimum_size = Vector2(_bind_btn_w, _s(BTN_H))
 			_style_bind_button(b, is_listen)
-			b.text = "Press key..." if is_listen else KeyBindings.key_label(act)
+			b.text = LISTEN_TEXT if is_listen else KeyBindings.key_label(act)
 		var r := _reset_buttons.get(name) as Button
 		if r != null and is_instance_valid(r):
 			r.disabled = KeyBindings.is_action_default(act)

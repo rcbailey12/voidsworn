@@ -647,6 +647,20 @@ func _check_no_drawer_overlaps(drawer: Control, scale_name: String) -> void:
 	_check(row_count == 33 and row_overlap == 0 and font_floor_bad == 0,
 		"%s all %d keybinding rows have zero control overlaps and hold the 17 px floor (overlaps=%d font_bad=%d)" % [scale_name, row_count, row_overlap, font_floor_bad])
 
+	# Issue 5369: dynamic bind button width fits "Press key...", "Backspace" and "PageDown" plus button margins without clipping.
+	var sample_btn: Button = drawer.bind_button(&"vs_brace")
+	if sample_btn != null:
+		var bw: float = sample_btn.get_global_rect().size.x
+		var font_b: Font = sample_btn.get_theme_font("font")
+		var fs_b: int = sample_btn.get_theme_font_size("font_size")
+		var sb_b: StyleBox = sample_btn.get_theme_stylebox("normal")
+		var pad_b: float = (sb_b.content_margin_left + sb_b.content_margin_right) if sb_b != null else 0.0
+		var need_w := 0.0
+		for txt in ["Press key...", "Backspace", "PageDown"]:
+			need_w = maxf(need_w, font_b.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_b).x + pad_b)
+		_check(bw >= need_w and bw >= floor(KeyBindingsDrawer.BIND_BTN_W * float(drawer.get("k"))),
+			"%s bind button width %.1f fits Press key.../Backspace/PageDown (need %.1f)" % [scale_name, bw, need_w])
+
 
 func _check_title_drawer_and_layout() -> void:
 	KeyBindings.reset_all()
@@ -699,10 +713,13 @@ func _check_title_drawer_and_layout() -> void:
 func _check_interactive_rebind_flow(t: Title, m: MockMain, drawer: Control) -> void:
 	# 1. Start listening on Brace, press Esc -> cancels listening WITHOUT closing drawer or binding Esc.
 	var brace_btn: Button = drawer.bind_button(&"vs_brace")
+	var w_before_listen: float = brace_btn.get_global_rect().size.x
 	brace_btn.pressed.emit()
 	await _frames(2)
-	_check(drawer.is_listening() and drawer.listening_action() == &"vs_brace" and brace_btn.text == "Press key...",
-		"clicking Brace bind button enters listening mode")
+	var w_while_listen: float = brace_btn.get_global_rect().size.x
+	_check(drawer.is_listening() and drawer.listening_action() == &"vs_brace" and brace_btn.text == "Press key..."
+		and absf(w_while_listen - w_before_listen) <= 1.0,
+		"clicking Brace bind button enters listening mode with zero horizontal layout jump (%.1f -> %.1f)" % [w_before_listen, w_while_listen])
 	await _tap_key(KEY_ESCAPE)
 	_check(is_instance_valid(t.key_bindings_drawer) and not drawer.is_listening()
 		and KeyBindings.current_key(&"vs_brace") == KEY_B and brace_btn.text == "B"

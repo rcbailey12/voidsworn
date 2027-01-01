@@ -415,7 +415,7 @@ const SPECIAL_HITS := {"nova": ["torp", RAM_FORCE], "chain_boom": ["torp", RAM_F
 # The crit's frames are asked for at the contact, because its own beat comes 0.12 s later, while _hit_stop's gate is shut.
 # A ram is the hardest shove in REACT_IMPULSE, so it has its own row.
 # Issue 4748: a heavy shell's shake is a jolt that only comes with its stop, so a six-shell volley jolts once.
-const HIT_FEEL := {"ram": [6, 6, 0.018, 0.55], "ordnance": [4, 6, 0.012, 0.4], "heavy": [1, 3, 0.004, 0.24]}
+const HIT_FEEL := {"ram": [6, 6, 0.018, 0.55], "ordnance": [4, 6, 0.012, 0.4], "heavy": [2, 3, 0.004, 0.24]}
 const CRIT_SHAKE := 0.22   # issue 4748: a crit's own beat, CRIT_BEAT after the contact
 # A ram's second, lighter jolt: [seconds after the contact, shake, world units further down the ram's line]
 const RAM_FOLLOW := [0.1, 0.3, 14.0]

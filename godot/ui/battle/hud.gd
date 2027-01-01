@@ -64,6 +64,11 @@ const LEGEND_MIN := 100.0       # design px: four lines, the least to scroll in.
 # The battle log view keeps the newest 200 entries, the browser's own cap (ui3d.js log(): while el.childNodes.length > 200
 # remove the first). Only the view is capped: the rules' own log array keeps every entry for saves, the debrief and parity.
 const LOG_VIEW_MAX := 200
+# Issue 5369 (Cold QA #6 / Tech #7): soft dark halo behind ledger's board-floating right-deck labels
+# ("ROUND N", "N / M to act", "Turn", "Fire", "Brace", "Command") so text holds > 4.5:1 over bright clouds.
+const DECK_WORD_HALO_ROLES := ["deck_round", "deck_count", "deck_word"]
+const DECK_WORD_HALO_A := 0.80
+const DECK_WORD_HALO_SHADOW_A := 0.42
 
 var font: Font                      # sentences: Barlow Regular (the orders sheet, R176)
 var font_semi: Font                 # buttons, short labels: Barlow Medium
@@ -403,6 +408,10 @@ var legend_open := false
 var _legend := {}                   # {title, desc, rows: [[name, colour, effect]]}
 
 var ledger                          # the H8 split-corner deck and fleet rail (ledger.gd): what the player sees
+var _deck_word_halo: Control = null
+var _deck_word_halo_box: StyleBoxFlat = null
+var _deck_word_halo_k := -1.0
+var _deck_word_halo_rects: Array[Rect2] = []
 var target_card: TargetCard         # the H6-B hover readout and pinned target card (target_card.gd)
 const CommsBanner := preload("res://ui/battle/comms_banner.gd")
 var comms: CommsBanner
@@ -583,10 +592,18 @@ func _build_all() -> void:
 
 # the orders sheet: every setter hands it its data (ledger.gd lays it out and draws it)
 func _build_ledger() -> void:
+	_deck_word_halo = Control.new()
+	_deck_word_halo.name = "DeckWordHalo"
+	_deck_word_halo.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_deck_word_halo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_deck_word_halo.focus_mode = Control.FOCUS_NONE
+	_deck_word_halo.draw.connect(_draw_deck_word_halo)
+	root.add_child(_deck_word_halo)
 	ledger = Ledger.new()
 	ledger.name = "ledger"
 	ledger.k = k
 	root.add_child(ledger)
+	ledger.draw.connect(_sync_deck_word_halo)
 	ledger.log_lines = _log_lines
 	ledger.log_enabled = log_enabled
 	ledger.log_collapsed = log_collapsed or _log_follow_folded
@@ -690,6 +707,8 @@ func _rebuild() -> void:
 	bars = []
 	load_cover = null
 	ask_panel = null
+	_deck_word_halo = null
+	_deck_word_halo_rects.clear()
 	k = nk
 	_watch_hot = false
 	_tip_card_data = {}
@@ -829,6 +848,63 @@ func _halo(l: Label) -> void:
 	l.add_theme_color_override("font_outline_color", Color(GS.HALO, 0.92))
 	l.add_theme_constant_override("outline_size", maxi(3, s(6)))
 	l.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+
+
+# Issue 5369: tight halo rects behind ledger's unbacked board-floating right-deck words.
+func deck_word_halo_rects() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	if ledger == null or not is_instance_valid(ledger) or not ledger.visible or ledger.modulate.a <= 0.01:
+		return out
+	if cinematic or bool(_last.get("letterbox", false)):
+		return out
+	ledger.ensure_layout()
+	var pad_x := float(s(4))
+	var pad_y := float(s(2))
+	var vs := root.get_viewport_rect().size if root != null and is_instance_valid(root) else Vector2.ZERO
+	var bounds := Rect2(Vector2.ZERO, vs)
+	for it_v in ledger.items:
+		if not (it_v is Dictionary):
+			continue
+		var it: Dictionary = it_v
+		if not bool(it.get("edge", false)) or not DECK_WORD_HALO_ROLES.has(str(it.get("role", ""))):
+			continue
+		var r: Rect2 = ledger.item_rect(it)
+		if not r.has_area():
+			continue
+		var hr := r.grow_individual(pad_x, pad_y, pad_x, pad_y)
+		if bounds.has_area():
+			hr = hr.intersection(bounds)
+		if hr.has_area():
+			out.append(hr)
+	return out
+
+
+func _sync_deck_word_halo() -> void:
+	if _deck_word_halo == null or not is_instance_valid(_deck_word_halo):
+		return
+	var next := deck_word_halo_rects()
+	if next != _deck_word_halo_rects:
+		_deck_word_halo_rects = next
+		_deck_word_halo.queue_redraw()
+
+
+func _draw_deck_word_halo() -> void:
+	if _deck_word_halo == null or not is_instance_valid(_deck_word_halo):
+		return
+	_deck_word_halo_rects = deck_word_halo_rects()
+	if _deck_word_halo_rects.is_empty():
+		return
+	if _deck_word_halo_box == null or not is_equal_approx(_deck_word_halo_k, k):
+		_deck_word_halo_k = k
+		var box := StyleBoxFlat.new()
+		box.bg_color = Color(GS.HALO, DECK_WORD_HALO_A)
+		box.set_corner_radius_all(maxi(2, s(4)))
+		box.shadow_color = Color(GS.HALO, DECK_WORD_HALO_SHADOW_A)
+		box.shadow_size = maxi(2, s(4))
+		box.shadow_offset = Vector2.ZERO
+		_deck_word_halo_box = box
+	for hr: Rect2 in _deck_word_halo_rects:
+		_deck_word_halo.draw_style_box(_deck_word_halo_box, hr)
 
 
 func _label(txt: String, size := 17, col := BONE, f: Font = null) -> Label:
@@ -3366,6 +3442,9 @@ func _sync_panels() -> void:
 		if c != null:
 			c.modulate.a = 0.0 if on else 1.0
 			c.mouse_filter = Control.MOUSE_FILTER_IGNORE if on else Control.MOUSE_FILTER_STOP
+	if _deck_word_halo != null and is_instance_valid(_deck_word_halo):
+		_deck_word_halo.modulate.a = 0.0 if on else 1.0
+		_sync_deck_word_halo()
 	if target_card != null:
 		target_card.visible = not cinematic
 		target_card.modulate.a = 0.0 if on else 1.0
@@ -3797,6 +3876,7 @@ func _layout() -> void:
 	_in_layout = false
 	if tip.visible:
 		_place_tip()
+	_sync_deck_word_halo()
 	_sync_boss_focus()
 
 
