@@ -14,7 +14,10 @@ import json
 import os
 import sys
 
-import bpy
+try:
+    import bpy
+except ImportError:
+    bpy = None
 import numpy as np
 from PIL import Image, ImageDraw
 
@@ -108,26 +111,17 @@ def narrowest_pad(labels):
     return PAD_LIMIT
 
 
-def atlas(out, cell, name, objects):
-    albedo_path = os.path.join(out, f'{cell}_{name}_albedo.png')
-    orm_path = os.path.join(out, f'{cell}_{name}_orm.png')
-    if not objects:
-        return None  # this cell has no objects on the atlas: deliberately absent, not a missing bake
-    missing = [os.path.basename(p) for p in (albedo_path, orm_path) if not os.path.exists(p)]
-    if missing:
-        return dict(missing=missing)
-    albedo = np.asarray(Image.open(albedo_path).convert('RGB'))
-    orm = np.asarray(Image.open(orm_path).convert('RGB'))
-    size = albedo.shape[0]
-    cov, labels, count = coverage(triangles(objects), size)
-    if not cov.any():
-        return dict(missing=['UV coverage (no island texels)'])
+def measure_maps(albedo, orm, cov, labels, count):
+    """Count unbaked empty texels (albedo <= BLACK and ORM AO/rough <= BLACK) and AO 0 on islands and their ring."""
     ring = dilate(cov, RING) & ~cov
-    black = albedo.max(axis=2) <= BLACK
-    row = dict(size=size, islands=int(count), share=round(float(cov.mean()), 4),
-               black_on_islands=int((black & cov).sum()), black_in_ring=int((black & ring).sum()),
-               ring_texels=int(ring.sum()), narrowest_pad=narrowest_pad(labels))
     ao_zero = orm[..., 0] <= BLACK
+    rough_zero = orm[..., 1] <= BLACK
+    # Dark baked surfaces (e.g. Eclipse obsidian at RGB [0,0,1]) carry valid ORM coverage;
+    # only texels with both albedo <= BLACK and unbaked ORM (ao <= 1 and rough <= 1) are empty voids.
+    unbaked = (albedo.max(axis=2) <= BLACK) & ao_zero & rough_zero
+    row = dict(size=int(albedo.shape[0]), islands=int(count), share=round(float(cov.mean()), 4),
+               black_on_islands=int((unbaked & cov).sum()), black_in_ring=int((unbaked & ring).sum()),
+               ring_texels=int(ring.sum()), narrowest_pad=narrowest_pad(labels))
     row.update(ao_zero_on_islands=int((ao_zero & cov).sum()), ao_zero_in_ring=int((ao_zero & ring).sum()),
                ao_min_on_islands=int(orm[..., 0][cov].min()),
                ao_p01_on_islands=float(np.percentile(orm[..., 0][cov], 1)))
@@ -137,18 +131,7 @@ def atlas(out, cell, name, objects):
     return row
 
 
-def main():
-    out, cell, report, pad = args()
-    meshes = [o for o in bpy.context.scene.objects if o.type == 'MESH' and o.get('role') != 'interior']
-    by_atlas = {'hull': [], 'parts': []}
-    for o in meshes:
-        names = {m.name for m in o.data.materials if m}
-        if f'{cell}_hull_mat' in names:
-            by_atlas['hull'].append(o)
-        elif f'{cell}_parts_mat' in names:
-            by_atlas['parts'].append(o)
-    rows = {k: atlas(out, cell, k, v) for k, v in by_atlas.items()}
-    rows = {k: v for k, v in rows.items() if v is not None}
+def evaluate(rows, cell, pad=0):
     bad = []
     if not rows:
         bad.append(f'no {cell}_hull_mat or {cell}_parts_mat objects in this blend, nothing checked')
@@ -163,6 +146,39 @@ def main():
         # The rasteriser draws an island's edge texels inclusively, so a measured pad one short of the wanted one passes.
         if pad and r['narrowest_pad'] + 1 < pad:
             bad.append(f'{k}: islands only {r["narrowest_pad"]} texels from a neighbour (wanted {pad})')
+    return bad
+
+
+def atlas(out, cell, name, objects):
+    albedo_path = os.path.join(out, f'{cell}_{name}_albedo.png')
+    orm_path = os.path.join(out, f'{cell}_{name}_orm.png')
+    if not objects:
+        return None  # this cell has no objects on the atlas: deliberately absent, not a missing bake
+    missing = [os.path.basename(p) for p in (albedo_path, orm_path) if not os.path.exists(p)]
+    if missing:
+        return dict(missing=missing)
+    albedo = np.asarray(Image.open(albedo_path).convert('RGB'))
+    orm = np.asarray(Image.open(orm_path).convert('RGB'))
+    size = albedo.shape[0]
+    cov, labels, count = coverage(triangles(objects), size)
+    if not cov.any():
+        return dict(missing=['UV coverage (no island texels)'])
+    return measure_maps(albedo, orm, cov, labels, count)
+
+
+def main():
+    out, cell, report, pad = args()
+    meshes = [o for o in bpy.context.scene.objects if o.type == 'MESH' and o.get('role') != 'interior']
+    by_atlas = {'hull': [], 'parts': []}
+    for o in meshes:
+        names = {m.name for m in o.data.materials if m}
+        if f'{cell}_hull_mat' in names:
+            by_atlas['hull'].append(o)
+        elif f'{cell}_parts_mat' in names:
+            by_atlas['parts'].append(o)
+    rows = {k: atlas(out, cell, k, v) for k, v in by_atlas.items()}
+    rows = {k: v for k, v in rows.items() if v is not None}
+    bad = evaluate(rows, cell, pad)
     verdict = 'FAIL bake margin: ' + '; '.join(bad) if bad else 'PASS bake margin check'
     result = dict(cell=cell, ring=RING, pad_wanted=pad, atlases=rows, verdict=verdict)
     if report:

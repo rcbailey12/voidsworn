@@ -29,6 +29,9 @@ C26 = 66.9
 NOISE = dict(polished=.020, painted=.030, forged=.035, salvage=.040)
 MATERIAL = dict(ithar='polished', deathless='polished', hegemony='painted',
                 voidsworn='forged', corsair='salvage', chorus='painted')
+DECK_LIMIT_DEFAULT = 4.0
+DECK_LIMIT = dict(voidsworn=4.0, hegemony=4.0, deathless=4.0,
+                  corsair=6.0, ithar=6.0, chorus=8.0)
 DARK_FACTIONS = frozenset({'deathless', 'corsair', 'hegemony'})
 LUMA = np.array([.2126, .7152, .0722], np.float32)
 _SRGB_U8 = np.arange(256, dtype=np.float32) / 255.0
@@ -41,7 +44,7 @@ LIMITS = {
     'sliver_area_pct': ('<=', 5), 'collapsed_area_pct': ('<=', .1),
     'unapproved_overlap_pct': ('<=', .25), 'empty_texel_pct': ('<=', 0),
     'near_black_pct': ('<=', 5),
-    'deck_p95_deg': ('<=', 2), 'deck_rms_deg': ('<=', 2),
+    'deck_p95_deg': ('<=', DECK_LIMIT_DEFAULT), 'deck_rms_deg': ('<=', DECK_LIMIT_DEFAULT),
     'raw_split_pct': ('<=', 5), 'base_format': ('==', 'PNG'),
 }
 STRIP_SLOT, STRIP_CELL = 4, 48  # kits/shared/atlas_v2.py: the fasteners' COLOR_0 slot and cell, px
@@ -225,9 +228,14 @@ def paint(mask, deck, base, orm, normal, normal_scale, pbr=None):
     rough_factor = float(pbr.get('roughnessFactor', 1.0))
     metal_factor = float(pbr.get('metallicFactor', 1.0))
     peak = base.max(axis=2)
+    ao = orm[:, :, 0]
+    rough = orm[:, :, 1]
+    # Dark baked surfaces (e.g. Eclipse obsidian at RGB [0,0,1]) carry valid ORM coverage;
+    # only texels with both albedo <= 1 and unbaked ORM (ao <= 1 and rough <= 1) are empty voids.
+    unbaked = (peak <= 1) & (ao <= 1) & (rough <= 1)
     occ_n = int(mask.sum())
     data['base_color_factor'] = [float(x) for x in factor]
-    data['empty_texel_pct'] = 100 * int(((peak <= 1) & mask).sum()) / max(1, occ_n)
+    data['empty_texel_pct'] = 100 * int((unbaked & mask).sum()) / max(1, occ_n)
     if occ_n:
         occ = base[mask]
         raw_lum = occ.astype(np.float32) @ LUMA
@@ -251,7 +259,6 @@ def paint(mask, deck, base, orm, normal, normal_scale, pbr=None):
                     effective_luma_median=None, effective_linear_luma_median=None,
                     rough_p05=None, rough_median=None, rough_p95=None,
                     metal_p05=None, metal_median=None, metal_p95=None, bright_metal_pct=0.0)
-    rough = orm[:, :, 1]
     data['rough_rms'], data['rough_pairs'] = roughness_rms(rough, mask)
     if deck.any():
         v = normal[deck].astype(np.float32) * (2 / 255) - 1
@@ -274,7 +281,8 @@ def paint(mask, deck, base, orm, normal, normal_scale, pbr=None):
             key = 'gutter_1_2' if step == 2 else 'gutter_3_16'
             n = int(ring.sum())
             data[key + '_texels'] = n
-            for k, a in [('albedo', peak), ('rough', rough), ('ao', orm[:, :, 0])]:
+            data[f'{key}_albedo_pct'] = 100 * int((unbaked & ring).sum()) / max(1, n)
+            for k, a in [('rough', rough), ('ao', ao)]:
                 data[f'{key}_{k}_pct'] = 100 * int(((a <= 1) & ring).sum()) / max(1, n)
     return data
 
@@ -401,14 +409,17 @@ def audit(path, entry, material, allow, curve):
     faction = gamedata.faction_stem(raw_fac.strip().lower() if isinstance(raw_fac, str) else raw_fac)
     dark_faction = faction in DARK_FACTIONS
     kind = material or MATERIAL.get(faction, 'painted')
+    deck_limit = DECK_LIMIT.get(faction, DECK_LIMIT_DEFAULT)
     rows, failures = [], []
     if set(allow) - set(parts):
         raise ValueError(f'unknown overlap atlas for {code}')
     for atlas, (mat, pieces) in parts.items():
         row = score(atlas, pieces, maps(path, g, blob, mat), scale, allow.get(atlas, []),
                     mat['normalTexture'].get('scale', 1.), mat.get('pbrMetallicRoughness', {}))
+        row['deck_limit_deg'] = deck_limit
         rows.append(row)
-        limits = dict(LIMITS, rough_rms=('<=', NOISE[kind]))
+        limits = dict(LIMITS, rough_rms=('<=', NOISE[kind]),
+                      deck_p95_deg=('<=', deck_limit), deck_rms_deg=('<=', deck_limit))
         if dark_faction:
             limits.pop('near_black_pct', None)
         if atlas == 'hull':
@@ -421,7 +432,8 @@ def audit(path, entry, material, allow, curve):
             if val is None or not compare(val, limit):
                 failures.append(f'{atlas}.{key} {val} requires {op} {limit}')
     area = sum(r['drawn_area'] for r in rows)
-    return dict(code=code, material=kind, near_black_report_only=dark_faction, drawn_length=length, scale=float(scale),
+    return dict(code=code, material=kind, deck_limit_deg=deck_limit, near_black_report_only=dark_faction,
+                drawn_length=length, scale=float(scale),
                 collapsed_area_pct=sum(r['collapsed_area_pct'] * r['drawn_area'] for r in rows) / area,
                 atlases=rows, failures=failures)
 

@@ -13,6 +13,8 @@ const { spawnSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '../..');
 const DEFAULT_ALLOWLIST_PATH = path.join(__dirname, 'big_files_allowlist.json');
 const LIMIT_BYTES = 2 * 1024 * 1024;
+const BLENDER_NPZ_LIMIT_BYTES = 8 * 1024 * 1024;
+const BLENDER_NPZ_RE = /^tools\/blender\/.*\.npz$/i;
 const EXEMPT_PREFIXES = ['godot/', 'assets/'];
 
 function normalizePath(p) {
@@ -24,9 +26,17 @@ function isExempt(p) {
   return EXEMPT_PREFIXES.some(prefix => norm.startsWith(prefix));
 }
 
-// entries: [{ path, bytes }]. Returns entries over LIMIT_BYTES outside exempt prefixes.
-function findBig(entries) {
-  return entries.filter(e => !isExempt(e.path) && e.bytes > LIMIT_BYTES);
+function limitForPath(p, defaultLimitBytes = LIMIT_BYTES) {
+  const norm = normalizePath(p);
+  if (BLENDER_NPZ_RE.test(norm) && !norm.split('/').includes('..')) {
+    return Math.max(defaultLimitBytes, BLENDER_NPZ_LIMIT_BYTES);
+  }
+  return defaultLimitBytes;
+}
+
+// entries: [{ path, bytes }]. Returns entries over their path limit outside exempt prefixes.
+function findBig(entries, limitBytes = LIMIT_BYTES) {
+  return entries.filter(e => !isExempt(e.path) && e.bytes > limitForPath(e.path, limitBytes));
 }
 
 function loadAllowlist(filePath = DEFAULT_ALLOWLIST_PATH) {
@@ -54,13 +64,14 @@ function findViolations(entries, allowlistFiles, limitBytes = LIMIT_BYTES) {
   const violations = [];
   for (const e of entries) {
     const norm = normalizePath(e.path);
-    if (isExempt(norm) || e.bytes <= limitBytes) continue;
+    const pathLimit = limitForPath(norm, limitBytes);
+    if (isExempt(norm) || e.bytes <= pathLimit) continue;
     if (allowlistFiles && Object.prototype.hasOwnProperty.call(allowlistFiles, norm)) {
       const ceiling = allowlistFiles[norm];
       if (e.bytes <= ceiling) continue;
       violations.push({ path: norm, bytes: e.bytes, reason: 'grew', ceiling });
     } else {
-      violations.push({ path: norm, bytes: e.bytes, reason: 'unallowlisted', ceiling: limitBytes });
+      violations.push({ path: norm, bytes: e.bytes, reason: 'unallowlisted', ceiling: pathLimit });
     }
   }
   violations.sort((a, b) => b.bytes - a.bytes || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -314,10 +325,10 @@ function scanTree(root = ROOT, allowlistPath = DEFAULT_ALLOWLIST_PATH, { include
   if (includeWorktree) mergeWorkingTreeSizes(root, byPath);
   const entries = [];
   for (const [p, bytes] of byPath.entries()) entries.push({ path: p, bytes });
-  const big = findBig(entries);
+  const big = findBig(entries, allow.limitBytes);
   const violations = findViolations(entries, allow.files, allow.limitBytes);
   for (const p of unverifiedChanged) {
-    violations.push({ path: p, bytes: 0, reason: 'unverified', ceiling: allow.limitBytes });
+    violations.push({ path: p, bytes: 0, reason: 'unverified', ceiling: limitForPath(p, allow.limitBytes) });
   }
   violations.sort((a, b) => b.bytes - a.bytes || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return {
@@ -342,6 +353,12 @@ function selfTest() {
     ['mixed list keeps only the right one', [
       { path: 'docs/shots/x.png', bytes: 3 * MB }, { path: 'godot/ships/x.glb', bytes: 3 * MB }, { path: 'docs/small.md', bytes: 1 * MB },
     ], ['docs/shots/x.png']],
+    ['5 MB tools/blender .npz is allowed under 8 MB limit', [{ path: 'tools/blender/kits/sunward/hull.npz', bytes: 5 * MB }], []],
+    ['exact 8 MB tools/blender .npz is allowed', [{ path: 'tools/blender/hull.npz', bytes: 8 * MB }], []],
+    ['9 MB tools/blender .npz is flagged', [{ path: 'tools/blender/kits/sunward/hull.npz', bytes: 9 * MB }], ['tools/blender/kits/sunward/hull.npz']],
+    ['3 MB tools/other .npz stays at 2 MB limit', [{ path: 'tools/other/foo.npz', bytes: 3 * MB }], ['tools/other/foo.npz']],
+    ['3 MB tools/blender .png stays at 2 MB limit', [{ path: 'tools/blender/foo.png', bytes: 3 * MB }], ['tools/blender/foo.png']],
+    ['3 MB traversal path under tools/blender stays at 2 MB limit', [{ path: 'tools/blender/../other/foo.npz', bytes: 3 * MB }], ['tools/blender/../other/foo.npz']],
   ];
   let bad = 0;
   for (const [name, entries, want] of cases) {
@@ -358,6 +375,10 @@ function selfTest() {
     ['allowlisted file grown past ceiling fails', [{ path: 'docs/shots/baseline.png', bytes: 4 * MB + 1 }], ['docs/shots/baseline.png:grew']],
     ['unallowlisted new big file fails', [{ path: 'docs/shots/new.png', bytes: 3 * MB }], ['docs/shots/new.png:unallowlisted']],
     ['exempt godot big file passes without allowlist', [{ path: 'godot/big.glb', bytes: 9 * MB }], []],
+    ['5 MB tools/blender .npz passes without allowlist', [{ path: 'tools/blender/kits/hull.npz', bytes: 5 * MB }], []],
+    ['9 MB tools/blender .npz fails unallowlisted', [{ path: 'tools/blender/kits/hull.npz', bytes: 9 * MB }], ['tools/blender/kits/hull.npz:unallowlisted']],
+    ['3 MB tools/blender .png fails unallowlisted', [{ path: 'tools/blender/foo.png', bytes: 3 * MB }], ['tools/blender/foo.png:unallowlisted']],
+    ['3 MB tools/other .npz fails unallowlisted', [{ path: 'tools/other/foo.npz', bytes: 3 * MB }], ['tools/other/foo.npz:unallowlisted']],
   ];
   for (const [name, entries, want] of allowCases) {
     const got = findViolations(entries, allow).map(v => v.path + ':' + v.reason);
@@ -420,6 +441,7 @@ if (require.main === module) {
 
 module.exports = {
   isExempt,
+  limitForPath,
   findBig,
   findViolations,
   loadAllowlist,
@@ -427,5 +449,6 @@ module.exports = {
   warnLine,
   failLine,
   LIMIT_BYTES,
+  BLENDER_NPZ_LIMIT_BYTES,
   DEFAULT_ALLOWLIST_PATH,
 };

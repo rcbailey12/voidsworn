@@ -197,8 +197,12 @@ DN = importlib.util.module_from_spec(sp); sp.loader.exec_module(DN)
 hull = dict(tris_per_unit2=100.0, edges_per_unit2=50.0, texels_per_unit2=4000.0, paint_detail_share=.3)
 over = DN.part_flags(dict(hull=dict(hull), gun={k: v * 2 for k, v in hull.items()}))
 under = DN.part_flags(dict(hull=dict(hull), gun={k: v * .5 for k, v in hull.items()}))
+mesh_only = DN.summarize(dict(hull=dict(hull), gun=dict(hull, tris_per_unit2=50.0, edges_per_unit2=25.0)))
 ok(over == [], 'density_over: a part twice as detailed as its hull is not flagged')
-ok(len(under) == 4, f'density_under: a part at half the hull is flagged on all four ({len(under)} flags)')
+ok(len(under) == 2 and all('texels' in f or 'paint' in f for f in under),
+   f'density_under: part_flags enforces paint density only ({len(under)} paint flags)')
+ok(mesh_only['ok'] and not mesh_only['paint_flags'] and len(mesh_only['mesh_flags']) == 2 and DN.exit_code(mesh_only) == 0,
+   f'density_mesh_info: low mesh density is info-only telemetry ({len(mesh_only["mesh_flags"])} mesh flags)')
 
 ww = IT.wall_warning('corsair', 'wall', 'hangar', .2, IT.WALL_MAX)
 ok(bool(ww) and ww.startswith('WARNING') and IT.wall_warning('corsair', 'bone', 'bonefr', .9, IT.WALL_MAX) is None,
@@ -235,8 +239,10 @@ ok(_out == ['/x/A16_sheet_full_side_view.jpg'] and _pics.saved.get('/x/A16_sheet
    and _pics.saved.get(_out[0]) == (1232, 632),
    f'full_crops: the sheet saved, one full-size crop beside it trimmed to the ship, a tiny view skipped: {_pics.saved}')
 
-# issue 4908 & 4918: export check tangent/no-area gate and stage 7 frame hygiene
-for _mod, _tag in (('test_check_export_tangent_nan', 'tangent_nan'), ('test_gltf_frame_clean', 'gltf_frame_clean')):
+# issue 4908, 4918, 5342: export check tangent/no-area, stage 7 frame hygiene, and BUNDLE-B1 gate calibration
+for _mod, _tag in (('test_check_export_tangent_nan', 'tangent_nan'),
+                   ('test_gltf_frame_clean', 'gltf_frame_clean'),
+                   ('test_gate_calibration', 'gate_calibration')):
     _log = io.StringIO()
     _ran = unittest.TextTestRunner(stream=_log, warnings='ignore').run(unittest.defaultTestLoader.loadTestsFromName(_mod))
     ok(_ran.wasSuccessful() and _ran.testsRun > 0, f'{_tag}: {_ran.testsRun} cases')
