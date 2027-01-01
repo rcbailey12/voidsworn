@@ -2,7 +2,7 @@
 
 Godot runs `campaign.gd` through `parity_campaign.gd` and `hunter_scenarios.gd`, playing seeded runs with the scripted player and writing one record per click. `node/saved_campaign.js` checks those fresh Godot outputs byte-for-byte against the reviewed Brotli-compressed baselines under `saved/`. When a seeded run differs from its saved baseline, `saved_campaign.js` invokes `node/compare_campaign.js` to stop at the first step and field that differ, printing both saved and current values with no numeric tolerance (numbers compare in canonical form: keys sorted, nulls omitted, integers plain, other numbers as IEEE hex).
 
-- PC: `tools\pc\parity_campaign.bat` (table checksum check plus 30 seeded runs and Hunter scenarios).
+- PC: `tools\pc\parity.bat` (runs rules parity, the `SAVED_CAMPAIGN_SELFTEST=1` shape self-test, and `node/saved_campaign.js check 1 30`).
 - Linux / CI: `GODOT=... sh godot/campaign/test/run_campaign_checks.sh [first] [last]`.
 - Live files:
   - `run_campaign_checks.sh`: checks table checksums (`reseal_tables.gd -- check`), runs `node/saved_campaign.js check`, runs the `SAVED_CAMPAIGN_SELFTEST=1` shape self-test, and runs `hunter_read_test.gd` and `map_readonly_test.gd`.
