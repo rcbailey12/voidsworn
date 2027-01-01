@@ -239,10 +239,6 @@ func c(text: String, col: Color) -> String: return "[color=" + hexs(col) + "]" +
 func n_(text: String, col: Color = BONE) -> String: return "[code]" + c(text, col) + "[/code]"   # a number in rich text: the number face
 # a page or dialog title: Big Shoulders Display caps, tracked (GS.display); the size argument keeps the old scale (x 0.7)
 func gothic(text: String, size: float = 52) -> Label: return lbl(text.to_upper(), size * 0.7, BONE, font_goth, true)
-func _readout(label: String, value: String, col: Color, right: bool = false) -> Control:   # a big number: Azeret Mono, its label in caps
-	var v = vbox(0); var a = caps(label, 17, BONE3); var b = num(value, 28, col)   # label 17: the text floor (RULEBOOK 9.4)
-	if right: a.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; b.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	v.add_child(a); v.add_child(b); return v
 
 func vbox(sep: float = 8) -> VBoxContainer:
 	var v = VBoxContainer.new(); v.add_theme_constant_override("separation", px(sep)); return v
@@ -1702,10 +1698,6 @@ func _sheet_name(text: String, size: float, width: float, lines := 2) -> Label:
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	return l
 
-func _sheet_rule() -> Control:
-	var line = ColorRect.new(); line.color = GS.SHEET_HAIR; line.custom_minimum_size.y = px(1); line.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return line
-
 # Issue 3809: the campaign map's left column, built to Ryan's D2 pick (docs/shots/issue-3275-codex/campaign_map_D2*.png):
 # the sector header on a soft scrim (no card: R578 "remove every card"), a compact recessed YOUR FLEET well that can be
 # hidden (remembered in MAP_PREFS), clear map between them, then the route list anchored lower left (name, fight and
@@ -2727,7 +2719,6 @@ func _key_mark(kind: String, text: String) -> Control:   # one row of the key: t
 	h.add_child(m)
 	var p = para(text, 17, 24, GS.TEXT2, OVER_W - COL_PAD * 2.0 - 56.0, 2); p[0].size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(p[0])
 	return h
-func _reward_label(rw) -> String: return View.reward_label(C, rw)
 # The Hunter face (godot/portraits, R42): his stored portrait id (nem_<faction>_<1..6>) with one overlay per scar he carries, framed red-black.
 # The run stores how each scar was made (scarKinds: fled, big, cut, flay, melt, dark, blast, tidal); this maps them onto the portrait set's
 # overlays his faction can take (burn for blasts and melts, the faction's own kinds for the rest). Presentation only, no random draws.

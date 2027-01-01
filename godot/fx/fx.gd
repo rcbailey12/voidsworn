@@ -1299,7 +1299,7 @@ func setup(opts := {}) -> void:
 	min_px = float(opts.get("min_px", 1.0))
 	# Issue 281: the review capture can ask for the pre-Cone-B look to shoot the before stills; the game's default is the
 	# shipped Cone B (see fx_weapons._vent).
-	vent_look = String(opts.get("vent_look", OS.get_environment("VS_VENT_LOOK")))
+	vent_look = String(opts.get("vent_look", ""))
 	fx_atlas = String(opts.get("fx_atlas", OS.get_environment("VS_FX_ATLAS")))
 	var story := String(opts.get("death_story", OS.get_environment("VS_DEATH_STORY")))
 	if story.is_empty():

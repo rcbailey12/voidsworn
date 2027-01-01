@@ -190,7 +190,7 @@ function checkEvents(t, ref, refs, errors) {
 // Literal references only. A write with no named reader can still enter a save.
 function sourceInventory() {
   const fields = ['_calledUsed', 'aiActive', 'gravAssist', 'pdRefit', 'emerg'];
-  const functions = ['log_', 'passable', 'treeInEnemyFront', 'take_structured_events'];
+  const functions = ['take_structured_events'];
   const names = new RegExp('\\b(' + [...fields, ...functions].join('|') + ')\\b', 'g');
   const candidates = {};
   for (const name of fields) candidates[name] = { writes: 0, otherReferences: 0 };

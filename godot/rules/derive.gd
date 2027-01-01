@@ -28,10 +28,6 @@ static func z0(x: Variant) -> Variant:
 	return x if jt(x) else 0
 
 
-static func _dict_get(d: Variant, k: Variant) -> Variant:
-	return (d as Dictionary).get(k) if d is Dictionary else null
-
-
 static func sum_fx(list: Array, fx_caps: Dictionary) -> Dictionary:
 	var o := {}
 	for fx in list:

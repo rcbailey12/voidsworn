@@ -780,14 +780,6 @@ func _i_compute_reach(id: String) -> Dictionary:
 	var u = unit(id)
 	if u == null: return {"states": [], "map": {}}
 	return R.computeReach(u).duplicate(true)
-# state_view(id, state) -> a copy of the ship as it would stand at one of compute_reach's states (q, r, facing, hexes moved).
-func state_view(id: String, state: Dictionary) -> Dictionary:
-	_enter()
-	var r = _i_state_view(id, state); _leave(false); return r
-func _i_state_view(id: String, state: Dictionary) -> Dictionary:
-	var u = unit(id)
-	if u == null: return {}
-	var v = R.stateView(u, state); var o = v.duplicate(false); o.erase("__view"); return o
 # in_reach(id, wi, target_id, state = null) -> range, arc and line of sight for gun wi on the target, from the ship's hex or from a state.
 func in_reach(id: String, wi: int, target_id: String, state = null) -> bool:
 	_enter()

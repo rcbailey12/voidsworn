@@ -33,8 +33,6 @@ const PLAYTEST_NOTES_SCRIPT := "res://ui/playtest_notes.gd"   # issue 4121: lazy
 const LOAD_CLOCK_DRIVE_SCRIPT := "res://main/load_clock_drive.gd"   # the PC timing job only, never in the player's game
 const SESSION_OPEN_PATH := "user://session_open.json"   # issue 4287: there while the game is open (see _open_session)
 
-signal battle_done(result: Dictionary)
-
 var args := {}
 var settings := {"volume": 0.8, "sound": true, "reduce_flashing": false, "shake": 1.0, "speed": 1.0, "tips": true, "fullscreen": true, "quality": "max", "cinema": false, "ai": "standard", "follow": true, "music": true, "music_volume": 0.7, "effects_volume": 1.0, "tactical_volume": 1.0, "cine": "key", "brisk_camera": false, "kill_cam": false, "movement": "cinematic", "taa": false, "ui_scale": 1.0, "reduce_motion": false, "nebula_wake_on": PlayerSettings.NEBULA_WAKE_DEFAULT, "battle_deck_collapsed": PlayerSettings.BATTLE_DECK_COLLAPSED_DEFAULT, "render_scale": 1.0, "fps_cap": 0.0, "vsync": true, "battle_aa": "default", "world_bc7": false, "colorblind": false}
 var title: CanvasLayer

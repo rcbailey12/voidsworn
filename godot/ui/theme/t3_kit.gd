@@ -2198,7 +2198,7 @@ static func draw_chevron(ci: CanvasItem, centre: Vector2, k: float, col = null) 
 #                         wreck ledger and any later screen put the same shapes in a row without each keeping its own
 #                         drawing class. kind: &"warn" (draw_warn), &"full" (the O mark), &"chevron" (draw_chevron),
 #                         &"up_better", &"up_worse", &"down_better", &"down_worse" (draw_delta) or &"" (empty, keeps
-#                         its room so a row never jumps when its mark changes). Change it with set_glyph.
+#                         its room so a row never jumps when its mark changes).
 # Additive: nothing above changes. The glyph holds no texture and keeps no static state.
 const GLYPH_KINDS := [&"", &"warn", &"full", &"chevron", &"up_better", &"up_worse", &"down_better", &"down_worse"]
 
@@ -2213,13 +2213,6 @@ static func glyph(k: float, kind: StringName = &"") -> Control:
 	c.set_meta("glyph", kind)
 	c.draw.connect(_draw_glyph.bind(c, k))
 	return c
-
-
-static func set_glyph(c: Control, kind: StringName) -> void:
-	if c == null or StringName(c.get_meta("glyph", &"")) == kind:
-		return
-	c.set_meta("glyph", kind)
-	c.queue_redraw()
 
 
 static func _draw_glyph(c: Control, k: float) -> void:
