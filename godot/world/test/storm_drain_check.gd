@@ -139,8 +139,7 @@ func _play(reduced: bool, together: bool) -> void:
 		_check(false, error)
 		return
 	var scenarios: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/test/scenarios.json"))
-	var scenario: Dictionary = scenarios["s1"]
-	scenario["alt"] = false
+	var scenario: Dictionary = scenarios["s1"].duplicate(true)
 	scenario["enemies"] = ["h_boss", "h_interdictor"]
 	api.new_battle_scenario(scenario, SEED)
 	# Only the bow of the Super-dreadnought touches the first storm cell.
@@ -206,7 +205,10 @@ func _play(reduced: bool, together: bool) -> void:
 			_check(Vector2(delta.x, delta.z).length() > 10.0, "%s: centre outside old lookup radius" % tag)
 	battle.advance_frame = _sample.bind(battle, patch)
 	battle.user_speed = 0.0 if together else 1.0
-	api.end_turn()
+	api._enter()
+	api.R.startSideTurn("enemy")
+	api.R.flush_deferred()
+	api._leave(true)
 	var events := api.take_events()
 	var positions: Array[Vector3] = []
 	for event in events:

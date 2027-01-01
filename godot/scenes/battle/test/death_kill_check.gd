@@ -144,7 +144,8 @@ func _case(api: API, weapon: String, wing := false) -> void:
 		victim["st"]["fire"] = 1
 		victim["st"]["fireDmg"] = 200
 		r._combat_status(victim, "fire", r._combat_source(shooter, gun))
-		r.turnStart(victim["side"])
+		r.startSideTurn(victim["side"])
+		r.flush_deferred()
 	var events: Array = []
 	var fatal: Dictionary = {}
 	for row in r.B["combat_events"]:

@@ -137,7 +137,6 @@ func _scenarios() -> Array:
 			"arena": "square",
 			"cond": "ion",
 			"sector": 1,
-			"alt": true,
 			"duos": ["d_jugg", "d_bastion", "d_inferno"],
 			"relics": ["b_daybreak"],
 			"reload_round": 2,
@@ -158,7 +157,6 @@ func _scenarios() -> Array:
 			"arena": "square",
 			"cond": "ion",
 			"sector": 1,
-			"alt": true,
 			"duos": ["d_arcswarm", "d_burnswarm", "d_predator"],
 			"relics": ["b_mandate"],
 			"reload_round": 2,
@@ -179,7 +177,6 @@ func _scenarios() -> Array:
 			"arena": "square",
 			"cond": "dark",
 			"sector": 1,
-			"alt": true,
 			"duos": ["d_ionlance", "d_solarlance", "d_ironbrood"],
 			"relics": ["b_daybreak", "b_unfinished"],
 			"reload_round": 2,
@@ -199,13 +196,12 @@ func _scenarios() -> Array:
 			"arena": "square",
 			"cond": "ion",
 			"sector": 1,
-			"alt": true,
 			"duos": ["d_deadlock", "d_arcflash", "d_bastion"],
 			"relics": ["b_mandate"],
 			"reload_round": 2,
 		},
 		{
-			"name": "s04_meridian_carrier_classic",
+			"name": "s04_meridian_carrier",
 			"seed": 505204,
 			"pfac": "meridian",
 			"admiral": "reyes",
@@ -219,7 +215,6 @@ func _scenarios() -> Array:
 			"arena": "square",
 			"cond": "ion",
 			"sector": 1,
-			"alt": false,
 			"duos": ["d_arcswarm", "d_ironbrood", "d_ionlance"],
 			"relics": ["b_unsetting"],
 			"reload_round": 2,
@@ -239,7 +234,6 @@ func _scenarios() -> Array:
 			"arena": "square",
 			"cond": "ion",
 			"sector": 1,
-			"alt": true,
 			"duos": ["d_arcram", "d_apexrush", "d_jugg"],
 			"relics": ["b_claim"],
 			"reload_round": 2,
@@ -259,7 +253,6 @@ func _scenarios() -> Array:
 			"arena": "strip",
 			"cond": "",
 			"sector": 1,
-			"alt": true,
 			"duos": ["d_burnrun", "d_burnswarm", "d_hunter"],
 			"relics": ["b_claim"],
 			"reload_round": 2,
@@ -279,7 +272,6 @@ func _scenarios() -> Array:
 			"arena": "square",
 			"cond": "ion",
 			"sector": 1,
-			"alt": true,
 			"duos": ["d_predator", "d_apexrush", "d_ironbrood"],
 			"relics": ["b_maw"],
 			"storyMods": {"overfeed": 0.15},
@@ -300,7 +292,6 @@ func _scenarios() -> Array:
 			"arena": "square",
 			"cond": "dark",
 			"sector": 1,
-			"alt": true,
 			"duos": ["d_burnswarm", "d_hunter", "d_burnrun"],
 			"relics": ["b_maw", "b_claim"],
 			"reload_round": 2,
@@ -320,7 +311,6 @@ func _scenarios() -> Array:
 			"arena": "square",
 			"cond": "ion",
 			"sector": 1,
-			"alt": true,
 			"duos": ["d_ionlance", "d_solarlance", "d_arcflash"],
 			"relics": ["b_unfinished"],
 			"reload_round": 2,
@@ -340,7 +330,6 @@ func _scenarios() -> Array:
 			"arena": "square",
 			"cond": "ion",
 			"sector": 1,
-			"alt": true,
 			"duos": ["d_arcswarm", "d_burnrun", "d_deadlock"],
 			"relics": ["b_unfinished", "b_unsetting"],
 			"reload_round": 2,
@@ -360,7 +349,6 @@ func _scenarios() -> Array:
 			"arena": "square",
 			"cond": "ion",
 			"sector": 1,
-			"alt": true,
 			"duos": ["d_solarlance", "d_deadlock", "d_inferno"],
 			"relics": ["b_unsetting"],
 			"reload_round": 2,
@@ -380,7 +368,6 @@ func _scenarios() -> Array:
 			"arena": "square",
 			"cond": "dark",
 			"sector": 1,
-			"alt": true,
 			"duos": ["d_bastion", "d_arcflash", "d_arcram"],
 			"relics": ["b_unsetting", "b_daybreak"],
 			"reload_round": 2,
@@ -400,7 +387,6 @@ func _scenarios() -> Array:
 			"arena": "square",
 			"cond": "ion",
 			"sector": 1,
-			"alt": true,
 			"duos": ["d_jugg", "d_bastion", "d_ionlance", "d_burnswarm", "d_hunter", "d_inferno"],
 			"relics": ["b_daybreak", "b_mandate", "b_claim", "b_maw", "b_unfinished", "b_unsetting"],
 			"reload_round": 2,
@@ -420,7 +406,6 @@ func _scenarios() -> Array:
 			"arena": "square",
 			"cond": "ion",
 			"sector": 1,
-			"alt": true,
 			"duos": [
 				"d_ironbrood",
 				"d_deadlock",
@@ -509,7 +494,6 @@ func _build_run_and_cfg(R: Variant, spec: Dictionary) -> Dictionary:
 		"map": str(spec["map"]),
 		"dep": "line",
 		"enemies": enemy_entries,
-		"alt": bool(spec.get("alt", true)),
 	}
 	var arena: String = str(spec.get("arena", ""))
 	if arena != "":
@@ -540,7 +524,6 @@ func _verify_pre_swarm_map_validate(spec: Dictionary) -> void:
 	var R: Variant = inst.R
 	var built: Dictionary = _build_run_and_cfg(R, spec)
 	var cfg: Dictionary = (built["cfg"] as Dictionary).duplicate(true)
-	cfg.erase("alt")
 	R.RUN = built["run"]
 	R.startBattle(cfg, false)
 	_check(R.B != null and MapGen.validate(R), "%s: pre-swarm MapGen.validate passes on storm board" % str(spec["name"]))
@@ -932,7 +915,7 @@ func _check_invariants(inst: API, sname: String, tag: String) -> bool:
 	if is_over and not (str(B.get("over")) in ["win", "loss"]):
 		_check(false, "%s: invalid B.over value %s" % [label, str(B.get("over"))])
 		return false
-	if inst.phase == "player" and inst._alt:
+	if inst.phase == "player":
 		var act_u: Variant = B.get("activeUnit")
 		if act_u is Dictionary and R.jt((act_u as Dictionary).get("dead")):
 			_check(false, "%s: activeUnit is dead while phase is player" % label)
@@ -940,7 +923,7 @@ func _check_invariants(inst: API, sname: String, tag: String) -> bool:
 	return true
 
 
-func _state_sig(inst: API, classic_done_count: int) -> int:
+func _state_sig(inst: API) -> int:
 	var R: Variant = inst.R
 	var B: Dictionary = R.B
 	var act_id: String = ""
@@ -955,7 +938,6 @@ func _state_sig(inst: API, classic_done_count: int) -> int:
 		act_id,
 		inst._queue.size(),
 		int(R.rng.rng_s),
-		classic_done_count,
 	]
 	for u_val in (B["units"] as Array):
 		var u: Dictionary = u_val
@@ -1008,23 +990,16 @@ func _battle_digest(inst: API, actions: int) -> Dictionary:
 	}
 
 
-func _pick_player_unit(inst: API, classic_done: Dictionary) -> Variant:
+func _pick_player_unit(inst: API) -> Variant:
 	var R: Variant = inst.R
 	var B: Dictionary = R.B
-	if inst._alt:
-		var act_u: Variant = B.get("activeUnit")
-		if act_u is Dictionary:
-			return act_u
-		for u_val in (B["units"] as Array):
-			var u: Dictionary = u_val
-			if str(u["side"]) == "player" and not R.jt(u.get("dead")) and not R.jt(u.get("isSq")) and not R.jt(u.get("treeOff")) and not R.jt(u.get("activated")):
-				return u
-		return null
+	var act_u: Variant = B.get("activeUnit")
+	if act_u is Dictionary:
+		return act_u
 	for u_val in (B["units"] as Array):
 		var u: Dictionary = u_val
-		if str(u["side"]) == "player" and not R.jt(u.get("dead")) and not R.jt(u.get("isSq")) and not R.jt(u.get("treeOff")):
-			if not classic_done.has(str(u["id"])):
-				return u
+		if str(u["side"]) == "player" and not R.jt(u.get("dead")) and not R.jt(u.get("isSq")) and not R.jt(u.get("treeOff")) and not R.jt(u.get("activated")):
+			return u
 	return null
 
 
@@ -1053,7 +1028,7 @@ func _cold_reload_round(inst: API, sname: String, use_cache: bool, count_telemet
 	var snap_round: int = int(snap["round"])
 	var unpacked: Dictionary = API.Snap.unpack(bytes, snap_size)
 	_check(not unpacked.has("error"), "%s: battle_snapshot.unpack succeeded (%s)" % [sname, str(unpacked.get("error", ""))])
-	var before_sig: int = _state_sig(inst, 0)
+	var before_sig: int = _state_sig(inst)
 
 	var fresh: API = _make_api(use_cache)
 	var restore_err: String = fresh.restore_round(bytes, snap_size, snap_fp)
@@ -1061,7 +1036,7 @@ func _cold_reload_round(inst: API, sname: String, use_cache: bool, count_telemet
 	if restore_err != "":
 		return inst
 	fresh.round_saves = true
-	var after_sig: int = _state_sig(fresh, 0)
+	var after_sig: int = _state_sig(fresh)
 	_check(int(fresh.R.B["round"]) == snap_round and fresh.phase == "player" and after_sig == before_sig,
 		"%s: cold-reloaded state matches pre-save round %d (sig %d vs %d)" % [sname, snap_round, after_sig, before_sig])
 	fresh.take_events()
@@ -1088,9 +1063,7 @@ func _play_scenario(spec: Dictionary, do_reload: bool, cold_uncached_reload: boo
 	var reloaded: bool = false
 	var actions: int = 0
 	var stall_streak: int = 0
-	var classic_done: Dictionary = {}
-	var classic_round: int = int(inst.R.B["round"])
-	var prev_sig: int = _state_sig(inst, 0)
+	var prev_sig: int = _state_sig(inst)
 
 	while inst.phase != "over":
 		actions += 1
@@ -1105,28 +1078,18 @@ func _play_scenario(spec: Dictionary, do_reload: bool, cold_uncached_reload: boo
 		if do_reload and not reloaded and inst.phase == "player" and inst.round_snap_round >= reload_round:
 			inst = _cold_reload_round(inst, sname, not cold_uncached_reload, count_telemetry)
 			reloaded = true
-			classic_done.clear()
-			classic_round = int(inst.R.B["round"])
-			prev_sig = _state_sig(inst, 0)
+			prev_sig = _state_sig(inst)
 			if not _check_invariants(inst, sname, "post_reload"):
 				return {"ok": false, "digest": {}}
 
 		var R: Variant = inst.R
 		if inst.phase == "player":
 			_check(str(R.B.get("side", "")) == "player", "%s: B.side is player during player phase" % sname)
-			if not inst._alt and int(R.B["round"]) != classic_round:
-				classic_done.clear()
-				classic_round = int(R.B["round"])
 
-			var me_val: Variant = _pick_player_unit(inst, classic_done)
+			var me_val: Variant = _pick_player_unit(inst)
 			if me_val == null:
-				if inst._alt:
-					_check(false, "%s: SOFTLOCK in alternating player phase with zero pending player ships at round %d" % [sname, int(R.B["round"])])
-					return {"ok": false, "digest": {}}
-				inst.end_turn()
-				var end_evs: Array = inst.take_events()
-				if count_telemetry:
-					_tally_events(end_evs, wing_ids_seen)
+				_check(false, "%s: SOFTLOCK in alternating player phase with zero pending player ships at round %d" % [sname, int(R.B["round"])])
+				return {"ok": false, "digest": {}}
 			else:
 				var me: Dictionary = me_val
 				var uid: String = str(me["id"])
@@ -1174,13 +1137,10 @@ func _play_scenario(spec: Dictionary, do_reload: bool, cold_uncached_reload: boo
 							inst.ai_activate(uid)
 
 				# Close out any idle activation cleanly so turns always advance.
-				if inst._alt:
-					if inst.phase == "player" and int(R.B["round"]) == r0:
-						var me_e: Variant = inst.unit(uid)
-						if me_e is Dictionary and not R.jt((me_e as Dictionary).get("activated")):
-							inst.end_activation(uid)
-				else:
-					classic_done[uid] = true
+				if inst.phase == "player" and int(R.B["round"]) == r0:
+					var me_e: Variant = inst.unit(uid)
+					if me_e is Dictionary and not R.jt((me_e as Dictionary).get("activated")):
+						inst.end_activation(uid)
 
 				var p_evs: Array = inst.take_events()
 				if count_telemetry:
@@ -1198,7 +1158,7 @@ func _play_scenario(spec: Dictionary, do_reload: bool, cold_uncached_reload: boo
 		if not _check_invariants(inst, sname, "a%d_r%d" % [actions, int(inst.R.B["round"])]):
 			return {"ok": false, "digest": {}}
 
-		var cur_sig: int = _state_sig(inst, classic_done.size())
+		var cur_sig: int = _state_sig(inst)
 		if cur_sig == prev_sig:
 			stall_streak += 1
 			if stall_streak >= MAX_STALL_STREAK:
@@ -1242,7 +1202,6 @@ func _run_crucible_spare_cap3_and_wing_launch() -> void:
 		"arena": "square",
 		"cond": "ion",
 		"sector": 2,
-		"alt": true,
 		"duos": ["d_arcswarm", "d_burnswarm"],
 		"extra_boons": [{"id": "h_hatch", "r": 2}],
 		"relics": ["b_mandate"],
@@ -1307,7 +1266,7 @@ func _run_crucible_spare_cap3_and_wing_launch() -> void:
 	while inst.phase != "over" and int(R.B["round"]) < 2 and guard < 60:
 		guard += 1
 		if inst.phase == "player":
-			var next_u: Variant = _pick_player_unit(inst, {})
+			var next_u: Variant = _pick_player_unit(inst)
 			if next_u is Dictionary:
 				inst.end_activation(str((next_u as Dictionary)["id"]))
 			else:
@@ -1380,7 +1339,6 @@ func _run_crucible_storm_ram_brace_reload() -> void:
 		"arena": "square",
 		"cond": "ion",
 		"sector": 2,
-		"alt": true,
 		"duos": ["d_jugg", "d_bastion", "d_arcram", "d_apexrush"],
 		"relics": ["b_claim", "b_maw", "b_unsetting"],
 	}
@@ -1509,7 +1467,7 @@ func _run_crucible_storm_ram_brace_reload() -> void:
 						storm_tick_hit = true
 			_tally_events(evs, wing_ids)
 		else:
-			var next_u: Variant = _pick_player_unit(inst, {})
+			var next_u: Variant = _pick_player_unit(inst)
 			if next_u is Dictionary:
 				inst.end_activation(str((next_u as Dictionary)["id"]))
 			else:
@@ -1527,7 +1485,7 @@ func _run_crucible_storm_ram_brace_reload() -> void:
 	while inst.phase != "over" and finish_steps < MAX_ACTIONS_PER_BATTLE:
 		finish_steps += 1
 		if inst.phase == "player":
-			var u_next: Variant = _pick_player_unit(inst, {})
+			var u_next: Variant = _pick_player_unit(inst)
 			if u_next is Dictionary:
 				var uid: String = str((u_next as Dictionary)["id"])
 				var r0: int = int(inst.R.B["round"])

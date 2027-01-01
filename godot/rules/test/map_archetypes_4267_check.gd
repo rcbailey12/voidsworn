@@ -280,34 +280,33 @@ func exercise_finale_well(api) -> void:
 		var pfac: String = "meridian" if fac == "sunward" else "sunward"
 		var padm: String = "kassar" if pfac == "meridian" else "vex"
 		for obj: String in ["rout", "ambush"]:
-			for alt: bool in [false, true]:
-				seed_idx += 1
-				c.META = c.migrateMeta(c.defaultMeta())
-				c.META["admirals"][padm] = true
-				c.rng.rnd_seed(5103 + seed_idx)
-				c.set_teaching_tips(false)
-				c.newRun(padm, pfac, {}, false)
-				c.RUN["sector"] = 3
-				c.RUN["map"] = c.genSector(3)
-				c.RUN["map"]["fac"] = fac
-				var boss: Dictionary = (c.RUN["map"]["cols"] as Array).back()[0]
-				check(str(boss.get("shape", "")) != "deadstar", "genSector(3) preserves original boss node shape")
-				boss["enc"] = obj
-				boss["map"] = "storm" if seed_idx % 3 == 0 else ("planet" if seed_idx % 3 == 1 else "station")
-				if seed_idx <= 6: boss["seed"] = float(fb_seeds[seed_idx - 1])
-				var exp_map: String = "storm" if str(boss["map"]) == "storm" else "graveyard"
-				var exp_place: String = "Hollow Sun, ion storm" if exp_map == "storm" else "Hollow Sun"
-				var preview: Dictionary = View.stop(c, boss)
-				check(str(preview["place"]) == exp_place, "finale preview %s/%s/%s" % [fac, obj, str(alt)])
-				var cfg: Dictionary = {"kind": "boss", "node": boss["id"], "col": boss["col"], "fac": fac, "alt": alt}
-				if seed_idx % 2 == 0:
-					c.ensureHunter()
-					cfg["hunter"] = c.hunterBattleCfg()
-				c.battleScreen(cfg)
-				var label: String = "finale %s/%s/alt=%s" % [fac, obj, str(alt)]
-				_check_finale_well(api.R, label, exp_map, start_valid[0])
-				if api.R.B != null and api.R.B.get("well") != null:
-					offsets[MapGen._cell(api.R.B["well"])] = true
+			seed_idx += 1
+			c.META = c.migrateMeta(c.defaultMeta())
+			c.META["admirals"][padm] = true
+			c.rng.rnd_seed(5103 + seed_idx)
+			c.set_teaching_tips(false)
+			c.newRun(padm, pfac, {}, false)
+			c.RUN["sector"] = 3
+			c.RUN["map"] = c.genSector(3)
+			c.RUN["map"]["fac"] = fac
+			var boss: Dictionary = (c.RUN["map"]["cols"] as Array).back()[0]
+			check(str(boss.get("shape", "")) != "deadstar", "genSector(3) preserves original boss node shape")
+			boss["enc"] = obj
+			boss["map"] = "storm" if seed_idx % 3 == 0 else ("planet" if seed_idx % 3 == 1 else "station")
+			if seed_idx <= 6: boss["seed"] = float(fb_seeds[seed_idx - 1])
+			var exp_map: String = "storm" if str(boss["map"]) == "storm" else "graveyard"
+			var exp_place: String = "Hollow Sun, ion storm" if exp_map == "storm" else "Hollow Sun"
+			var preview: Dictionary = View.stop(c, boss)
+			check(str(preview["place"]) == exp_place, "finale preview %s/%s" % [fac, obj])
+			var cfg: Dictionary = {"kind": "boss", "node": boss["id"], "col": boss["col"], "fac": fac}
+			if seed_idx % 2 == 0:
+				c.ensureHunter()
+				cfg["hunter"] = c.hunterBattleCfg()
+			c.battleScreen(cfg)
+			var label: String = "finale %s/%s" % [fac, obj]
+			_check_finale_well(api.R, label, exp_map, start_valid[0])
+			if api.R.B != null and api.R.B.get("well") != null:
+				offsets[MapGen._cell(api.R.B["well"])] = true
 	check(offsets.size() == 6, "finale covers all 6 well offsets (%d)" % offsets.size())
 	# 2. Exclusions: S1/S2 boss, S3 non-boss, S3 boss-grade event, queued follow-up on S3 boss, authored fight.
 	c.META = c.migrateMeta(c.defaultMeta())

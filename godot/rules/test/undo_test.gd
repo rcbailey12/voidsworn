@@ -8,7 +8,7 @@
 #   4. whole battles played with move, undo, move for every player move end in exactly the same state and dice as without
 #   5. undo is refused after a shot, fire on the move (dice), a ram, an ability, an order, the Command, after the
 #      ship ends, in the enemy phase, and after any other change anywhere (another ship's hull, a log line)
-# The browser twin (battle.js) is checked by the parity fixtures s1450_undo, s1450_undo_chorus and s1450_undo_classic.
+# The browser twin (battle.js) is checked by the parity fixtures s1450_undo and s1450_undo_chorus.
 extends SceneTree
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "shadowed_variable", "shadowed_variable_base_class", "shadowed_global_identifier", "unused_variable", "unused_parameter", "integer_division", "narrowing_conversion", "confusable_local_declaration", "confusable_local_usage", "return_value_discarded", "incompatible_ternary")
 const API = preload("res://rules/battle_api.gd")
@@ -163,7 +163,7 @@ func refusals(name: String, seen: Dictionary) -> void:
 		if st == null:
 			api.end_activation(u["id"]); continue
 		# fire on the move first when an enemy is out of reach of every gun (dice during the burn)
-		if api._alt and k % 5 == 0:
+		if k % 5 == 0:
 			var es = R.alive("enemy").filter(func(x): return not R.jt(x.get("isSq")))
 			if es.size() > 0 and api.attack_plan(u["id"], es[0]["id"]) != null:
 				var am = api.attack_plan(u["id"], es[0]["id"])

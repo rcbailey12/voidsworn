@@ -239,27 +239,14 @@ func scenario(name: String, out: String, seed_override: int = -1, file: String =
 		R.hook("ram fixture deployment")
 	UNDO_FIX = S.get("undo") == true
 	var g := 0
-	var full: bool = S.get("bot") == "full"
-	if R.jt(R.B.get("alt")):
-		while not R.jt(R.B.get("over")) and R.B["round"] <= int(S.rounds) and g < 2000:
-			g += 1
-			threat_snap()
-			var pp = api._pendingP()
-			if pp.size() > 0:
-				bot(pp[0], S)
-			else:
-				api.end_activation(null); run_enemy()
-	else: # Classic mode: every ship acts, then the turn ends
-		while not R.jt(R.B.get("over")) and R.B["round"] <= int(S.rounds) and g < 200:
-			g += 1
-			var mine = []
-			for x in R.alive("player"):
-				if not R.jt(x.get("isSq")): mine.append(x)
-			for u in mine:
-				if R.jt(R.B.get("over")): break
-				bot(u, S)
-			if not R.jt(R.B.get("over")):
-				api.end_turn(); run_enemy()
+	while not R.jt(R.B.get("over")) and R.B["round"] <= int(S.rounds) and g < 2000:
+		g += 1
+		threat_snap()
+		var pp = api._pendingP()
+		if pp.size() > 0:
+			bot(pp[0], S)
+		else:
+			api.end_activation(null); run_enemy()
 	if S.get("require_player_ram") == true and R.z0(R.B["usage"].get("ram")) <= 0:
 		printerr("FAIL: expected a player ram in ", name)
 		return 1

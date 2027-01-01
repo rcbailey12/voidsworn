@@ -310,8 +310,7 @@ func _play_rules_battle(uid: String, tpl: String) -> String:
 						id = u["id"]
 						break
 				if id == "":
-					if api._alt: api.end_activation()
-					else: api.end_turn()
+					api.end_activation()
 				else:
 					var round_before := int(api.R.B["round"])
 					api.ai_activate(id)

@@ -34,6 +34,10 @@ const STAGE_IN = preload("res://render/stage_in.gd")
 const ECLIPSE_2466 := {"seed": 1005, "sector": 1, "fac_player": "glasswrights", "admiral": "vaelen",
 	"fleet": ["i_song", "i_wisp", "i_blade"], "fac": "eclipse", "enemies": ["d_boss", "d_scythe", "d_jackal"],
 	"map": "station", "shape": "open", "dep": "line", "obj": "rout", "kind": "battle"}
+const S25_BENCH := {"encounterCurve": 1, "seed": 25025, "sector": 2, "admiral": "mott",
+	"fac_player": "hullbreakers", "fleet": ["c_hulk", "c_hulk", "c_marauder", "c_reaver", "c_raider"],
+	"fac": "meridian", "arch": "carrier", "col": 5, "kind": "battle", "obj": "rout",
+	"shape": "open", "map": "belt", "dep": "line", "aspect": "hive", "campaign": true, "event_war": true}
 
 
 func _stage_name(w: int) -> String:
@@ -1202,7 +1206,7 @@ func _run() -> void:
 			quit(1)
 			return
 		await _battle("eclipse2466", {}, ECLIPSE_2466)
-	if "s25" in cases: await _battle("s25", {"scenario": "s25"})
+	if "s25" in cases: await _battle("s25", {}, S25_BENCH)
 	if "title" in cases: await _title()
 	if "leave" in cases: await _leave()
 	if "b1" in cases: await _battle("b1", {"seed": 101})
@@ -1214,7 +1218,7 @@ func _run() -> void:
 	if "s25r" in cases:
 		var keep := pass_all
 		var keep_cover := cover_ok_all
-		await _battle("s25r", {"scenario": "s25"})
+		await _battle("s25r", {}, S25_BENCH)
 		cover_ok_all = keep_cover
 		pass_all = keep
 		cover_notes[-1] = "s25r reported only"

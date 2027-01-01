@@ -504,21 +504,6 @@ func _empty_rounds() -> void:
 		check(api.phase == "over" and api.battle_result() == want_result and bool(r.B.get("withdraw", false)) == (kind != "boss")
 			and r.B.round <= API.MAX_EMPTY_ROUNDS + 1,
 			"A permanently missing deployment settles cleanly as %s for %s" % [want_result, kind])
-	# Classic mode: an allied ship becoming the sole survivor must reset activated on the next round.
-	api.new_battle_scenario({"seed": 7, "fac": "meridian", "enemies": ["h_picket", "h_picket"], "fac_player": "sunward",
-		"fleet": ["warden"], "admiral": "vex", "lineage": {"id": "vex", "picks": [], "capstone": null},
-		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1, "undo": true, "alt": false})
-	r.B.terrain.clear()
-	var survivor: Dictionary = r.caps("player")[0]
-	survivor.activated = true
-	survivor.mp = 0
-	survivor.turnsLeft = 0
-	api.end_turn()
-	for i in 12:
-		if api.phase != "enemy": break
-		api.step()
-	check(api.phase == "player" and not survivor.activated and api._pendingP().size() == 1 and api._pendingP()[0].id == survivor.id,
-		"Classic mode resets a sole survivor's activation at the next round")
 
 
 func _escapes() -> void:

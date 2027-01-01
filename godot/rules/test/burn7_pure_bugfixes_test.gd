@@ -55,7 +55,7 @@ func want(ok: bool, msg: String) -> void:
 func fresh(adm: String, fleet: Array, enemies, picks := [], more := {}) -> void:
 	api.new_battle_scenario({"seed": 7, "sector": 1, "admiral": adm, "fac_player": R.ADMIRALS[adm]["fac"], "fleet": fleet,
 		"fac": "hullbreakers", "enemies": enemies, "obj": "rout", "shape": "open", "map": "open", "dep": "line",
-		"kind": "battle", "alt": false, "undo": true, "lineage": {"id": adm, "picks": picks, "capstone": null}}.merged(more, true))
+		"kind": "battle", "undo": true, "lineage": {"id": adm, "picks": picks, "capstone": null}}.merged(more, true))
 	B = R.B; B["terrain"] = {}; B["cp0"] = null; R._tc = {}
 	P = R.caps("player"); E = R.caps("enemy")
 	for i in P.size(): P[i].merge({"q": 8, "r": 4 + 4 * i, "facing": 0}, true)
@@ -244,7 +244,7 @@ func blink() -> void:
 	for via_api in [true, false]:
 		for mode in ["explicit", "null", "empty", "invalid", "blocked"]:
 			fresh("malek", ["penitent", "warden"], ["c_raider"], ["A:2:0"])
-			var u = P[0]; var friend = P[1]; var tag := "blink %s via API %s" % [mode, via_api]
+			var u = P[0]; var tag := "blink %s via API %s" % [mode, via_api]
 			u["ab"] = "blink"; u["abCd"] = 0
 			if mode == "blocked":
 				for h in R.blinkHexes(u): B["terrain"][R.hkey(h.q, h.r)] = "rock"
@@ -252,13 +252,29 @@ func blink() -> void:
 			if mode == "empty": arg = {}
 			if mode == "explicit": arg = {"hex": R.blinkHexes(u)[0]}
 			if mode == "invalid": arg = {"hex": {"q": u.q, "r": u.r}}
-			want(api.rotate(friend.id, 1) and R.canUndo(friend), tag + " needs a friend's undo")
 			R.searches = 0; R.hunts = 0; R.chosen = null
 			var ok = api.ability(u.id, arg) if via_api else R.useAbility(u, arg)
 			want(R.searches == (1 if mode in ["null", "empty"] else 0), tag + " searches " + str(R.searches))
 			if mode in ["invalid", "blocked"]:
-				want(not ok and R.hunts == 0 and u.get("treePreyRear") == null and api.undo(friend.id), tag + " refusal must preserve undo and skip hunt")
+				want(not ok and R.hunts == 0 and u.get("treePreyRear") == null, tag + " refusal must skip hunt")
 			else:
 				var dest = arg.hex if mode == "explicit" else R.chosen
-				want(ok and dest != null and u.q == dest.q and u.r == dest.r and not R.canUndo(friend), tag + " must land on the chosen hex")
+				want(ok and dest != null and u.q == dest.q and u.r == dest.r, tag + " must land on the chosen hex")
 				if via_api: want(R.hunts == 1 and u.get("treePreyRear") != null, tag + " must start the hunt once")
+			# Same check after u rotates in place, so its own undo stays live on refusal and clears on success.
+			fresh("malek", ["penitent", "warden"], ["c_raider"], ["A:2:0"])
+			u = P[0]; u["ab"] = "blink"; u["abCd"] = 0
+			if mode == "blocked":
+				for h in R.blinkHexes(u): B["terrain"][R.hkey(h.q, h.r)] = "rock"
+			if mode == "explicit": arg = {"hex": R.blinkHexes(u)[0]}
+			if mode == "invalid": arg = {"hex": {"q": u.q, "r": u.r}}
+			want(api.rotate(u.id, 1) and R.canUndo(u), tag + " needs an active undo")
+			R.searches = 0; R.hunts = 0; R.chosen = null
+			ok = api.ability(u.id, arg) if via_api else R.useAbility(u, arg)
+			want(R.searches == (1 if mode in ["null", "empty"] else 0), tag + " undo searches " + str(R.searches))
+			if mode in ["invalid", "blocked"]:
+				want(not ok and R.hunts == 0 and api.undo(u.id), tag + " refusal must preserve undo and skip hunt")
+			else:
+				var dest = arg.hex if mode == "explicit" else R.chosen
+				want(ok and dest != null and u.q == dest.q and u.r == dest.r and not R.canUndo(u), tag + " undo pass must land and spend undo")
+				if via_api: want(R.hunts == 1, tag + " undo pass must call huntStart once")

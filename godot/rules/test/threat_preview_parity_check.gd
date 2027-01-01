@@ -57,7 +57,7 @@ func _deal(spec: Dictionary, use_probe := false) -> API:
 	else:
 		_check(api.load_rules(API.TABLES_PATH, tables) == "", "rules load")
 	var base := {"seed": 5023, "sector": 1, "admiral": "vex", "obj": "rout", "shape": "open",
-		"map": "open", "dep": "line", "kind": "battle", "ai": "standard", "alt": true}
+		"map": "open", "dep": "line", "kind": "battle", "ai": "standard"}
 	api.new_battle_scenario(base.merged(spec, true))
 	var r = api.R
 	r.B["terrain"] = {}
@@ -84,8 +84,7 @@ func _view(api: API) -> Dictionary:
 	var r = api.R
 	return {"B": r.B, "run": r.RUN, "meta": r.META, "tables": r.TB, "board_size": Vector2i(r.BW, r.BH),
 		"cut": r.CUT, "solid": r.SOLID, "level": r.AI_LEVEL, "phase": api.phase,
-		"queue": _ids(api._queue), "classic_order": _ids(api._c_order),
-		"classic_index": api._c_i, "classic_done": _ids(api._c_done)}
+		"queue": _ids(api._queue)}
 
 
 func _ui_target(info: Dictionary, wi: int, tid: String) -> Dictionary:
@@ -280,7 +279,7 @@ func _check_activated_pose_weight() -> void:
 	# meridian h_picket has no move-damage bonus and zero range cost at dist >= 3,
 	# so reverting positioning:=true keeps it at (7,8) instead of stepping out of half-weight fire.
 	for level in ["standard", "veteran"]:
-		var api := _deal({"fleet": ["warden"], "fac": "meridian", "enemies": ["h_picket"], "ai": level, "alt": true})
+		var api := _deal({"fleet": ["warden"], "fac": "meridian", "enemies": ["h_picket"], "ai": level})
 		var r: Rules = api.R
 		r.B["obj"] = null
 		r.B["well"] = null
@@ -486,7 +485,7 @@ func _check_generated_sequences() -> void:
 		var relics: Array = ["quiet"] if s % 3 == 0 else []
 		var api := _deal({"seed": 5023 + s, "admiral": "grax", "fac_player": "hullbreakers",
 			"fleet": ["harrow", "c_marauder"], "mods": [["chaser"], []], "boons": [{"id": "d_jugg", "r": 0}],
-			"relics": relics, "fac": fac, "enemies": e_tpls, "ai": "veteran" if vet else "standard", "alt": true})
+			"relics": relics, "fac": fac, "enemies": e_tpls, "ai": "veteran" if vet else "standard"})
 		var r: Rules = api.R
 		r.B["obj"] = null
 		r.B["well"] = null

@@ -30,7 +30,6 @@ const BATTLES := {
 	"Eclipse, dense graveyard": "s15",
 	"Glasswrights, rift and belt": "s33",
 	"Sunward": "s37",
-	"Classic turns, carriers": "s25",
 	"Meridian boss": ["h_boss", "h_vanguard", "h_picket"],
 	"Hullbreaker boss": ["c_boss", "c_hulk", "c_raider"],
 	"Glasswright boss": ["i_boss", "i_carrier", "i_song"],
@@ -44,7 +43,7 @@ const MUST_SEE: Array[String] = ["enemy sunward", "enemy hullbreakers", "enemy g
 	"gun cooling down", "fore gun", "port gun", "starboard gun", "turret", "blocked sight", "rock", "hulk", "planet", "station",
 	"neb", "storm", "debris", "comet", "set piece", "after a player move", "after an enemy ship", "still to act",
 	"still to act, with more than a fresh turn", "its turn over", "its turn over with no movement", "pinned next turn",
-	"still to act and pinned", "a boss in round 1, still to act", "Classic, enemy turn to come", "Classic, during the enemy turn"]
+	"still to act and pinned", "a boss in round 1, still to act"]
 
 var failures := 0
 var boards := 0
@@ -193,16 +192,13 @@ func _full_search(api: API, only_id = null, both := false) -> Variant:
 ## that is the ship as it stands. After it, the next turn starts with fresh movement, less its engine hits.
 func _full_mover(api: API, e: Dictionary) -> Dictionary:
 	var R = api.R
-	var to_come: bool = not api._alt and api.phase != "enemy"   # Classic, in your turn: the enemy's starts later this round
 	if e["side"] == "player":
 		return e
-	if not to_come and not R.jt(e["activated"]) and not R.jt(e["braced"]) and not R.jt(e["postFire"]):
+	if not R.jt(e["activated"]) and not R.jt(e["braced"]) and not R.jt(e["postFire"]):
 		return e
-	var round_of_turn: int = R.B["round"] if to_come else R.B["round"] + 1
+	var round_of_turn: int = R.B["round"] + 1
 	var next := e.duplicate()
 	next["mp"] = max(1, e["speed"] - e["st"]["engine"])
-	if R.jt(e.get("boss")) and round_of_turn == 1:
-		next["mp"] += 1
 	if e.get("m3Pin") == round_of_turn:
 		next["mp"] = 0
 	next["turnsLeft"] = e["turns"]
@@ -246,9 +242,7 @@ func _note(api: API) -> void:
 
 func _note_turn(api: API, e: Dictionary) -> void:
 	var r: Rules = api.R
-	if not api._alt:
-		seen["Classic, during the enemy turn" if api.phase == "enemy" else "Classic, enemy turn to come"] = true
-	elif r.jt(e["activated"]) or r.jt(e["braced"]) or r.jt(e["postFire"]):
+	if r.jt(e["activated"]) or r.jt(e["braced"]) or r.jt(e["postFire"]):
 		seen["its turn over"] = true
 		if r.postFireMp(e) <= 0:
 			seen["its turn over with no movement"] = true
@@ -334,9 +328,6 @@ func _play(api: API, name: String, rng: RandomNumberGenerator) -> bool:
 			api.step()
 			seen["after an enemy ship"] = true
 			same = _same(api, label) and same
-			continue
-		if not api._alt and step == STEPS - 2:
-			api.end_turn()   # Classic hands over the whole turn: the next step is an enemy ship's
 			continue
 		var waiting: Array = api._pendingP()
 		if waiting.is_empty():

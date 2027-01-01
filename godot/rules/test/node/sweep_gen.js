@@ -1,7 +1,7 @@
 // Random battle list for the parity sweep: node sweep_gen.js <count> <seed> <out.json>
 // Every field the scenarios understand is varied: fight type, field shape and map, deployment, battle kind, sector, column,
 // both factions, the admiral (and so the Command), the player fleet, generated enemy fleets (archetype, modifier), boons,
-// relics, aspect, heat, veteran captains, AI level, Classic mode, campaign events, the Hunter (R42 and R49) and the bot. Both cache modes read the same scenarios.
+// relics, aspect, heat, veteran captains, AI level, campaign events, the Hunter (R42 and R49) and the bot. Both cache modes read the same scenarios.
 'use strict';
 const fs = require('fs'), path = require('path');
 
@@ -30,7 +30,6 @@ function generate(n, seed, T) {
     if (chance(0.3)) S.heat = some(Object.keys(T.HEAT), 1 + Math.floor(r() * 3));
     if (chance(0.3)) S.vet = true;
     if (chance(0.25)) S.ai = 'standard';
-    if (chance(0.15)) S.alt = false;
     if (chance(0.4)) S.attack_move = true;
     if (kind === 'elite' && chance(0.7)) { // the R42 and R49 Hunter: persona, traits, faction special, honed, riches, fed, memory lines
       const NF = T.HUNTER_FAC[S.fac] || { beh: {}, personas: [], traits: [] }, sp = (T.HUNTER_ADAPT_FAC[S.fac] || {}).special;

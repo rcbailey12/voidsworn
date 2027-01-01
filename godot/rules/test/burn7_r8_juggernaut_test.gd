@@ -27,7 +27,7 @@ const NAME := "burn7_r8_juggernaut_test"
 const SCRIPT := "res://rules/test/burn7_r8_juggernaut_test.gd"
 const JUGG := [{"id": "d_jugg", "r": 0}]
 const SHOTS := 1500
-const LINES := 42
+const LINES := 56
 const STEPS := 36
 const ORDERS := [["ram", 20], ["fire", 22], ["move", 8], ["rotate", 5], ["ability", 5], ["brace", 5], ["command", 5], ["end", 14]]
 
@@ -176,7 +176,7 @@ func _board(boons: Array, more := {}) -> void:
 	R = api.R
 	api.new_battle_scenario({"seed": 4837, "sector": 1, "admiral": "grax", "fac_player": "hullbreakers",
 		"fleet": ["c_marauder", "c_reaver"], "fac": "meridian", "enemies": ["h_picket", "h_picket"], "boons": boons,
-		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "alt": true}.merged(more, true))
+		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle"}.merged(more, true))
 	R.B["terrain"] = {}
 	R.B["cp0"] = null
 	R._tc = {}
@@ -522,7 +522,7 @@ func _fuzz() -> void:
 		else:
 			_check(kit.hunt("line", seed_n, ops, play), "seed %d breaks %s" % [seed_n, kit.fails])
 	if not old:
-		var short := kit.floors({"rams that braced": 60, "rams that braced, Classic": 25, "a ram and End ship, as before": 15, "rammers that stayed up": 30,
+		var short := kit.floors({"rams that braced": 60, "a ram and End ship, as before": 15, "rammers that stayed up": 30,
 			"shots by a braced rammer": 35, "orders a braced rammer refused": 100, "battles parted by its shot": 7, "Brace orders": 12,
 			"checks of a ship braced by order": 120, "rams without Juggernaut": 20, "lines the same to the end": 12, "rounds": 60})
 		_check(short == "", "the lines did too little: " + short)
@@ -537,7 +537,7 @@ func _line(kit: KIT, before: KIT, seed_n: int, ops: Array) -> String:
 	var boons := JUGG.duplicate() if jugg else []
 	if seed_n % 7 in [1, 4]:
 		boons.append({"id": "L_iron", "r": 3})   # Unbreakable, the other thing that braces a ship without an order
-	spec.merge({"alt": seed_n % 2 == 1, "boons": boons, "enemies": spec["enemies"].slice(0, 3)}, true)
+	spec.merge({"boons": boons, "enemies": spec["enemies"].slice(0, 3)}, true)
 	for k: KIT in [kit, before]:
 		k.deal(spec)
 		k.api.human_handoff = seed_n % 4 == 3
@@ -547,6 +547,8 @@ func _line(kit: KIT, before: KIT, seed_n: int, ops: Array) -> String:
 	var rams := {}   # ship id -> the round it rammed in
 	var orders := {}   # ship id -> the round it was ordered to brace in
 	var together := true
+	var parted_on_ram := false
+	var counted_shot_part := false
 	if _whole(kit) != _whole(before):
 		return "J1: the two battles start apart: " + _parting(kit, before)
 	var given := 0
@@ -576,15 +578,13 @@ func _line(kit: KIT, before: KIT, seed_n: int, ops: Array) -> String:
 		var rammed: bool = go["kind"] == "ram" and did
 		var up: bool = kit.B.get("activeUnit") != null and kit.B["activeUnit"]["id"] == go["id"]
 		if rammed and ship["braced"]:
-			kit.count("rams that braced" + (", Classic" if not spec["alt"] else ""))
-			if not spec["alt"]:
-				kit.count("rams that braced")
+			kit.count("rams that braced")
 		if rammed and not jugg:
 			kit.count("rams without Juggernaut")
 			if ship["braced"] and not seed_n % 7 in [1, 4]:
 				return "J1: a ram braced a ship without Juggernaut"
 		# J4: a person's ship is still up. A bot's is up while a gun bears.
-		if rammed and spec["alt"] and go["id"] in now and not kit.R.jt(kit.B.get("over")) and int(kit.B["round"]) == round_n:
+		if rammed and go["id"] in now and not kit.R.jt(kit.B.get("over")) and int(kit.B["round"]) == round_n:
 			if kit.api.human_handoff and not up:
 				return "J4: the ram ended the activation of %s" % go["id"]
 			kit.count("rammers that stayed up", int(up))
@@ -605,14 +605,19 @@ func _line(kit: KIT, before: KIT, seed_n: int, ops: Array) -> String:
 				kit.api.end_activation()
 				kit.api.take_events()
 				kit.count("a ram and End ship, as before")
-			elif rammed and up and go["id"] in now and spec["alt"]:
+			elif rammed and up and go["id"] in now:
 				together = false   # from here on its guns are still to come, and the old rule has ended it
+				parted_on_ram = true
 			elif not shots.is_empty():
 				together = false
+				counted_shot_part = true
 				kit.count("battles parted by its shot")
 			var look: bool = rammed or given % 6 == 0 or kit.R.rng.rng_u32() != before.R.rng.rng_u32()
 			if together and (not same or (look and _whole(kit) != _whole(before))):
 				return "J1: %s with %s parted the battles: %s" % [go["kind"], "no braced rammer" if now.is_empty() else "a braced rammer that never fired", _parting(kit, before)]
+		elif parted_on_ram and not counted_shot_part and not shots.is_empty():
+			counted_shot_part = true
+			kit.count("battles parted by its shot")
 		var said := _braced_law(kit, _braced_rammers(kit, rams, orders))
 		if said != "":
 			return said
@@ -627,11 +632,9 @@ func _line(kit: KIT, before: KIT, seed_n: int, ops: Array) -> String:
 			break
 		if kit.api.phase == "enemy":
 			kit.api.step()
-		elif spec["alt"]:
+		else:
 			var next: Array = kit.api._pendingP()
 			kit.api.end_activation(null if next.is_empty() else next[0]["id"])
-		else:
-			kit.api.end_turn()
 	kit.api.take_events()
 	return "" if kit.api.phase == "over" or kit.B["round"] > from else "J4: round %d never ends" % from
 
@@ -674,7 +677,7 @@ func _pick_order(kit: KIT, before: KIT, op: Array, free: Array, rams: Dictionary
 	var b: int = op[2]
 	if kit.api.phase == "enemy":
 		return {"kind": "step", "id": ""}
-	var ready: Array = kit.living("player") if not kit.R.jt(kit.B.get("alt")) else ([kit.B["activeUnit"]] if kit.B.get("activeUnit") != null else kit.api._pendingP())
+	var ready: Array = [kit.B["activeUnit"]] if kit.B.get("activeUnit") != null else kit.api._pendingP()
 	var id: String = str(KIT.pick(free, a)) if not free.is_empty() and a % 3 > 0 else str(KIT.pick(ready, a)["id"]) if not ready.is_empty() else ""
 	if id == "" or kind == "end":
 		return {"kind": "end", "id": ""}
@@ -742,11 +745,8 @@ func _give(kit: KIT, go: Dictionary) -> bool:
 			told = kit.api.step()
 			return true
 		"end":
-			if kit.R.jt(kit.B.get("alt")):
-				var next: Array = kit.api._pendingP()
-				kit.api.end_activation(null if next.is_empty() else next[0]["id"])
-			else:
-				kit.api.end_turn()
+			var next: Array = kit.api._pendingP()
+			kit.api.end_activation(null if next.is_empty() else next[0]["id"])
 			return true
 		"move": return kit.api.move(id, go["to"])
 		"rotate": return kit.api.rotate(id, go["dir"])
