@@ -62,7 +62,7 @@ func _check_parity_and_compile() -> void:
 		["board_fill", BOARD.FILL_MAT, true],
 		["line_strip", LS.STRIP_MAT, false],
 	]
-	for entry in shaders:
+	for entry: Array in shaders:
 		var name: String = entry[0]
 		var mat: ShaderMaterial = entry[1]
 		var need_hull_mask: bool = entry[2]
@@ -81,7 +81,7 @@ func _check_parity_and_compile() -> void:
 		_check(logger.errors.size() == before and ucount > 0, "%s compiles cleanly with %d uniforms" % [name, ucount])
 
 	# Verify line_quad, line_mark and line_dot still keep exact LS.GLSL parity.
-	for pair in [["line_quad", LS.QUAD_SHADER], ["line_mark", LS.MARK_SHADER], ["line_dot", LS.DOT_SHADER]]:
+	for pair: Array in [["line_quad", LS.QUAD_SHADER], ["line_mark", LS.MARK_SHADER], ["line_dot", LS.DOT_SHADER]]:
 		_check(_norm_lf(str(pair[1])).contains(ls_glsl), "%s preserves LS.GLSL parity" % pair[0])
 
 	# Verify board_ring never introduces TIME (Option B invariant from hex_grid_3317_check).
@@ -95,7 +95,7 @@ func _check_casing_math() -> void:
 		"LS_CASING_ALPHA": LS.CASING_ALPHA,
 		"LS_CASING_MAX_A": LS.CASING_MAX_A,
 	}
-	for entry in [["board_ring", BOARD.RING_MAT], ["board_fill", BOARD.FILL_MAT], ["line_strip", LS.STRIP_MAT]]:
+	for entry: Array in [["board_ring", BOARD.RING_MAT], ["board_fill", BOARD.FILL_MAT], ["line_strip", LS.STRIP_MAT]]:
 		var name: String = entry[0]
 		var probe := PROBE.new(entry[1] as ShaderMaterial, globals)
 

@@ -26,6 +26,7 @@ const META_WRAPPED := "look_surface_wrapped"   # on the wrapper
 const META_REF := "look_surface_ref"           # on the source: WeakRef to its wrapper
 const META_STAMP := "look_surface_stamp"       # on the wrapper: what it was made from, written once
 const META_FIT := "look_surface_fit"           # on the wrapper: its grain scale, the one thing a refit moves
+const META_SSS_CACHE := "look_sss_mask_cache"  # on the source: [cache_key, resolved_path] for sss_mask_path()
 const MICRO_KEY := "micro_lib"                 # glTF material extra: 1 opts this surface into the faction's micro-materials (issue 4396)
 const LOOK_METAS := ["look_hull", "look_rim_soft", "look_rim_none"]   # read off the live material by render/look_rim.gd
 
@@ -253,18 +254,18 @@ static func sss_faction(mat: Material) -> String:
 
 
 # Ordered companion SSS mask candidates for a Chorus or Glasswrights material, or empty for hard-surface/ineligible materials.
-static func sss_mask_candidates(mat: Material) -> PackedStringArray:
-	var out := PackedStringArray()
-	var fac := sss_faction(mat)
+static func sss_mask_candidates(mat: Material) -> Array[String]:
+	var out: Array[String] = []
+	var fac: String = sss_faction(mat)
 	if fac.is_empty():
 		return out
 	var m := mat as BaseMaterial3D
-	var path := m.albedo_texture.resource_path.strip_edges()
+	var path: String = m.albedo_texture.resource_path.strip_edges()
 	if path.is_empty() or path.contains("::") or path.begins_with("user://"):
 		return out
 	if path.begins_with(BENT.POOLED_TEX_PREFIX):
-		var code := BENT.infer_code_from_material(m.resource_name)
-		var role := BENT.classify_material_role(m.resource_name, code)
+		var code: String = BENT.infer_code_from_material(m.resource_name)
+		var role: String = BENT.classify_material_role(m.resource_name, code)
 		if code.is_empty() or not (role in ["hull", "parts"]):
 			return out
 		var tails: Array[String] = []
@@ -272,23 +273,24 @@ static func sss_mask_candidates(mat: Material) -> PackedStringArray:
 			tails = ["_parts_thin.png"] if role == "parts" else ["_hull_thin.png", "_thin.png"]
 		else:
 			tails = ["_parts_sss.png", "_parts_thin.png"] if role == "parts" else ["_hull_sss.png", "_hull_thin.png"]
-		for root_dir in ["res://assets/ships/%s" % code, "res://gen/ships/%s" % code]:
-			for tail in tails:
-				var cand := root_dir.path_join(code + tail)
+		var roots: Array[String] = ["res://assets/ships/%s" % code, "res://gen/ships/%s" % code]
+		for root_dir: String in roots:
+			for tail: String in tails:
+				var cand: String = root_dir.path_join(code + tail)
 				if not out.has(cand):
 					out.append(cand)
 		return out
-	var file := path.get_file()
-	var dir := path.get_base_dir()
+	var file: String = path.get_file()
+	var dir: String = path.get_base_dir()
 	if file.ends_with("_parts_base.png"):
-		var stem := file.trim_suffix("_parts_base.png")
+		var stem: String = file.trim_suffix("_parts_base.png")
 		if fac == "chorus":
 			out.append(dir.path_join(stem + "_parts_thin.png"))
 		else:
 			out.append(dir.path_join(stem + "_parts_sss.png"))
 			out.append(dir.path_join(stem + "_parts_thin.png"))
 	elif file.ends_with("_base.png"):
-		var stem := file.trim_suffix("_base.png")
+		var stem: String = file.trim_suffix("_base.png")
 		if fac == "chorus":
 			out.append(dir.path_join(stem + "_hull_thin.png"))
 			out.append(dir.path_join(stem + "_thin.png"))
@@ -299,7 +301,7 @@ static func sss_mask_candidates(mat: Material) -> PackedStringArray:
 
 
 static func _sss_path_exists(path: String) -> bool:
-	var trimmed := path.strip_edges()
+	var trimmed: String = path.strip_edges()
 	if trimmed.is_empty() or trimmed.contains("::") or trimmed.begins_with("user://"):
 		return false
 	if trimmed.begins_with("res://"):
@@ -308,16 +310,32 @@ static func _sss_path_exists(path: String) -> bool:
 
 
 # First existing companion SSS mask path for `mat`, or "" when absent or ineligible.
+# Cached on the source material keyed by (faction, albedo_path, resource_name) so _stamp() avoids repeated I/O
+# while still invalidating immediately if look_hull, albedo_texture or resource_name changes.
 static func sss_mask_path(mat: Material) -> String:
-	for cand in sss_mask_candidates(mat):
+	var fac: String = sss_faction(mat)
+	if fac.is_empty():
+		return ""
+	var m := mat as BaseMaterial3D
+	var tex_path: String = m.albedo_texture.resource_path.strip_edges()
+	if tex_path.is_empty() or tex_path.contains("::") or tex_path.begins_with("user://"):
+		return ""
+	var cache_key: String = "%s|%s|%s" % [fac, tex_path, m.resource_name]
+	var cached: Variant = m.get_meta(META_SSS_CACHE, null)
+	if cached is Array and (cached as Array).size() == 2 and str((cached as Array)[0]) == cache_key:
+		return str((cached as Array)[1])
+	var resolved: String = ""
+	for cand: String in sss_mask_candidates(m):
 		if _sss_path_exists(cand):
-			return cand
-	return ""
+			resolved = cand
+			break
+	m.set_meta(META_SSS_CACHE, [cache_key, resolved])
+	return resolved
 
 
 # PCK-safe optional Texture2D load for a resolved SSS mask path; never throws on missing or unimported assets.
 static func load_sss_mask(path: String) -> Texture2D:
-	var trimmed := path.strip_edges()
+	var trimmed: String = path.strip_edges()
 	if trimmed.is_empty() or trimmed.contains("::") or trimmed.begins_with("user://"):
 		return null
 	if trimmed.begins_with("res://"):
@@ -326,7 +344,7 @@ static func load_sss_mask(path: String) -> Texture2D:
 		return ResourceLoader.load(trimmed, "Texture2D") as Texture2D
 	if not FileAccess.file_exists(trimmed):
 		return null
-	var img := Image.load_from_file(trimmed)
+	var img: Image = Image.load_from_file(trimmed)
 	if img == null or img.is_empty():
 		return null
 	return ImageTexture.create_from_image(img)

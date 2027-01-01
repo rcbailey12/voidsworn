@@ -68,7 +68,7 @@ void fragment() {
 	float fw = max(fwidth(UV.x), 0.0001);
 	float px = ls_px(UV.x);
 	float w = ls_core_w(px);
-	float d = UV.x + vc * 0.5 * ls_core_w(px);
+	float d = UV.x + vc * 0.5 * w;
 	float l = ls_line2(d, px, fw, vg);
 	float sh = mix(1.0, ls_breath(wp, TIME), breath);
 	float aa = min(fw, LS_AA_K * px);

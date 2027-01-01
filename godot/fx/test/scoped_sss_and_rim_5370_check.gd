@@ -339,14 +339,16 @@ func _check_masked_sss() -> void:
 			"%s hard-surface emits zero SSS_STRENGTH intact/damaged/wreck even when mask files exist" % fac)
 
 	# Chorus & Glasswrights with MISSING mask file fall back cleanly to zero SSS_STRENGTH.
-	for pair in [["chorus", missing_dir.path_join("B20_11_base.png")], ["glasswrights", missing_dir.path_join("I16_11_base.png")]]:
-		var src := _paint(pair[0], "hull", pair[1])
+	for pair: Array in [["chorus", missing_dir.path_join("B20_11_base.png")], ["glasswrights", missing_dir.path_join("I16_11_base.png")]]:
+		var p_fac: String = str(pair[0])
+		var p_path: String = str(pair[1])
+		var src := _paint(p_fac, "hull", p_path)
 		var intact := SURF.wrap(src) as ShaderMaterial
-		var dmg := HULL.damage_material(intact, Transform3D.IDENTITY, {}, 9.5, pair[0] == "chorus")
+		var dmg := HULL.damage_material(intact, Transform3D.IDENTITY, {}, 9.5, p_fac == "chorus")
 		_check(not intact.shader.code.contains("SSS_STRENGTH")
 			and not dmg.shader.code.contains("SSS_STRENGTH")
 			and intact.get_shader_parameter("sss_mask") == null,
-			"%s with missing mask falls back to zero SSS_STRENGTH" % pair[0])
+			"%s with missing mask falls back to zero SSS_STRENGTH" % p_fac)
 
 	# Chorus WITH mask file (VS_STAGE1_LIGHT OFF -> decoupled!): intact, parts, fallback _thin.png, damaged, and wreck.
 	var c_unmasked := SURF.wrap(_paint("chorus", "hull", missing_dir.path_join("B20_11_base.png"))) as ShaderMaterial
@@ -426,6 +428,21 @@ func _check_masked_sss() -> void:
 		and g_edge_b.z > g_edge_b.y and g_edge_b.y > g_edge_b.x and g_edge_b.z > 0.08,
 		"glasswrights masked SSS evaluates zero at mask=0 and cool alabaster-pearl scatter at mask=1")
 
+	# Cache invalidation: mutating albedo_texture or look_hull on the same material never returns a stale mask path.
+	var mut_m := _paint("chorus", "hull", c_base)
+	var path1: String = SURF.sss_mask_path(mut_m)
+	mut_m.albedo_texture = _tex(Color(0.4, 0.4, 0.4), missing_dir.path_join("B20_11_base.png"))
+	var path2: String = SURF.sss_mask_path(mut_m)
+	mut_m.albedo_texture = _tex(Color(0.4, 0.4, 0.4), g_base)
+	var path3: String = SURF.sss_mask_path(mut_m)
+	mut_m.set_meta("look_hull", "glasswrights")
+	var path4: String = SURF.sss_mask_path(mut_m)
+	mut_m.set_meta("look_hull", "sunward")
+	var path5: String = SURF.sss_mask_path(mut_m)
+	_check(path1.ends_with("B20_11_hull_thin.png") and path2.is_empty() and path3.is_empty()
+		and path4.ends_with("I16_11_hull_sss.png") and path5.is_empty(),
+		"sss_mask_path cache invalidates cleanly when albedo_texture or look_hull changes")
+
 	# VS_STAGE1_LIGHT=1 compatibility with masked SSS (no duplicate fx_power, compiles cleanly).
 	OS.set_environment(SURF.ENV_STAGE1, "1")
 	var c_s1 := SURF.wrap(_paint("chorus", "hull", c_base)) as ShaderMaterial
@@ -453,7 +470,7 @@ func _check_rim_floor() -> void:
 		base[fac] = [mat.shader.code, mat.get_shader_parameter("hull_rim"), mat.get_shader_parameter("hull_rim_tint")]
 
 	# Non-"1" values must be exact no-op parity with unset.
-	for word in ["0", "", "true", "2"]:
+	for word: String in ["0", "", "true", "2"]:
 		OS.set_environment(SURF.ENV_RIM_FLOOR, word)
 		_check(not SURF.rim_floor_enabled(), "VS_HULL_RIM_FLOOR=\"%s\" stays OFF" % word)
 		for fac: String in ["eclipse", "hullbreakers"]:
