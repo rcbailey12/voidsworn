@@ -1226,6 +1226,118 @@ class TestShardPack(unittest.TestCase):
             self.assertGreater(c["total_bytes"], 5000)
             self.assertEqual(c["changed_bytes"], c["total_bytes"])
 
+    def test_meta_canonical_validation_and_roundtrip(self):
+        v = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float32)
+        f = np.array([[0, 1, 2]], dtype=np.int32)
+
+        def _mesh(meta):
+            return {"name": "meta_tri", "shard": "hull", "V": v, "F": f, "meta": meta}
+
+        # Non-string dict keys at top level and nested depths MUST be rejected (prevents int vs str sort mismatch).
+        bad_key_metas = [
+            {"slot_map": {2: "hull", 10: "glass"}},
+            {1: "x"},
+            {True: "flag"},
+            {1.5: "flt"},
+            {(1, 2): "tup"},
+            {None: "none_key"},
+            {"nested": [{"deep": {2: "a", "2": "b"}}]},
+        ]
+        for bad_meta in bad_key_metas:
+            with tempfile.TemporaryDirectory() as d:
+                with self.assertRaises(ValueError, msg=f"Should reject non-str key meta={bad_meta!r}"):
+                    sp.write_shards(d, [_mesh(bad_meta)])
+                with self.assertRaises(ValueError, msg=f"write_shard should reject meta={bad_meta!r}"):
+                    sp.write_shard(Path(d) / "bad.npz", [_mesh(bad_meta)])
+                with self.assertRaises(ValueError, msg=f"canonical_arrays_sha256 should reject meta={bad_meta!r}"):
+                    sp.canonical_arrays_sha256([_mesh(bad_meta)])
+
+        # NaN and +/-Inf at top level and nested inside dicts/lists/tuples MUST be rejected (Python & NumPy floats).
+        for bad_num in (float("nan"), float("inf"), float("-inf"), np.float32(np.nan), np.float32(np.inf), np.float64(-np.inf)):
+            for bad_meta in (
+                {"val": bad_num},
+                {"nested": {"inner": [1, bad_num, 3]}},
+                {"tuple_val": (0.5, bad_num)},
+            ):
+                with tempfile.TemporaryDirectory() as d:
+                    with self.assertRaises(ValueError, msg=f"Should reject non-finite meta={bad_meta!r}"):
+                        sp.write_shards(d, [_mesh(bad_meta)])
+
+        # Non-dict meta, unserializable objects, and circular references MUST be rejected.
+        class _CustomObj:
+            pass
+
+        cyclic_dict = {}
+        cyclic_dict["self"] = cyclic_dict
+        cyclic_list = []
+        cyclic_list.append(cyclic_list)
+        for bad_meta in (
+            ["not", "a", "dict"],
+            123,
+            {"obj": _CustomObj()},
+            {"raw": b"bytes"},
+            {"s": {1, 2, 3}},
+            {"c": 1 + 2j},
+            cyclic_dict,
+            {"loop": cyclic_list},
+        ):
+            with tempfile.TemporaryDirectory() as d:
+                with self.assertRaises(ValueError, msg=f"Should reject invalid meta={bad_meta!r}"):
+                    sp.write_shards(d, [_mesh(bad_meta)])
+
+        # Tampered __meta__.npy containing NaN or non-dict meta MUST be rejected on load and verify_contract.
+        with tempfile.TemporaryDirectory() as d_tamper:
+            c_ok = sp.write_shards(d_tamper, [_mesh({"ok": 1.0})])
+            shard_path = Path(d_tamper) / c_ok["shards"][0]["file"]
+            for bad_json_text in ('[{"meta":{"ok":NaN}}]', '[{"meta":["not_a_dict"]}]'):
+                tampered_buf = sp.io.BytesIO()
+                with zipfile.ZipFile(shard_path, "r") as zin, zipfile.ZipFile(tampered_buf, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                    for info in zin.infolist():
+                        raw = zin.read(info.filename)
+                        if info.filename == "__meta__.npy":
+                            orig_meta = json.loads(bytes(np.lib.format.read_array(sp.io.BytesIO(raw), allow_pickle=False).tobytes()).decode("utf-8"))
+                            if "NaN" in bad_json_text:
+                                patched_str = json.dumps(orig_meta, sort_keys=True, separators=(",", ":")).replace('"ok":1.0', '"ok":NaN')
+                            else:
+                                orig_meta[0]["meta"] = ["not_a_dict"]
+                                patched_str = json.dumps(orig_meta, sort_keys=True, separators=(",", ":"))
+                            arr_buf = sp.io.BytesIO()
+                            np.lib.format.write_array(arr_buf, np.frombuffer(patched_str.encode("utf-8"), dtype=np.uint8).copy(), allow_pickle=False)
+                            raw = arr_buf.getvalue()
+                        zout.writestr(info, raw)
+                bad_path = Path(d_tamper) / "tampered_meta.npz"
+                bad_path.write_bytes(tampered_buf.getvalue())
+                with self.assertRaises(ValueError):
+                    sp.load_shard(bad_path)
+
+        # Valid rich nested meta (dict, list, tuple, str, int, float, bool, None, NumPy scalars) MUST round-trip
+        # with exact arrays_sha256 match across write_shards -> verify_contract -> load_shards.
+        rich_meta = {
+            "slot_map": {"2": "hull", "10": "glass"},
+            "flags": [True, False, None, np.bool_(True)],
+            "coords": (1, 2.5, np.int32(7), np.uint8(3), np.float32(0.25), np.float64(-1.5)),
+            "nested": {"a": {"b": ("x", 0, -0.0, 42)}},
+            "empty_list": [],
+            "empty_dict": {},
+        }
+        expected_meta = {
+            "slot_map": {"2": "hull", "10": "glass"},
+            "flags": [True, False, None, True],
+            "coords": [1, 2.5, 7, 3, 0.25, -1.5],
+            "nested": {"a": {"b": ["x", 0, -0.0, 42]}},
+            "empty_list": [],
+            "empty_dict": {},
+        }
+        with tempfile.TemporaryDirectory() as d:
+            c = sp.write_shards(d, [_mesh(rich_meta)])
+            ver = sp.verify_contract(d, c)
+            self.assertTrue(ver["ok"])
+            self.assertEqual(ver["arrays_sha256"], c["arrays_sha256"])
+            loaded = sp.load_shards(d, c)
+            self.assertEqual(loaded[0]["meta"], expected_meta)
+            self.assertEqual(sp.canonical_arrays_sha256(loaded), c["arrays_sha256"])
+            self.assertEqual(sp.canonical_arrays_sha256([_mesh(rich_meta)]), c["arrays_sha256"])
+
 
 class TestGeometryGuards(unittest.TestCase):
     def _assert_receipt(self, res):
@@ -1511,6 +1623,72 @@ class TestGeometryGuards(unittest.TestCase):
                     )
                     self.assertFalse(r_bad_ex["ok"], f"{label} gap {bad_gap} must fail exact: {r_bad_ex}")
                     self.assertFalse(r_bad_ht["ok"], f"{label} gap {bad_gap} must fail hint: {r_bad_ht}")
+
+        # Exact Codex R7 rotated repro: A=[(6,6,0),(6.875,5.625,0),(6,6,1)], B=A + gap*(3,7,0)/sqrt(58).
+        # After write_shards/load_shards float32 round-trip, BOTH check_surface_separation and
+        # check_surface_separation_sampled_hint MUST accept 0.015 and strictly reject 0.014999 and 0.0149!
+        a_r7 = np.array([[6.0, 6.0, 0.0], [6.875, 5.625, 0.0], [6.0, 6.0, 1.0]], dtype=np.float64)
+        d_r7 = np.array([3.0, 7.0, 0.0], dtype=np.float64) / math.sqrt(58.0)
+
+        def _roundtrip_sep_check(v_a, v_b, tag_name):
+            with tempfile.TemporaryDirectory() as d_rt:
+                c_rt = sp.write_shards(
+                    d_rt,
+                    [
+                        {"name": "outer", "shard": "shell", "V": v_b, "F": f_one},
+                        {"name": "inner", "shard": "shell", "V": v_a, "F": f_one},
+                    ],
+                )
+                l_rt = sp.load_shards(d_rt, c_rt)
+                vo_rt, fo_rt = l_rt[0]["V"], l_rt[0]["F"]
+                vi_rt, fi_rt = l_rt[1]["V"], l_rt[1]["F"]
+                r_ex = guards.check_surface_separation(vo_rt, fo_rt, vi_rt, fi_rt, min_dt=0.015, tag=tag_name)
+                r_ht = guards.check_surface_separation_sampled_hint(vo_rt, fo_rt, vi_rt, fi_rt, min_dt=0.015, tag=tag_name)
+                return r_ex, r_ht
+
+        r7_ex_ok, r7_ht_ok = _roundtrip_sep_check(a_r7, a_r7 + 0.015 * d_r7, "shell")
+        self.assertTrue(r7_ex_ok["ok"], f"Codex R7 exact 0.015 must pass: {r7_ex_ok}")
+        self.assertTrue(r7_ht_ok["ok"], f"Codex R7 sampled hint 0.015 must pass: {r7_ht_ok}")
+        for bad_gap in (0.014999, 0.0149):
+            r7_ex_bad, r7_ht_bad = _roundtrip_sep_check(a_r7, a_r7 + bad_gap * d_r7, "shell")
+            self.assertFalse(r7_ex_bad["ok"], f"Codex R7 exact {bad_gap} must fail: {r7_ex_bad}")
+            self.assertFalse(r7_ht_bad["ok"], f"Codex R7 sampled hint {bad_gap} must fail: {r7_ht_bad}")
+
+        # Rotated AND translated float32 round-trip checks across offsets 0, 1, 6, 10, 100, 1000:
+        # 1) Orthogonal translation along Z for Codex R7 rotated XY separation: 0.015 passes, 0.014999 & 0.0149 fail at ALL offsets.
+        # 2) Orthogonal translation along X for Z separation: 0.015 passes, 0.014999 & 0.0149 fail at ALL offsets.
+        # 3) Parallel translation along Z for Z separation: 0.015 passes and 0.0149 fails at ALL offsets (and 0.014999 fails for 0, 1, 6).
+        for off in (0.0, 1.0, 6.0, 10.0, 100.0, 1000.0):
+            # Rotated XY separation with orthogonal Z offset
+            a_rot = a_r7 + np.array([0.0, 0.0, off], dtype=np.float64)
+            ex_ok, ht_ok = _roundtrip_sep_check(a_rot, a_rot + 0.015 * d_r7, "shell")
+            self.assertTrue(ex_ok["ok"], f"Rotated z_off={off} 0.015 must pass exact: {ex_ok}")
+            self.assertTrue(ht_ok["ok"], f"Rotated z_off={off} 0.015 must pass hint: {ht_ok}")
+            for bad_gap in (0.014999, 0.0149):
+                ex_bad, ht_bad = _roundtrip_sep_check(a_rot, a_rot + bad_gap * d_r7, "shell")
+                self.assertFalse(ex_bad["ok"], f"Rotated z_off={off} {bad_gap} must fail exact: {ex_bad}")
+                self.assertFalse(ht_bad["ok"], f"Rotated z_off={off} {bad_gap} must fail hint: {ht_bad}")
+
+            # Translated orthogonal X offset with Z separation
+            a_x = v_unit + np.array([off, 0.0, 0.0], dtype=np.float64)
+            ex_x_ok, ht_x_ok = _roundtrip_sep_check(a_x, a_x + np.array([0.0, 0.0, 0.015]), "shell")
+            self.assertTrue(ex_x_ok["ok"], f"Orthogonal x_off={off} 0.015 must pass exact: {ex_x_ok}")
+            self.assertTrue(ht_x_ok["ok"], f"Orthogonal x_off={off} 0.015 must pass hint: {ht_x_ok}")
+            for bad_gap in (0.014999, 0.0149):
+                ex_x_bad, ht_x_bad = _roundtrip_sep_check(a_x, a_x + np.array([0.0, 0.0, bad_gap]), "shell")
+                self.assertFalse(ex_x_bad["ok"], f"Orthogonal x_off={off} {bad_gap} must fail exact: {ex_x_bad}")
+                self.assertFalse(ht_x_bad["ok"], f"Orthogonal x_off={off} {bad_gap} must fail hint: {ht_x_bad}")
+
+            # Translated parallel Z offset with Z separation
+            a_z = v_unit + np.array([0.0, 0.0, off], dtype=np.float64)
+            ex_z_ok, ht_z_ok = _roundtrip_sep_check(a_z, a_z + np.array([0.0, 0.0, 0.015]), "shell")
+            self.assertTrue(ex_z_ok["ok"], f"Parallel z_off={off} 0.015 must pass exact: {ex_z_ok}")
+            self.assertTrue(ht_z_ok["ok"], f"Parallel z_off={off} 0.015 must pass hint: {ht_z_ok}")
+            par_bad_gaps = (0.014999, 0.0149) if off <= 6.0 else (0.0149,)
+            for bad_gap in par_bad_gaps:
+                ex_z_bad, ht_z_bad = _roundtrip_sep_check(a_z, a_z + np.array([0.0, 0.0, bad_gap]), "shell")
+                self.assertFalse(ex_z_bad["ok"], f"Parallel z_off={off} {bad_gap} must fail exact: {ex_z_bad}")
+                self.assertFalse(ht_z_bad["ok"], f"Parallel z_off={off} {bad_gap} must fail hint: {ht_z_bad}")
 
     def test_surface_separation_and_geometry_guards_scale_invariance(self):
         # Exact crossing triangles from test_surface_separation_catches_crossing_edges_and_bounded_memory.

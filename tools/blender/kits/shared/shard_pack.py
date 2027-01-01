@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -223,6 +224,81 @@ def _require_finite(arr, label):
         raise ValueError(f"{label} contains NaN or infinite values")
 
 
+def _reject_json_constant(token):
+    raise ValueError(f"Non-standard JSON constant rejected: {token!r}")
+
+
+def _validate_canonical_meta(value, path="meta", _seen=None):
+    """Validate and canonicalize metadata to strict JSON-safe types with string-only dict keys."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return bool(value)
+    if np is not None and isinstance(value, np.bool_):
+        return bool(value)
+    if isinstance(value, int):
+        return int(value)
+    if np is not None and isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"{path}: non-finite float {value!r} rejected")
+        return float(value)
+    if np is not None and isinstance(value, np.floating):
+        fval = float(value)
+        if not math.isfinite(fval):
+            raise ValueError(f"{path}: non-finite float {value!r} rejected")
+        return fval
+    if isinstance(value, str):
+        return str(value)
+    if isinstance(value, (list, tuple)):
+        seen = set() if _seen is None else _seen
+        obj_id = id(value)
+        if obj_id in seen:
+            raise ValueError(f"{path}: circular reference rejected in metadata")
+        seen.add(obj_id)
+        try:
+            return [
+                _validate_canonical_meta(item, path=f"{path}[{idx}]", _seen=seen)
+                for idx, item in enumerate(value)
+            ]
+        finally:
+            seen.remove(obj_id)
+    if isinstance(value, dict):
+        seen = set() if _seen is None else _seen
+        obj_id = id(value)
+        if obj_id in seen:
+            raise ValueError(f"{path}: circular reference rejected in metadata")
+        seen.add(obj_id)
+        try:
+            out = {}
+            for k, v in value.items():
+                if not isinstance(k, str):
+                    raise ValueError(
+                        f"{path}: dict key {k!r} must be str, got {type(k).__name__}"
+                    )
+                ks = str(k)
+                if ks in out:
+                    raise ValueError(f"{path}: duplicate dict key {ks!r}")
+                out[ks] = _validate_canonical_meta(v, path=f"{path}.{ks}", _seen=seen)
+            return out
+        finally:
+            seen.remove(obj_id)
+    raise ValueError(
+        f"{path}: unsupported non-JSON-canonical metadata value of type {type(value).__name__}"
+    )
+
+
+def _validate_canonical_meta_dict(raw_meta, path="meta"):
+    if raw_meta is None:
+        return {}
+    if not isinstance(raw_meta, dict):
+        raise ValueError(f"{path}: must be a dict, got {type(raw_meta).__name__}")
+    canon = _validate_canonical_meta(raw_meta, path=path)
+    json.dumps(canon, sort_keys=True, allow_nan=False, separators=(",", ":"))
+    return canon
+
+
 def _require_exact_int_array(raw, label, *, expected_ndim=None, last_dim=None):
     _need_np()
     arr = np.asarray(raw)
@@ -417,7 +493,7 @@ def _normalize_mesh(mesh):
         "F": faces,
         "attrs": {},
         "attr_specs": {},
-        "meta": dict(mesh.get("meta") or {}),
+        "meta": _validate_canonical_meta_dict(mesh.get("meta"), path=f"Mesh {name!r}: meta"),
     }
 
     if mesh.get("UV") is not None:
@@ -494,13 +570,13 @@ def _mesh_arrays_digest(meshes):
             "part_id": m["part_id"],
             "parent_id": m["parent_id"],
             "material_slots": m["material_slots"],
-            "meta": m["meta"],
+            "meta": _validate_canonical_meta_dict(m.get("meta"), path=f"Mesh {m['name']!r}: meta"),
             "split": m.get("split"),
             "uv_spec": m.get("uv_spec"),
             "n_spec": m.get("n_spec"),
             "attr_specs": m["attr_specs"],
         }
-        h.update(json.dumps(meta_obj, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+        h.update(json.dumps(meta_obj, sort_keys=True, allow_nan=False, separators=(",", ":")).encode("utf-8"))
         _hash_array(h, "transform", m["transform"])
         _hash_array(h, "V", m["V"])
         _hash_array(h, "F", m["F"])
@@ -563,10 +639,10 @@ def _encode_npz_bytes(meshes):
             "attr_specs": m["attr_specs"],
             "has_orig_v": "orig_v" in m,
             "split": m.get("split"),
-            "meta": m["meta"],
+            "meta": _validate_canonical_meta_dict(m.get("meta"), path=f"Mesh {m['name']!r}: meta"),
         }
         manifest.append(entry)
-    meta_bytes = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    meta_bytes = json.dumps(manifest, sort_keys=True, allow_nan=False, separators=(",", ":")).encode("utf-8")
     arrays["__meta__"] = np.frombuffer(meta_bytes, dtype=np.uint8).copy()
     out = io.BytesIO()
     with zipfile.ZipFile(out, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
@@ -640,7 +716,7 @@ def _build_split_piece(m, f0, f1, part_idx, part_count, *, extra_verts=None):
         "orig_v": orig_v.astype(np.int32),
         "attrs": {},
         "attr_specs": {},
-        "meta": dict(m["meta"]),
+        "meta": _validate_canonical_meta_dict(m.get("meta"), path=f"Mesh {m['name']!r}: meta"),
         "split": {
             "parent_mesh": m["name"],
             "part_index": int(part_idx),
@@ -835,7 +911,7 @@ def _read_owned_shards_from_manifest(manifest_path, prefix, *, require_valid=Tru
     if not manifest_path.is_file():
         return set()
     try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        data = json.loads(manifest_path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
     except Exception as exc:
         if require_valid:
             raise ValueError(f"Unreadable shard manifest {manifest_path.name}: {exc}") from exc
@@ -878,7 +954,7 @@ def _other_manifest_owned_shards(root, exclude_manifest_name):
             except OSError:
                 pass
         try:
-            data = json.loads(mp.read_text(encoding="utf-8"))
+            data = json.loads(mp.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
         except Exception:
             continue
         if not isinstance(data, dict) or data.get("schema") != MANIFEST_SCHEMA:
@@ -1225,7 +1301,7 @@ def write_shards(
             for r in records
         ],
     }
-    manifest_text = json.dumps(manifest_doc, indent=2, sort_keys=True) + "\n"
+    manifest_text = json.dumps(manifest_doc, indent=2, sort_keys=True, allow_nan=False) + "\n"
     if not manifest_path.is_file() or manifest_path.read_text(encoding="utf-8") != manifest_text:
         manifest_path.write_text(manifest_text, encoding="utf-8")
     return contract
@@ -1234,7 +1310,10 @@ def write_shards(
 def _load_shard_internal(path):
     _need_np()
     with np.load(Path(path), allow_pickle=False) as z:
-        manifest = json.loads(bytes(z["__meta__"].tobytes()).decode("utf-8"))
+        manifest = json.loads(
+            bytes(z["__meta__"].tobytes()).decode("utf-8"),
+            parse_constant=_reject_json_constant,
+        )
         out = []
         for i, m in enumerate(manifest):
             p = f"m{i:04d}__"
@@ -1252,7 +1331,7 @@ def _load_shard_internal(path):
                 "F": z[f"{p}F"],
                 "attrs": {k: z[f"{p}attr__{k}"] for k in m["attrs"]},
                 "attr_specs": {k: dict(v) for k, v in m["attr_specs"].items()},
-                "meta": dict(m.get("meta") or {}),
+                "meta": _validate_canonical_meta_dict(m.get("meta"), path=f"Shard mesh {m['name']!r}: meta"),
             }
             se = rec["sharp_edges"]
             if se.ndim != 2 or se.shape[1] != 2:
@@ -1308,7 +1387,7 @@ def _to_public_mesh(rec, *, dequantize=True):
             k: _public_attr_spec(rec["attrs"][k].copy(), rec["attr_specs"][k])
             for k in sorted(rec["attrs"].keys())
         },
-        "meta": dict(rec["meta"]),
+        "meta": _validate_canonical_meta_dict(rec.get("meta"), path=f"Mesh {rec['name']!r}: meta"),
     }
     if "UV" in rec:
         out["UV"] = {"data": rec["UV"].copy(), "domain": rec["uv_spec"]["domain"], "dtype": "float32"}
@@ -1440,7 +1519,7 @@ def _reassemble_split_group(parent_name, pieces):
         "F": F,
         "attrs": attrs_full,
         "attr_specs": {},
-        "meta": dict(p0["meta"]),
+        "meta": _validate_canonical_meta_dict(p0.get("meta"), path=f"Split solid {parent_name!r}: meta"),
     }
     if has_uv:
         rec["UV"] = uv_full
@@ -1649,7 +1728,7 @@ def mirror_mesh(mesh, *, axis=1, matrix=None, new_name=None, new_part_id=None):
         "V": V_new,
         "F": F_new,
         "attrs": {},
-        "meta": dict(norm["meta"]),
+        "meta": _validate_canonical_meta_dict(norm.get("meta"), path=f"Mesh {norm['name']!r}: meta"),
     }
 
     if "UV" in norm:

@@ -1010,7 +1010,7 @@ def _directional_sep_eps(p_a, ulp_a, p_b, ulp_b, base_eps):
     pos = dist > 0.0
     safe_d = np.where(pos, dist, 1.0)
     u = np.where(pos[:, None], diff / safe_d[:, None], 0.0)
-    coord_eps = 1.5 * np.sum(np.abs(u) * (0.5 * (ulp_a + ulp_b)), axis=1)
+    coord_eps = np.sum(np.abs(u) * (0.5 * (ulp_a + ulp_b)), axis=1)
     return np.maximum(float(base_eps), coord_eps)
 
 
