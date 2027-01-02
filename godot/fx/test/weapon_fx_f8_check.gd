@@ -252,6 +252,12 @@ func _test_gun_charge_matrix() -> void:
 			if q == "low":
 				_check(lights.is_empty(), "%s [low]: skips GUN_CHARGE light" % tag)
 				_check(corridors.is_empty(), "%s [low]: skips class-3 corridor lens" % tag)
+				if expect_lk == "macro":
+					_check(_pool_spr_kind(fx_on, 18) == 1,
+						"%s [low]: preserves fixed-macro kind-18 ignition glint while GUN_CHARGE skips" % tag)
+				if expect_lk == "spine":
+					_check(_pool_spr_kind(fx_on, 22) == 1,
+						"%s [low]: preserves spine kind-22 charge sprite while GUN_CHARGE skips" % tag)
 				fx_on.now = t0 + float(r_on.fires[0]) - 0.01
 				fx_on.step(0.0)
 				_check(_attached_heats(ship_a).is_empty(), "%s [low]: skips GUN_CHARGE card" % tag)

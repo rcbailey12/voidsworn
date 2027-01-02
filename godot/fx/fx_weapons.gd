@@ -639,7 +639,7 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 		if iris != null:
 			A.hull.iris_fire(iris, fire_at)
 		if GUN_CHARGE.has(lk):
-			if LAYERS.on("muzzle"):
+			if LAYERS.on("muzzle") and fx.quality != "low":
 				var barrel_key := "%d|%s" % [gun, str(from.snapped(Vector3(0.05, 0.05, 0.05)))]
 				if not charged_barrels.has(barrel_key):
 					charged_barrels[barrel_key] = true
@@ -654,7 +654,7 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 				if lk == "macro" and A != null and gun < 0:
 					fx.rng.randf()   # retired fixed-gun glint sprite's draw
 			elif lk == "macro" and A != null and gun < 0:
-				# Legacy control arm (VS_LAYER_SPLIT=off): fixed-gun soft ignition sprite.
+				# Legacy control arm (VS_LAYER_SPLIT=off) or Low quality (where _gun_charge skips): keep fixed-gun ignition sprite.
 				fx.spr(from, fire_at - MACRO_GLINT_LEAD, MACRO_GLINT_LEAD, col.lerp(Color.WHITE, 0.65),
 					1.2, 0.85 * ka, 0.45 * ka, 18, Vector3.ZERO, 0.0, 0.0, 0.0, 14.0)
 		if A != null and SHOOTER_RECOIL.has(lk):
@@ -1627,7 +1627,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			var wind = 0.3
 			tf = T0 + wind + beat * 0.145
 			var spd = float(fx.timing.get("shell_speed", SHELL_SPEED)) * 0.5 * fx.unit
-			if LAYERS.on("muzzle"):
+			if LAYERS.on("muzzle") and fx.quality != "low":
 				fx.rng.randf()   # retired bio charge sprite; GUN_CHARGE owns the 0.30 s bore glow
 			else:
 				fx.spr(from, tf - wind, wind, col, 1.4, 0.4 * ka, 1.6 * ka, 22)

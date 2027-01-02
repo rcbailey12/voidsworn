@@ -260,7 +260,8 @@ func _impact_tiers() -> void:
 			var contrast := false
 			var t0: float = fx.now
 			var fire_at: float = t0 + r.fires[0]
-			if LAYERS.on("muzzle"):
+			var use_bore_glow: bool = LAYERS.on("muzzle") and fx.quality != "low"
+			if use_bore_glow:
 				# Issue 5388 (Wave A Weapon FX F8): fixed-macro pre-fire bore glow rides attacker._dmg_root
 				# using GUN_CHARGE["macro"] instead of the legacy kind-18 glint sprite.
 				var lead: float = minf(float(WEAP.GUN_CHARGE["macro"]["lead"]), float(r.fires[0]))
@@ -299,7 +300,7 @@ func _impact_tiers() -> void:
 					fx.step(0.05)
 			var mat: ShaderMaterial = target._shield_mat
 			var rim: Vector3 = mat.get_shader_parameter("col")
-			if LAYERS.on("muzzle"):
+			if use_bore_glow:
 				_check(bore_glows == 1 and glints == 0,
 					"one pre-fire bore glow ends at the unchanged macro fire time on the fixed muzzle with zero legacy glint")
 			else:
