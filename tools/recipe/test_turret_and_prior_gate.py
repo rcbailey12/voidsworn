@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -371,6 +372,31 @@ class TestBoardSizeHelpers(unittest.TestCase):
                 got = board_size.ship_drawn_length(code=code, cls=cls, entry=extra)
                 self.assertAlmostEqual(got, want, places=6)
 
+    def test_no_pillow_fallback_parses_multiline_cls_len_and_matches_surface_gate(self):
+        # Direct calls to _fallback_ship_drawn_length and sheet_to_board when surface_gate cannot import (e.g. Blender without PIL).
+        cases = [
+            ('', 'Destroyer', {}),
+            ('C15s_23', 'Cruiser', {}),
+            ('O3_11', 'beacon', {}),
+            ('S1_51', 'Squadron', {}),
+            ('V1b_r_23', 'Dreadnought', {}),
+            ('O1_37', 'station', {}),
+            ('O2_37', 'Transport', {}),
+        ]
+        for code, cls, extra in cases:
+            with self.subTest(code=code, cls=cls):
+                entry = dict(cls=cls, **extra)
+                want = SG.drawn_length(code, entry)
+                got = board_size._fallback_ship_drawn_length(code, entry)
+                self.assertAlmostEqual(got, want, places=6)
+
+        with mock.patch.object(board_size, '_surface_gate_drawn_length', side_effect=ImportError('No module named PIL')):
+            self.assertAlmostEqual(board_size.sheet_to_board(1.0, 10.0, 'Destroyer'), 1.5, places=6)
+            self.assertAlmostEqual(board_size.ship_drawn_length('C15s_23', 'Cruiser'), SG.drawn_length('C15s_23', {'cls': 'Cruiser'}), places=6)
+            self.assertAlmostEqual(board_size.ship_drawn_length('O3_11', 'beacon'), SG.drawn_length('O3_11', {'cls': 'beacon'}), places=6)
+            self.assertAlmostEqual(board_size.ship_drawn_length('S1_51', 'Squadron'), SG.drawn_length('S1_51', {'cls': 'Squadron'}), places=6)
+            self.assertAlmostEqual(board_size.ship_drawn_length('V1b_r_23', 'Dreadnought'), SG.drawn_length('V1b_r_23', {'cls': 'Dreadnought'}), places=6)
+
     def test_board_to_sheet_and_sheet_to_board_roundtrip(self):
         # Verify SIZE_CURVE non-linearity: Destroyer 1.579x vs Battleship 0.952x vs Dreadnought 1.283x.
         for sheet_len, cls, board_dim in ((6.5, 'Frigate', 1.0), (9.5, 'Destroyer', 2.3), (21.0, 'Battleship', 2.1), (27.0, 'Dreadnought', 2.5)):
@@ -721,6 +747,35 @@ class TestTurretScaleGate(unittest.TestCase):
             self.assertFalse(rep_b['ok'])
             self.assertTrue(any('R4_BOARD_ENVELOPE(ESCORT_ORGANIC)' in f for f in rep_b['failures']), rep_b['failures'])
 
+            # Sideways fixed T organ (up.y = 0.0, fwd.y = 0.0, even above centerline) -> MUST FAIL >= 0.45 dorsal threshold!
+            p_side = Path(tmp) / 'B20_11_side.glb'
+            _build_synthetic_turret_glb(
+                p_side, code='B20_11', game_ship='b_spitter',
+                fixed_organs=[
+                    dict(socket='W2', slot=0, weapon='bioplasma', arc='T',
+                         rotation=CS.quat([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+                         pos=[0.0, 0.08, 0.15], radius=0.25 / k,
+                         local_LWH=(0.95 / k, 0.85 / k, 0.50 / k)),
+                ],
+            )
+            rep_side = TSG.audit_glb(p_side, code='B20_11', cls='Destroyer', fac='chorus')
+            self.assertFalse(rep_side['ok'])
+            self.assertTrue(any('R2_DORSAL_VISIBILITY' in f for f in rep_side['failures']), rep_side['failures'])
+
+            # Dorsal upward-firing spout (B20_11 style: -Z points up +0.95, +Y horizontal +0.31) -> MUST PASS!
+            p_spout = Path(tmp) / 'B20_11_spout.glb'
+            _build_synthetic_turret_glb(
+                p_spout, code='B20_11', game_ship='b_spitter',
+                fixed_organs=[
+                    dict(socket='W2', slot=0, weapon='bioplasma', arc='T',
+                         rotation=CS.quat([0.3, 0.95, 0.0], [-0.95, 0.3, 0.0]),
+                         pos=[0.0, 0.08, 0.0], radius=0.25 / k,
+                         local_LWH=(0.95 / k, 0.85 / k, 0.50 / k)),
+                ],
+            )
+            rep_spout = TSG.audit_glb(p_spout, code='B20_11', cls='Destroyer', fac='chorus')
+            self.assertTrue(rep_spout['ok'], rep_spout['failures'])
+
     def test_dated_waivers_honor_baselines_and_reject_growth_or_new_ventral(self):
         with tempfile.TemporaryDirectory(prefix='tsg-waiver-') as tmp:
             # 1. Grandfathered B19_11 ventral within baseline passes with waiver note.
@@ -1014,6 +1069,16 @@ class TestTurretScaleGate(unittest.TestCase):
             rep_o1_tur = TSG.audit_glb(p_o1_tur, code='O1_37')
             self.assertFalse(rep_o1_tur['ok'])
             self.assertTrue(any('R1_SLOT_PARITY' in f for f in rep_o1_tur['failures']), rep_o1_tur['failures'])
+
+            # 5. Bad / meshless GLB exits RC=1 (matching "RC=1 on any failure"), never RC=0 or RC=2.
+            p_corrupt = Path(tmp) / 'V14_23_bad.glb'
+            p_corrupt.write_bytes(b'not-a-valid-glb')
+            res_bad = subprocess.run(
+                [sys.executable, str(HERE / 'turret_scale_gate.py'), str(p_corrupt)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res_bad.returncode, 1, res_bad.stdout + res_bad.stderr)
+            self.assertIn('input error:', res_bad.stderr)
 
 
 class TestCheckExportPriorGlb(unittest.TestCase):

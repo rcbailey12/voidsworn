@@ -10,8 +10,49 @@ GLASSWRIGHTS_ALIASES = frozenset({'glasswrights', 'glasswright', 'ithar', 'the g
 
 
 def _const(path, name):
+    """Read a GDScript const literal (scalar, single-line, or multi-line {...} / [...]) as JSON-ready text."""
     text = (ROOT / path).read_text(encoding='utf8')
-    return re.search(r'const %s := (.+)' % re.escape(name), text)[1].split('#')[0].strip()
+    m = re.search(r'(?m)^[ \t]*const\s+%s\s*:=\s*' % re.escape(name), text)
+    if m is None:
+        raise ValueError(f'constant {name!r} not found in {path}')
+    pos = m.end()
+    if pos < len(text) and text[pos] in '{[':
+        open_ch = text[pos]
+        close_ch = '}' if open_ch == '{' else ']'
+        depth = 0
+        in_str = False
+        esc = False
+        out = []
+        i = pos
+        while i < len(text):
+            ch = text[i]
+            if in_str:
+                out.append(ch)
+                if esc:
+                    esc = False
+                elif ch == '\\':
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+            elif ch == '#':
+                while i < len(text) and text[i] != '\n':
+                    i += 1
+                continue
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == open_ch:
+                    depth += 1
+                elif ch == close_ch:
+                    depth -= 1
+                out.append(ch)
+                if depth == 0:
+                    raw = ''.join(out)
+                    return re.sub(r',(\s*[}\]])', r'\1', raw)
+            i += 1
+        raise ValueError(f'unterminated {open_ch}{close_ch} for constant {name!r} in {path}')
+    line = text[pos:].splitlines()[0]
+    return line.split('#')[0].strip()
 
 
 def drawn(length):

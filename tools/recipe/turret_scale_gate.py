@@ -675,7 +675,9 @@ def measure_turrets(g, blob, *, code='', cls='', fac='', entry=None, weapons=Non
         p = M[:3, 3]
         cols = np.linalg.norm(M[:3, :3], axis=0)
         R = M[:3, :3] / np.maximum(cols[None, :], 1e-12)
-        up_y = float(R[1, 1])
+        # Fixed T organs face dorsally either via mount normal (+Y >= 0.45) or an upward-firing dorsal bore (-Z >= 0.45).
+        fwd_y = float(-R[1, 2])
+        up_y = fwd_y if fwd_y >= DORSAL_UP_MIN else float(R[1, 1])
         rad_board = float(ex.get('radius') or 0.0) * k
         y_pos = float((p[1] - fit_center[1]) * k)
         side = _side_label(float(p[2] - fit_center[2]), side_eps)
@@ -726,9 +728,8 @@ def measure_turrets(g, blob, *, code='', cls='', fac='', entry=None, weapons=Non
             y_top = max(grp['ys']) + max_r
             has_own_mesh = False
         up_y = max(grp['up_ys']) if grp['up_ys'] else 0.0
-        # Fixed T organs (e.g. Chorus dorsal throat/mane) are visible if on the dorsal hemisphere
-        # and not inverted ventrally (up.y <= -0.45).
-        dorsal = (y_top > 0.0) and (up_y > -DORSAL_UP_MIN)
+        # Fixed T organs (e.g. Chorus dorsal throat/mane) require dorsal hemisphere and >= 0.45 dorsal alignment.
+        dorsal = (y_top > 0.0) and (up_y >= DORSAL_UP_MIN)
         fixed_organs.append(dict(
             slot=grp['slot'],
             weapon=grp['weapon'],
@@ -1112,7 +1113,7 @@ def main(argv=None):
             )
         except (OSError, ValueError, KeyError, IndexError, TypeError, struct.error, np.linalg.LinAlgError) as exc:
             rep = dict(code=p.stem, ok=False, failures=[f'input error: {exc}'], turrets=[], fixed_organs=[])
-            rc = max(rc, 2)
+            rc = max(rc, 1)
         reports.append(rep)
         if not rep['ok']:
             rc = max(rc, 1)
