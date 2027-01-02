@@ -168,6 +168,35 @@ def _parse_iso_date(value, label):
     return datetime.date.fromisoformat(value)
 
 
+def _coerce_date(value, label='date'):
+    """Normalize a datetime.date, datetime.datetime, or ISO YYYY-MM-DD string into datetime.date."""
+    if value is None:
+        return None
+    if isinstance(value, datetime.datetime):
+        return value.date()
+    if isinstance(value, datetime.date):
+        return value
+    if isinstance(value, str):
+        return _parse_iso_date(value, label)
+    raise ValueError(f'{label}: expected date or ISO date YYYY-MM-DD, got {value!r}')
+
+
+def _parse_int_slot(value):
+    """Parse glTF extras.slot accepting ints and integer-valued floats (e.g. 1.0), rejecting bools and non-integers."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    return None
+
+
+def _waiver_date_text(waiver):
+    wdate = _coerce_date(waiver.get('date'), 'waiver.date')
+    return wdate.isoformat() if wdate is not None else ''
+
+
 def validate_waivers(doc):
     """Validate turret_waivers.json structure; every waiver must be dated and socket-pinned."""
     if not isinstance(doc, dict) or not isinstance(doc.get('waivers'), list):
@@ -186,8 +215,10 @@ def validate_waivers(doc):
             raise ValueError(f'waivers[{idx}] ({code}): rule must be "ventral" or "envelope", got {rule!r}')
         if not approved or not reason:
             raise ValueError(f'waivers[{idx}] ({code}): approved_by and reason are required')
-        wdate = _parse_iso_date(row.get('date'), f'waivers[{idx}] ({code}).date')
-        exp = _parse_iso_date(row['expires'], f'waivers[{idx}] ({code}).expires') if row.get('expires') else None
+        wdate = _coerce_date(row.get('date'), f'waivers[{idx}] ({code}).date')
+        if wdate is None:
+            raise ValueError(f'waivers[{idx}] ({code}).date: missing date')
+        exp = _coerce_date(row.get('expires'), f'waivers[{idx}] ({code}).expires') if row.get('expires') else None
         sockets = row.get('sockets')
         if not isinstance(sockets, dict) or not sockets:
             raise ValueError(f'waivers[{idx}] ({code}): sockets must be a non-empty object')
@@ -203,8 +234,12 @@ def validate_waivers(doc):
                 if not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(float(v)) or float(v) <= 0.0:
                     raise ValueError(f'waivers[{idx}] ({code}).sockets[{sock!r}].{k} must be a positive number')
                 bounds[k] = float(v)
+            raw_slot = spec.get('slot')
+            parsed_slot = _parse_int_slot(raw_slot)
+            if raw_slot is not None and parsed_slot is None:
+                raise ValueError(f'waivers[{idx}] ({code}).sockets[{sock!r}].slot must be an integer, got {raw_slot!r}')
             clean_sockets[sock] = dict(
-                slot=spec.get('slot'),
+                slot=parsed_slot,
                 weapon=spec.get('weapon'),
                 **bounds,
             )
@@ -229,16 +264,19 @@ def find_socket_waiver(waivers, code, rule, socket, slot, weapon, *, as_of=None)
     """Return matching active waiver spec dict for (code, rule, socket, slot, weapon) or None."""
     if not waivers or not code or not socket:
         return None
-    today = as_of or datetime.date.today()
+    today = _coerce_date(as_of, 'as_of') or datetime.date.today()
+    norm_slot = _parse_int_slot(slot)
     for w in waivers:
         if w['code'] != code or w['rule'] != rule:
             continue
-        if w['expires'] is not None and today > w['expires']:
+        exp = _coerce_date(w.get('expires'), 'waiver.expires')
+        if exp is not None and today > exp:
             continue
         spec = w['sockets'].get(str(socket))
         if spec is None:
             continue
-        if spec.get('slot') is not None and slot is not None and int(spec['slot']) != int(slot):
+        spec_slot = _parse_int_slot(spec.get('slot'))
+        if spec_slot is not None and norm_slot is not None and spec_slot != norm_slot:
             continue
         if spec.get('weapon') is not None and weapon is not None and str(spec['weapon']) != str(weapon):
             continue
@@ -275,7 +313,7 @@ def check_board_envelope(dims, faction, cls, weapon, *, code='', socket='', slot
                 w = hit['waiver']
                 waiver_note = (
                     f'{code} {socket} ({weapon}): waived grandfathered envelope baseline '
-                    f'({w["date"].isoformat()}, issue #{w.get("issue")})'
+                    f'({_waiver_date_text(w)}, issue #{w.get("issue")})'
                 )
                 return env_name, [], waiver_note
             above = over_pin
@@ -495,8 +533,9 @@ def measure_turrets(g, blob, *, code='', cls='', fac='', entry=None, weapons=Non
             hex_ = hn.get('extras') or {}
             m = re.fullmatch(HP_CONTRACT.NAME_PATTERNS['gun'], str(hn.get('name', '')))
             if hp_slot is None:
-                if isinstance(hex_.get('slot'), int):
-                    hp_slot = hex_['slot']
+                parsed_hp_slot = _parse_int_slot(hex_.get('slot'))
+                if parsed_hp_slot is not None:
+                    hp_slot = parsed_hp_slot
                 elif m:
                     hp_slot = int(m.group(1))
             if hp_weapon is None:
@@ -506,7 +545,8 @@ def measure_turrets(g, blob, *, code='', cls='', fac='', entry=None, weapons=Non
             if hp_socket is None and hex_.get('socket'):
                 hp_socket = str(hex_['socket'])
 
-        slot = ex.get('slot') if isinstance(ex.get('slot'), int) else hp_slot
+        parsed_tur_slot = _parse_int_slot(ex.get('slot'))
+        slot = parsed_tur_slot if parsed_tur_slot is not None else hp_slot
         weapon = ex.get('weapon') or hp_weapon or ''
         arc = ex.get('arc') or hp_arc
         if arc is None and weapons is not None and isinstance(slot, int) and 0 <= slot < len(weapons):
@@ -561,7 +601,8 @@ def measure_turrets(g, blob, *, code='', cls='', fac='', entry=None, weapons=Non
         if not m:
             continue
         ex = node.get('extras') or {}
-        slot = ex.get('slot') if isinstance(ex.get('slot'), int) else int(m.group(1))
+        parsed_slot = _parse_int_slot(ex.get('slot'))
+        slot = parsed_slot if parsed_slot is not None else int(m.group(1))
         weapon = str(ex.get('weapon') or m.group(2))
         arc = str(ex.get('arc') or m.group(3))
         if arc != 'T':
@@ -593,9 +634,9 @@ def measure_turrets(g, blob, *, code='', cls='', fac='', entry=None, weapons=Non
         if not (ex.get('fixed') or ex.get('mount') in ('fixed', 'fixed organ')):
             continue
         sock = str(ex.get('socket') or ex.get('id') or '')
-        sl = ex.get('slot')
+        sl = _parse_int_slot(ex.get('slot'))
         for grp in fixed_groups.values():
-            if (sock and sock == grp['socket']) or (isinstance(sl, int) and sl == grp['slot']):
+            if (sock and sock == grp['socket']) or (sl is not None and sl == grp['slot']):
                 grp['mesh_nodes'].append(i)
 
     fixed_organs = []
@@ -809,7 +850,7 @@ def audit_glb(glb_path, *, ship_json=None, game_ship=None, code=None, cls=None, 
                     w = hit['waiver']
                     waivers_applied.append(
                         f'{code} {t["socket"]} ({t["weapon"]} T): waived grandfathered ventral baseline '
-                        f'({w["date"].isoformat()}, issue #{w.get("issue")})'
+                        f'({_waiver_date_text(w)}, issue #{w.get("issue")})'
                     )
         for f in slot_fixed:
             hit = find_socket_waiver(waivers, code, 'ventral', f['socket'], slot, f['weapon'], as_of=as_of)
@@ -823,7 +864,7 @@ def audit_glb(glb_path, *, ship_json=None, game_ship=None, code=None, cls=None, 
                 w = hit['waiver']
                 waivers_applied.append(
                     f'{code} {f["socket"]} ({f["weapon"]} T fixed): waived grandfathered ventral baseline '
-                    f'({w["date"].isoformat()}, issue #{w.get("issue")})'
+                    f'({_waiver_date_text(w)}, issue #{w.get("issue")})'
                 )
         if not all_waived:
             notes.append(f'slot {slot} failed dorsal visibility')

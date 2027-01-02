@@ -734,13 +734,36 @@ def _resolve_prior_glb(prior_path, code, new_glb_path=None, expected_sha256=None
 
 
 def _hull_board_bbox(g, blob, code, scale):
-    """Exterior hull bounding box (L, W, H) in board-world units on the ship root node (excluding interiors)."""
+    """Exterior hull bounding box (L, W, H) in board-world units across root and non-turret/non-fx descendants."""
     nodes = g.get('nodes') or []
     WM, _ = world_matrices(g)
     root = next((i for i, n in enumerate(nodes) if n.get('name') == code), None)
     interiors = set()
     if root is not None:
         interiors = set((nodes[root].get('extras') or {}).get('voidsworn_destruct', {}).get('interior_materials') or [])
+
+    def is_turret_node(n):
+        nm = str(n.get('name', ''))
+        return bool(re.fullmatch(HP_CONTRACT.TURRET_PATTERN, nm) or (n.get('extras') or {}).get('kind') == 'turret')
+
+    def hull_descendants(start_indices, *, exclude_turrets=True):
+        out = []
+        stack = list(start_indices)
+        seen = set()
+        while stack:
+            idx = stack.pop()
+            if idx in seen:
+                continue
+            seen.add(idx)
+            n = nodes[idx]
+            nm = str(n.get('name', ''))
+            if nm.startswith('fx_'):
+                continue
+            if exclude_turrets and is_turret_node(n):
+                continue
+            out.append(idx)
+            stack.extend(n.get('children') or [])
+        return out
 
     def collect_ext(indices):
         lo = np.array([np.inf, np.inf, np.inf], dtype=np.float64)
@@ -765,9 +788,17 @@ def _hull_board_bbox(g, blob, code, scale):
                     found = True
         return (lo, hi) if found else None
 
-    res = collect_ext([root]) if root is not None else None
+    roots = sorted(set(range(len(nodes))) - {c for n in nodes for c in (n.get('children') or [])})
+    if root is not None:
+        hull_nodes = hull_descendants([root], exclude_turrets=True)
+    else:
+        hull_nodes = hull_descendants(roots or range(len(nodes)), exclude_turrets=True)
+    res = collect_ext(hull_nodes)
+    if res is None and root is not None:
+        res = collect_ext(hull_descendants(roots or range(len(nodes)), exclude_turrets=True))
     if res is None:
-        res = collect_ext(range(len(nodes)))
+        fallback_nodes = hull_descendants(roots or range(len(nodes)), exclude_turrets=False)
+        res = collect_ext(fallback_nodes)
     if res is None:
         return None
     span = (res[1] - res[0]) * float(scale)

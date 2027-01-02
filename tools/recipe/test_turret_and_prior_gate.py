@@ -751,6 +751,75 @@ class TestTurretScaleGate(unittest.TestCase):
                     sockets={'*': dict(max_L=1.0, max_W=1.0, max_H=1.0)},
                 )]))
 
+            # 6. String vs datetime.date normalization for BOTH as_of and raw waiver['expires'] / waiver['date'].
+            raw_str_waivers = [dict(
+                code='B19_11', rule='ventral', date='2026-12-10', expires='2026-12-31',
+                approved_by='ryan', issue=3551, reason='raw string dates',
+                sockets=dict(T1=dict(slot=1.0, weapon='tendril', max_L=0.63, max_W=0.67, max_H=0.25)),
+            )]
+            # String as_of vs date expires (validated waiver) and date as_of vs string expires (raw waiver) must never TypeError.
+            self.assertIsNone(TSG.find_socket_waiver(exp_waiver, 'B19_11', 'ventral', 'T1', 1, 'tendril', as_of='2027-01-02'))
+            self.assertIsNotNone(TSG.find_socket_waiver(exp_waiver, 'B19_11', 'ventral', 'T1', 1, 'tendril', as_of='2026-12-20'))
+            self.assertIsNone(TSG.find_socket_waiver(raw_str_waivers, 'B19_11', 'ventral', 'T1', 1.0, 'tendril', as_of=datetime.date(2027, 1, 2)))
+            self.assertIsNotNone(TSG.find_socket_waiver(raw_str_waivers, 'B19_11', 'ventral', 'T1', 1.0, 'tendril', as_of=datetime.date(2026, 12, 20)))
+            rep_str_ok = TSG.audit_glb(
+                p_b19_ok, code='B19_11', cls='Frigate', fac='chorus',
+                waivers=raw_str_waivers, as_of='2026-12-20',
+            )
+            self.assertTrue(rep_str_ok['ok'], rep_str_ok['failures'])
+            rep_str_exp = TSG.audit_glb(
+                p_b19_ok, code='B19_11', cls='Frigate', fac='chorus',
+                waivers=raw_str_waivers, as_of='2027-01-02',
+            )
+            self.assertFalse(rep_str_exp['ok'])
+
+    def test_integer_valued_float_extras_slot_accepted(self):
+        self.assertEqual(TSG._parse_int_slot(1.0), 1)
+        self.assertEqual(TSG._parse_int_slot(0.0), 0)
+        self.assertIsNone(TSG._parse_int_slot(1.5))
+        self.assertIsNone(TSG._parse_int_slot(True))
+        self.assertIsNone(TSG._parse_int_slot(float('nan')))
+
+        with tempfile.TemporaryDirectory(prefix='tsg-fslot-') as tmp:
+            k = board_size.ship_drawn_length('V14_23', 'Frigate')
+            p = Path(tmp) / 'V14_23.glb'
+            _build_synthetic_turret_glb(
+                p, code='V14_23', game_ship='warden',
+                turrets=[dict(socket='F1', slot=1, weapon='flak', arc='T', rest_yaw=0.0,
+                              local_LWH=(0.70 / k, 0.50 / k, 0.25 / k))],
+            )
+            # Rewrite glTF extras.slot as integer-valued floats (1.0), as some JSON exporters emit.
+            g, blob = CE.read_glb(str(p))
+            for n in g['nodes']:
+                ex = n.get('extras')
+                if isinstance(ex, dict) and 'slot' in ex:
+                    ex['slot'] = float(ex['slot'])
+            _write_glb_raw(p, g, blob)
+            rep = TSG.audit_glb(p, code='V14_23', cls='Frigate', fac='sunward')
+            self.assertTrue(rep['ok'], rep['failures'])
+            self.assertEqual(rep['turrets'][0]['slot'], 1)
+            self.assertIsInstance(rep['turrets'][0]['slot'], int)
+
+            # Fixed T organ with float extras.slot = 0.0 on both muzzle and organ mesh node.
+            kb = board_size.ship_drawn_length('B20_11', 'Destroyer')
+            pb = Path(tmp) / 'B20_11.glb'
+            _build_synthetic_turret_glb(
+                pb, code='B20_11', game_ship='b_spitter',
+                fixed_organs=[dict(socket='W2', slot=0, weapon='bioplasma', arc='T',
+                                   pos=[0.0, 0.08, 0.0], radius=0.25 / kb,
+                                   local_LWH=(0.95 / kb, 0.85 / kb, 0.50 / kb))],
+            )
+            gb, blobb = CE.read_glb(str(pb))
+            for n in gb['nodes']:
+                ex = n.get('extras')
+                if isinstance(ex, dict) and 'slot' in ex:
+                    ex['slot'] = float(ex['slot'])
+            _write_glb_raw(pb, gb, blobb)
+            rep_b = TSG.audit_glb(pb, code='B20_11', cls='Destroyer', fac='chorus')
+            self.assertTrue(rep_b['ok'], rep_b['failures'])
+            self.assertEqual(rep_b['fixed_organs'][0]['slot'], 0)
+            self.assertTrue(rep_b['fixed_organs'][0]['has_own_mesh'])
+
     def test_negative_scale_ventral_and_undefined_yaw_frame_rejected(self):
         with tempfile.TemporaryDirectory(prefix='tsg-neg-') as tmp:
             k = board_size.ship_drawn_length('h_interdictor_e', 'Destroyer')
@@ -1043,6 +1112,77 @@ class TestCheckExportPriorGlb(unittest.TestCase):
             rc, out = _run_check_export(cand_dir, prior_dir)
             self.assertEqual(rc, 1, out)
             self.assertIn('quantized TANGENT accessor', out)
+
+    def test_meshless_root_node_collects_child_hull_meshes_and_catches_squash(self):
+        with tempfile.TemporaryDirectory(prefix='prior-meshless-') as tmp:
+            code = 'V14_23'
+            k = board_size.ship_drawn_length(code, 'Frigate')
+
+            def build_meshless(folder, hull_half_h):
+                folder.mkdir(parents=True, exist_ok=True)
+                glb_path = folder / f'{code}.glb'
+                g = dict(
+                    asset=dict(version='2.0', generator='test_meshless_root', extras=dict(game_ship='warden')),
+                    scene=0,
+                    scenes=[dict(nodes=[0])],
+                    nodes=[],
+                    meshes=[],
+                    materials=[dict(name=code + '_hull'), dict(name=code + '_parts')],
+                    buffers=[dict(byteLength=0)],
+                    bufferViews=[],
+                    accessors=[],
+                )
+                blob = bytearray()
+
+                def add_mesh(verts, idx, mat=0):
+                    p_acc = _append_accessor(g, blob, verts, 5126, 'VEC3', with_minmax=True)
+                    i_acc = _append_accessor(g, blob, idx, 5123, 'SCALAR')
+                    g['meshes'].append(dict(primitives=[dict(attributes=dict(POSITION=p_acc), indices=i_acc, material=mat)]))
+                    return len(g['meshes']) - 1
+
+                # Node 0: meshless ship root holding child hull meshes + tall turret_0 + giant fx_aura.
+                g['nodes'].append(dict(name=code, children=[1, 2, 3, 5], extras=dict(voidsworn_destruct=dict(version=1, seams=[], machines=[]))))
+                hv1, hi1 = _make_box_verts(-0.5, 0.5, -hull_half_h, hull_half_h * 0.5, -0.15, 0.15)
+                hv2, hi2 = _make_box_verts(-0.2, 0.2, 0.0, hull_half_h, -0.08, 0.08)
+                g['nodes'].append(dict(name='hull_body', mesh=add_mesh(hv1, hi1, mat=0)))
+                g['nodes'].append(dict(name='hull_spire', mesh=add_mesh(hv2, hi2, mat=0)))
+
+                # Tall turret child (reaches y = +0.40, far above hull_half_h) must NOT mask hull squash.
+                tv, ti = _make_box_verts(-0.025, 0.025, 0.0, 0.30, -0.04, 0.02)
+                t_mesh = add_mesh(tv, ti, mat=1)
+                g['nodes'].append(dict(
+                    name='turret_0', translation=[0.0, 0.10, 0.0], rotation=_quat_yaw(0.0), children=[4],
+                    extras=dict(kind='turret', id='F1', socket='F1', slot=1, weapon='flak', arc='T', arc_lo=-180.0, arc_hi=180.0, rest_yaw=0.0),
+                ))
+                g['nodes'].append(dict(name='turret_0_turn', mesh=t_mesh))
+
+                # Huge fx_ aura child must be ignored completely.
+                fv, fi = _make_box_verts(-3.0, 3.0, -3.0, 3.0, -3.0, 3.0)
+                g['nodes'].append(dict(name='fx_shield_aura', mesh=add_mesh(fv, fi, mat=1)))
+
+                g['buffers'][0]['byteLength'] = len(blob)
+                _write_glb_raw(glb_path, g, blob)
+                return g, bytes(blob), glb_path
+
+            prior_dir = Path(tmp) / 'prior'
+            cand_dir = Path(tmp) / 'cand'
+            pg, pblob, pglb = build_meshless(prior_dir, 0.10)
+            ng, nblob, nglb = build_meshless(cand_dir, 0.08)
+
+            # Direct _hull_board_bbox check: excludes turret_0 (top 0.40) and fx_shield_aura (6.0), measuring 2*hull_half_h*k.
+            pbox = CE._hull_board_bbox(pg, pblob, code, k)
+            nbox = CE._hull_board_bbox(ng, nblob, code, k)
+            self.assertAlmostEqual(pbox[2], 0.20 * k, places=3)
+            self.assertAlmostEqual(nbox[2], 0.16 * k, places=3)
+
+            # prior_regression_diff catches the -20% child hull squash even with a meshless root and unchanged tall turret!
+            probs, _, summary = CE.prior_regression_diff(
+                prior_dir, ng, nblob, nglb,
+                code=code, cls='Frigate', fac='voidsworn',
+                weapons=gamedata.weapons('warden'), game_ship='warden',
+            )
+            self.assertFalse(summary['ok'])
+            self.assertTrue(any('hull bbox H squashed' in p for p in probs), probs)
 
     def test_prior_diff_writes_summary_with_hash_to_check_json(self):
         with tempfile.TemporaryDirectory(prefix='prior-json-') as tmp:
