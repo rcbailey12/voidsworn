@@ -60,7 +60,7 @@
       "id": "carrier",
       "stat": "share_sq",
       "need": 0.35,
-      "rule": "Squadron strikes make up 35% or more of fleet attacks.",
+      "rule": "Wing strikes make up 35% or more of fleet attacks.",
       "n": {
         "sunward": "the Wing-Leader",
         "meridian": "the Strike Marshal",
