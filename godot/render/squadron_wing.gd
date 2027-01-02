@@ -299,10 +299,9 @@ func set_visual_state(flare: float, fade_k := 1.0, trail_k := -1.0) -> void:
 		if mat != null: mat.set_shader_parameter("width_k", wb); mat.set_shader_parameter("alpha_k", ab)
 
 func muzzle_world(i := 0) -> Vector3: return (craft[i] as Node3D).to_global(_muzzle) if i >= 0 and i < craft.size() and is_instance_valid(craft[i]) else global_position
-func slot_home_local(i: int, dt_ahead := 0.0) -> Vector3: return _patrol_position(i, clock + dt_ahead) if _patrol_span > 0.0 and i >= 0 and i < _patrol_axes.size() else (rests[i] if i >= 0 and i < rests.size() else Vector3.ZERO)
+func slot_home_local(i: int, dt_ahead := 0.0) -> Vector3: return (rests[i] if i < rests.size() else Vector3.ZERO).lerp(_patrol_position(i, clock + dt_ahead), _patrol_blend) if _patrol_span > 0.0 and i >= 0 and i < _patrol_axes.size() else (rests[i] if i >= 0 and i < rests.size() else Vector3.ZERO)
 func clear_reform() -> void:
 	if _reforming > 0: _reform_rem.fill(0.0); _reforming = 0
-
 func begin_reform(slot: int, world_xf: Transform3D, dur := 0.45) -> void:
 	var count := craft.size()
 	if slot < 0 or slot >= count: return
@@ -612,9 +611,7 @@ func step(dt: float) -> void:
 	# Issue 1467: cap the pose correction on a slow frame. Weave and trail age keep the full effect time.
 	var pose_dt := minf(dt, 1.0 / 30.0)
 	var want_m := 0.0 if calm else 1.0
-	if _motion_k != want_m:
-		_motion_k = want_m if dt <= 0.0 else move_toward(_motion_k, want_m, 6.0 * pose_dt)
-		_path_ready = false
+	if _motion_k != want_m: _motion_k = want_m if dt <= 0.0 else move_toward(_motion_k, want_m, 6.0 * pose_dt); _path_ready = false
 	var gain := 0.0
 	if active and _patrol_span > 0.0:
 		_patrol_blend = maxf(patrol_target, _patrol_blend - 2.0 * dt)
@@ -687,12 +684,9 @@ func step(dt: float) -> void:
 					attitude = last.slerp(attitude, weight).normalized()
 				facing = Basis(attitude)
 			if _reforming > 0 and i < _reform_rem.size() and _reform_rem[i] > 0.0:
-				_reform_rem[i] = maxf(_reform_rem[i] - dt, 0.0)
-				var rw := smoothstep(0.0, 1.0, 1.0 - _reform_rem[i] / _reform_dur[i])
-				pos = _reform_pos[i].lerp(pos, rw)
-				var q_cur := _reform_rot[i].slerp(attitude if _patrol_span > 0.0 else facing.get_rotation_quaternion(), rw).normalized()
-				facing = Basis(q_cur)
-				if _patrol_span > 0.0: attitude = q_cur
+				_reform_rem[i] = maxf(_reform_rem[i] - dt, 0.0); var rw := smoothstep(0.0, 1.0, 1.0 - _reform_rem[i] / _reform_dur[i])
+				pos = _reform_pos[i].lerp(pos, rw); var q_cur := _reform_rot[i].slerp(attitude if _patrol_span > 0.0 else facing.get_rotation_quaternion(), rw).normalized()
+				facing = Basis(q_cur); if _patrol_span > 0.0: attitude = q_cur
 				if _reform_rem[i] <= 0.0: _reforming -= 1
 			if _patrol_span > 0.0:
 				if i == _attitudes.size(): _attitudes.append(attitude)

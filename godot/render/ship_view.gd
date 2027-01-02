@@ -50,7 +50,7 @@ var _guard_phase := 0.0
 var _guard_attack_until := 0.0
 var _wing_away := Vector2(INF, -INF)
 var _wing_craft_hidden := false
-var _wing_landed := 0
+var _wing_landed := 0; var _wing_gen := 0
 var _guard_mix := 0.0
 var _guard_world_offset := Vector3.ZERO
 var _guard_local_offset := Vector3.ZERO
@@ -1241,33 +1241,28 @@ func hold_wing_orbit(until: float) -> void:
 	_guard_attack_until = maxf(_guard_attack_until, until)
 
 
-func hide_wing_craft(from_t: float, until_t: float, now_t := INF) -> void:
-	if squad_kind.is_empty() or not is_instance_valid(hull) or dead or busy() or fleeing > 0.0: return
+func hide_wing_craft(from_t: float, until_t: float, now_t := INF, new_volley := true) -> int:
+	if squad_kind.is_empty() or not is_instance_valid(hull) or dead or fleeing > 0.0: return 0
 	var t := now_t if is_finite(now_t) else (float(fx_clock.now) if is_instance_valid(fx_clock) else -INF)
 	if is_finite(t) and _wing_away.y > -INF * 0.5 and t >= _wing_away.y: restore_wing_craft()
-	if _wing_craft_hidden and _wing_landed > 0: _set_wing_craft_hidden(true, true)
-	_wing_away = Vector2(minf(_wing_away.x, from_t), maxf(_wing_away.y, until_t))
-	hold_wing_orbit(until_t)
-	if is_finite(t): _sync_wing_craft_visibility(t)
-
+	if new_volley: _wing_gen += 1; if _wing_craft_hidden and _wing_landed > 0: _set_wing_craft_hidden(true, true)
+	_wing_away = Vector2(from_t, until_t) if new_volley else Vector2(minf(_wing_away.x, from_t), maxf(_wing_away.y, until_t))
+	hold_wing_orbit(until_t); if is_finite(t): _sync_wing_craft_visibility(t)
+	return _wing_gen
 func wing_slot_world(slot: int, dt_ahead := 0.0) -> Vector3:
 	if squad_kind.is_empty() or not is_instance_valid(hull): return visual_position()
 	var lp: Vector3 = hull.slot_home_local(slot, dt_ahead) if hull.has_method("slot_home_local") else Vector3.ZERO
 	return hull.to_global(lp) if hull.is_inside_tree() else visual_position() + lp
-
-func land_wing_craft(slot: int, world_xf: Transform3D) -> void:
-	if not _wing_craft_hidden or squad_kind.is_empty() or not is_instance_valid(hull) or dead or busy() or fleeing > 0.0 or slot < 0 or slot >= hull.craft.size(): return
+func land_wing_craft(slot: int, world_xf: Transform3D, gen := -1) -> void:
+	if not _wing_craft_hidden or (gen > 0 and gen != _wing_gen) or squad_kind.is_empty() or not is_instance_valid(hull) or dead or fleeing > 0.0 or slot < 0 or slot >= hull.craft.size(): return
 	var n := hull.craft[slot] as Node3D
 	if not is_instance_valid(n) or n.visible: return
-	n.visible = true; _wing_landed += 1
+	n.visible = true; _wing_landed += 1; hull.active = not dead and visible
 	if slot < hull.trails.size() and is_instance_valid(hull.trails[slot].get("node", null)): (hull.trails[slot]["node"] as Node3D).visible = true
 	if hull.has_method("begin_reform"): hull.begin_reform(slot, world_xf, 0.45)
-	hull.active = not dead and visible
-
 func restore_wing_craft() -> void:
-	var clear_blend := dead or busy() or fleeing > 0.0
-	_wing_away = Vector2(INF, -INF); _wing_landed = 0; _set_wing_craft_hidden(false)
-	if clear_blend and is_instance_valid(hull) and hull.has_method("clear_reform"): hull.clear_reform()
+	_wing_away = Vector2(INF, -INF); _wing_landed = 0; _wing_gen += 1; _set_wing_craft_hidden(false)
+	if (dead or fleeing > 0.0) and is_instance_valid(hull) and hull.has_method("clear_reform"): hull.clear_reform()
 
 func _set_wing_craft_hidden(hidden: bool, force := false) -> void:
 	if (not force and _wing_craft_hidden == hidden) or squad_kind.is_empty() or not is_instance_valid(hull): return
@@ -1282,7 +1277,7 @@ func _set_wing_craft_hidden(hidden: bool, force := false) -> void:
 
 func _sync_wing_craft_visibility(now_t: float) -> void:
 	if squad_kind.is_empty() or not is_instance_valid(hull): return
-	if dead or busy() or fleeing > 0.0 or (_wing_away.y > -INF * 0.5 and now_t >= _wing_away.y):
+	if dead or fleeing > 0.0 or (_wing_away.y > -INF * 0.5 and now_t >= _wing_away.y):
 		restore_wing_craft()
 	elif _wing_away.y > -INF * 0.5 and now_t >= _wing_away.x:
 		_set_wing_craft_hidden(true)
@@ -2335,10 +2330,7 @@ var path_keys: Array = []
 var path_yaws: Array = []
 var path_alts: Array = []
 var path_S := 1.0
-var path_dur := 0.0:
-	set(value):
-		path_dur = value
-		if path_dur > 0.0: restore_wing_craft()
+var path_dur := 0.0
 var path_t := 0.0
 var _tans: Array = []
 
@@ -3124,8 +3116,7 @@ var calm := false:
 		calm = value
 		if calm:
 			_cancel_move_pose()
-		if not squad_kind.is_empty() and is_instance_valid(hull) and "calm" in hull:
-			hull.calm = calm
+		if not squad_kind.is_empty() and is_instance_valid(hull) and "calm" in hull: hull.calm = calm
 		if _silhouette != null:
 			_silhouette.set_reduce_motion(calm)
 var _ign_t := -1.0            # issue 1581: seconds since this move's ignition beat began (-1 before it), a timed flash

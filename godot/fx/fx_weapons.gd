@@ -4546,7 +4546,7 @@ static func _flak(fx, lk: String, from: Vector3, dir: Vector3, to: Vector3, tf: 
 # (Fable review of PR 1874, finding 1).
 const CRAFT_POOL_CAP := 12
 const CRAFT_BANK_MAX := 0.56; const CRAFT_BOMBER_BANK_K := 0.58; const CRAFT_PASS_LIGHT := 2.4
-const _CRAFT_RUN_CLEAR := ["gun", "body", "focus", "track", "owner", "home", "pops", "carry", "bank", "lit", "landed", "slot", "lk", "kind", "home_life", "aim_p", "pop_size", "peel"]
+const _CRAFT_RUN_CLEAR := ["gun", "body", "focus", "track", "owner", "home", "pops", "carry", "bank", "lit", "landed", "slot", "lk", "kind", "home_life", "aim_p", "pop_size", "peel", "wing_gen"]
 const _CRAFT_POOL_KEYS := ["craft_runs", "craft_pool", "craft_pool_stats", "craft_run_gen"]
 
 static func _strafe_share(owner_root, shot_idx: int, total_shots: int) -> Vector3i:
@@ -4612,7 +4612,7 @@ static func _strafe(fx, lk: String, from: Vector3, to: Vector3, t0: float, col: 
 	var formation := _volley_pattern(rhythm, 3)
 	var peak_delay: float = float(formation[2]["phase"]) * 0.04
 	var delay_scale := minf(1.0, maxf(impact_at - t0 - 0.05, 0.0) / peak_delay) if peak_delay > 1e-6 else 1.0
-	var pass_lit := i == 0 or total_shots <= 1; var flown := 0
+	var pass_lit := i == 0 or total_shots <= 1; var flown := 0; var run_from := (fx.dstate["craft_runs"] as Array).size() if fx.dstate.has("craft_runs") else 0
 	for c in 3:
 		# craft fire: miniature tracers, bombs or spore sacs
 		var burst := _volley_pattern(rhythm, 3)
@@ -4661,7 +4661,10 @@ static func _strafe(fx, lk: String, from: Vector3, to: Vector3, t0: float, col: 
 						pops.append([tsh, col])
 		if not pops.is_empty(): run["pops"] = pops
 	if owner_root != null and last_t1 > -INF:
-		if owner_root.has_method("hide_wing_craft"): owner_root.hide_wing_craft(first_t0, last_t1, fx.now)
+		if owner_root.has_method("hide_wing_craft"):
+			var wgen: int = owner_root.hide_wing_craft(first_t0, last_t1, fx.now, i == 0 or total_shots <= 1)
+			if fx.dstate.has("craft_runs"):
+				for ri in range(run_from, (fx.dstate["craft_runs"] as Array).size()): (fx.dstate["craft_runs"][ri] as Dictionary)["wing_gen"] = wgen
 		elif owner_root.has_method("hold_wing_orbit"): owner_root.hold_wing_orbit(last_t1)
 	return impact_at
 
@@ -4874,30 +4877,29 @@ static func _craft_update(fx, dt: float) -> void:
 		var r: Dictionary = runs[i]; var has_owner := r.has("owner")
 		var owner = (r["owner"] as WeakRef).get_ref() if has_owner and r["owner"] is WeakRef else null
 		var owner_alive := is_instance_valid(owner) and not bool(owner.get("dead")) and float(owner.get("fleeing")) <= 0.0
+		var r_gen := int(r.get("wing_gen", 0)); var gen_ok: bool = is_instance_valid(owner) and bool(owner.has_method("_sync_wing_craft_visibility")) and (r_gen == 0 or r_gen == int(owner.get("_wing_gen")))
 		var node = r.get("node", null)
 		if not is_instance_valid(node) or node.is_queued_for_deletion():
-			if is_instance_valid(owner) and owner.has_method("_sync_wing_craft_visibility"): owner._sync_wing_craft_visibility(fx.now)
+			if gen_ok: owner._sync_wing_craft_visibility(fx.now)
 			runs.remove_at(i); continue
 		var age: float = fx.now - float(r.t0); var pass_life := float(r.life)
 		var home: Variant = r.get("home", null); var home_life := float(r.get("home_life", 0.0)) if home is Dictionary else 0.0
 		var carry: Variant = r.get("carry", null); var is_home := home is Dictionary and not (carry is Dictionary)
 		var total_life := float(carry["t0"]) - float(r.t0) + float(carry["dur"]) if carry is Dictionary else pass_life + home_life
-		if is_home and owner_alive and owner.has_method("busy") and (owner.busy() or float(owner.get("_wing_away").y) < -1e20):
-			_recycle_craft_run(fx, r); runs.remove_at(i); continue
 		if age < 0.0:
-			if is_instance_valid(owner) and owner.has_method("_sync_wing_craft_visibility"): owner._sync_wing_craft_visibility(fx.now)
+			if gen_ok: owner._sync_wing_craft_visibility(fx.now)
 			continue
 		if age >= total_life + (-1e-5 if is_home else 0.65):
 			if is_home and owner_alive and not bool(r.get("landed", false)) and age - total_life < 0.25:
 				var p3_e: Vector3 = owner.wing_slot_world(int(r.get("slot", 0))) if owner.has_method("wing_slot_world") else Vector3((home as Dictionary)["home_p"])
 				var fv_e := _craft_home_eval(home, home_life, p3_e, true); fv_e.y = 0.0; var fd_e := fv_e.normalized() if fv_e.length() > 1e-4 else Vector3.RIGHT
 				node.position = p3_e; node.basis = Basis(Vector3.UP, atan2(-fd_e.z, fd_e.x)); r["landed"] = true
-				if owner.has_method("land_wing_craft"): owner.land_wing_craft(int(r.get("slot", 0)), node.global_transform)
+				if owner.has_method("land_wing_craft"): owner.land_wing_craft(int(r.get("slot", 0)), node.global_transform, r_gen)
 			_recycle_craft_run(fx, r); runs.remove_at(i)
-			if is_instance_valid(owner) and owner.has_method("_sync_wing_craft_visibility"):
+			if gen_ok:
 				var more := false
 				for o: Dictionary in runs:
-					if o.get("owner", null) is WeakRef and (o["owner"] as WeakRef).get_ref() == owner: more = true; break
+					if o.get("owner", null) is WeakRef and (o["owner"] as WeakRef).get_ref() == owner and int(o.get("wing_gen", 0)) == r_gen: more = true; break
 				if not more: owner._sync_wing_craft_visibility(fx.now)
 			continue
 		if dt <= 0.0 and node.has_method("set_calm"): node.set_calm(live_calm, true)
@@ -4909,7 +4911,7 @@ static func _craft_update(fx, dt: float) -> void:
 		if age <= pass_life or not (home is Dictionary):
 			var progress := clampf(age / pass_life, 0.0, 1.0); var dd: Dictionary = dive if has_dive else {}
 			pos = _dive_pos(r.a, r.b, dd, progress); var du := minf(0.015, minf(progress, 1.0 - progress))
-			fwd = _dive_pos(r.a, r.b, dd, progress + du) - _dive_pos(r.a, r.b, dd, progress - du) if du > 1e-4 else Vector3(r.b.x - r.a.x, 0.0, r.b.z - r.a.z)
+			fwd = _dive_pos(r.a, r.b, dd, progress + du) - _dive_pos(r.a, r.b, dd, progress - du) if du > 1e-4 else (Vector3(r.b.x - r.a.x, 0.0, r.b.z - r.a.z) if has_dive else r.b - r.a)
 			if fwd.length() < 1e-4: fwd = r.b - r.a
 			if has_dive:
 				var pi_u := float(dd["pi"]); var entry_dur := clampf(pass_life * pi_u * 0.85, 0.06, 0.11)
@@ -4946,7 +4948,7 @@ static func _craft_update(fx, dt: float) -> void:
 		if node.has_method("set_visual_state"): node.set_visual_state(flare, fade_k, trail_k)
 		for c in node.craft: c.visible = node.active
 		node.step(dt)
-		if is_instance_valid(owner) and owner.has_method("_sync_wing_craft_visibility"): owner._sync_wing_craft_visibility(fx.now)
+		if gen_ok: owner._sync_wing_craft_visibility(fx.now)
 		if r.has("gun"):
 			var gun = r["gun"]
 			if fx.now >= float(r["aim_next"]):

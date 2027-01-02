@@ -311,100 +311,181 @@ func _run() -> void:
 	w_rf.queue_free()
 	await process_frame
 
-	# 4a. Real move order (path_dur > 0) during return: parked craft restore immediately,
-	#     returning attack craft retire cleanly with ZERO double-drawn craft and 0 frees.
-	var w_mv := _make_wing(world, fx, "w_mv", "sunward", "fighter", Vector3.ZERO)
-	var frees_before_mv := int((fx.dstate.get("craft_pool_stats", {}) as Dictionary).get("frees", 0))
-	fx.volley("w_mv", "sq", "tgt", {"weapon_id": "guns", "shots": [true, true, true], "hits": [{"hull": 1}, {"hull": 1}, {"hull": 1}]})
-	var move_dest := Vector3(0.0, 0.0, 28.0)
-	var moved := false
-	var restored_on_move := false
-	var retired_next_step := false
-	var worst_drawn_mv := 0
-	for _f in 140:
-		_step_dt(fx, w_mv, 1.0 / 60.0)
-		if w_mv.busy():
-			w_mv._step_motion(1.0 / 60.0)
-		var parked_vis := 0
-		for pc: Node3D in w_mv.hull.craft:
-			if is_instance_valid(pc) and pc.visible: parked_vis += 1
-		var air_vis := 0
+	# 4a. Real play_path (path_dur > 0) started DURING THE ATTACK LEG: craft finish dive + fire pops,
+	#     peel off, chase live moved hex, never vanish or double-draw, and land + begin_reform at dest.
+	var w_atk := _make_wing(world, fx, "w_atk", "sunward", "fighter", Vector3.ZERO)
+	fx.pop_spawns.clear()
+	fx.volley("w_atk", "sq", "tgt", {"weapon_id": "guns", "shots": [true, true, true], "hits": [{"hull": 1}, {"hull": 1}, {"hull": 1}]})
+	var atk_runs: Array = fx.dstate.get("craft_runs", []).duplicate()
+	var dest_a := Vector3(0.0, 0.0, 28.0)
+	var atk_moved := false
+	var atk_max_drawn := 0
+	var atk_vanished := false
+	var atk_last := {}
+	var atk_reformed := {}
+	for _f in 180:
+		_step_dt(fx, w_atk, 1.0 / 60.0)
+		if w_atk.busy(): w_atk._step_motion(1.0 / 60.0)
+		for sl in w_atk.hull._reform_rem.size():
+			if w_atk.hull._reform_rem[sl] > 0.0: atk_reformed[sl] = true
+		var p_vis := 0
+		for pc: Node3D in w_atk.hull.craft:
+			if is_instance_valid(pc) and pc.visible: p_vis += 1
+		var a_vis := 0
 		for rr: Dictionary in fx.dstate.get("craft_runs", []):
 			var nn: Node3D = rr.get("node", null)
-			if is_instance_valid(nn) and nn.visible: air_vis += 1
-		if moved and not retired_next_step:
-			retired_next_step = fx.dstate.get("craft_runs", []).is_empty()
-		worst_drawn_mv = maxi(worst_drawn_mv, parked_vis + air_vis)
-		if not moved and _f == 28:
-			w_mv.play_path([{"s": 0.0, "pos": Vector3.ZERO}, {"s": 28.0, "pos": move_dest}],
+			if is_instance_valid(nn) and nn.visible:
+				a_vis += 1
+				if rr.has("slot"): atk_last[int(rr["slot"])] = nn.global_position
+		atk_max_drawn = maxi(atk_max_drawn, p_vis + a_vis)
+		if not atk_moved and _f == 6:
+			w_atk.play_path([{"s": 0.0, "pos": Vector3.ZERO}, {"s": 28.0, "pos": dest_a}],
 				[{"s": 0.0, "yaw": 0.0}], [{"s": 0.0, "y": 0.0}], 28.0, 0.5)
-			var p_now := 0
-			for pc: Node3D in w_mv.hull.craft:
-				if is_instance_valid(pc) and pc.visible: p_now += 1
-			restored_on_move = p_now == 3 and w_mv.busy()
-			moved = true
-		if moved and not w_mv.busy() and fx.dstate.get("craft_runs", []).is_empty():
+			atk_moved = true
+		elif atk_moved and _f == 8 and fx.dstate.get("craft_runs", []).size() < 3:
+			atk_vanished = true
+		if atk_moved and not w_atk.busy() and fx.dstate.get("craft_runs", []).is_empty() and w_atk.hull._reforming == 0:
 			break
-	var frees_after_mv := int((fx.dstate.get("craft_pool_stats", {}) as Dictionary).get("frees", 0))
-	check(restored_on_move and retired_next_step and worst_drawn_mv <= 3 and frees_after_mv == frees_before_mv and w_mv.position.distance_to(move_dest) < 0.2,
-		"real play_path (path_dur > 0) mid-return retires returning craft cleanly with 0 double-draw (restored=%s retired=%s max_drawn=%d frees=%d pos=%s)" % [
-			str(restored_on_move), str(retired_next_step), worst_drawn_mv, frees_after_mv - frees_before_mv, str(w_mv.position)])
+	var atk_landed_at_dest := atk_last.size() == 3
+	for sl in atk_last:
+		if (atk_last[sl] as Vector3).distance_to(w_atk.wing_slot_world(sl)) > 4.0 or (atk_last[sl] as Vector3).z < 18.0:
+			atk_landed_at_dest = false
+	check(atk_moved and not atk_vanished and not fx.pop_spawns.is_empty() and atk_max_drawn <= 3 and atk_landed_at_dest and atk_reformed.size() == 3,
+		"real play_path during attack leg completes dive/fire, chases live moved hex with 0 double-draw/vanish, and reforms 3/3 (pops=%d max_drawn=%d dest=%s ref=%d/3)" % [
+			fx.pop_spawns.size(), atk_max_drawn, str(atk_landed_at_dest), atk_reformed.size()])
+	fx.remove_ship("w_atk")
+	w_atk.queue_free()
+	await process_frame
+
+	# 4b. Real play_path (path_dur > 0) started DURING THE HOME RETURN LEG: craft stay visible,
+	#     track live wing_slot_world(slot), never double-draw, and land + begin_reform at dest.
+	var w_mv := _make_wing(world, fx, "w_mv", "sunward", "fighter", Vector3.ZERO)
+	fx.volley("w_mv", "sq", "tgt", {"weapon_id": "guns", "shots": [true, true, true], "hits": [{"hull": 1}, {"hull": 1}, {"hull": 1}]})
+	var dest_b := Vector3(0.0, 0.0, 28.0)
+	var mv_started := false
+	var mv_vanished := false
+	var mv_max_drawn := 0
+	var mv_last := {}
+	var mv_reformed := {}
+	for _f in 180:
+		_step_dt(fx, w_mv, 1.0 / 60.0)
+		if w_mv.busy(): w_mv._step_motion(1.0 / 60.0)
+		for sl in w_mv.hull._reform_rem.size():
+			if w_mv.hull._reform_rem[sl] > 0.0: mv_reformed[sl] = true
+		var p_vis := 0
+		for pc: Node3D in w_mv.hull.craft:
+			if is_instance_valid(pc) and pc.visible: p_vis += 1
+		var a_vis := 0
+		for rr: Dictionary in fx.dstate.get("craft_runs", []):
+			var nn: Node3D = rr.get("node", null)
+			if is_instance_valid(nn) and nn.visible:
+				a_vis += 1
+				if rr.has("slot"): mv_last[int(rr["slot"])] = nn.global_position
+		mv_max_drawn = maxi(mv_max_drawn, p_vis + a_vis)
+		if not mv_started and _f == 28:
+			w_mv.play_path([{"s": 0.0, "pos": Vector3.ZERO}, {"s": 28.0, "pos": dest_b}],
+				[{"s": 0.0, "yaw": 0.0}], [{"s": 0.0, "y": 0.0}], 28.0, 0.5)
+			mv_started = true
+		elif mv_started and _f == 30 and fx.dstate.get("craft_runs", []).size() < 3:
+			mv_vanished = true
+		if mv_started and not w_mv.busy() and fx.dstate.get("craft_runs", []).is_empty() and w_mv.hull._reforming == 0:
+			break
+	var mv_landed_at_dest := mv_last.size() == 3
+	for sl in mv_last:
+		if (mv_last[sl] as Vector3).distance_to(w_mv.wing_slot_world(sl)) > 4.0 or (mv_last[sl] as Vector3).z < 18.0:
+			mv_landed_at_dest = false
+	check(mv_started and not mv_vanished and mv_max_drawn <= 3 and mv_landed_at_dest and mv_reformed.size() == 3,
+		"real play_path during home leg tracks live wing_slot_world with 0 double-draw/vanish and reforms 3/3 (max_drawn=%d dest=%s ref=%d/3)" % [
+			mv_max_drawn, str(mv_landed_at_dest), mv_reformed.size()])
 	fx.remove_ship("w_mv")
 	w_mv.queue_free()
 	await process_frame
 
-	# 4b. Live hex/slot shift while craft remain away (e.g. orbit/hex drift without restore):
-	#     returning craft track live wing_slot_world(slot) and blend into patrol.
-	var w_trk := _make_wing(world, fx, "w_trk", "sunward", "fighter", Vector3.ZERO)
-	fx.volley("w_trk", "sq", "tgt", {"weapon_id": "guns", "shots": [true, true, true], "hits": [{"hull": 1}, {"hull": 1}, {"hull": 1}]})
-	var trk_runs: Array = fx.dstate.get("craft_runs", []).duplicate()
-	var trk_hex := Vector3(0.0, 0.0, 28.0)
-	var trk_moved := false
-	var last_near := {}
-	for _f in 160:
-		_step_dt(fx, w_trk, 1.0 / 60.0)
-		if not trk_moved and _f == 12:
-			w_trk.position = trk_hex
-			trk_moved = true
-		for rr: Dictionary in trk_runs:
+	# 4c. Volley fired WHILE WING IS ALREADY busy() (path_dur > 0): flies full pass + return + reforms 3/3.
+	var w_busy := _make_wing(world, fx, "w_busy", "meridian", "fighter", Vector3.ZERO)
+	w_busy.play_path([{"s": 0.0, "pos": Vector3.ZERO}, {"s": 20.0, "pos": Vector3(0.0, 0.0, -20.0)}],
+		[{"s": 0.0, "yaw": 0.0}], [{"s": 0.0, "y": 0.0}], 20.0, 0.6)
+	fx.volley("w_busy", "sq", "tgt", {"weapon_id": "guns", "shots": [true, true, true], "hits": [{"hull": 1}, {"hull": 1}, {"hull": 1}]})
+	var busy_ever_hidden := w_busy._wing_craft_hidden
+	var busy_max_drawn := 0
+	var busy_reformed := {}
+	var busy_peak_air := 0
+	for _f in 180:
+		_step_dt(fx, w_busy, 1.0 / 60.0)
+		if w_busy.busy(): w_busy._step_motion(1.0 / 60.0)
+		if w_busy._wing_craft_hidden: busy_ever_hidden = true
+		for sl in w_busy.hull._reform_rem.size():
+			if w_busy.hull._reform_rem[sl] > 0.0: busy_reformed[sl] = true
+		var p_vis := 0
+		for pc: Node3D in w_busy.hull.craft:
+			if is_instance_valid(pc) and pc.visible: p_vis += 1
+		var a_vis := 0
+		for rr: Dictionary in fx.dstate.get("craft_runs", []):
 			var nn: Node3D = rr.get("node", null)
-			if is_instance_valid(nn) and nn.visible and rr.has("slot"):
-				last_near[int(rr["slot"])] = nn.global_position
-		if fx.dstate.get("craft_runs", []).is_empty(): break
-	var trk_ok := last_near.size() == 3
-	for sl in last_near:
-		var p_last: Vector3 = last_near[sl]
-		var target_slot: Vector3 = w_trk.wing_slot_world(sl)
-		if p_last.distance_to(target_slot) > 3.5 or p_last.z < 18.0:
-			trk_ok = false
-	check(trk_ok, "returning craft track wing's live slot when shifted while away (%s)" % str(last_near))
-	fx.remove_ship("w_trk")
-	w_trk.queue_free()
+			if is_instance_valid(nn) and nn.visible: a_vis += 1
+		busy_peak_air = maxi(busy_peak_air, a_vis)
+		busy_max_drawn = maxi(busy_max_drawn, p_vis + a_vis)
+		if not w_busy.busy() and fx.dstate.get("craft_runs", []).is_empty() and w_busy.hull._reforming == 0:
+			break
+	check(busy_ever_hidden and busy_peak_air == 3 and busy_max_drawn <= 3 and busy_reformed.size() == 3,
+		"volley fired while wing is already busy() flies full pass + return + reforms 3/3 (hid=%s air=%d max=%d ref=%d/3)" % [
+			str(busy_ever_hidden), busy_peak_air, busy_max_drawn, busy_reformed.size()])
+	fx.remove_ship("w_busy")
+	w_busy.queue_free()
 	await process_frame
 
-	# 4c. Second overlapping volley while some slots already landed: re-hides already-landed craft cleanly.
+	# 4d. Overlapping second volley: generation-guarded land_wing_craft + per-slot count invariant
+	#     (parked_visible + active_gen_airborne == wing_size) across stale volley-1 completions until volley-2 lands.
 	var w_ov := _make_wing(world, fx, "w_ov", "sunward", "fighter", Vector3.ZERO)
 	fx.volley("w_ov", "sq", "tgt", {"weapon_id": "guns", "shots": [true, true, true], "hits": [{"hull": 1}, {"hull": 1}, {"hull": 1}]})
+	var gen1: int = w_ov._wing_gen
 	var fired_second := false
+	var gen2 := 0
 	var rehid_ok := false
+	var saw_stale_remaining := false
+	var saw_stale_finished := false
+	var slot_invariant_ok := true
 	var ov_reformed := {}
-	for _f in 260:
+	for _f in 280:
 		_step_dt(fx, w_ov, 1.0 / 60.0)
 		if not fired_second and w_ov._wing_craft_hidden and w_ov._wing_landed > 0:
 			fx.volley("w_ov", "sq", "tgt", {"weapon_id": "guns", "shots": [true, true, true], "hits": [{"hull": 1}, {"hull": 1}, {"hull": 1}]})
+			gen2 = w_ov._wing_gen
 			var vis_after := 0
 			for pc: Node3D in w_ov.hull.craft:
 				if is_instance_valid(pc) and pc.visible: vis_after += 1
-			rehid_ok = vis_after == 0 and w_ov._wing_landed == 0 and w_ov.hull._reforming == 0
+			rehid_ok = gen2 > gen1 and vis_after == 0 and w_ov._wing_landed == 0 and w_ov.hull._reforming == 0
 			fired_second = true
-		elif fired_second:
+		var cur_gen: int = w_ov._wing_gen
+		var stale_left := 0
+		var active_by_slot := [0, 0, 0]
+		for rr: Dictionary in fx.dstate.get("craft_runs", []):
+			var rg := int(rr.get("wing_gen", 0))
+			var sl := int(rr.get("slot", -1))
+			if rg == cur_gen and sl >= 0 and sl < 3:
+				active_by_slot[sl] += 1
+			elif fired_second and rg == gen1:
+				stale_left += 1
+		if fired_second:
+			if stale_left > 0:
+				saw_stale_remaining = true
+			elif saw_stale_remaining:
+				saw_stale_finished = true
 			for sl in w_ov.hull._reform_rem.size():
 				if w_ov.hull._reform_rem[sl] > 0.0: ov_reformed[sl] = true
-			if fx.dstate.get("craft_runs", []).is_empty() and w_ov.hull._reforming == 0:
-				break
-	check(fired_second and rehid_ok and ov_reformed.size() == 3 and fx.dstate.get("craft_runs", []).is_empty(),
-		"second overlapping volley re-hides already-landed craft cleanly (fired=%s rehid=%s reformed=%d/3)" % [
-			str(fired_second), str(rehid_ok), ov_reformed.size()])
+		var total_cur := 0
+		for sl in 3:
+			var pv := 1 if (w_ov.hull.craft[sl] as Node3D).visible else 0
+			total_cur += pv + active_by_slot[sl]
+			if pv + active_by_slot[sl] != 1:
+				slot_invariant_ok = false
+		if total_cur != 3:
+			slot_invariant_ok = false
+		if fired_second and fx.dstate.get("craft_runs", []).is_empty() and w_ov.hull._reforming == 0:
+			break
+	check(fired_second and rehid_ok and saw_stale_finished and slot_invariant_ok and ov_reformed.size() == 3 and fx.dstate.get("craft_runs", []).is_empty(),
+		"overlapping second volley preserves per-slot parked+airborne==1 across stale volley-1 completions (fired=%s rehid=%s stale_done=%s inv=%s ref=%d/3)" % [
+			str(fired_second), str(rehid_ok), str(saw_stale_finished), str(slot_invariant_ok), ov_reformed.size()])
 	fx.remove_ship("w_ov")
 	w_ov.queue_free()
 	await process_frame
