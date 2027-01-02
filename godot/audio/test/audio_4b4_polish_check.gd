@@ -573,35 +573,136 @@ func _check_stacked_death_live_headroom(s: Sfx, m: Music) -> void:
 			_check(comb_p.x > 0.05 and comb_red_db <= 1.5 and comb_p.y <= out_ceil,
 				"cam%d vol=%.1f boss+2cap+music prevents 4.2-7.3 dB slam (pre=%.2f dBFS red=%.2f dB)" % [
 					int(cam_z), vol, comb_pre_db, comb_red_db])
-			m.stop()
+			m.stop(0.0)
+
+	# 4. Issue 5409: deterministic 6-seed constructive-phase sweeps at worst-case cam26 vol=1.0
+	#    for both 2-capital stack (<= 1.0 dB) and boss+2cap+music (<= 1.5 dB, covering both battle tracks).
+	cam.global_position = Vector3(0.0, 0.0, 26.0)
+	s.set_volume(1.0)
+	m.set_master(1.0)
+	var sweep_seeds: Array[int] = [202, 404, 5409, 29166, 84599, 147951]
+	var pair_sweep_ok := true
+	var pair_worst_pre := -INF
+	var pair_worst_red := -INF
+	for sd: int in sweep_seeds:
+		seed(sd)
+		m.stop(0.0)
+		s.stop_all(true)
+		await create_timer(0.04).timeout
+		pre_cap.clear_buffer()
+		post_cap.clear_buffer()
+		death_cap.clear_buffer()
+		s.play("bass_drop", {"pos": Vector3(-10, 0, 0), "death": true, "gap_key": "sc1"})
+		s.play("boom_l", {"pos": Vector3(-10, 0, 0), "death": true, "gap_key": "sc1"})
+		s.play("bass_drop", {"pos": Vector3(10, 0, 0), "death": true, "gap_key": "sc2"})
+		s.play("boom_l", {"pos": Vector3(10, 0, 0), "death": true, "gap_key": "sc2"})
+		var sp := await _capture_peaks(pre_cap, post_cap, death_cap, 0.45)
+		var sp_pre := linear_to_db(maxf(sp.x, 1e-6))
+		var sp_red := sp_pre - linear_to_db(maxf(sp.y, 1e-6))
+		pair_worst_pre = maxf(pair_worst_pre, sp_pre)
+		pair_worst_red = maxf(pair_worst_red, sp_red)
+		if not (sp.x > 0.05 and sp_red <= 1.0 and sp.y <= out_ceil):
+			pair_sweep_ok = false
+	_check(pair_sweep_ok,
+		"cam26 vol=1.0 2-capital 6-seed sweep holds <= 1.0 dB limiting across constructive phase alignments (worst pre=%.2f dBFS red=%.2f dB)" % [
+			pair_worst_pre, pair_worst_red])
+
+	var boss_sweep_ok := true
+	var boss_worst_pre := -INF
+	var boss_worst_red := -INF
+	for sd: int in sweep_seeds:
+		seed(sd)
+		m.stop(0.0)
+		s.stop_all(true)
+		await create_timer(0.04).timeout
+		m.play_battle("voidsworn", "chorus")
+		m._process(Music.FADE_IN)
+		pre_cap.clear_buffer()
+		post_cap.clear_buffer()
+		death_cap.clear_buffer()
+		s.play("evt_boss_arrival")
+		s.play("bass_drop", {"pos": Vector3(-10, 0, 0), "death": true, "gap_key": "sb1"})
+		s.play("boom_l", {"pos": Vector3(-10, 0, 0), "death": true, "gap_key": "sb1"})
+		s.play("bass_drop", {"pos": Vector3(10, 0, 0), "death": true, "gap_key": "sb2"})
+		s.play("boom_l", {"pos": Vector3(10, 0, 0), "death": true, "gap_key": "sb2"})
+		var bp := await _capture_peaks(pre_cap, post_cap, death_cap, 0.55)
+		var bp_pre := linear_to_db(maxf(bp.x, 1e-6))
+		var bp_red := bp_pre - linear_to_db(maxf(bp.y, 1e-6))
+		boss_worst_pre = maxf(boss_worst_pre, bp_pre)
+		boss_worst_red = maxf(boss_worst_red, bp_red)
+		if not (bp.x > 0.05 and bp_red <= 1.5 and bp.y <= out_ceil):
+			boss_sweep_ok = false
+		m.stop(0.0)
+	_check(boss_sweep_ok,
+		"cam26 vol=1.0 boss+2cap+music 6-seed sweep holds <= 1.5 dB limiting across both tracks and phases (worst pre=%.2f dBFS red=%.2f dB)" % [
+			boss_worst_pre, boss_worst_red])
+	randomize()
 
 	# Boss arrival stinger must not attenuate a single lone capital death (in either order),
-	# and must deepen headroom trim when 2+ heavy deaths actually stack.
+	# and must deepen headroom trim and scale the overlapping boss stinger when 2+ heavy deaths actually stack.
 	s.stop_all(true)
 	s.set_volume(0.8)
 	m.set_master(0.8)
+	s.play("evt_boss_arrival")
+	var solo_boss_v: Dictionary = (s.by_cue["evt_boss_arrival"] as Array)[0]
+	var solo_boss_db0: float = (solo_boss_v["players"][0] as AudioStreamPlayer).volume_db
+	s.stop_all(true)
 	s.play("boom_l", {"pos": Vector3.ZERO, "death": true})
 	s.play("bass_drop", {"pos": Vector3.ZERO, "death": true})
 	var solo_db := s._death_headroom_db
 	s.play("evt_boss_arrival")
 	var solo_after_boss_db := s._death_headroom_db
+	var solo_boss_after_v: Dictionary = (s.by_cue["evt_boss_arrival"] as Array)[0]
+	var solo_boss_after_db0: float = (solo_boss_after_v["players"][0] as AudioStreamPlayer).volume_db
 	s.stop_all(true)
 	s.play("evt_boss_arrival")
 	s.play("boom_l", {"pos": Vector3.ZERO, "death": true})
 	s.play("bass_drop", {"pos": Vector3.ZERO, "death": true})
 	var boss_then_solo_db := s._death_headroom_db
-	_check(is_zero_approx(solo_db) and is_zero_approx(solo_after_boss_db) and is_zero_approx(boss_then_solo_db),
-		"boss arrival overlapping a single capital death keeps 0.0 dB headroom trim in both orders (%.2f / %.2f / %.2f)" % [
+	var boss_then_solo_v: Dictionary = (s.by_cue["evt_boss_arrival"] as Array)[0]
+	var boss_then_solo_db0: float = (boss_then_solo_v["players"][0] as AudioStreamPlayer).volume_db
+	_check(is_zero_approx(solo_db) and is_zero_approx(solo_after_boss_db) and is_zero_approx(boss_then_solo_db)
+		and is_equal_approx(solo_boss_after_db0, solo_boss_db0) and is_equal_approx(boss_then_solo_db0, solo_boss_db0),
+		"boss arrival overlapping a single capital death keeps 0.0 dB headroom trim and 1.0x stinger level in both orders (%.2f / %.2f / %.2f)" % [
 			solo_db, solo_after_boss_db, boss_then_solo_db])
 
+	var want_boss_db0: float = solo_boss_db0 + linear_to_db(Sfx.death_stack_scale(2))
 	s.stop_all(true)
 	s.play("boom_l", {"pos": Vector3(-10, 0, 0), "death": true, "gap_key": "r1"})
 	s.play("boom_l", {"pos": Vector3(10, 0, 0), "death": true, "gap_key": "r2"})
 	var two_cap_db := s._death_headroom_db
 	s.play("evt_boss_arrival")
 	var two_cap_boss_db := s._death_headroom_db
-	_check(is_equal_approx(two_cap_db, Sfx.death_headroom_db(1)) and is_equal_approx(two_cap_boss_db, Sfx.death_headroom_db(2)),
-		"boss arrival overlapping 2 stacked heavy deaths deepens headroom trim (%.2f -> %.2f dB)" % [two_cap_db, two_cap_boss_db])
+	var two_cap_boss_v: Dictionary = (s.by_cue["evt_boss_arrival"] as Array)[0]
+	var two_cap_boss_p0: float = (two_cap_boss_v["players"][0] as AudioStreamPlayer).volume_db
+	s.stop_all(true)
+	s.play("evt_boss_arrival")
+	s.play("bass_drop", {"pos": Vector3(-10, 0, 0), "death": true, "gap_key": "rb1"})
+	s.play("boom_l", {"pos": Vector3(-10, 0, 0), "death": true, "gap_key": "rb1"})
+	s.play("bass_drop", {"pos": Vector3(10, 0, 0), "death": true, "gap_key": "rb2"})
+	s.play("boom_l", {"pos": Vector3(10, 0, 0), "death": true, "gap_key": "rb2"})
+	var boss_first_db := s._death_headroom_db
+	var boss_first_v: Dictionary = (s.by_cue["evt_boss_arrival"] as Array)[0]
+	var boss_first_p0: float = (boss_first_v["players"][0] as AudioStreamPlayer).volume_db
+	_check(is_equal_approx(two_cap_db, Sfx.death_headroom_db(1))
+		and is_equal_approx(two_cap_boss_db, Sfx.death_headroom_db(2))
+		and is_equal_approx(boss_first_db, Sfx.death_headroom_db(2))
+		and is_equal_approx(two_cap_boss_p0, want_boss_db0)
+		and is_equal_approx(boss_first_p0, want_boss_db0),
+		"boss arrival overlapping 2 stacked heavy deaths deepens headroom trim (%.2f -> %.2f dB) and scales stinger once in both orders (%.2f / %.2f vs %.2f dB)" % [
+			two_cap_db, two_cap_boss_db, two_cap_boss_p0, boss_first_p0, want_boss_db0])
+
+	# Muted death bus (effects_vol = 0.0) must never attenuate an overlapping boss arrival stinger on ui bus.
+	s.stop_all(true)
+	s.set_effects_volume(0.0)
+	s.play("boom_l", {"pos": Vector3(-10, 0, 0), "death": true, "gap_key": "m1"})
+	s.play("boom_l", {"pos": Vector3(10, 0, 0), "death": true, "gap_key": "m2"})
+	s.play("evt_boss_arrival")
+	var muted_boss_v: Dictionary = (s.by_cue["evt_boss_arrival"] as Array)[0]
+	var muted_boss_p0: float = (muted_boss_v["players"][0] as AudioStreamPlayer).volume_db
+	s.set_effects_volume(1.0)
+	_check(is_zero_approx(s._death_headroom_db) and is_equal_approx(muted_boss_p0, solo_boss_db0),
+		"muted death bus leaves overlapping boss stinger at full 1.0x level (%.2f vs %.2f dB)" % [muted_boss_p0, solo_boss_db0])
 
 	s.stop_all(true)
 	AudioServer.remove_bus_effect(d_idx, AudioServer.get_bus_effect_count(d_idx) - 1)
