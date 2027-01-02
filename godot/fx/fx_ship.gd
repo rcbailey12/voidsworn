@@ -41,6 +41,7 @@ const DEATH_BIG_CLASSES := ["Cruiser"] + DEATH_CAPITAL_CLASSES
 const SCALE_K_DIV := 24.0
 const SCALE_K_MIN := 0.25
 const SCALE_K_MAX := 2.5
+const RECOIL_POOL_CAP := 32               # issue 5379 (G4-5): per-ship parked fx_rcs_recoil MeshInstance3D cap
 
 var id = ""
 var root: Node3D
@@ -66,8 +67,13 @@ var dead = false:
 			_shed_intact_skin()   # issue 4355: before the death reads any surface
 			_fold.retire()
 			_want_burning = false; _burning = false; _burn.retire()
+			_clear_recoil_jets()
 		dead = value
-var gone = false
+var gone = false:
+	set(value):
+		if value and not gone:
+			_clear_recoil_jets()
+		gone = value
 var death_fx_done := false
 var _death_draining := false
 var busy_until = -1.0
@@ -94,6 +100,8 @@ var _sick_throttle_written := -1.0
 var _nozzle_layout: Array = []           # issue 3140: built 6-faction throat/plume offsets, shapes, and widths for verification
 var _sunward_nozzle_layout: Array = []   # issue 3140: compatibility alias populated for Sunward builds
 var _recoil_jets: Array = []             # issue 3140: unified authored-mouth recoil RCS jets stepped on the effect clock
+var _recoil_pool: Array = []             # issue 5379 (G4-5): parked fx_rcs_recoil MeshInstance3D nodes reused across bursts
+var _recoil_seq := 0                     # monotonic suffix for newly created fx_rcs_recoil nodes (keeps fx_ prefix unique)
 var recoil_rcs_count := 0
 var recoil_rcs_fallback_count := 0
 var last_recoil_rcs: Dictionary = {}
@@ -683,14 +691,26 @@ func hide_live_hull() -> void:
 			view.clear_rcs_puffs()
 
 
-func _clear_recoil_jets() -> void:
-	for entry in _recoil_jets:
-		var raw_n: Variant = entry.get("n")
+func _clear_recoil_pool() -> void:
+	for raw_n: Variant in _recoil_pool:
 		if is_instance_valid(raw_n):
 			var node := raw_n as Node3D
 			if node != null:
 				_detach_and_free(node)
+	_recoil_pool.clear()
+
+
+func _clear_recoil_jets() -> void:
+	for raw_entry: Variant in _recoil_jets:
+		if raw_entry is Dictionary:
+			var entry: Dictionary = raw_entry
+			var raw_n: Variant = entry.get("n")
+			if is_instance_valid(raw_n):
+				var node := raw_n as Node3D
+				if node != null:
+					_detach_and_free(node)
 	_recoil_jets.clear()
+	_clear_recoil_pool()
 
 
 func teardown(fx) -> void:
@@ -1051,6 +1071,8 @@ func _motion_position() -> Vector3:
 func update(fx, dt: float) -> void:
 	_pose_at = 0   # it is about to move
 	if gone or death_fx_done or not is_instance_valid(root):
+		if not is_instance_valid(root) and (not _recoil_jets.is_empty() or not _recoil_pool.is_empty()):
+			_clear_recoil_jets()
 		return
 	if dead and has_meta("death_hidden"):
 		_was_dead = true
@@ -2913,40 +2935,159 @@ func _emit_recoil_rcs(fx, fac_id: String, hit: Dictionary, local_d: Vector3, wor
 	}
 	if dead or gone or not is_instance_valid(root):
 		return true
-	for bi in bore_origins.size():
+	var pal: Dictionary = SHIP_VIEW.THRUST.palette(fac_id)
+	var core: Color = pal["core"]
+	var wash: Color = pal["wash"]
+	var core_v := Vector3(core.r, core.g, core.b)
+	var wash_v := Vector3(wash.r, wash.g, wash.b)
+	var jet_kind: int = int(pal["kind"])
+	var want_mesh: ArrayMesh = SHIP_VIEW._rcs_quad_mesh()
+	var want_mat: ShaderMaterial = SHIP_VIEW._rcs_jet_mat(jet_kind)
+	var meridian_k: float = 1.0 if fac_id == "meridian" else 0.0
+	var jet_len: float = maxf(float(spec["len"]), 0.1)
+	var w_root: float = maxf(float(spec["w_root"]), 0.05)
+	var w_tip: float = maxf(float(spec["w_tip"]), 0.08)
+	var alpha_k: float = clampf(float(spec["alpha"]), 0.0, 2.5)
+	var life: float = float(spec["life"])
+	for bi: int in bore_origins.size():
 		var bore_local: Vector3 = bore_origins[bi]
 		var bore_world: Vector3 = bore_worlds[bi]
 		var bore_local_d: Vector3 = bore_dirs[bi]
 		var bore_world_d: Vector3 = bore_world_dirs[bi]
-		var mi: MeshInstance3D = SHIP_VIEW.build_rcs_jet(fac_id, bore_world_d, float(spec["len"]),
-			float(spec["w_root"]), float(spec["w_tip"]), float(spec["alpha"]), fposmod(seed_val + float(bi) * 0.37, 1.0))
-		mi.name = "fx_rcs_recoil_%d" % bi
-		mi.top_level = true
-		root.add_child(mi)
-		mi.global_position = bore_world
-		_recoil_jets.append({"n": mi, "p": bore_local, "d": bore_local_d, "t": 0.0, "life": float(spec["life"])})
+		var jet_seed: float = fposmod(seed_val + float(bi) * 0.37, 1.0)
+		var mi: MeshInstance3D = _take_recoil_jet(fac_id, bore_world_d, bore_world, in_tree,
+			jet_len, w_root, w_tip, alpha_k, jet_seed, meridian_k, core_v, wash_v, want_mesh, want_mat)
+		_recoil_jets.append({"n": mi, "p": bore_local, "d": bore_local_d, "t": 0.0, "life": life})
 	return true
 
 
+func _can_pool_recoil_jet(node: Node) -> bool:
+	if dead or gone or not is_instance_valid(root):
+		return false
+	if not is_instance_valid(node) or node.is_queued_for_deletion():
+		return false
+	var mi := node as MeshInstance3D
+	if mi == null or not mi.top_level or mi.get_parent() != root:
+		return false
+	return mi.mesh == SHIP_VIEW._rcs_quad_mesh() and mi.material_override is ShaderMaterial
+
+
+func _retire_recoil_jet(raw_n: Variant, allow_pool: bool) -> void:
+	if not is_instance_valid(raw_n):
+		return
+	var node := raw_n as Node3D
+	if node == null:
+		return
+	if allow_pool and _can_pool_recoil_jet(node):
+		var mi := node as MeshInstance3D
+		mi.hide()
+		if _recoil_pool.has(mi):
+			return
+		if _recoil_pool.size() < RECOIL_POOL_CAP:
+			_recoil_pool.append(mi)
+			return
+	_detach_and_free(node)
+
+
+func _pop_recoil_pool(want_mat: ShaderMaterial) -> MeshInstance3D:
+	var fallback_idx := -1
+	for i: int in range(_recoil_pool.size() - 1, -1, -1):
+		var raw_n: Variant = _recoil_pool[i]
+		if not is_instance_valid(raw_n):
+			_recoil_pool.remove_at(i)
+			if fallback_idx > i:
+				fallback_idx -= 1
+			continue
+		var mi := raw_n as MeshInstance3D
+		if mi == null or mi.is_queued_for_deletion():
+			_recoil_pool.remove_at(i)
+			if fallback_idx > i:
+				fallback_idx -= 1
+			continue
+		if mi.get_parent() != root:
+			_recoil_pool.remove_at(i)
+			if fallback_idx > i:
+				fallback_idx -= 1
+			if mi.get_parent() == null:
+				mi.queue_free()
+			continue
+		if mi.material_override == want_mat:
+			_recoil_pool.remove_at(i)
+			return mi
+		if fallback_idx < 0:
+			fallback_idx = i
+	if fallback_idx >= 0:
+		var fallback_mi: MeshInstance3D = _recoil_pool[fallback_idx] as MeshInstance3D
+		_recoil_pool.remove_at(fallback_idx)
+		return fallback_mi
+	return null
+
+
+func _take_recoil_jet(fac_id: String, bore_world_d: Vector3, bore_world: Vector3, in_tree: bool,
+		jet_len: float, w_root: float, w_tip: float, alpha_k: float, jet_seed: float,
+		meridian_k: float, core_v: Vector3, wash_v: Vector3,
+		want_mesh: ArrayMesh, want_mat: ShaderMaterial) -> MeshInstance3D:
+	var mi: MeshInstance3D = _pop_recoil_pool(want_mat)
+	if mi == null:
+		mi = SHIP_VIEW.build_rcs_jet(fac_id, bore_world_d, jet_len, w_root, w_tip, alpha_k, jet_seed)
+		mi.name = "fx_rcs_recoil_%d" % _recoil_seq
+		_recoil_seq += 1
+		mi.top_level = true
+		mi.position = bore_world
+		root.add_child(mi)
+		if in_tree:
+			mi.global_position = bore_world
+		return mi
+	var nd: Vector3 = SHIP_VIEW.finite_unit_dir(bore_world_d)
+	if nd == Vector3.ZERO:
+		nd = Vector3(-1.0, 0.0, 0.0)
+	if mi.mesh != want_mesh:
+		mi.mesh = want_mesh
+	if mi.material_override != want_mat:
+		mi.material_override = want_mat
+	mi.set_instance_shader_parameter("jet_dir", nd)
+	mi.set_instance_shader_parameter("meridian_jet", meridian_k)
+	mi.set_instance_shader_parameter("jet_len", jet_len)
+	mi.set_instance_shader_parameter("w_root", w_root)
+	mi.set_instance_shader_parameter("w_tip", w_tip)
+	mi.set_instance_shader_parameter("age_u", 0.0)
+	mi.set_instance_shader_parameter("alpha_k", alpha_k)
+	mi.set_instance_shader_parameter("jet_seed", jet_seed)
+	mi.set_instance_shader_parameter("core_col", core_v)
+	mi.set_instance_shader_parameter("wash_col", wash_v)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.extra_cull_margin = 16.0
+	mi.top_level = true
+	if not String(mi.name).begins_with("fx_rcs_recoil"):
+		mi.name = "fx_rcs_recoil_%d" % _recoil_seq
+		_recoil_seq += 1
+	if in_tree:
+		mi.global_position = bore_world
+	else:
+		mi.position = bore_world
+	mi.show()
+	return mi
+
+
 func _step_recoil_jets(dt: float) -> void:
+	var alive: bool = not dead and not gone and is_instance_valid(root)
+	if not alive and not _recoil_pool.is_empty():
+		_clear_recoil_pool()
 	if _recoil_jets.is_empty():
 		return
-	var in_tree: bool = is_instance_valid(root) and root.is_inside_tree()
+	var in_tree: bool = alive and root.is_inside_tree()
 	var ship_xf: Transform3D = xf() if in_tree else Transform3D.IDENTITY
 	var xf_ok: bool = (not in_tree) or ship_xf.is_finite()
-	for i in range(_recoil_jets.size() - 1, -1, -1):
+	for i: int in range(_recoil_jets.size() - 1, -1, -1):
 		var entry: Dictionary = _recoil_jets[i]
 		var next_t: float = float(entry["t"]) + dt
 		entry["t"] = next_t
 		var life: float = maxf(float(entry["life"]), 1e-4)
 		var raw_n: Variant = entry.get("n")
 		var valid_n: bool = is_instance_valid(raw_n)
-		if dead or gone or next_t >= life or not valid_n or not is_instance_valid(root):
+		if not alive or next_t >= life or not valid_n:
 			if valid_n:
-				var dead_mi := raw_n as GeometryInstance3D
-				if dead_mi != null:
-					dead_mi.hide()
-					dead_mi.queue_free()
+				_retire_recoil_jet(raw_n, alive)
 			_recoil_jets.remove_at(i)
 			continue
 		var mi := raw_n as GeometryInstance3D
@@ -2957,8 +3098,7 @@ func _step_recoil_jets(dt: float) -> void:
 			var world_p: Vector3 = (ship_xf * (entry["p"] as Vector3)) if xf_ok else Vector3.INF
 			var world_d: Vector3 = SHIP_VIEW.finite_unit_dir(ship_xf.basis * (entry["d"] as Vector3)) if xf_ok else Vector3.ZERO
 			if not world_p.is_finite() or world_d == Vector3.ZERO:
-				mi.hide()
-				mi.queue_free()
+				_retire_recoil_jet(raw_n, alive)
 				_recoil_jets.remove_at(i)
 				continue
 			mi.global_position = world_p
