@@ -1433,7 +1433,7 @@
    "metal": 1
   },
   "H4_11": {
-   "name": "The Iron Mandate, super-dreadnought, the Hegemony flagship and boss (Hegemony Navy)",
+   "name": "The Iron Mandate",
    "faction": "hegemony",
    "cls": "Super-dreadnought",
    "band": "XL",
@@ -1451,16 +1451,16 @@
    "turrets": 4,
    "files": {
     "H4_11.glb": {
-     "bytes": 34039540,
-     "sha256": "6451d5cabfba29d6808291e2af12bc7f4389bf5b5243338a6c1f6bbd5c9d771b"
+     "bytes": 80143160,
+     "sha256": "6abf58167fb7417229e5a8b44a525b71c04056d0a1f6869435ec3b998ea9543b"
     },
     "H4_11_base.png": {
-     "bytes": 4153559,
-     "sha256": "5973f044747a211a63ac9e7e321d4e991040a37c0716f2e87ad2c05f76b07cb9"
+     "bytes": 12019733,
+     "sha256": "ead02ab5936bd7d8f06b7f7ad9ccea6429e83ecb6d70d7fdf4141bad52690c07"
     },
     "H4_11_glow_emission.jpg": {
-     "bytes": 642669,
-     "sha256": "0c53fe9fcf0902cd50ca571212361044a031cfd7788cddd0eacf46f1da89f19c"
+     "bytes": 1337276,
+     "sha256": "b7525ef8185f4827d50a53d343b7825f1917e4f06a2070b3c1d2324a90f52912"
     },
     "H4_11_inside_fixture_6b225800_base.png": {
      "bytes": 20930,
@@ -1495,27 +1495,26 @@
      "sha256": "7a89f284dbce2b23a5f7ac1e8d92e083fc34bde1180aa38530c045b48f969a1e"
     },
     "H4_11_normal.png": {
-     "bytes": 4580490,
-     "sha256": "689588c02358476a4e58335890dfd1cab7cb81e8b88f1f8fe0826be32bd4d175"
+     "bytes": 13623756,
+     "sha256": "fa7cd0dc458b46ad75acf52911d9a8c43bffb59fcd9df4b438d08c6c8597e3b3"
     },
     "H4_11_orm.png": {
-     "bytes": 4800199,
-     "sha256": "1fb7d4969a3135a766ced5419ab49daf3c7a0cb7e114b01c2ff0a8121dee7f91"
+     "bytes": 10537598,
+     "sha256": "827c8f1cd7e570364ef02cbda619ebc925aae19530b754a29d837b571074b5bb"
     },
     "H4_11_parts_base.png": {
-     "bytes": 6831026,
-     "sha256": "a6c9523d769b94112c307d68405699b49bfe65818f3cf3edccdc599635388939"
+     "bytes": 11267081,
+     "sha256": "2917d56878949e99776cff91d8e36fc7b249a785f356c16b9ea92cb6f9079836"
     },
     "H4_11_parts_normal.png": {
-     "bytes": 11365552,
-     "sha256": "cac29e7eee2bf1f59ab1107a8c6bf4373835bbda82b21c0b9884b8a92e19ecf5"
+     "bytes": 14245284,
+     "sha256": "5efbea3830368ab62d9adabf9e6c3ebb7fd36b039e666993c381a3ab9634040d"
     },
     "H4_11_parts_orm.png": {
-     "bytes": 8275684,
-     "sha256": "4cdfaffedefc35c44a15e351d8853640b661db53048943b6a9ba887d10f72358"
+     "bytes": 10434696,
+     "sha256": "e44a954414298d57a3d30708d31fe7183e0b39cd7fce93227a89ddea0de71957"
     }
-   },
-   "pc_path": "godot/assets/ships/H4_11/"
+   }
   },
   "H7_23": {
    "name": "Picket frigate, the Hegemony Navy's smallest escort (Hegemony Navy)",
@@ -3076,61 +3075,53 @@
    "breaches": 6,
    "turrets": 2,
    "files": {
-    "V17_37.glb": {
-     "bytes": 31701988,
-     "sha256": "aee11b03fc4576080493de885b52adc08497e5d0abcc3e4e34166372240b79d2"
+    "V17_37_parts_emissive.png": {
+     "bytes": 1578208,
+     "sha256": "71a6a544d03d7c12b0342beee98e5d17dee0c3101a5def0f275418bdda21abd6"
     },
-    "V17_37_base.png": {
-     "bytes": 8045608,
-     "sha256": "383ef78dc8f2e09b9f3bff33aa7340e688d27b6d539fcebd8666b90f30c397f6"
+    "V17_37_parts_normal.png": {
+     "bytes": 6963036,
+     "sha256": "5baa6df1184bef5b3f3d540cf1e320eb1ef17214d97c5ee0f3d87a276b14e67f"
     },
-    "V17_37_destruct_v2.json": {
-     "bytes": 6106,
-     "sha256": "b5af52c8c53a8c772f3cf6d4dda85fe210e63d8994947ac6420ddf1c9daa85ff"
+    "V17_37_parts_orm.png": {
+     "bytes": 13764970,
+     "sha256": "de3ff749a12f90208cefe6c8d8d70a228ab51addf5483018987be5946fd46241"
     },
-    "V17_37_emissive.png": {
-     "bytes": 186052,
-     "sha256": "057938cb40c9a76cfb2ff768d0591a7e3fa04fa0caf7de5536b221c410cdd358"
+    "V17_37_parts_base.png": {
+     "bytes": 13991703,
+     "sha256": "e52de659a3137484a577d50bf753e90948887a608fe509a7701d796852186058"
     },
     "V17_37_glow_emission.jpg": {
      "bytes": 807195,
      "sha256": "6bb58f72d6b0f39f5c6c3ec5a2e195bee95cf2bf6b726a17e0a973ae8b027495"
     },
-    "V17_37_inside_fixture_37cfa0e5_base.png": {
-     "bytes": 22558,
-     "sha256": "444aed3d221ffce4bddac85c7941cd364c17556daf0fada44286b649ba93f431"
+    "V17_37_emissive.png": {
+     "bytes": 368276,
+     "sha256": "78dc11d6e69d213effaddeadfac0cea7c78e4ad5420bf07bd0de93ea69dd1011"
     },
-    "V17_37_inside_fixture_37cfa0e5_emission.jpg": {
-     "bytes": 6344,
-     "sha256": "aacf5094f848a703ea0c3a3d0ff702eddcf885b565304036e3703250f517f201"
+    "V17_37_normal.png": {
+     "bytes": 11742453,
+     "sha256": "3f34f80ff94ed5763ee7285ec449ed8b45d5b41761053aa079998ddc3f226ca6"
     },
-    "V17_37_inside_fixture_37cfa0e5_normal.png": {
-     "bytes": 10426,
-     "sha256": "af7a5446a31316d627a0cb7d7c27d2b21810242eb33a38f1077a52e0171e6624"
+    "V17_37_orm.png": {
+     "bytes": 14548397,
+     "sha256": "0d910d378d6230d63f835c4c24894d304392d8e66d0d6ab9a70775b05c879cac"
     },
-    "V17_37_inside_fixture_37cfa0e5_orm.png": {
-     "bytes": 24069,
-     "sha256": "dcd58675ce19295749069bf71d611ef0c6803b2145df6370f9527c06ba733983"
+    "V17_37_base.png": {
+     "bytes": 14219430,
+     "sha256": "1a5660890ac4a051b70193d2c67793e1f94fc586a28e26312fe491367874ead5"
     },
-    "V17_37_inside_fixture_4224809d_base.png": {
-     "bytes": 21668,
-     "sha256": "f90cb1acfb90e270b005f209c4592049419c33887f64b42ed7eab10fcce90674"
+    "V17_37_inside_panels_68ce5f17_normal.png": {
+     "bytes": 3184657,
+     "sha256": "c6bfe24cb2e139303234a3d1a675cd94f0d17aebddb1632025ea04aa8fd9868b"
     },
-    "V17_37_inside_fixture_4224809d_emission.jpg": {
-     "bytes": 6257,
-     "sha256": "afbdb6586486b1b2ca910a202f5628ff7a7261c7bca72579d896c15c3cd75303"
+    "V17_37_inside_panels_68ce5f17_orm.png": {
+     "bytes": 2920896,
+     "sha256": "c6b0f2c196c2ed78d0d95d220f6348f8745aa4f14ed8226ed0a5544333ff738c"
     },
-    "V17_37_inside_fixture_4224809d_normal.png": {
-     "bytes": 10855,
-     "sha256": "1c9beecde5a30a2b0532fa32dad4adaa4b11a6e3ff0dd07e41caa09e7457fc37"
-    },
-    "V17_37_inside_fixture_4224809d_orm.png": {
-     "bytes": 22973,
-     "sha256": "afba7aff7b0e682bf8c2b216dc8d8e933e18020737ecf80db9fba3d2279fe294"
-    },
-    "V17_37_inside_panels_55629de5_base.png": {
-     "bytes": 2813055,
-     "sha256": "00d4227dc6931a37263cc1c2e1cf58a5606a8c40441065ff5a796e726311bf56"
+    "V17_37_inside_panels_68ce5f17_base.png": {
+     "bytes": 2818949,
+     "sha256": "0ac9224661dca03f2fb618d1046ae396a43dc23853b0768bb5fc03b5555734d6"
     },
     "V17_37_inside_panels_55629de5_emission.jpg": {
      "bytes": 93303,
@@ -3144,46 +3135,51 @@
      "bytes": 2908490,
      "sha256": "55e39a86e0d78ea08097e2a47efb73eaf5905dc5397718ad03dfa5d43163ff31"
     },
-    "V17_37_inside_panels_68ce5f17_base.png": {
-     "bytes": 2818949,
-     "sha256": "0ac9224661dca03f2fb618d1046ae396a43dc23853b0768bb5fc03b5555734d6"
+    "V17_37_inside_panels_55629de5_base.png": {
+     "bytes": 2813055,
+     "sha256": "00d4227dc6931a37263cc1c2e1cf58a5606a8c40441065ff5a796e726311bf56"
     },
-    "V17_37_inside_panels_68ce5f17_normal.png": {
-     "bytes": 3184657,
-     "sha256": "c6bfe24cb2e139303234a3d1a675cd94f0d17aebddb1632025ea04aa8fd9868b"
+    "V17_37_inside_fixture_4224809d_emission.jpg": {
+     "bytes": 6257,
+     "sha256": "afbdb6586486b1b2ca910a202f5628ff7a7261c7bca72579d896c15c3cd75303"
     },
-    "V17_37_inside_panels_68ce5f17_orm.png": {
-     "bytes": 2920896,
-     "sha256": "c6b0f2c196c2ed78d0d95d220f6348f8745aa4f14ed8226ed0a5544333ff738c"
+    "V17_37_inside_fixture_4224809d_normal.png": {
+     "bytes": 10855,
+     "sha256": "1c9beecde5a30a2b0532fa32dad4adaa4b11a6e3ff0dd07e41caa09e7457fc37"
     },
-    "V17_37_normal.png": {
-     "bytes": 12866065,
-     "sha256": "80b5f1d792c826b73edeb06202e1637dea7dc79d714769180804852d3f2e2ad9"
+    "V17_37_inside_fixture_4224809d_orm.png": {
+     "bytes": 22973,
+     "sha256": "afba7aff7b0e682bf8c2b216dc8d8e933e18020737ecf80db9fba3d2279fe294"
     },
-    "V17_37_orm.png": {
-     "bytes": 7133496,
-     "sha256": "99815bed4815cad58374f7510b74abcfe3c2a3e2baf2a4d31edcb319a3481671"
+    "V17_37_inside_fixture_4224809d_base.png": {
+     "bytes": 21668,
+     "sha256": "f90cb1acfb90e270b005f209c4592049419c33887f64b42ed7eab10fcce90674"
     },
-    "V17_37_parts_base.png": {
-     "bytes": 9985004,
-     "sha256": "589b42ecc7cfca6ebc08fdd0a5c2b52ab31b27a42bfdc693bcb626d7f181a41a"
+    "V17_37_inside_fixture_37cfa0e5_emission.jpg": {
+     "bytes": 6344,
+     "sha256": "aacf5094f848a703ea0c3a3d0ff702eddcf885b565304036e3703250f517f201"
     },
-    "V17_37_parts_emissive.png": {
-     "bytes": 1776761,
-     "sha256": "dbf25c3c70307e2e63af0ba4b241bc8b17912bb1a32626be200c5f404accf5be"
+    "V17_37_inside_fixture_37cfa0e5_normal.png": {
+     "bytes": 10426,
+     "sha256": "af7a5446a31316d627a0cb7d7c27d2b21810242eb33a38f1077a52e0171e6624"
     },
-    "V17_37_parts_normal.png": {
-     "bytes": 14488431,
-     "sha256": "2e10c5557086c8edbd89ca60e14b4de0fb2aa365998ac05d2caee73138e612a1"
+    "V17_37_inside_fixture_37cfa0e5_orm.png": {
+     "bytes": 24069,
+     "sha256": "dcd58675ce19295749069bf71d611ef0c6803b2145df6370f9527c06ba733983"
     },
-    "V17_37_parts_orm.png": {
-     "bytes": 8260535,
-     "sha256": "695de3bbecadbcc09072588c861047062914de46713715ae776f0e81c6fb4e10"
+    "V17_37_inside_fixture_37cfa0e5_base.png": {
+     "bytes": 22558,
+     "sha256": "444aed3d221ffce4bddac85c7941cd364c17556daf0fada44286b649ba93f431"
+    },
+    "V17_37.glb": {
+     "bytes": 29539660,
+     "sha256": "2638baca66aff97a3c6fcd611eb925945bc4222b6ff86349be724c30b16a0b33"
+    },
+    "V17_37_destruct_v2.json": {
+     "bytes": 7078,
+     "sha256": "63c097eb53fbe53b7f51d25aa451e1f8d551238d28daa298fb7cd25ef8cf9d1a"
     }
-   },
-   "pc_path": "godot/assets/ships/V17_37/",
-   "authored_look": 1,
-   "metal": 1
+   }
   },
   "V18_51": {
    "name": "Hearth-class carrier (Sunward Crusade)",
