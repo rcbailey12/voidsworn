@@ -623,6 +623,7 @@ func release(wait := true) -> void:
 	_ssil_hold_from = -INF
 	_ssil_hold_until = -INF
 	_lsrc.clear()
+	_clear_light_slots()
 	_end_transit()
 	_clear_smoke()
 	_shaders.clear()
@@ -772,6 +773,7 @@ func reset_encounter() -> void:
 			l.shadow_enabled = false
 			_cube_group(l)
 			l.visible = false
+	_clear_light_slots()
 	reset_director()
 	var pics = dstate.get("pics")
 	if pics != null:
@@ -1073,6 +1075,7 @@ func _drop_encounter(deadline: int) -> void:
 	_ssil_hold_from = -INF
 	_ssil_hold_until = -INF
 	_lsrc.clear()
+	_clear_light_slots()
 	_end_transit()
 	_clear_smoke()
 	# back to what setup made: a table setup made stays (empty), one a battle added goes (combat proof on the kept stage:
@@ -1349,6 +1352,8 @@ func setup(opts := {}) -> void:
 		l.omni_attenuation = LIGHT_ATTEN
 		add_child(l)
 		_lpool.append(l)
+	_ensure_slot_state(_lpool.size())
+	_clear_light_slots()
 	for k in transit_cap():
 		var t := OmniLight3D.new()
 		t.name = "fx_transit_light_%d" % k
@@ -2936,9 +2941,12 @@ func _heat_row(row: Array, e: Array, a: float) -> void:
 # The clock, the events, every light's energy and its slot stay. A light the last step drew without heat is left alone.
 func _redraw_hot_lights() -> void:
 	var redrawn := false
-	for k in mini(_ev.size(), _lpool.size()):
-		var row: Array = _ev[k]
-		if row[8] == null or not is_instance_valid(_lpool[k]) or not (_lpool[k] as OmniLight3D).visible:
+	for s in mini(_slot_row.size(), _lpool.size()):
+		var raw: Variant = _slot_row[s]
+		if raw == null or not is_instance_valid(_lpool[s]) or not (_lpool[s] as OmniLight3D).visible:
+			continue
+		var row: Array = raw
+		if row[8] == null:
 			continue
 		var e: Array = row[8]
 		if reduce_flashing:
@@ -2947,7 +2955,7 @@ func _redraw_hot_lights() -> void:
 			row[7] = float(e[11])
 		else:
 			_heat_row(row, e, now - float(e[1]))
-		var l: OmniLight3D = _lpool[k]
+		var l: OmniLight3D = _lpool[s]
 		l.position = row[0]
 		l.light_color = row[2]
 		l.light_specular = row[7]
@@ -2972,8 +2980,22 @@ func light_source(node: Node3D, off: Vector3, col: Color, base: float, flick := 
 # frame makes no new Array or Dictionary for them; and a calm frame (no event light, no lit source, no transit row, every
 # pool light already off) returns at once.
 var _ev: Array = []                  # this step's candidate lights, sorted: views into _ev_rows
-var _ev_rows: Array = []             # [pos, energy, colour, reach, local_only, shadow, rank, specular, hot], kept between
-                                     # steps; hot is the light's event while hot_light heats it (issue 4352), else null
+var _ev_rows: Array = []             # [pos, energy, colour, reach, local_only, shadow, rank, specular, hot, owner, slot_ref],
+                                     # kept between steps; hot is the light's event while hot_light heats it (issue 4352), else null
+# Issue 5377 (Order 5A / G4-4): pin pooled OmniLight3D slots to active light identities across frames so rank
+# shifts do not relocate stationary lights across _lpool indices (avoiding Forward+ BVH/cluster re-binning churn).
+var _slot_owner: Array = []          # size _lpool.size(): owning _lev Array or _lsrc Dictionary for slot s, else null
+var _slot_row: Array = []            # size _lpool.size(): _ev row currently drawn in slot s (for _redraw_hot_lights), else null
+var _slot_kept := PackedByteArray()  # size _lpool.size(): 1 if slot s kept its prior owner this step
+var _slot_win := PackedInt32Array()  # size _lpool.size(): _ev index assigned to slot s this step, or -1 if off
+var _slot_fog := PackedByteArray()   # size _lpool.size(): 1 if slot s scatters volumetric fog (fog_rank < 2)
+var _win_idx := PackedInt32Array()   # scratch: _ev indices of winning lights this step
+var _win_fog := PackedByteArray()    # scratch: fog-scatter flag per winning light
+var _win_slot := PackedInt32Array()  # scratch: assigned _lpool slot per winning light
+var _unkept_occ := PackedInt32Array()   # scratch: unkept slots with a non-null previous owner (fallback scan)
+var _free_slots := PackedInt32Array()   # scratch: unkept slots available for newly entering winners
+var _lev_slot := PackedInt32Array()  # parallel slot hint for _lev[i] (-1 when unplaced)
+var _lsrc_slot := PackedInt32Array() # parallel slot hint for _lsrc[i] (-1 when unplaced)
 var _fresh_e: Array = []             # the events that show for the first time this step, biggest blast first
 var _fresh_i := PackedInt32Array()   # and each one's _ev_rows index
 var _want: Array = []                # this step's transit candidates, sorted: views into _want_rows
@@ -3019,8 +3041,165 @@ func _want_before(a: Array, b: Array) -> bool:
 
 func _ev_row(n: int) -> Array:
 	if n == _ev_rows.size():
-		_ev_rows.append([Vector3.ZERO, 0.0, Color.WHITE, 0.0, false, false, 0.0, LIGHT_SPEC_BASE, null])
+		_ev_rows.append([Vector3.ZERO, 0.0, Color.WHITE, 0.0, false, false, 0.0, LIGHT_SPEC_BASE, null, null, 0])
 	return _ev_rows[n]
+
+
+static func _pad_hints(hints: PackedInt32Array, target: int) -> PackedInt32Array:
+	var prev := hints.size()
+	if prev < target:
+		hints.resize(target)
+		for i in range(prev, target):
+			hints[i] = -1
+	return hints
+
+
+func _ensure_slot_state(cap: int) -> void:
+	if _slot_owner.size() != cap:
+		var old_sz := _slot_owner.size()
+		_slot_owner.resize(cap)
+		_slot_row.resize(cap)
+		for s in range(old_sz, cap):
+			_slot_owner[s] = null
+			_slot_row[s] = null
+	if _slot_kept.size() != cap:
+		_slot_kept.resize(cap)
+	if _slot_win.size() != cap:
+		_slot_win.resize(cap)
+	if _slot_fog.size() != cap:
+		_slot_fog.resize(cap)
+
+
+func _clear_light_slots() -> void:
+	for s in _slot_owner.size():
+		_slot_owner[s] = null
+	for s in _slot_row.size():
+		_slot_row[s] = null
+	for i in _ev_rows.size():
+		var row: Array = _ev_rows[i]
+		row[8] = null
+		row[9] = null
+		row[10] = 0
+	_ev.resize(0)
+	_lev_slot.resize(0)
+	_lsrc_slot.resize(0)
+
+
+# Issue 5377 (Order 5A / G4-4): assign winning top-cap events from sorted _ev[0..n-1] onto _lpool[0..cap-1]
+# while keeping continuing light identities pinned to their existing slots.
+func _assign_light_slots(n: int) -> bool:
+	var cap := _lpool.size()
+	_ensure_slot_state(cap)
+	_slot_kept.fill(0)
+	_slot_win.fill(-1)
+	_slot_fog.fill(0)
+	var limit := mini(n, cap)
+	var win_n := 0
+	if _win_idx.size() < limit:
+		_win_idx.resize(limit)
+		_win_fog.resize(limit)
+		_win_slot.resize(limit)
+	var fog_rank := 0
+	for k in limit:
+		var ev_k: Array = _ev[k]
+		var scatters := false
+		if not bool(ev_k[4]):
+			scatters = fog_rank < 2
+			fog_rank += 1
+		var power := float(ev_k[1])
+		if power <= 0.03 or is_nan(power):
+			continue
+		_win_idx[win_n] = k
+		_win_fog[win_n] = 1 if scatters else 0
+		_win_slot[win_n] = -1
+		win_n += 1
+	if win_n == 0:
+		for s in cap:
+			_slot_owner[s] = null
+			_slot_row[s] = null
+		for i in n:
+			var r: Array = _ev_rows[i]
+			r[9] = null
+		return false
+	# Pass 1a: O(1) hint check for winners that already own a slot.
+	var unmatched := 0
+	for w in win_n:
+		var ev_k: Array = _ev[_win_idx[w]]
+		var owner: Variant = ev_k[9]
+		var sref := int(ev_k[10])
+		var hint := -1
+		if sref > 0 and sref <= _lev_slot.size():
+			hint = _lev_slot[sref - 1]
+		elif sref < 0 and -sref <= _lsrc_slot.size():
+			hint = _lsrc_slot[-sref - 1]
+		if hint >= 0 and hint < cap and _slot_kept[hint] == 0 and owner != null and is_same(_slot_owner[hint], owner):
+			_slot_kept[hint] = 1
+			_win_slot[w] = hint
+		else:
+			unmatched += 1
+	# Pass 1b: fallback scan over unkept previously-occupied slots only when a hint missed.
+	if unmatched > 0:
+		var occ_n := 0
+		if _unkept_occ.size() < cap:
+			_unkept_occ.resize(cap)
+		for s in cap:
+			if _slot_kept[s] == 0 and _slot_owner[s] != null:
+				_unkept_occ[occ_n] = s
+				occ_n += 1
+		if occ_n > 0:
+			for w in win_n:
+				if _win_slot[w] >= 0:
+					continue
+				var ev_w: Array = _ev[_win_idx[w]]
+				var owner: Variant = ev_w[9]
+				if owner == null:
+					continue
+				for j in occ_n:
+					var s: int = _unkept_occ[j]
+					if _slot_kept[s] == 0 and is_same(_slot_owner[s], owner):
+						_slot_kept[s] = 1
+						_win_slot[w] = s
+						unmatched -= 1
+						break
+	# Pass 2 & Pass 3: collect unkept slots and place newly entering winners in ascending slot order.
+	if unmatched > 0:
+		var free_n := 0
+		if _free_slots.size() < cap:
+			_free_slots.resize(cap)
+		for s in cap:
+			if _slot_kept[s] == 0:
+				_free_slots[free_n] = s
+				free_n += 1
+		var next_free := 0
+		for w in win_n:
+			if _win_slot[w] >= 0:
+				continue
+			var s: int = _free_slots[next_free]
+			next_free += 1
+			_slot_kept[s] = 1
+			_win_slot[w] = s
+	# Commit slot assignments, update slot hints, and release unkept slots.
+	for s in cap:
+		if _slot_kept[s] == 0:
+			_slot_owner[s] = null
+			_slot_row[s] = null
+	for w in win_n:
+		var s: int = _win_slot[w]
+		var k: int = _win_idx[w]
+		var ev_k: Array = _ev[k]
+		_slot_win[s] = k
+		_slot_fog[s] = _win_fog[w]
+		_slot_owner[s] = ev_k[9]
+		_slot_row[s] = ev_k
+		var sref := int(ev_k[10])
+		if sref > 0 and sref <= _lev_slot.size():
+			_lev_slot[sref - 1] = s
+		elif sref < 0 and -sref <= _lsrc_slot.size():
+			_lsrc_slot[-sref - 1] = s
+	for i in n:
+		var r: Array = _ev_rows[i]
+		r[9] = null
+	return true
 
 
 func _update_lights() -> void:
@@ -3035,12 +3214,15 @@ func _update_lights() -> void:
 	var cp = camera.global_position if camera != null else Vector3.ZERO
 	_fresh_e.clear()
 	_fresh_i.resize(0)
+	if _lev_slot.size() < _lev.size():
+		_lev_slot = _pad_hints(_lev_slot, _lev.size())
 	for i in _lev.size():
 		var e: Array = _lev[i]
 		var t0: float = float(e[1])
 		var a: float = now - t0
 		if a < 0.0:
 			_lev[w] = e
+			_lev_slot[w] = _lev_slot[i]
 			w += 1
 			continue
 		var life: float = e[2]
@@ -3084,6 +3266,8 @@ func _update_lights() -> void:
 			_fresh_e[k] = e
 			_fresh_i[k] = n
 		_lev[w] = e
+		_lev_slot[w] = _lev_slot[i]
+		var lev_ref := w + 1
 		w += 1
 		var u = a / float(e[2])
 		var I = 0.0
@@ -3112,10 +3296,13 @@ func _update_lights() -> void:
 		var raw_spec := float(e[11]) if e.size() > 11 else LIGHT_SPEC_WEAPON
 		row[7] = minf(raw_spec, LIGHT_SPEC_CALM_CAP) if reduce_flashing else raw_spec
 		row[8] = null
+		row[9] = e
+		row[10] = lev_ref
 		if e.size() > 13 and not reduce_flashing and int(e[5]) != 3:
 			_heat_row(row, e, a)
 		n += 1
 	_lev.resize(w)
+	_lev_slot.resize(w)
 	# a winner keeps its shadow for its whole life
 	for k in _fresh_e.size():
 		var won := _claim_blast_shadow(_fresh_e[k])
@@ -3123,11 +3310,15 @@ func _update_lights() -> void:
 		_ev_rows[_fresh_i[k]][5] = won
 	_fresh_e.clear()
 	w = 0
+	if _lsrc_slot.size() < _lsrc.size():
+		_lsrc_slot = _pad_hints(_lsrc_slot, _lsrc.size())
 	for i in _lsrc.size():
 		var s: Dictionary = _lsrc[i]
 		if not bool(s["on"]) or not is_instance_valid(s["node"]) or (s["node"] as Node).is_queued_for_deletion():
 			continue
 		_lsrc[w] = s
+		_lsrc_slot[w] = _lsrc_slot[i]
+		var src_ref := -(w + 1)
 		w += 1
 		var nd: Node3D = s["node"]
 		# Issue 5140: Node3D.is_visible_in_tree() can return true on a detached node, so guard is_inside_tree() first.
@@ -3147,8 +3338,11 @@ func _update_lights() -> void:
 		row[5] = false
 		row[7] = float(s.get("spec", LIGHT_SPEC_BASE))
 		row[8] = null
+		row[9] = s
+		row[10] = src_ref
 		n += 1
 	_lsrc.resize(w)
+	_lsrc_slot.resize(w)
 	if perf6:
 		if probe_setup: flush_setup("setup_other")
 		_show_lights(n, cp)
@@ -3167,15 +3361,11 @@ func _update_lights() -> void:
 		e[6] = rank + (1e6 if e[5] else 0.0)
 		_ev[i] = e
 	_ev.sort_custom(_ev_cmp)
-	var fog_rank := 0
-	var any_on := false
-	for k in _lpool.size():
-		var scatters := false
-		if k < n and not _ev[k][4]:
-			scatters = fog_rank < 2
-			fog_rank += 1
-		var l: OmniLight3D = _lpool[k]
-		if k < n and float(_ev[k][1]) > 0.03:
+	var any_on := _assign_light_slots(n)
+	for s in _lpool.size():
+		var l: OmniLight3D = _lpool[s]
+		var k: int = _slot_win[s]
+		if k >= 0:
 			var ev_k: Array = _ev[k]
 			var pos: Vector3 = ev_k[0]
 			if l.position != pos:
@@ -3195,7 +3385,7 @@ func _update_lights() -> void:
 				l.omni_attenuation = want_atten
 			# Issue 1237 (Neon F7.4): only the two strongest event lights scatter into volumetric fog (all 64 did,
 			# each one a pass over the fog froxels); the rest light hulls only.
-			var want_fog := 1.0 if scatters else 0.0
+			var want_fog := 1.0 if _slot_fog[s] != 0 else 0.0
 			if l.light_volumetric_fog_energy != want_fog:
 				l.light_volumetric_fog_energy = want_fog
 			var want_spec: float = float(ev_k[7])
@@ -3207,7 +3397,6 @@ func _update_lights() -> void:
 				_cube_group(l)
 			if not l.visible:
 				l.visible = true
-			any_on = true
 		else:
 			if l.shadow_enabled:
 				l.shadow_enabled = false
@@ -3244,39 +3433,29 @@ func _show_lights(n: int, cp: Vector3) -> void:
 		for i in n:
 			_ev[i] = _ev_rows[i]
 		_ev.sort_custom(_ev_cmp)
-	var fog_rank := 0
-	var any_on := false
+	var any_on := _assign_light_slots(n)
 	var unit_f := float(unit)
-	for k in _lpool.size():
-		if k >= n:
-			if _row_on[k] == 0:
-				continue
-			_light_off(k)
+	for s in _lpool.size():
+		var k: int = _slot_win[s]
+		if k < 0:
+			if _row_on[s] != 0:
+				_light_off(s)
 			continue
 		var ev_k: Array = _ev[k]
-		var scatters := false
-		if not ev_k[4]:
-			scatters = fog_rank < 2
-			fog_rank += 1
 		var power := float(ev_k[1])
-		if power <= 0.03 or is_nan(power):
-			if _row_on[k] != 0:
-				_light_off(k)
-			continue
-		any_on = true
 		var reach_v := float(ev_k[3])
 		_row_new[0] = power * LIGHT_K
 		_row_new[1] = (reach_v if reach_v > 0.0 else LIGHT_REACH) * unit_f
 		_row_new[2] = REACH_ATTEN if reach_v > 0.0 and not bool(ev_k[4]) else LIGHT_ATTEN
-		_row_new[3] = 1.0 if scatters else 0.0   # issue 1237: as below, only the two strongest scatter into the fog
+		_row_new[3] = 1.0 if _slot_fog[s] != 0 else 0.0   # issue 1237: as below, only the two strongest scatter into the fog
 		_row_new[4] = float(ev_k[7])
-		_light_on(k, _lpool[k], ev_k[0], ev_k[2])
+		_light_on(s, _lpool[s], ev_k[0], ev_k[2])
 		var shadow := bool(ev_k[5])
-		if shadow != (_row_on[k] > 1):
-			var l: OmniLight3D = _lpool[k]
+		if shadow != (_row_on[s] > 1):
+			var l: OmniLight3D = _lpool[s]
 			l.shadow_enabled = shadow
 			_cube_group(l)
-			_row_on[k] = 3 if shadow else 1
+			_row_on[s] = 3 if shadow else 1
 	var transit_on := _show_transit(cp)
 	_lights_dark = not any_on and not transit_on
 	_lit_step = -1
@@ -3340,17 +3519,23 @@ func _light_off(k: int) -> void:
 		_cube_group(l)
 	_row_on[k] = 0
 	l.visible = false
+	if k < _slot_owner.size():
+		_slot_owner[k] = null
+	if k < _slot_row.size():
+		_slot_row[k] = null
 
 
 func _read_rows() -> void:
-	var n := _lpool.size() + _tpool.size()
+	var cap := _lpool.size()
+	var n := cap + _tpool.size()
 	_row_pos.resize(n)
 	_row_col.resize(n)
 	for row: PackedFloat32Array in [_row_energy, _row_range, _row_atten, _row_fog, _row_spec]:
 		row.resize(n)
 	_row_on.resize(n)
+	_ensure_slot_state(cap)
 	for k in n:
-		var l: OmniLight3D = _lpool[k] if k < _lpool.size() else _tpool[k - _lpool.size()]
+		var l: OmniLight3D = _lpool[k] if k < cap else _tpool[k - cap]
 		_row_pos[k] = l.position
 		_row_col[k] = l.light_color
 		_row_energy[k] = l.light_energy
@@ -3359,6 +3544,9 @@ func _read_rows() -> void:
 		_row_fog[k] = l.light_volumetric_fog_energy
 		_row_spec[k] = l.light_specular
 		_row_on[k] = int(l.visible) + (2 if l.shadow_enabled else 0)
+		if k < cap and not l.visible:
+			_slot_owner[k] = null
+			_slot_row[k] = null
 
 
 # ---------------------------------------------------------------- transit lights (issue 4194, LD-13)
