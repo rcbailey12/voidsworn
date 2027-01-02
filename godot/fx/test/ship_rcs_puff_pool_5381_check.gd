@@ -17,6 +17,7 @@ extends SceneTree
 # 8. Stale, externally freed, queued, detached, reparented, and corrupted pool entries are safely pruned without
 #    destroying nodes reparented to other parents or leaking detached orphans.
 # 9. Headless _puff() contract preserves jet_count, puff_emitted_count, last_puff_rcs, and headless early return.
+# 10. ship_view.gd adds zero static var declarations and isolates _rcs_puff_pool per ShipView instance.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const SV := preload("res://render/ship_view.gd")
@@ -624,6 +625,49 @@ func _check_headless_puff_contract(world: Node3D) -> void:
 	await process_frame
 
 
+func _check_zero_static_var_additions(world: Node3D) -> void:
+	# Use Godot runtime reflection (no source-text scraping per issue 4084 / source_text_4084_tests.js):
+	# verify baseline static vars resolve on the GDScript object (positive control), while _rcs_puff_pool
+	# and _rcs_puff_seq are strictly instance script variables (never static) and RCS_PUFF_POOL_CAP is a const.
+	var sv_script: GDScript = SV
+	var static_probe_ok: bool = ("_rcs_mesh" in sv_script) and ("_rcs_mats" in sv_script) \
+		and ("manifest_path" in sv_script) and (sv_script.get("_rcs_mats") is Dictionary)
+	var no_pool_statics: bool = (not ("_rcs_puff_pool" in sv_script)) \
+		and (not ("_rcs_puff_seq" in sv_script)) \
+		and sv_script.get("_rcs_puff_pool") == null \
+		and sv_script.get("_rcs_puff_seq") == null
+	var instance_vars: Dictionary = {}
+	for prop: Dictionary in sv_script.get_script_property_list():
+		if (int(prop.get("usage", 0)) & PROPERTY_USAGE_SCRIPT_VARIABLE) != 0:
+			instance_vars[String(prop.get("name", ""))] = true
+	var consts: Dictionary = sv_script.get_script_constant_map()
+	var pool_is_instance: bool = instance_vars.has("_rcs_puff_pool") and instance_vars.has("_rcs_puff_seq") \
+		and consts.has("RCS_PUFF_POOL_CAP") and int(consts["RCS_PUFF_POOL_CAP"]) == 32
+	_check(static_probe_ok and no_pool_statics and pool_is_instance,
+		"ShipView adds zero static vars for puff pooling (_rcs_puff_pool and _rcs_puff_seq are instance vars; RCS_PUFF_POOL_CAP is const)")
+
+	# Behavioral proof: two ShipView instances own isolated _rcs_puff_pool arrays and _rcs_puff_seq counters.
+	var sv_a: SV = _make_view(world, "sunward", true)
+	var sv_b: SV = _make_view(world, "sunward", true)
+	var distinct_pools: bool = not is_same(sv_a._rcs_puff_pool, sv_b._rcs_puff_pool)
+	var mi_a: MeshInstance3D = sv_a._take_rcs_puff("sunward", Vector3.BACK, 2.0, 0.3, 0.8, 0.8, 0.25, Vector3.ZERO)
+	sv_a._retire_rcs_puff(mi_a)
+	var isolated_a: bool = distinct_pools and sv_a._rcs_puff_pool.size() == 1 and sv_a._rcs_puff_seq == 1 \
+		and sv_b._rcs_puff_pool.is_empty() and sv_b._rcs_puff_seq == 0 \
+		and is_instance_valid(mi_a) and not mi_a.visible and mi_a.get_parent() == sv_a
+	var mi_b: MeshInstance3D = sv_b._take_rcs_puff("sunward", Vector3.BACK, 2.0, 0.3, 0.8, 0.8, 0.50, Vector3.ZERO)
+	sv_b._retire_rcs_puff(mi_b)
+	sv_a.dead = true
+	var isolated_death: bool = sv_a._rcs_puff_pool.is_empty() and mi_a.is_queued_for_deletion() \
+		and sv_b._rcs_puff_pool.size() == 1 and is_instance_valid(mi_b) \
+		and not mi_b.is_queued_for_deletion() and not mi_b.visible and mi_b.get_parent() == sv_b
+	_check(isolated_a and isolated_death,
+		"Two ShipView instances own isolated _rcs_puff_pool arrays and _rcs_puff_seq counters across take/retire/death")
+	sv_a.queue_free()
+	sv_b.queue_free()
+	await process_frame
+
+
 func _run() -> void:
 	await process_frame
 	var orphans_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
@@ -639,6 +683,7 @@ func _run() -> void:
 	await _check_clear_live_vs_dead_and_exit_tree(world)
 	await _check_stale_reparented_and_foreign_pruning(world)
 	await _check_headless_puff_contract(world)
+	await _check_zero_static_var_additions(world)
 
 	world.queue_free()
 	await process_frame
