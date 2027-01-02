@@ -2060,16 +2060,26 @@ static func _finished_cut(s, lance_too: bool) -> Dictionary:
 
 
 # An arrival or refresh cut is already on a worker, or uploading, when its ship is about to die or has just died.
+# Issue 5387 (Order 5D): immediately promote any queued CutTurn onto a helper lane and enable dynamic worker helpers
+# via cut.hurry() so an in-flight refresh/opening cut on a dying capital (e.g. C19_51) never stays single-threaded.
 static func _hurry_cut(fx, s, job: Dictionary) -> void:
-	if job.get("death_priority", false):
-		return
+	var was_priority := bool(job.get("death_priority", false))
 	job["death_priority"] = true
 	if s.has_meta("cut_work"):
 		var cut: CutWork = s.get_meta("cut_work")
-		cut.skip_lods()
-		cut.hurry()
-		_poll_dying_cut(fx, s, job)
-	else:
+		if cut != null:
+			cut.skip_lods()
+			cut.hurry()
+		if s.has_meta("cut_task") and fx.get("perf6") == true:
+			var tid: int = int(s.get_meta("cut_task"))
+			var fast: int = fx.hurry_death_cut(tid)
+			if fast != tid:
+				if cut != null:
+					cut.task = fast
+				s.set_meta("cut_task", fast)
+		if not was_priority:
+			_poll_dying_cut(fx, s, job)
+	elif not was_priority:
 		fx.prioritize_death_pieces(s, job)
 
 
@@ -3118,7 +3128,7 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool, worker_m
 		job = job.merged({"cut_uv_scale": maxf(SECTION._section_texel_scale(float(job["L"])), 1.02 * density / maxf(maps.y, 1.0))})
 	var pieces: Array = []
 	if job.has("labels"):
-		pieces = _split_labels(job, abort, work.use_helpers, share_lanes)
+		pieces = _split_labels(job, abort, _helpers_allowed(work), share_lanes, _cut_urgent(work))
 		if not pieces.is_empty():
 			work.split_route = "labels"
 			var labels: Dictionary = job["labels"]
@@ -4403,9 +4413,30 @@ static func cut_lanes(work: int) -> int:
 	return mini(_cut_lane_budget(), work)
 
 
-static func _reserve_cut_lanes(work: int, share_lanes: bool) -> int:
-	var total := _live_lane_cap(_cut_lane_budget(), true)
-	var limit := mini(work, (total + 1) / 2 if share_lanes else total)
+static func _helpers_allowed(progress: CutWork) -> bool:
+	return is_same(progress, null) or progress.use_helpers or progress.dying()
+
+
+static func _cut_urgent(progress: CutWork) -> bool:
+	return not is_same(progress, null) and progress.dying()
+
+
+# Issue 5387 (Order 5D): urgent dying cuts may use full non-breach headroom inside the G4-1 <= 50% core cap
+# while non-dying background cuts yield sub-helpers whenever any urgent/dying worker waits at UPLOAD_GATE.
+static func _urgent_sub_lane_cap(budget: int) -> int:
+	if not live_fight or budget <= 0:
+		return budget
+	var half := live_worker_budget()
+	var low := low_lanes()
+	var room := maxi(half - low - live_breaches, 1 if half - low > 1 and live_breaches < half - low else 0)
+	return mini(budget, room)
+
+
+static func _reserve_cut_lanes(work: int, share_lanes: bool, urgent := false) -> int:
+	if not urgent and live_fight and UPLOAD_GATE.cpu_stats().y > 0:
+		return 0
+	var total := _urgent_sub_lane_cap(_cut_lane_budget()) if urgent else _live_lane_cap(_cut_lane_budget(), true)
+	var limit := mini(work, total) if urgent else mini(work, (total + 1) / 2 if share_lanes else total)
 	_lane_budget_lock.lock()
 	var lanes := mini(limit, maxi(total - _lanes_in_use, 0))
 	_lanes_in_use += lanes
@@ -4421,8 +4452,9 @@ class CutBatch extends RefCounted:
 	var helper_items := 0
 
 	# With no CPU slot free a helper gives up at once. wait (issue 4968): it asks again until the batch is over.
-	func help(work: Callable, count: int, wait := false) -> void:
-		var slot := UPLOAD_GATE.cpu_slot(false, over if wait else Callable(), Callable(), wait)
+	# urgent (issue 5387): a dying ship's helpers claim urgent CPU slots so they never bail behind background work.
+	func help(work: Callable, count: int, wait := false, urgent := false) -> void:
+		var slot := UPLOAD_GATE.cpu_slot(urgent, over if wait else Callable(), Callable(), wait)
 		if slot < 0: return
 		lock.lock()
 		if closed:
@@ -4487,11 +4519,11 @@ static func take_cut_helper_work() -> Dictionary:
 
 
 # Issue 4968: batch and jobs carry on one already begun (a cut's disk look-up).
-static func _run_cut_batch(work: Callable, count: int, lanes: int, label: String, batch := CutBatch.new(), jobs: Array[int] = []) -> void:
+static func _run_cut_batch(work: Callable, count: int, lanes: int, label: String, batch := CutBatch.new(), jobs: Array[int] = [], urgent := false) -> void:
 	# A task join inside Godot's pool can run queued low-priority work on this stack, bypassing its cap.
 	# The parent claims work too. Once all items are claimed, wait only for helpers already running.
 	# Keep the batch alive in queued callables so late helpers can still see it is closed.
-	var help := func() -> void: batch.help(work, count)
+	var help := func() -> void: batch.help(work, count, false, urgent)
 	for i in mini(lanes, count - 1):
 		jobs.append(WorkerThreadPool.add_task(help, true, label))
 	batch.run(work, count)
@@ -4535,7 +4567,8 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	# Direct calls are serial references. A worker's owner arms the main-thread FX reaper before submitting it.
 	# Godot reports a group item through get_caller_group_id() only, even inside another task.
 	var worker := WorkerThreadPool.get_caller_task_id() >= 0 or WorkerThreadPool.get_caller_group_id() >= 0
-	var parallel := not cut_serial and worker and (is_same(progress, null) or progress.use_helpers)
+	var urgent := _cut_urgent(progress)
+	var parallel := not cut_serial and worker and _helpers_allowed(progress)
 	var lanes := 0
 	var parallel_surfaces := parallel and (not plan.is_empty() or HULL.cold_load4())
 	if parallel_surfaces and surfs.size() > 1:
@@ -4552,7 +4585,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 			if nonindexed and verts is PackedVector3Array and (verts as PackedVector3Array).size() >= CUT_BLOCK_TRIS * 6:
 				share = true
 				break
-		lanes = _reserve_cut_lanes(surfs.size() - 1, share)
+		lanes = _reserve_cut_lanes(surfs.size() - 1, share, urgent)
 	if lanes == 0:
 		for sd: Dictionary in surfs:
 			if not is_same(abort, null) and abort.cancelled(): return []
@@ -4566,7 +4599,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 			var part_i: Dictionary = parts[i]
 			var part_pieces: Array = part_i["pieces"]
 			_cut_surface(job, sd_i, part_pieces, ns, plan, warp, seeds, abort, progress, parallel_surfaces),
-			surfs.size(), lanes, "death cut surfaces")
+			surfs.size(), lanes, "death cut surfaces", CutBatch.new(), [], urgent)
 		for part: Dictionary in parts:
 			if not is_same(abort, null) and abort.cancelled(): return []
 			var own: Array = part["pieces"]
@@ -4592,6 +4625,9 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	# On dense closed hulls the fit reference and the edge weld are
 	# independent. Give them the same lane budget. Open bays must capture
 	# the reference before polishing mutates any surfaces.
+	# Re-read dying status after surface cuts so a ship that died mid-refresh gets parallel helpers for seal and polish.
+	urgent = _cut_urgent(progress)
+	parallel = not cut_serial and worker and _helpers_allowed(progress)
 	var has_open_bay_skin: bool = job.has("wreck_skin") or (not pieces.is_empty() and (pieces[0] as Dictionary).has("wreck_skin"))
 	var authored := bool(job.get("authored", false))
 	var overlap := authored and parallel and not has_open_bay_skin and pieces.size() > 1
@@ -4612,12 +4648,12 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 		# whole hull would call a point enclosed that lies outside its piece, which moves the torn lips (note 037).
 		var skins: Array[PackedVector3Array] = []
 		skins.resize(pieces.size())
-		lanes = _reserve_cut_lanes(pieces.size() - 1, share_lanes) if parallel and pieces.size() > 1 else 0
+		lanes = _reserve_cut_lanes(pieces.size() - 1, share_lanes, urgent) if parallel and pieces.size() > 1 else 0
 		_run_cut_batch(func(i: int) -> void:
 			var own := PackedVector3Array()
 			var skin_pc: Dictionary = pieces[i]
 			TEARS._open_bay_append_skin(skin_pc, own, abort)
-			skins[i] = own, pieces.size(), lanes, "death cut open-bay skin")
+			skins[i] = own, pieces.size(), lanes, "death cut open-bay skin", CutBatch.new(), [], urgent)
 		var hull_skin := PackedVector3Array()
 		var frag_skin := PackedVector3Array()
 		var polish_pis := PackedInt32Array()
@@ -4628,7 +4664,9 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 				frag_skin.append_array(skins[pi])
 			else:
 				polish_pis.append(pi)
-		var polish_lanes := _reserve_cut_lanes(polish_pis.size(), share_lanes) if parallel and polish_pis.size() > 1 else 0
+		urgent = _cut_urgent(progress)
+		parallel = not cut_serial and worker and _helpers_allowed(progress)
+		var polish_lanes := _reserve_cut_lanes(polish_pis.size(), share_lanes, urgent) if parallel and polish_pis.size() > 1 else 0
 		var hull_fit: Array[TriangleMesh] = [null]
 		_run_cut_batch(func(i: int) -> void:
 			if not is_same(abort, null) and abort.cancelled(): return
@@ -4640,16 +4678,18 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 			var polish_pc: Dictionary = pieces[polish_pis[i - 1]]
 			var pfaces: PackedVector3Array = skins[polish_pis[i - 1]] + frag_skin
 			TEARS._polish_open_bay_piece(polish_pc, plan, SECTION._section_trimesh(pfaces), abort),
-			polish_pis.size() + 1, polish_lanes, "death cut open-bay polish")
+			polish_pis.size() + 1, polish_lanes, "death cut open-bay polish", CutBatch.new(), [], urgent)
 		envelope = hull_fit[0]
 		if not is_same(abort, null) and abort.cancelled(): return []
 		if cut_faction == "meridian":
-			_breach_internal_end_caps(pieces, plan, envelope, abort, parallel, share_lanes)
+			_breach_internal_end_caps(pieces, plan, envelope, abort, parallel, share_lanes, urgent)
 			if not is_same(abort, null) and abort.cancelled(): return []
 	# issue 2425: first every piece finds its boundary edges, then a loop is capped only when the cut made it: a cut edge
 	# borders two pieces, while a rim the source mesh already had open (a dieted plate's underside, a nozzle mouth) borders
 	# one. Only boundary edges are counted, so this costs next to nothing beside the seal itself.
-	lanes = _reserve_cut_lanes(pieces.size(), share_lanes) if parallel and pieces.size() > 1 else 0
+	urgent = _cut_urgent(progress)
+	parallel = not cut_serial and worker and _helpers_allowed(progress)
+	lanes = _reserve_cut_lanes(pieces.size(), share_lanes, urgent) if parallel and pieces.size() > 1 else 0
 	var edges_start := Time.get_ticks_usec()
 	if lanes == 0:
 		if overlap:
@@ -4674,17 +4714,19 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 					progress.envelope_usec = Time.get_ticks_usec() - start
 			else:
 				CAPS._seal_edges(pieces[i - 1], abort)
-				clock.note_ms("seal_edges_ms", edges_start), pieces.size() + 1, lanes, "death cut edges")
+				clock.note_ms("seal_edges_ms", edges_start), pieces.size() + 1, lanes, "death cut edges", CutBatch.new(), [], urgent)
 		envelope = fitted[0]
 	else:
 		_run_cut_batch(func(i: int) -> void:
 			var pc_i: Dictionary = pieces[i]
-			CAPS._seal_edges(pc_i, abort), pieces.size(), lanes, "death cut edges")
+			CAPS._seal_edges(pc_i, abort), pieces.size(), lanes, "death cut edges", CutBatch.new(), [], urgent)
 	if lanes == 0 or not overlap:   # beside the envelope each piece has noted its own end, as this one can be the envelope's
 		clock.note_ms("seal_edges_ms", edges_start)
 	if not is_same(abort, null) and abort.cancelled(): return []
 	# The edge batch handed its lanes back, so the loops reserve their own (Artoo on PR 2427).
-	lanes = _reserve_cut_lanes(pieces.size(), share_lanes) if parallel and pieces.size() > 1 else 0
+	urgent = _cut_urgent(progress)
+	parallel = not cut_serial and worker and _helpers_allowed(progress)
+	lanes = _reserve_cut_lanes(pieces.size(), share_lanes, urgent) if parallel and pieces.size() > 1 else 0
 	var sides := {}
 	for pc: Dictionary in pieces:
 		var seal: Dictionary = pc.get("_seal", {})
@@ -4700,7 +4742,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	else:
 		_run_cut_batch(func(i: int) -> void:
 			var pc_i: Dictionary = pieces[i]
-			CAPS._seal_loops(pc_i, abort, envelope, sides), pieces.size(), lanes, "death cut seals")
+			CAPS._seal_loops(pc_i, abort, envelope, sides), pieces.size(), lanes, "death cut seals", CutBatch.new(), [], urgent)
 	clock.seal_usec = Time.get_ticks_usec() - seal_start
 	clock.seal_envelope_ms = float(clock.envelope_usec) / 1000.0
 	clock.note_ms("seal_loops_ms", loops_start)
@@ -4766,7 +4808,7 @@ static func _blank_pieces(job: Dictionary, plan: Dictionary, ns: int, n_main: in
 
 # Reuse the piece packer without its fracture classifier or the procedural seal.
 # All reads are from the settled wound snapshot, including new edge indices.
-static func _split_labels(job: Dictionary, abort: CutAbort = null, helpers := false, share_lanes := false) -> Array:
+static func _split_labels(job: Dictionary, abort: CutAbort = null, helpers := false, share_lanes := false, urgent := false) -> Array:
 	var labels: Dictionary = job["labels"]
 	var plan: Dictionary = labels["plan"]
 	var ns := int(plan["n_main"])
@@ -4778,7 +4820,7 @@ static func _split_labels(job: Dictionary, abort: CutAbort = null, helpers := fa
 	var label_faces: Array = labels["faces"]
 	var surfs: Array = job_surfs + label_faces
 	var parallel := helpers and not cut_serial and WorkerThreadPool.get_caller_task_id() >= 0 and surfs.size() > 1
-	var lanes := _reserve_cut_lanes(surfs.size() - 1, share_lanes) if parallel else 0
+	var lanes := _reserve_cut_lanes(surfs.size() - 1, share_lanes, urgent) if parallel else 0
 	if lanes == 0:
 		for sd: Dictionary in surfs:
 			if not _label_surface(job, sd, pieces, piece, seeds, abort, cancelled): return []
@@ -4791,7 +4833,7 @@ static func _split_labels(job: Dictionary, abort: CutAbort = null, helpers := fa
 			var sd_i: Dictionary = surfs[i]
 			var part_pieces: Array = part["pieces"]
 			part["ok"] = _label_surface(job, sd_i, part_pieces, piece, seeds, abort, cancelled),
-			surfs.size(), lanes, "death label surfaces")
+			surfs.size(), lanes, "death label surfaces", CutBatch.new(), [], urgent)
 		# Merge in the original surface order, regardless of which worker finished first.
 		for part: Dictionary in parts:
 			if not bool(part["ok"]) or (not is_same(abort, null) and abort.cancelled()): return []
@@ -5152,8 +5194,13 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			if e.has_cut(): liners.append(LinerWound.new(e))
 	var pre: PackedInt32Array = PROXY.plan_pieces(vl, idx, plan, _piece_at, 0.0, PLAN.Points.new(plan) if PLAN.perf6 else null, shared, helpers) if not plan.is_empty() and tri_piece.is_empty() and whole_piece < 0 else PackedInt32Array()
 	var nt := idx.size() / 3
-	var blocks := ceili(float(nt) / CUT_BLOCK_TRIS) if helpers and not labelled and nt >= CUT_BLOCK_TRIS * 2 else 1
-	var lanes := _reserve_cut_lanes(blocks - 1, true) if blocks > 1 else 0
+	var worker_now := WorkerThreadPool.get_caller_task_id() >= 0 or WorkerThreadPool.get_caller_group_id() >= 0
+	var urgent_now := _cut_urgent(progress)
+	# Match _cut's cold_load4() gate so urgent refresh/opening cuts escalate only when parallel surfaces are allowed.
+	var can_escalate := not plan.is_empty() or HULL.cold_load4()
+	var helpers_now := helpers or (not cut_serial and worker_now and urgent_now and can_escalate)
+	var blocks := ceili(float(nt) / CUT_BLOCK_TRIS) if helpers_now and not labelled and nt >= CUT_BLOCK_TRIS * 2 else 1
+	var lanes := _reserve_cut_lanes(blocks - 1, true, urgent_now) if blocks > 1 else 0
 	var buckets: Array[PackedInt32Array] = []
 	var collect_edge := not labelled and route_plan.is_empty()
 	if lanes > 0:
@@ -5162,7 +5209,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 		_run_cut_batch(func(k: int) -> void:
 			results[k] = _classify_block(k * CUT_BLOCK_TRIS, mini((k + 1) * CUT_BLOCK_TRIS, nt), idx, vl,
 				tri_piece, pre, whole_piece, flip, labelled, open_wounds, is_sunward_liner, liners, route_plan, warp, seeds, pieces, abort),
-			blocks, lanes, "death cut triangles")
+			blocks, lanes, "death cut triangles", CutBatch.new(), [], urgent_now)
 		# Preserve triangle order and edge-site order within each piece across block seams.
 		for row: Dictionary in results:
 			if row.is_empty() or (not is_same(abort, null) and abort.cancelled()): return
@@ -5221,9 +5268,11 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 	var has_col := not col.is_empty()
 	# The pieces share nothing they write, so they can be packed side by side. Only the surfaces the cut waits for borrow
 	# lanes: the rooms, whose charts are slow, and the densest one. Two each, so the plating still finds lanes to sort.
-	var slow: bool = helpers and nt >= CUT_BLOCK_TRIS and (section or (job.get("surfs", [sd]) as Array).all(func(other: Dictionary) -> bool:
+	urgent_now = _cut_urgent(progress)
+	helpers_now = helpers or (not cut_serial and worker_now and urgent_now and can_escalate)
+	var slow: bool = helpers_now and nt >= CUT_BLOCK_TRIS and (section or (job.get("surfs", [sd]) as Array).all(func(other: Dictionary) -> bool:
 		return (other["arrays"][Mesh.ARRAY_VERTEX] as PackedVector3Array).size() <= v.size()))
-	lanes = _reserve_cut_lanes(mini(ns - 1, 2), true) if slow else 0
+	lanes = _reserve_cut_lanes(mini(ns - 1, 2), true, urgent_now) if slow else 0
 	_run_cut_batch(func(c: int) -> void:
 		var tri: PackedInt32Array = buckets[c]
 		if tri.is_empty() or (not is_same(abort, null) and abort.cancelled()): return
@@ -5300,7 +5349,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 		var points: PackedVector3Array = pc["pts"]
 		for i in range(0, n, step):
 			points.append(pv[i])
-		pc["pts"] = points, ns, lanes, "death cut pack")
+		pc["pts"] = points, ns, lanes, "death cut pack", CutBatch.new(), [], urgent_now)
 	if not is_same(abort, null) and abort.cancelled(): return
 	if not is_same(progress, null):
 		progress.note_surface_times(classify_start - start, pack_start - classify_start, Time.get_ticks_usec() - pack_start)
@@ -5440,8 +5489,14 @@ static func _breach_piece_end_caps(pc: Dictionary, specs: Array, L: float, abort
 	TEARS._breach_piece_end_caps(pc, specs, L, abort)
 
 
-static func _breach_internal_end_caps(pieces: Array, plan: Dictionary, envelope: TriangleMesh, abort: CutAbort, parallel := false, share_lanes := false) -> void:
-	TEARS._breach_internal_end_caps(pieces, plan, envelope, abort, parallel, share_lanes, _reserve_cut_lanes, _run_cut_batch)
+static func _breach_internal_end_caps(pieces: Array, plan: Dictionary, envelope: TriangleMesh, abort: CutAbort, parallel := false, share_lanes := false, urgent := false) -> void:
+	if urgent:
+		var reserve := func(work: int, share: bool) -> int: return _reserve_cut_lanes(work, share, true)
+		var run_batch := func(work: Callable, count: int, lanes: int, label: String) -> void:
+			_run_cut_batch(work, count, lanes, label, CutBatch.new(), [], true)
+		TEARS._breach_internal_end_caps(pieces, plan, envelope, abort, parallel, share_lanes, reserve, run_batch)
+	else:
+		TEARS._breach_internal_end_caps(pieces, plan, envelope, abort, parallel, share_lanes, _reserve_cut_lanes, _run_cut_batch)
 
 
 static func _sunward_jagged_label_damage(pieces: Array, plan: Dictionary, L: float, abort: CutAbort) -> void:
