@@ -6,8 +6,11 @@ python tools/recipe/surface_gate.py --fleet --root path/to/ships > fleet.json
 See docs/ship_pipeline/detail_floors.md for units and overlap ownership.
 """
 import argparse
+import hashlib
 import io
 import json
+import math
+import numbers
 import operator
 from pathlib import Path
 import re
@@ -29,6 +32,15 @@ C26 = 66.9
 NOISE = dict(polished=.020, painted=.030, forged=.035, salvage=.040)
 MATERIAL = dict(ithar='polished', deathless='polished', hegemony='painted',
                 voidsworn='forged', corsair='salvage', chorus='painted')
+KNOWN_FACTIONS = frozenset(MATERIAL)
+WAIVERS_PATH = Path(__file__).resolve().with_name('material_waivers.json')
+BCF_TOL_DEFAULT = 0.005
+# Ashfall (corsair hull atlas only) occupied-texel red-paint gate (Issue #5393).
+# Fail B is a calibration band fitted against live C14s_23 R3 vs C16/C13/C15/C19 P3 controls.
+ASHFALL_RED_SHARE_MIN_PCT = 10.0
+ASHFALL_RED_METAL_MAX = 0.15
+ASHFALL_RED_CAL_R_MAX = 110.0
+ASHFALL_RED_CAL_SAT_MIN = 0.65
 DECK_LIMIT_DEFAULT = 4.0
 DECK_LIMIT = dict(voidsworn=4.0, hegemony=4.0, deathless=4.0,
                   corsair=6.0, ithar=6.0, chorus=8.0)
@@ -220,13 +232,114 @@ def _linear_to_srgb_255(c):
     return np.where(c <= .0031308, c * 12.92, 1.055 * (c ** (1.0 / 2.4)) - .055) * 255.0
 
 
-def paint(mask, deck, base, orm, normal, normal_scale, pbr=None):
+def _finite_real(val):
+    return not isinstance(val, bool) and isinstance(val, numbers.Real) and math.isfinite(float(val))
+
+
+def _vec4_close(actual, target, tol):
+    return (len(actual) == 4 and len(target) == 4
+            and all(abs(float(a) - float(b)) <= tol for a, b in zip(actual, target)))
+
+
+def _glb_sha256(path):
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as src:
+        for chunk in iter(lambda: src.read(1 << 20), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def load_material_waivers(path=None):
+    src = Path(path) if path is not None else WAIVERS_PATH
+    data = json.loads(src.read_text(encoding='utf-8-sig'))
+    if not isinstance(data, dict):
+        raise ValueError(f'material waivers must be a JSON object: {src}')
+    tol = data.get('bcf_tol', BCF_TOL_DEFAULT)
+    if not _finite_real(tol) or float(tol) < 0:
+        raise ValueError(f'invalid bcf_tol in {src}: {tol!r}')
+    sha_waivers = data.get('sha_waivers', {})
+    fac_allow = data.get('faction_code_allowlist', {})
+    if not isinstance(sha_waivers, dict) or not isinstance(fac_allow, dict):
+        raise ValueError(f'invalid waiver registry sections in {src}')
+    return dict(bcf_tol=float(tol), sha_waivers=sha_waivers, faction_code_allowlist=fac_allow)
+
+
+def ashfall_red_stats(base_occ, metal_occ):
+    """Occupied-texel red-paint statistics for Ashfall (corsair) hull atlases."""
+    occ_n = len(base_occ)
+    if not occ_n:
+        return dict(ashfall_red_share_pct=0.0, ashfall_red_texels=0,
+                    ashfall_red_r_median=None, ashfall_red_sat_median=None,
+                    ashfall_red_metal_median=None)
+    rgb = base_occ.astype(np.float32)
+    r, g, b = rgb[:, 0], rgb[:, 1], rgb[:, 2]
+    mx = rgb.max(axis=1)
+    mn = rgb.min(axis=1)
+    span = mx - mn
+    sat = np.divide(span, mx, out=np.zeros_like(mx), where=mx > 0)
+    hue_gb = np.divide(g - b, span, out=np.zeros_like(span), where=span > 0)
+    is_red = (r == mx) & (sat > 0.35) & (r > 40.0) & (hue_gb < 0.4)
+    red_n = int(is_red.sum())
+    share_pct = 100.0 * red_n / occ_n
+    if not red_n:
+        return dict(ashfall_red_share_pct=share_pct, ashfall_red_texels=0,
+                    ashfall_red_r_median=None, ashfall_red_sat_median=None,
+                    ashfall_red_metal_median=None)
+    return dict(ashfall_red_share_pct=share_pct, ashfall_red_texels=red_n,
+                ashfall_red_r_median=float(np.median(r[is_red])),
+                ashfall_red_sat_median=float(np.median(sat[is_red])),
+                ashfall_red_metal_median=float(np.median(metal_occ[is_red])))
+
+
+def _check_material_factors(code, faction, atlas, mat_name, pbr, glb_sha, waivers):
+    """Validate unity baseColorFactor (RGBA) and scalar metallic/roughness factors on exact <CODE>_hull/_parts."""
+    if faction not in KNOWN_FACTIONS or mat_name not in (code + '_hull', code + '_parts'):
+        return [], None
+    tol = waivers['bcf_tol']
+    failures, waiver_used = [], None
+    raw_bcf = pbr.get('baseColorFactor')
+    if raw_bcf is not None:
+        if isinstance(raw_bcf, (list, tuple)) and len(raw_bcf) == 4 and all(_finite_real(x) for x in raw_bcf):
+            bcf_rgba = [float(x) for x in raw_bcf]
+            if not _vec4_close(bcf_rgba, (1.0, 1.0, 1.0, 1.0), tol):
+                sha_entry = waivers['sha_waivers'].get(code, {}).get(glb_sha)
+                sha_expected = sha_entry.get('base_color_factor', {}).get(atlas) if isinstance(sha_entry, dict) else None
+                fac_entry = waivers['faction_code_allowlist'].get(faction)
+                fac_expected = (fac_entry.get('base_color_factor', {}).get(atlas)
+                                if isinstance(fac_entry, dict) and code in fac_entry.get('codes', ()) else None)
+                if (isinstance(sha_expected, (list, tuple)) and len(sha_expected) == 4
+                        and all(_finite_real(x) for x in sha_expected)
+                        and _vec4_close(bcf_rgba, sha_expected, tol)):
+                    waiver_used = f'sha:{glb_sha[:12]}'
+                elif (isinstance(fac_expected, (list, tuple)) and len(fac_expected) == 4
+                        and all(_finite_real(x) for x in fac_expected)
+                        and _vec4_close(bcf_rgba, fac_expected, tol)):
+                    waiver_used = f'allowlist:{faction}:{code}'
+                else:
+                    failures.append(f'{atlas}.base_color_factor {bcf_rgba} requires == [1.0, 1.0, 1.0, 1.0] (tol {tol})')
+        else:
+            failures.append(f'{atlas}.base_color_factor {raw_bcf!r} requires == [1.0, 1.0, 1.0, 1.0] (tol {tol})')
+    for gltf_key, metric_key in (('metallicFactor', 'metallic_factor'), ('roughnessFactor', 'roughness_factor')):
+        if gltf_key not in pbr:
+            continue
+        raw_val = pbr[gltf_key]
+        if not _finite_real(raw_val) or abs(float(raw_val) - 1.0) > tol:
+            failures.append(f'{atlas}.{metric_key} {raw_val!r} requires == 1.0 (tol {tol})')
+    return failures, waiver_used
+
+
+def paint(mask, deck, base, orm, normal, normal_scale, pbr=None, *, ashfall_red=False):
     data = {}
     pbr = pbr or {}
-    bcf = pbr.get('baseColorFactor', (1.0, 1.0, 1.0))
-    factor = np.array([float(x) for x in bcf[:3]], np.float32) if len(bcf) >= 3 else np.ones(3, np.float32)
-    rough_factor = float(pbr.get('roughnessFactor', 1.0))
-    metal_factor = float(pbr.get('metallicFactor', 1.0))
+    bcf = pbr.get('baseColorFactor', (1.0, 1.0, 1.0, 1.0))
+    bcf_ok = isinstance(bcf, (list, tuple)) and len(bcf) >= 3 and all(_finite_real(x) for x in bcf[:4])
+    factor = np.array([float(x) for x in bcf[:3]], np.float32) if bcf_ok else np.ones(3, np.float32)
+    bcf_rgba = ([float(x) for x in bcf[:4]] if bcf_ok and len(bcf) == 4
+                else ([float(x) for x in factor] + [1.0] if bcf_ok else None))
+    raw_rf = pbr.get('roughnessFactor', 1.0)
+    raw_mf = pbr.get('metallicFactor', 1.0)
+    rough_factor = float(raw_rf) if _finite_real(raw_rf) else 1.0
+    metal_factor = float(raw_mf) if _finite_real(raw_mf) else 1.0
     peak = base.max(axis=2)
     ao = orm[:, :, 0]
     rough = orm[:, :, 1]
@@ -235,6 +348,9 @@ def paint(mask, deck, base, orm, normal, normal_scale, pbr=None):
     unbaked = (peak <= 1) & (ao <= 1) & (rough <= 1)
     occ_n = int(mask.sum())
     data['base_color_factor'] = [float(x) for x in factor]
+    data['base_color_factor_rgba'] = bcf_rgba
+    data['metallic_factor'] = float(raw_mf) if _finite_real(raw_mf) else None
+    data['roughness_factor'] = float(raw_rf) if _finite_real(raw_rf) else None
     data['empty_texel_pct'] = 100 * int((unbaked & mask).sum()) / max(1, occ_n)
     if occ_n:
         occ = base[mask]
@@ -254,11 +370,15 @@ def paint(mask, deck, base, orm, normal, normal_scale, pbr=None):
                     rough_p05=float(r05), rough_median=float(r50), rough_p95=float(r95),
                     metal_p05=float(m05), metal_median=float(m50), metal_p95=float(m95),
                     bright_metal_pct=100.0 * int(((r_occ < .50) & (m_occ > .60)).sum()) / occ_n)
+        if ashfall_red:
+            data.update(ashfall_red_stats(occ, m_occ))
     else:
         data.update(near_black_pct=0.0, raw_luma_median=None, effective_near_black_pct=0.0,
                     effective_luma_median=None, effective_linear_luma_median=None,
                     rough_p05=None, rough_median=None, rough_p95=None,
                     metal_p05=None, metal_median=None, metal_p95=None, bright_metal_pct=0.0)
+        if ashfall_red:
+            data.update(ashfall_red_stats(np.empty((0, 3), np.uint8), np.empty((0,), np.float32)))
     data['rough_rms'], data['rough_pairs'] = roughness_rms(rough, mask)
     if deck.any():
         v = normal[deck].astype(np.float32) * (2 / 255) - 1
@@ -355,7 +475,7 @@ def geometry(g, blob, code):
     return parts, float(fit or hi - lo)
 
 
-def score(atlas, pieces, images, scale, groups, normal_scale, pbr=None):
+def score(atlas, pieces, images, scale, groups, normal_scale, pbr=None, *, ashfall_red=False):
     base, orm, normal, fmt = images
     h, w = base.shape[:2]
     owner, pos, uv, normals, strip = zip(*pieces)
@@ -391,12 +511,14 @@ def score(atlas, pieces, images, scale, groups, normal_scale, pbr=None):
               for name in row['owners']} if groups else {}
     mask, deck, stats = coverage(tex, up, owners, groups, (h, w), strip)
     row.update(stats)
-    row.update(paint(mask, deck, base, orm, normal, normal_scale, pbr))
+    row.update(paint(mask, deck, base, orm, normal, normal_scale, pbr, ashfall_red=ashfall_red))
     return row
 
 
-def audit(path, entry, material, allow, curve):
+def audit(path, entry, material, allow, curve, waivers=None):
     code = path.stem
+    glb_sha = _glb_sha256(path)
+    waivers = load_material_waivers() if waivers is None else waivers
     g, blob = read_glb(path)
     if not isinstance(g, dict):
         raise ValueError('missing GLB JSON chunk')
@@ -414,9 +536,16 @@ def audit(path, entry, material, allow, curve):
     if set(allow) - set(parts):
         raise ValueError(f'unknown overlap atlas for {code}')
     for atlas, (mat, pieces) in parts.items():
+        ashfall_hull = faction == 'corsair' and atlas == 'hull'
+        pbr = mat.get('pbrMetallicRoughness', {})
         row = score(atlas, pieces, maps(path, g, blob, mat), scale, allow.get(atlas, []),
-                    mat['normalTexture'].get('scale', 1.), mat.get('pbrMetallicRoughness', {}))
+                    mat['normalTexture'].get('scale', 1.), pbr, ashfall_red=ashfall_hull)
         row['deck_limit_deg'] = deck_limit
+        mat_failures, waiver_used = _check_material_factors(
+            code, faction, atlas, mat.get('name', ''), pbr, glb_sha, waivers
+        )
+        if waiver_used is not None:
+            row['base_color_factor_waiver'] = waiver_used
         rows.append(row)
         limits = dict(LIMITS, rough_rms=('<=', NOISE[kind]),
                       deck_p95_deg=('<=', deck_limit), deck_rms_deg=('<=', deck_limit))
@@ -431,9 +560,25 @@ def audit(path, entry, material, allow, curve):
             compare = COMPARISONS[op]
             if val is None or not compare(val, limit):
                 failures.append(f'{atlas}.{key} {val} requires {op} {limit}')
+        failures.extend(mat_failures)
+        if ashfall_hull:
+            red_share = row['ashfall_red_share_pct']
+            red_metal = row['ashfall_red_metal_median']
+            red_r = row['ashfall_red_r_median']
+            red_sat = row['ashfall_red_sat_median']
+            if red_share < ASHFALL_RED_SHARE_MIN_PCT:
+                failures.append(f'{atlas}.ashfall_red_share_pct {red_share:.2f} requires >= {ASHFALL_RED_SHARE_MIN_PCT}')
+            if red_metal is not None and red_metal > ASHFALL_RED_METAL_MAX:
+                failures.append(f'{atlas}.ashfall_red_metal_median {red_metal:.4f} requires <= {ASHFALL_RED_METAL_MAX}')
+            if (red_r is not None and red_sat is not None
+                    and red_r > ASHFALL_RED_CAL_R_MAX and red_sat < ASHFALL_RED_CAL_SAT_MIN):
+                failures.append(
+                    f'{atlas}.ashfall_red_calibration R={red_r:.1f},sat={red_sat:.3f} '
+                    f'requires not (R > {ASHFALL_RED_CAL_R_MAX} and sat < {ASHFALL_RED_CAL_SAT_MIN})'
+                )
     area = sum(r['drawn_area'] for r in rows)
-    return dict(code=code, material=kind, deck_limit_deg=deck_limit, near_black_report_only=dark_faction,
-                drawn_length=length, scale=float(scale),
+    return dict(code=code, glb_sha256=glb_sha, material=kind, deck_limit_deg=deck_limit,
+                near_black_report_only=dark_faction, drawn_length=length, scale=float(scale),
                 collapsed_area_pct=sum(r['collapsed_area_pct'] * r['drawn_area'] for r in rows) / area,
                 atlases=rows, failures=failures)
 
@@ -446,6 +591,7 @@ def main(argv=None):
     parser.add_argument('--manifest', type=Path, help='manifest.json or one manifest_entry.json')
     parser.add_argument('--size-curve', type=Path, help='JSON array of [world, drawn] lengths')
     parser.add_argument('--allow-overlap', type=Path, help='JSON code -> atlas -> groups of node names')
+    parser.add_argument('--waivers', type=Path, help='JSON material_waivers.json override')
     parser.add_argument('--material', choices=NOISE)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--report-only', action='store_true', help='report threshold misses without failing (default)')
@@ -473,6 +619,7 @@ def main(argv=None):
         manifest = read(args.manifest or (local_manifest if local_manifest.exists() else fallback))
         allow = read(args.allow_overlap) if args.allow_overlap else {}
         curve = read(args.size_curve) if args.size_curve else None
+        waivers = load_material_waivers(args.waivers)
     except (OSError, ValueError) as exc:
         parser.error(f'input error: {exc}')
     reports, rc = [], 0
@@ -500,7 +647,7 @@ def main(argv=None):
             local = path.parent / 'manifest_entry.json'
             if not args.manifest and local.exists():
                 entry = read(local)
-            report = audit(path, entry, args.material, allow.get(code, {}), curve)
+            report = audit(path, entry, args.material, allow.get(code, {}), curve, waivers)
         except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError,
                 ZeroDivisionError, struct.error, np.linalg.LinAlgError) as exc:
             report = dict(code=code, atlases=[], failures=[f'input error: {exc}'])
@@ -517,6 +664,14 @@ def main(argv=None):
                       f"  bright_metal={r['bright_metal_pct']:.1f}%"
                       f"  luma={r['raw_luma_median']:.1f}->{r['effective_luma_median']:.1f}"
                       f" (eff<39={r['effective_near_black_pct']:.1f}%)", file=sys.stderr)
+            if 'ashfall_red_share_pct' in r:
+                if r['ashfall_red_metal_median'] is not None:
+                    print(f"  ashfall_red {r['atlas']:8} share={r['ashfall_red_share_pct']:.1f}%"
+                          f"  R={r['ashfall_red_r_median']:.1f}  sat={r['ashfall_red_sat_median']:.3f}"
+                          f"  metal={r['ashfall_red_metal_median']:.3f}", file=sys.stderr)
+                else:
+                    print(f"  ashfall_red {r['atlas']:8} share={r['ashfall_red_share_pct']:.1f}% (no red texels)",
+                          file=sys.stderr)
         for reason in report['failures']:
             print(f'  {code} {reason}', file=sys.stderr)
             if args.strict:

@@ -3,7 +3,7 @@
 set -euo pipefail; shopt -s nullglob
 finish() {
   echo "vs-bake ends with code $?"; trap - EXIT; set +eu
-  [ -d "$OUT" ] && copy_out; gcloud storage cp "$LOG" "$DEST/vs-bake.log"
+  [ -d "$OUT" ] && copy_out; [ -d "$QUARANTINE" ] && gcloud storage rsync -r "$QUARANTINE" "$DEST/_quarantine"; gcloud storage cp "$LOG" "$DEST/vs-bake.log"
   # Never stop the VM instead. A stopped VM bills its disk for ever, a running one is deleted at the 3 hour limit.
   until NAME=$(meta name); ZONE=$(basename "$(meta zone)"); gcloud compute instances delete "$NAME" --zone="$ZONE" --quiet
   do sleep 30; done
@@ -19,7 +19,7 @@ optix() {  # each ship's bake and three renders ran on OptiX from start to end. 
 }
 LOG=/var/log/vs-bake.log; exec > >(tee -a "$LOG") 2>&1; export HOME=/root DEBIAN_FRONTEND=noninteractive PATH="$PATH:/snap/bin"
 RUN=$(meta attributes/run); PART=$(meta attributes/part); PIN=$(meta attributes/pin); SHIPS=$(meta attributes/ships); BUCKET=$(meta attributes/bucket)
-DEST=$BUCKET/$RUN/$PART OUT=/content/drive/MyDrive/voidsworn_bakes/$RUN-$PART  # the runner accepts only this parent
+DEST=$BUCKET/$RUN/$PART OUT=/content/drive/MyDrive/voidsworn_bakes/$RUN-$PART QUARANTINE=/content/_quarantine  # the runner accepts only this parent
 export BLENDER=/content/blender/blender VOIDSWORN_REPO=/content/voidsworn PY=/content/venv/bin/python
 mkdir -p "$OUT" /content/inputs /content/blender; gcloud storage rsync -r "$BUCKET/$RUN/inputs" /content/inputs
 if gcloud storage ls "$DEST/out/" > /dev/null; then gcloud storage rsync -r "$DEST/out" "$OUT"; fi
@@ -33,8 +33,15 @@ git fetch -q --depth=1 --no-tags https://github.com/rcbailey12/voidsworn.git "$P
 BPY=/content/blender/4.5/python/bin/python3.11; "$BPY" -m ensurepip; "$BPY" -m pip install -q Pillow==13.0.0 scipy==1.17.1
 "$BLENDER" -b --factory-startup --python-exit-code 1 --python-expr "import bpy, sys; sys.path.insert(0, 'tools/blender/r209')
 from cycles_devices import configure_cycles_device as probe; sys.exit(0 if probe(bpy.context.scene) == 'OPTIX' else 1)"  # the PC bakes on OptiX, so a VM that starts without it stops here
-# A restored ship that misses either gate is baked again.
-for ship in "$OUT"/*/; do optix "$ship" && "$PY" -B tools/recipe/surface_gate.py --strict "$ship"*.glb > /dev/null || rm -rf "$ship"; done
+# A restored ship that misses either gate is quarantined for inspection and baked again.
+for ship in "$OUT"/*/; do
+  if ! optix "$ship" || ! "$PY" -B tools/recipe/surface_gate.py --strict "$ship"*.glb > /dev/null; then
+    mkdir -p "$QUARANTINE"
+    dst="$QUARANTINE/$(basename "$ship")-$(date -u +%Y%m%dT%H%M%SZ)"
+    echo "QUARANTINE: moving failed restored ship $ship to $dst" >&2
+    mv "$ship" "$dst"
+  fi
+done
 "$PY" -B -u tools/colab/colab_bake_runner.py --pin "$PIN" --ships "${SHIPS//./,}" --strict --purpose review --inputs /content/inputs --out-dir "$OUT" &
 while [ -n "$(jobs -r)" ] && optix "$OUT"/*/; do copy_out || true; sleep 60; done  # the first ship off OptiX ends the run
 if optix "$OUT"/*/; then wait $!; fi; copy_out
