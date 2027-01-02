@@ -76,6 +76,7 @@ var _cl_pos: Array[Vector3] = []
 var _cl_col: Array[Color] = []
 var _cl_int: PackedFloat32Array = PackedFloat32Array()
 var _cl_rad: PackedFloat32Array = PackedFloat32Array()
+var _transit_light := {}
 # Always empty since issue 4509 retired the baked and ribbon bolts: storm_drain_check and the old capture tools still loop over them.
 var bolts: Array = []
 var _storm_bursts: Array = []
@@ -162,6 +163,7 @@ const GAS_FEATHER_REACH := GAS_FEATHER_END * 8.660254 * GAS_CLOUD_SCALE / 0.8660
 const GAS_WARP := 4.5                            # GAS_SHADER: wv = (noise - 0.5) * 9.0
 const GAS_CLOUD_MARGIN := GAS_FIELD_REACH + 2.0
 const COMBAT_LIGHT_SLOTS := 4
+const TRANSIT_LIGHT_SCALE := 0.52   # issue 5413 (F12): reduced gas share vs event blasts (0.78); no second calm cut
 # Issue 2035 (AAA item 9): weapon flashes and explosions passing through nebula or storm hexes softly
 # illuminate nearby gas strata in the flash's own linear colour, bounded with a soft knee for WCAG comfort.
 const COMBAT_LIGHT_SHADER := """
@@ -2108,7 +2110,23 @@ func _present_combat_lights(effects, reduced: bool) -> void:
 				_cl_int[active_n] = intensity
 				_cl_rad[active_n] = clampf(float(ext.get("range", 36.0)) * 0.78, 18.0, 54.0)
 				active_n += 1
-	if active_n == 0:
+	var has_transit := false
+	var t_pos := Vector3.ZERO
+	var t_col := Color.WHITE
+	var t_int := 0.0
+	var t_rad := 12.0
+	var t_reach_sq := 0.0
+	if is_instance_valid(effects) and effects is FX and (W == null or String(W.quality) != "low"):
+		if (effects as FX).strongest_transit_light(_transit_light, reduced):
+			t_int = clampf(float(_transit_light["energy"]) / 8.0, 0.0, 1.0) * TRANSIT_LIGHT_SCALE
+			if t_int > 0.005:
+				has_transit = true
+				t_pos = _transit_light["position"]
+				t_col = (_transit_light["color"] as Color).srgb_to_linear()
+				t_rad = clampf(float(_transit_light["range"]) * 0.78, 12.0, 54.0)
+				var t_reach := t_rad * 2.2
+				t_reach_sq = t_reach * t_reach
+	if active_n == 0 and not has_transit:
 		if not _any_combat_lit:
 			return
 		for patch in _gas_patches:
@@ -2158,6 +2176,17 @@ func _present_combat_lights(effects, reduced: bool) -> void:
 					if col_arr[s].w < min_int:
 						min_int = col_arr[s].w
 						min_slot = s
+		if has_transit and count < COMBAT_LIGHT_SLOTS:
+			var tcx := clampf(t_pos.x, lo.x, hi.x)
+			var tcy := clampf(t_pos.y, lo.y, hi.y)
+			var tcz := clampf(t_pos.z, lo.z, hi.z)
+			var tdx := t_pos.x - tcx
+			var tdy := t_pos.y - tcy
+			var tdz := t_pos.z - tcz
+			if tdx * tdx + tdy * tdy + tdz * tdz <= t_reach_sq:
+				pos_arr[count] = Vector4(t_pos.x, t_pos.y, t_pos.z, 1.0 / maxf(t_rad * t_rad, 1.0))
+				col_arr[count] = Vector4(t_col.r, t_col.g, t_col.b, t_int)
+				count += 1
 		if count == 0:
 			if int(patch.lit_count) != 0:
 				patch.lit_count = 0

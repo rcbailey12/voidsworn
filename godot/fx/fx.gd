@@ -363,6 +363,7 @@ var _lev: Array = []        # [pos, t0, life, peak, col, shape, reach, started]
 var _lsrc: Array = []       # persistent: {node, off, col, base, flick, seed}
 var _tpool: Array = []      # issue 4194: the transit OmniLight3D nodes, made once in setup
 var _transit: Array = []    # issue 4194: live rows, each a round's path, a torpedo's record or a beam's pose
+var _transit_calm := false  # issue 5413: whether live _tpool energies already carry CALM_LIGHT_K
 var _lit: Array = []        # issue 4194: one row a drawn light, refilled lazily on top_combat_lights
 var _lit_pos := PackedVector3Array()
 var _lit_col := PackedColorArray()
@@ -3609,7 +3610,7 @@ func _update_transit(cp: Vector3) -> bool:
 			continue
 		var e: float = float(row["peak"]) * smoothstep(0.0, 0.15 if reduce_flashing else 0.05, age)
 		if reduce_flashing:
-			e *= 0.45   # as every event light under Reduce Flashing
+			e *= CALM_LIGHT_K   # as every event light under Reduce Flashing
 		if row.has("beam"):
 			if row["beam"].has("length"):
 				_beam_pass_points(row, TRANSIT_BEAM_MAX - _lit_hulls.size(), _lit_hulls)
@@ -3638,6 +3639,7 @@ func _update_transit(cp: Vector3) -> bool:
 	_want.sort_custom(_want_cmp)
 	for row: Dictionary in _transit:
 		row["lit"] = false
+	_transit_calm = bool(reduce_flashing)
 	var any_on := false
 	for k in _tpool.size():
 		var l: OmniLight3D = _tpool[k]
@@ -3688,7 +3690,7 @@ func _show_transit(cp: Vector3) -> bool:
 			continue
 		var e: float = float(row["peak"]) * smoothstep(0.0, 0.15 if reduce_flashing else 0.05, age)
 		if reduce_flashing:
-			e *= 0.45
+			e *= CALM_LIGHT_K
 		if row.has("beam"):
 			var beam: Dictionary = row["beam"]
 			if beam.has("length"):
@@ -3733,6 +3735,7 @@ func _show_transit(cp: Vector3) -> bool:
 		_want.sort_custom(_want_cmp)
 	for row: Dictionary in _transit:
 		row["lit"] = false
+	_transit_calm = bool(reduce_flashing)
 	var any_on := false
 	var most := mini(n, cap)
 	for j in pool:
@@ -3950,6 +3953,7 @@ func _beam_pass(beam: Dictionary, s: SHIP) -> Vector4:
 
 func _end_transit() -> void:
 	_transit.clear()
+	_transit_calm = false
 	_row_step = -2         # the lights change below, out of the rows' sight
 	_lights_dark = false   # the next update looks at every pool light again
 	for l in _tpool:
@@ -3966,6 +3970,59 @@ func transit_lights() -> int:
 		if (l as OmniLight3D).visible:
 			n += 1
 	return n
+
+
+# Issue 5413 (Wave A Weapon FX F12, Astra #16): fill `out` with the single strongest already-admitted live
+# transit lamp (`position`, `color`, `energy`, `range`) for optional spare-slot nebula gas colour. Returns
+# false on Low, Compatibility, teardown or idle, and preserves Reduce Flashing scaling without a second cut.
+func strongest_transit_light(out: Dictionary, calm := false) -> bool:
+	if closed or released or stage_parked or _lights_dark or compat or transit_cap() <= 0 or _tpool.is_empty():
+		return false
+	var cap := mini(transit_cap(), _tpool.size())
+	var floor_e := 0.03 * LIGHT_K
+	var best_e := floor_e
+	var best_pos := Vector3.ZERO
+	var best_col := Color.WHITE
+	var best_range := 0.0
+	var found := false
+	var first := _lpool.size()
+	if perf6 and _row_step == step_count and _row_on.size() >= first + cap:
+		for j in cap:
+			var k := first + j
+			if (_row_on[k] & 1) == 0:
+				continue
+			var e := float(_row_energy[k])
+			if e > best_e:
+				best_e = e
+				best_pos = _row_pos[k]
+				best_col = _row_col[k]
+				best_range = float(_row_range[k])
+				found = true
+		if found and is_inside_tree():
+			best_pos = global_transform * best_pos
+	else:
+		for j in cap:
+			var l: OmniLight3D = _tpool[j]
+			if not is_instance_valid(l) or not l.visible:
+				continue
+			var e := l.light_energy
+			if e > best_e:
+				best_e = e
+				best_pos = l.global_position if l.is_inside_tree() else l.position
+				best_col = l.light_color
+				best_range = l.omni_range
+				found = true
+	if not found:
+		return false
+	if (bool(reduce_flashing) or calm) and not _transit_calm:
+		best_e *= CALM_LIGHT_K
+	if best_e <= floor_e:
+		return false
+	out["position"] = best_pos
+	out["color"] = best_col
+	out["energy"] = best_e
+	out["range"] = best_range
+	return true
 
 
 # The up to `max_count` lights that light `at` most right now, strongest first: hit, muzzle, wound and transit lights
