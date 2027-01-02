@@ -108,6 +108,31 @@
           "max_H": 1.03
         }
       }
+    },
+    {
+      "code": "C19_51",
+      "rule": "envelope",
+      "date": "2027-01-02",
+      "expires": "2027-02-01",
+      "approved_by": "ryan",
+      "issue": 5407,
+      "reason": "Legacy corsair_A16 CI death-seam fixture flak T1/T2 baseline; expires 2027-02-01 and rejects any growth above pinned caps.",
+      "sockets": {
+        "T1": {
+          "slot": 3,
+          "weapon": "flak",
+          "max_L": 4.18,
+          "max_W": 1.48,
+          "max_H": 1.04
+        },
+        "T2": {
+          "slot": 3,
+          "weapon": "flak",
+          "max_L": 4.3,
+          "max_W": 1.62,
+          "max_H": 2.28
+        }
+      }
     }
   ]
 }
