@@ -5286,6 +5286,9 @@ func section_break(fx, i: int) -> void:
 	var k := scale_k()
 	var plume: bool = WEAP.COMBAT_VFX.breach_plume(fx, self, p, n, fx.now, k * 1.1, WEAP._impact_response(self), true)
 	fx.space_shove(p, p, maxf(8.0, 10.0 * k))
+	var liv := _find_living(fx)
+	if liv != null:
+		liv.spawn_battle_scrap(faction, p, n, _seed, i, k, fx.reduce_motion or _reduce_motion())
 	hit_react(fx, SECTION_BREAK_IMPULSE, lp, -(a.n as Vector3), "section")
 	hit_power(fx, true, 0.62, 0.55)
 	_break_stop(fx, fx.now, fx.now)
@@ -5293,6 +5296,20 @@ func section_break(fx, i: int) -> void:
 	fx.shake(fx.now, 0.28, p)
 	_cue(fx, "boom_m", p, 0.5, {"variant": faction, "rate": 0.9})
 	_wlog(["section_break", i, 1 if plume else 0, fx.now])
+
+
+static func _find_living(fx) -> Node:
+	var host: Node = fx.get_parent() if is_instance_valid(fx) and fx is Node else null
+	if host == null: return null
+	var w = host.get("world")
+	if is_instance_valid(w) and is_instance_valid(w.get("_living")) and w.get("_living").has_method("spawn_battle_scrap"):
+		return w.get("_living")
+	for sib in host.get_children():
+		if sib == fx or not is_instance_valid(sib) or sib.is_queued_for_deletion(): continue
+		if sib.has_method("spawn_battle_scrap"): return sib
+		var lv = sib.get("_living")
+		if is_instance_valid(lv) and lv.has_method("spawn_battle_scrap"): return lv
+	return null
 
 
 # ---------------------------------------------------------------- small events
