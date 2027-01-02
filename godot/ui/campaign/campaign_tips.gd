@@ -3,6 +3,14 @@ extends Node
 const HUD_SCRIPT := "res://ui/battle/hud.gd"   # issue 1518: loaded when a tip is shown, so the title's Settings (is_off) loads no battle HUD
 const OPTS := "user://battle_opts.json"
 const ACTION_IDS := ["select", "target", "fired", "close"]
+# Issue 5392 (Wave A, Tech #1/#8/#9): self-evident screens wait for player hesitation while pulsing primary actions first.
+# Hazard and rule cards (such as c_clock and c_loss) remain immediate.
+const SELF_EVIDENT_IDS := ["c_map", "c_reward", "c_shipyard"]
+const HESITATION_PULSE_S := 3.0
+const HESITATION_DELAY_S := 16.0   # 15.0 to 20.0 s hesitation fallback window
+const PULSE_HZ := 0.5              # slow 2.0 s breath period (under WCAG 2.3.1 3 Hz limit)
+const PULSE_CALM_STRENGTH := 0.45  # steady cue under Reduce Motion or Reduce Flashing
+const PULSE_EMBER := Color(1.0, 0.541, 0.227, 1.0)
 const CARDS := [
 	["c_map", "The sector map", "Pick a route, then jump. Point at a stop to see the way on."],
 	["c_clock", "The Hunter clock", "Each win moves the Hunter clock. A filled diamond is a sure meeting. A hollow one is possible."],
@@ -37,6 +45,17 @@ var covered := false        # a slide-over is open over the page: the card waits
 var shipyard_dock: Control
 var clock_shown := Callable()   # issue 4565 (3A #2): the campaign page's "is the Hunter strip on screen?"; unset where no page is bound
 var legend_rect := Callable()   # issue 4565: where the map legend is, an empty rect when there is none
+var hesitation_delay := HESITATION_DELAY_S
+var hesitation_pulse_at := HESITATION_PULSE_S
+var hesitation_enabled := false   # explicit opt-in for headless checks; auto-on for live persistent campaigns
+var calm_pulse_override := false  # test hook for Reduce Motion / Reduce Flashing
+var pending_id := ""
+var hesitation_t := 0.0
+var pulse_id := ""
+var pulse_strength := 0.0
+var _pulse_layer: CanvasLayer
+var _pulse_panel: Panel
+var _pulse_box: StyleBoxFlat
 
 static var _opts: Dictionary = {}   # not GPU: plain JSON option values and flags
 static var _opts_loaded := false
@@ -111,22 +130,202 @@ func bind(campaign) -> void:
 		if key in a: disabled = true
 	save_opts({}) # Retire start and turns for new and existing profiles, preserving every other preference.
 
-func open_screen(key: String, ids: Array) -> void:
-	if key != screen:
-		if current != "": _dismiss("screen_left", false)
-		screen = key
-		shown_on_screen = false
-	if disabled or is_off() or shown_on_screen: return
-	for id in ids:
-		if try_show(str(id)): return
+static func is_self_evident(id: String) -> bool:
+	return id in SELF_EVIDENT_IDS
 
-func try_show(id: String, clock_pair := false) -> bool:
+func _uses_hesitation(id: String) -> bool:
+	if id not in SELF_EVIDENT_IDS or hesitation_delay <= 0.0:
+		return false
+	if hesitation_enabled:
+		return true
+	return C != null and bool(C.get("persist_on")) and not bool(C.get("fixed_clock")) and is_inside_tree() and is_processing()
+
+func _calm_pulse() -> bool:
+	if calm_pulse_override:
+		return true
+	var tree := get_tree()
+	var main: Node = tree.current_scene if tree != null else null
+	if main != null and "settings" in main and main.settings is Dictionary:
+		return bool(main.settings.get("reduce_motion", false)) or bool(main.settings.get("reduce_flashing", false))
+	return false
+
+func _eligible(id: String, clock_pair := false) -> bool:
 	if id == "c_clock" and (C == null or C.RUN == null or int(C.RUN.get("stats", {}).get("battles", 0)) < 1): return false
 	if id == "c_clock" and clock_shown.is_valid() and not clock_shown.call(): return false   # never teach a clock that is not on screen
 	if disabled or is_off() or current != "" or (shown_on_screen and not clock_pair): return false
 	if _read_opts()["tips"].has(id): return false
+	for t in CARDS:
+		if t[0] == id: return true
+	return false
+
+func _exit_tree() -> void:
+	_free_pulse()
+
+func _process(delta: float) -> void:
+	if pending_id != "":
+		step_hesitation(delta)
+
+func _input(event: InputEvent) -> void:
+	if pending_id == "":
+		return
+	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
+		note_player_action()
+	elif event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo:
+		note_player_action()
+
+func _reset_pulse() -> void:
+	pulse_id = ""
+	pulse_strength = 0.0
+	_hide_pulse()
+
+func note_player_action() -> void:
+	if pending_id == "": return
+	hesitation_t = 0.0
+	_reset_pulse()
+
+func _clear_hesitation() -> void:
+	pending_id = ""
+	hesitation_t = 0.0
+	_reset_pulse()
+
+func step_hesitation(dt: float) -> void:
+	if pending_id == "" or disabled or is_off() or current != "" or shown_on_screen:
+		_clear_hesitation(); return
+	var parent_ui := get_parent()
+	if covered or not _eligible(pending_id) or (parent_ui is CanvasLayer and not (parent_ui as CanvasLayer).visible):
+		_reset_pulse(); return
+	hesitation_t += maxf(dt, 0.0)
+	if hesitation_t >= hesitation_delay:
+		var id := pending_id
+		_clear_hesitation()
+		try_show(id)
+		return
+	if hesitation_t >= hesitation_pulse_at:
+		pulse_id = pending_id
+		var elapsed := hesitation_t - hesitation_pulse_at
+		pulse_strength = PULSE_CALM_STRENGTH if _calm_pulse() else (0.25 + 0.75 * (0.5 - 0.5 * cos(elapsed * TAU * PULSE_HZ)))
+		_update_pulse_visual()
+	else:
+		_reset_pulse()
+
+func _first_visible_button(root_node: Node, prefer_words: PackedStringArray = PackedStringArray(), prefer_meta := "") -> Button:
+	if root_node == null or not is_instance_valid(root_node):
+		return null
+	var fallback: Button = null
+	for child in root_node.find_children("*", "Button", true, false):
+		var btn := child as Button
+		if btn == null or btn.is_queued_for_deletion() or not btn.is_visible_in_tree() or btn.disabled:
+			continue
+		if not btn.get_global_rect().has_area():
+			continue
+		if prefer_meta != "" and btn.has_meta(prefer_meta):
+			return btn
+		if not prefer_words.is_empty():
+			var lower := btn.text.to_lower()
+			for w in prefer_words:
+				if lower.contains(w):
+					return btn
+		if fallback == null:
+			fallback = btn
+	return fallback
+
+func _pulse_target(id: String) -> Control:
+	var host := get_parent()
+	if host == null or not is_instance_valid(host):
+		return null
+	var page_box: Node = host.get("page_box") if "page_box" in host else null
+	var modal_box: Node = host.get("modal_box") if "modal_box" in host else null
+	match id:
+		"c_map":
+			if page_box != null and is_instance_valid(page_box):
+				var jump := page_box.find_child("JumpAction", true, false) as Button
+				if jump != null and not jump.is_queued_for_deletion() and jump.is_visible_in_tree() and not jump.disabled and jump.get_global_rect().has_area():
+					return jump
+				var routes := page_box.find_child("RouteBlock", true, false)
+				var route_btn := _first_visible_button(routes)
+				if route_btn != null:
+					return route_btn
+		"c_reward":
+			var finish := _first_visible_button(modal_box, PackedStringArray(), "finish")
+			if finish != null:
+				return finish
+			return _first_visible_button(modal_box, PackedStringArray(), "press_act")
+		"c_shipyard":
+			return _first_visible_button(page_box, PackedStringArray(["repair", "regrow", "refit", "broker", "leave"]))
+	return null
+
+func _hide_pulse() -> void:
+	if is_instance_valid(_pulse_panel):
+		_pulse_panel.visible = false
+
+func _free_pulse() -> void:
+	if is_instance_valid(_pulse_layer):
+		_pulse_layer.queue_free()
+	_pulse_layer = null
+	_pulse_panel = null
+	_pulse_box = null
+
+func _update_pulse_visual() -> void:
+	if pulse_id == "" or pulse_strength <= 0.0 or not is_inside_tree():
+		_hide_pulse()
+		return
+	var target := _pulse_target(pulse_id)
+	if target == null or not is_instance_valid(target):
+		_hide_pulse()
+		return
+	var rect := target.get_global_rect()
+	if not rect.has_area():
+		_hide_pulse()
+		return
+	if not is_instance_valid(_pulse_layer):
+		_pulse_layer = CanvasLayer.new()
+		_pulse_layer.name = "TipPulseLayer"
+		_pulse_layer.layer = 29
+		add_child(_pulse_layer)
+	if not is_instance_valid(_pulse_panel):
+		_pulse_panel = Panel.new()
+		_pulse_panel.name = "TipHesitationPulse"
+		_pulse_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_pulse_box = StyleBoxFlat.new()
+		_pulse_box.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+		_pulse_box.draw_center = false
+		_pulse_box.set_border_width_all(2)
+		_pulse_box.set_corner_radius_all(3)
+		_pulse_panel.add_theme_stylebox_override("panel", _pulse_box)
+		_pulse_layer.add_child(_pulse_panel)
+	_pulse_box.border_color = Color(PULSE_EMBER.r, PULSE_EMBER.g, PULSE_EMBER.b, 0.78 * pulse_strength)
+	var padded := rect.grow(2.0)
+	_pulse_panel.position = padded.position.round()
+	_pulse_panel.size = padded.size.round()
+	_pulse_panel.visible = true
+
+func open_screen(key: String, ids: Array) -> void:
+	if key != screen:
+		if current != "": _dismiss("screen_left", false)
+		_clear_hesitation()
+		screen = key
+		shown_on_screen = false
+	if disabled or is_off() or shown_on_screen: return
+	# Hazard and rule cards (such as c_clock) show immediately; self-evident cards wait for hesitation in live play.
+	var first_delayed := ""
+	for raw_id in ids:
+		var id := str(raw_id)
+		if not _eligible(id): continue
+		if _uses_hesitation(id):
+			if first_delayed == "": first_delayed = id
+			continue
+		_clear_hesitation()
+		if try_show(id): return
+	if first_delayed != "" and pending_id != first_delayed:
+		pending_id = first_delayed
+		hesitation_t = 0.0
+		_reset_pulse()
+
+func try_show(id: String, clock_pair := false) -> bool:
+	if not _eligible(id, clock_pair): return false
 	for t in cards_for(C != null and C._is_chorus()):
 		if t[0] != id: continue
+		if pending_id == id: _clear_hesitation()
 		if hud == null:
 			hud = load(HUD_SCRIPT).new()
 			add_child(hud)
@@ -144,6 +343,7 @@ func try_show(id: String, clock_pair := false) -> bool:
 
 # Issue 4565 (M4): the first jump is what the map card teaches, so it counts as read, "Got it" or not.
 func map_learned() -> void:
+	if pending_id == "c_map": _clear_hesitation()
 	if disabled or is_off() or _read_opts()["tips"].has("c_map"): return
 	if current == "c_map": _dismiss("jumped", true)
 	else: save_opts({"tips": {"c_map": true}})
@@ -158,6 +358,7 @@ func _card_only() -> void:
 func set_context(is_covered: bool, dock: Control = null) -> void:
 	covered = is_covered
 	shipyard_dock = dock
+	if covered: _hide_pulse()
 	if hud != null and hud.tipcard != null: _refresh_placement()
 
 func _refresh_placement() -> void:
@@ -220,6 +421,7 @@ func _dismiss(why: String, retire: bool) -> void:
 
 func _action(name: String, _arg) -> void:
 	if name == "tip_off":
+		_clear_hesitation()
 		_dismiss("off", false)
 		set_off(true)
 		if C != null: C.set_teaching_tips(false)
@@ -231,4 +433,6 @@ func _action(name: String, _arg) -> void:
 func toggle() -> void:
 	set_off(not is_off())
 	if C != null: C.set_teaching_tips(not disabled and not is_off())
-	if is_off(): _dismiss("off", false)
+	if is_off():
+		_clear_hesitation()
+		_dismiss("off", false)
