@@ -84,9 +84,9 @@ static func _draw(fx, kind: String, p: Vector3, axis: Vector3, T: float, size: f
 
 
 # A piece leaves the plate along the weapon's axis, never into it.
-static func _out(n: Vector3, axis: Vector3) -> Vector3:
+static func _out(n: Vector3, axis: Vector3, min_up := 0.55) -> Vector3:
 	var a := axis.normalized() if axis.length() > 1e-4 else n
-	return (a + n * maxf(0.0, 0.55 - a.dot(n))).normalized()
+	return (a + n * maxf(0.0, min_up - a.dot(n))).normalized()
 
 
 # Today's per-point notes (the hit log the bench and checks read), spread round the piece's axis.
@@ -95,7 +95,7 @@ static func _notes(fx, W, r: RandomNumberGenerator, what: String, fam: String, d
 	var tg := _tangents(d)
 	for j in count:
 		var a := r.randf() * TAU
-		var v: Vector3 = (d + (tg[0] * cos(a) + tg[1] * sin(a)) * r.randf_range(0.0, 0.6)).normalized() * sp * r.randf_range(0.3, 1.0)
+		var v: Vector3 = _out(n, d + (tg[0] * cos(a) + tg[1] * sin(a)) * r.randf_range(0.0, 0.6), 0.08) * sp * r.randf_range(0.3, 1.0)
 		W._note(fx, what, fam, v, n, life * r.randf_range(0.7, 1.0))
 
 
@@ -139,7 +139,8 @@ static func debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k: fl
 
 # ---------------------------------------------------------------- embers (fx_weapons._impact_embers)
 
-static func embers(fx, W, p: Vector3, n: Vector3, T: float, k: float, count: int, fam: String, response: Dictionary, target) -> bool:
+static func embers(fx, W, p: Vector3, n: Vector3, T: float, k: float, count: int, fam: String, response: Dictionary, target,
+		axis := Vector3.ZERO) -> bool:
 	if not response.fire_body or fam == "energy":
 		return not response.fire_body
 	var faction: String = W._spark_faction(target)
@@ -152,8 +153,9 @@ static func embers(fx, W, p: Vector3, n: Vector3, T: float, k: float, count: int
 	var power := 1.4 * (0.75 if faction == "sunward" else 1.0)
 	var life: float = lerpf(W.EMBER_LIFE.x, W.EMBER_LIFE.y, 0.5) * 0.6
 	var s: float = 1.2 * k * _weight(fx, fam) * clampf(sqrt(float(n_pts) / 9.0), 0.7, 1.4)
-	_draw(fx, "lw_impact_embers", p, n, T, s, life, tint, power, Vector3.ZERO, 1.0, 1.0, 3.0)
-	_notes(fx, W, r, "ember", fam, n, n, n_pts, 2.6 * k * fx.unit, life)
+	var dir_out: Vector3 = _out(n, axis, 0.16) if axis.length_squared() > 1e-4 else n
+	_draw(fx, "lw_impact_embers", p, dir_out, T, s, life, tint, power, Vector3.ZERO, 1.0, 1.0, 3.0)
+	_notes(fx, W, r, "ember", fam, dir_out, n, n_pts, 2.6 * (0.55 if fx.reduce_motion else 1.0) * k * fx.unit, life)
 	fx.rng.state = st
 	SP.burn(fx, n_pts * 5)
 	return true
@@ -220,8 +222,13 @@ static func bounce_sparks(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: floa
 	var count := 3 if (w >= 3 or lk in ["torp", "macro", "gauss", "lance", "nlance", "doom"]) else (2 if w >= 2 else 1)
 	if fx.quality != "max":
 		count = mini(count, 2)
-	var skip: Vector3 = W._outward(n, (dir - n * 2.0 * dir.dot(n)) * 0.65 + n * 0.55, 0.28)
-	var speed: float = (14.0 if heavy(lk) else 9.5) * k * fx.unit
+	var in_dir: Vector3 = tg.get("arrival_dir", dir)
+	if in_dir.length_squared() <= 1e-6:
+		in_dir = dir
+	var fan: Dictionary = W.impact_fan(n, in_dir, false, fx.reduce_motion)
+	var skip: Vector3 = fan["axis"]
+	var speed: float = (14.0 if heavy(lk) else 9.5) * float(fan["speed_k"]) * k * fx.unit
+	var damp := 1.25 if fx.reduce_motion else 0.45
 	var chip_size: float = clampf((0.18 if heavy(lk) else 0.13) * k * _weight(fx, W.family_of(lk)), 0.10, 0.27) * fx.unit
 	var rim: Color = col
 	if faction == "eclipse":
@@ -242,15 +249,16 @@ static func bounce_sparks(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: floa
 	var origin: Vector3 = p + n * (0.28 * k * float(fx.unit))
 	var st_rng: int = fx.rng.state
 	fx.rng.state = st_rng ^ 0x31305b
-	DEATH.spawn_debris(fx, origin, skip * speed, count, chip_size, 0.45, piece)
+	DEATH.spawn_debris(fx, origin, skip * speed, count, chip_size, damp, piece)
 	fx.rng.state = st_rng
 
 
 # The star's fracture replaces the secondary glints, below the staged hit's own booked flash.
-static func star_fracture(fx, target, p: Vector3, n: Vector3, at: float, tint: Color, hd: Dictionary) -> bool:
+static func star_fracture(fx, target, p: Vector3, n: Vector3, at: float, tint: Color, hd: Dictionary,
+		drift := Vector3.ZERO) -> bool:
 	var extent: float = 2.0 * BOOK.size(fx, hd)
 	return BOOK.draw(fx, "lw_impact_fracture_star", p, n, at + 0.04, extent, 0.55, tint,
-		1.5 if not fx.reduce_flashing else 0.65, Vector3.ZERO, 1.0, 1.0, 0.0, target)
+		1.5 if not fx.reduce_flashing else 0.65, drift, 1.0, 1.0, 0.0, target)
 
 
 # A penetrating or damaging hull hit, after its family recipe ran. k is the recipe's matter scale.
@@ -283,11 +291,13 @@ static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	# Issue 3130: extend baked weapon layers to light/energy/prism/plasma/beam weapons sized by BOOK.size (R493).
 	# No hull emits baked line threads: each substance names its own contact card (data/impact_substances.json).
 	if fx.quality != "low" and (light_covered(lk) or lk in ["plasma", "ion", "pulsar"]):
-		var skip := _out(n, (dir - n * 2.0 * dir.dot(n)) * 0.7 + n * 0.45)
+		var fan: Dictionary = W.impact_fan(n, dir, false, fx.reduce_motion)
+		var skip: Vector3 = fan["axis"]
+		var drift: Vector3 = (fan["drift"] as Vector3) * 0.45 * k * fx.unit
 		var kind: String = "lw_impact_glints" if lk in ["prism", "pulsar", "needle"] else SUBSTANCE.of(Tg.faction)["contact_card"]
 		var tint: Color = glow if Tg.faction == "eclipse" else (col if lk in ["las", "prism", "plasma", "plasma_cannon", "ion", "pulsar", "needle"] else glow)
-		_draw(fx, kind, p + n * 0.12 * k, skip, T + 0.01, (0.95 if light_covered(lk) else 1.25) * k * wk,
-			0.34 if light_covered(lk) else 0.44, tint, 1.35 * calm, Vector3.ZERO, 1.0, 1.0, 4.0, Tg)
+		_draw(fx, kind, p + n * 0.12 * k, skip, T + 0.01, (0.95 if light_covered(lk) else 1.25) * k * wk * float(fan["width_k"]),
+			0.34 if light_covered(lk) else 0.44, tint, 1.35 * calm, drift, 1.0, 1.0, 4.0, Tg)
 	# 1. Stage 2 kinetic_impact already draws wpn_impact_kinetic_core on macro/gauss entry contact; skip duplicate "impact" alias.
 	if heavy(lk) and fam != "lance" and not (lk in ["macro", "gauss", "plasma"]):
 		var torp := fam == "torp"
@@ -301,7 +311,8 @@ static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 
 
 # One rooted gas card for torpedoes, rockets and star torpedoes.
-static func ordnance_smoke(fx, W, target, tg: Dictionary, at: float, k: float, response: Dictionary, star := false) -> void:
+static func ordnance_smoke(fx, W, target, tg: Dictionary, at: float, k: float, response: Dictionary, star := false,
+		in_dir := Vector3.ZERO) -> void:
 	var kind: int = response.gas_kind
 	if kind == 0 or fx.quality == "low": return
 	var wk := _weight(fx, "torp")
@@ -316,15 +327,18 @@ static func ordnance_smoke(fx, W, target, tg: Dictionary, at: float, k: float, r
 		fx.later(at, func l_ordnance_mist() -> void:
 			W._refresh_surface_contact(target, tg)
 			var normal: Vector3 = tg["n"]
-			W._impact_gas(fx, (tg["p"] as Vector3) + normal * 0.3 * k, normal, at, k, mist, 3, 4.5, "torp", 0.30, response))
+			var fan: Dictionary = W.impact_fan(normal, tg.get("arrival_dir", in_dir), false, fx.reduce_motion)
+			W._impact_gas(fx, (tg["p"] as Vector3) + normal * 0.3 * k, normal, at, k, mist, 3, 4.5, "torp", 0.30, response, fan["axis"]))
 		return
 	fx.later(at, func l_ordnance_smoke() -> void:
 		var anchor: Node3D = W._refresh_surface_contact(target, tg)
 		var p: Vector3 = tg["p"]
 		var n: Vector3 = tg["n"]
 		var frame = tg.get("surface_frame")
-		var drift := n * PLUME.gas_size(width, amount) * 0.17
-		var puff := PLUME.puff(fx, faction, p, n, at, width, life, amount, drift, 0.55 if star else 0.85,
+		var fan: Dictionary = W.impact_fan(n, tg.get("arrival_dir", in_dir), false, fx.reduce_motion)
+		var axis: Vector3 = fan["axis"]
+		var drift := Vector3.ZERO if fx.reduce_motion else axis * PLUME.gas_size(width, amount) * 0.17
+		var puff := PLUME.puff(fx, faction, p, axis, at, width, life, amount, drift, 0.55 if star else 0.85,
 			0.9, not star, null if star else anchor)
 		if puff == null: return
 		if frame is Transform3D:
