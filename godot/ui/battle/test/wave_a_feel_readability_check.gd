@@ -144,6 +144,12 @@ func _check_battle_hesitation() -> void:
 		"battle hesitation delay sits in 15.0..20.0 s window (%.1f)" % Battle.TIP_HESITATION_DELAY_S)
 	check(Battle.TIP_HESITATION_PULSE_S > 0.0 and Battle.TIP_HESITATION_PULSE_S < Battle.TIP_HESITATION_DELAY_S,
 		"battle pulse starts before prose fallback (%.1f < %.1f)" % [Battle.TIP_HESITATION_PULSE_S, Battle.TIP_HESITATION_DELAY_S])
+	Engine.time_scale = 40.0
+	var scaled_real: float = Battle._tip_real_dt(0.64)
+	var hitch_real: float = Battle._tip_real_dt(400.0)
+	Engine.time_scale = 1.0
+	check(is_equal_approx(scaled_real, 0.016) and is_equal_approx(hitch_real, 0.1),
+		"battle hesitation real_dt unscales Engine.time_scale and clamps load hitches (%.4f, %.4f)" % [scaled_real, hitch_real])
 
 	# 1a. Self-evident "select": delayed, pulses first, resets on player action, then pops at 16.0 s.
 	var b := _make_unit_battle(true)
@@ -261,6 +267,20 @@ func _check_battle_hesitation() -> void:
 	b.V["obj"] = {"type": "hold"}
 	b._tutorial()
 	check(b.tip_current == "objective" and b.hud.last == "objective", "rule objective: pops immediately at 0.0 s")
+	_free_unit_battle(b)
+
+	# 1g. Stale tip_card_old dismisses cleanly when a hesitating self-evident tip supersedes it on the next ship.
+	b = _make_unit_battle(true)
+	b.boss_fight = true
+	b._tutorial()
+	check(b.tip_current == "flagship" and b.hud.tipcard != null, "stale card setup: flagship card up on ship 1")
+	b.boss_fight = false
+	b.tip_slot = "1:player:p2"
+	b._tip_turn_passed()
+	check(b.tip_card_old, "stale card setup: turn passing marks tip_card_old")
+	b._tutorial()
+	check(b.tip_current == "" and b.hud.tipcard == null and not b.tip_card_old and b.tip_pending == "select",
+		"stale tip_card_old: superseded immediately when next ship's self-evident tip enters hesitation")
 	_free_unit_battle(b)
 
 
@@ -403,6 +423,104 @@ func _check_campaign_hesitation() -> void:
 	ui.teaching.note_player_action()
 	check(not is_instance_valid(ui.teaching._pulse_panel) or not ui.teaching._pulse_panel.visible,
 		"live CampaignUI map: player action hides pulse overlay cleanly")
+
+	# 2g. Real CampaignUI shipyard: c_shipyard pulses Repair/Regrow action, NEVER the Hull Broker tab.
+	_reset_tips_mem()
+	var yard_node: Dictionary = c.RUN["map"]["cols"][0][0]
+	c.RUN["pos"] = yard_node["id"]
+	yard_node["type"] = "shipyard"
+	c.RUN["credits"] = 400
+	var flag_ship: Dictionary = c.RUN["fleet"][0]
+	flag_ship["hp"] = maxf(1.0, float(flag_ship["hp"]) * 0.5)
+	c.shipyardScreen(yard_node)
+	ui.teaching._dismiss("reset", false)
+	ui.teaching.screen = ""
+	ui.teaching.shown_on_screen = false
+	ui.render()
+	await _frames(6)
+	var yard_tgt := ui.teaching._pulse_target("c_shipyard") as Button
+	check(yard_tgt != null and not yard_tgt.has_meta("yard_tab") and str(yard_tgt.get_meta("press_act", "")) in ["repairAll", "repair"],
+		"live CampaignUI shipyard (damaged): targets repair action, never Broker tab (got %s act=%s tab=%s)" % [
+			yard_tgt.text if yard_tgt != null else "null",
+			str(yard_tgt.get_meta("press_act", "")) if yard_tgt != null else "",
+			str(yard_tgt.has_meta("yard_tab")) if yard_tgt != null else ""])
+	# Full-HP fleet (repair disabled): still skips Broker/Dry Dock tabs and destructive sellShip.
+	for sh in c.RUN["fleet"]:
+		sh["hp"] = float(c.derive(sh)["maxHp"])
+	c.shipyardScreen(yard_node)
+	ui.render()
+	await _frames(6)
+	var yard_full_tgt := ui.teaching._pulse_target("c_shipyard") as Button
+	check(yard_full_tgt != null and not yard_full_tgt.has_meta("yard_tab") and str(yard_full_tgt.get_meta("press_act", "")) != "sellShip",
+		"live CampaignUI shipyard (full HP): still skips tabs and sellShip (got %s act=%s)" % [
+			yard_full_tgt.text if yard_full_tgt != null else "null",
+			str(yard_full_tgt.get_meta("press_act", "")) if yard_full_tgt != null else ""])
+
+	# 2h. Real CampaignUI victory modal with wrecks: c_reward pulses ConfirmSalvage/wreck choice, NEVER Full battle report.
+	_reset_tips_mem()
+	c.newRun("vex", "sunward")
+	c.mapScreen()
+	var stop: Dictionary = c.RUN["map"]["cols"][0][0]
+	stop["rw"] = {"k": "cred"}
+	c.RUN["pos"] = stop["id"]
+	c.RUN["curNode"] = stop["id"]
+	c.stub_start({"kind": "battle", "node": stop["id"], "seed": 7, "campaign": true, "fac": "meridian", "obj": "rout", "budgetMult": 1.2})
+	c.B["combat_events"] = []
+	for bi in c.B["units"].size():
+		var bu: Dictionary = c.B["units"][bi]
+		if str(bu.get("side", "")) == "enemy":
+			bu["dead"] = true
+			bu["hp"] = 0
+	c.finishBattle("win")
+	var real_mod: String = str(c.MODULES.keys().filter(func(k): return c.REWARD_FACE.has("refit:" + str(k)))[0])
+	var wrecks := [{"name": "Meridian Picket", "tpl": "h_picket_i", "fac": "meridian", "cp": 1, "cause": "blast",
+		"by": c.RUN["fleet"][0]["name"], "yield": {"mod": real_mod, "cred": 35, "tow": 0}}]
+	c.W["wrecks"] = wrecks
+	c.RUN["reward"]["wrecks"] = wrecks
+	c.RUN["reward"]["stage"] = "salvage"
+	c.victoryCard()
+	ui.teaching._dismiss("reset", false)
+	ui.teaching.screen = ""
+	ui.teaching.shown_on_screen = false
+	ui.render()
+	await _frames(6)
+	var has_report_btn := ui.modal_box.find_children("*", "Button", true, false).any(func(n: Node) -> bool:
+		var bn := n as Button
+		return bn != null and bn.is_visible_in_tree() and bn.text.to_lower().contains("full battle report"))
+	var rw_tgt := ui.teaching._pulse_target("c_reward") as Button
+	check(has_report_btn, "live CampaignUI reward setup: Full battle report button is visible in modal")
+	check(rw_tgt != null and not rw_tgt.text.to_lower().contains("full battle report")
+		and (rw_tgt.name == "ConfirmSalvage" or rw_tgt.has_meta("commit") or rw_tgt.has_meta("salvage_pick") or rw_tgt.has_meta("wreck")),
+		"live CampaignUI reward (wrecks): pulses ConfirmSalvage or salvage pick, never Full battle report (got %s / %s)" % [
+			rw_tgt.name if rw_tgt != null else "null", rw_tgt.text if rw_tgt != null else "null"])
+	# Also verify when ConfirmSalvage is disabled: collapsed targets ChangeSalvage/PreviewRefit, expanded targets salvage_pick, never Full battle report.
+	var confirm_btn := ui.modal_box.find_child("ConfirmSalvage", true, false) as Button
+	if confirm_btn != null:
+		confirm_btn.disabled = true
+		var collapsed_tgt: Control = ui.teaching._pulse_target("c_reward")
+		check(collapsed_tgt != null and collapsed_tgt.name in ["ChangeSalvage", "PreviewRefit"],
+			"live CampaignUI reward (collapsed unpicked): pulses ChangeSalvage/PreviewRefit, never Full battle report (got %s)" % [
+				collapsed_tgt.name if collapsed_tgt != null else "null"])
+		if ui._wreck_ledger != null:
+			ui._wreck_ledger.open = true
+			ui._wreck_ledger._refresh()
+			await _frames(2)
+			confirm_btn.disabled = true
+			var pick_tgt: Control = ui.teaching._pulse_target("c_reward")
+			check(pick_tgt != null and (pick_tgt.has_meta("salvage_pick") or pick_tgt.has_meta("wreck")),
+				"live CampaignUI reward (expanded unpicked): pulses salvage choice card, never Full battle report (got %s)" % [
+					pick_tgt.name if pick_tgt != null else "null"])
+		confirm_btn.disabled = false
+	# Cash-only victory (no wrecks): targets finish/Continue button, never Full battle report.
+	c.W["wrecks"] = []
+	c.RUN["reward"]["wrecks"] = []
+	c.victoryCard()
+	ui.render()
+	await _frames(6)
+	var cash_tgt := ui.teaching._pulse_target("c_reward") as Button
+	check(cash_tgt != null and not cash_tgt.text.to_lower().contains("full battle report") and cash_tgt.has_meta("finish"),
+		"live CampaignUI reward (no wrecks): pulses Continue finish button, never Full battle report (got %s)" % [
+			cash_tgt.text if cash_tgt != null else "null"])
 	ui.queue_free()
 	await _frames(2)
 
@@ -539,12 +657,33 @@ func _check_live_battle_visuals_and_compact_floats() -> void:
 		check((b.board.overlay[any_reach_key] as Color).is_equal_approx(Battle.REACH_C),
 			"live board pulse (select): player action restores exact base REACH_C")
 
-	# Target pulse preserves exact TARGET_RING (colorblind/keep_target safe) and adds subtle crimson fill.
+	# Locked-blast hazard mark on a targetable enemy hex must NEVER be overwritten or erased by target pulse.
 	b.tips["select"] = true
+	b.tip_pending = ""
+	var ek: String = b.board.key(int(b.VU[e_id]["q"]), int(b.VU[e_id]["r"]))
+	b.V["locked_blast"] = {"shooter": e_id, "center": {"q": int(b.VU[e_id]["q"]), "r": int(b.VU[e_id]["r"])}, "due_round": int(b.V["round"]) + 1}
+	b._overlay()
+	var blast_fill: Color = Board.LS.ROLE["blast_fill"]
+	var blast_ring: Color = Board.LS.ROLE["blast"]
+	check(b.board.overlay.has(ek) and (b.board.overlay[ek] as Color).is_equal_approx(blast_fill)
+		and (b.board.ring_over.get(ek, Color.BLACK) as Color).is_equal_approx(blast_ring),
+		"live locked_blast setup: hazard fill and ring stand on enemy hex before target pulse")
+	b._tutorial()
+	b._step_tip_hesitation(4.5)
+	check(b.tip_pulse_id == "target" and ek not in b._tip_pulse_hexes
+		and b.board.overlay.has(ek) and (b.board.overlay[ek] as Color).is_equal_approx(blast_fill)
+		and (b.board.ring_over.get(ek, Color.BLACK) as Color).is_equal_approx(blast_ring),
+		"live board pulse (target + locked_blast): hazard fill and ring stay intact during pulse")
+	b._tip_clear_hesitation()
+	check(b.board.overlay.has(ek) and (b.board.overlay[ek] as Color).is_equal_approx(blast_fill),
+		"live board pulse (target + locked_blast): clearing pulse never erases hazard fill")
+	b.V.erase("locked_blast")
+	b._overlay()
+
+	# Normal target pulse (no blast hazard) preserves exact TARGET_RING (colorblind/keep_target safe) and adds subtle crimson fill.
 	b.tip_pending = ""
 	b._tutorial()
 	b._step_tip_hesitation(4.5)
-	var ek: String = b.board.key(int(b.VU[e_id]["q"]), int(b.VU[e_id]["r"]))
 	check(b.tip_pulse_id == "target"
 		and (b.board.ring_over.get(ek, Color.BLACK) as Color).is_equal_approx(Battle.TARGET_RING)
 		and Board.cb_shape(b.board.ring_over.get(ek, Color.BLACK)) == 1
@@ -553,16 +692,36 @@ func _check_live_battle_visuals_and_compact_floats() -> void:
 	b._tip_clear_hesitation()
 	check(not b.board.overlay.has(ek), "live board pulse (target): clearing hesitation removes target pulse fill")
 
-	# Fired pulse mounts a MOUSE_FILTER_IGNORE border over the HUD End/Next button.
+	# Fired pulse mounts a MOUSE_FILTER_IGNORE border over the HUD End/Next button, scales rect under non-1.0 canvas xform,
+	# and refreshes rect under reduce_motion even when quantized pulse strength does not change.
 	b.tips["target"] = true
 	b.tip_shot = true
 	b.tip_pending = ""
 	b.hud.ledger.ensure_layout()
 	b._tutorial()
 	b._step_tip_hesitation(4.5)
+	var base_btn_rect: Rect2 = b._tip_fired_button_rect()
 	check(b.tip_pulse_id == "fired" and is_instance_valid(b._tip_pulse_panel) and b._tip_pulse_panel.visible
-		and b._tip_pulse_panel.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+		and b._tip_pulse_panel.mouse_filter == Control.MOUSE_FILTER_IGNORE and base_btn_rect.has_area(),
 		"live HUD pulse (fired): non-blocking pulse panel highlights End/Next ship button")
+	b.hud.ledger.scale = Vector2(1.5, 1.5)
+	var scaled_btn_rect: Rect2 = b._tip_fired_button_rect()
+	check(is_equal_approx(scaled_btn_rect.size.x, base_btn_rect.size.x * 1.5) and is_equal_approx(scaled_btn_rect.size.y, base_btn_rect.size.y * 1.5),
+		"live HUD pulse (fired): button highlight rect scales size under non-1.0 transform (%s vs %s)" % [scaled_btn_rect.size, base_btn_rect.size])
+	b.hud.ledger.scale = Vector2.ONE
+	# Under reduce_motion, moving/rebuilding HUD still refreshes panel position/visibility on the next step.
+	b.reduce_motion = true
+	b._step_tip_hesitation(0.1)
+	b._tip_pulse_panel.queue_free()
+	await _frames(1)
+	b.hud.ledger.position += Vector2(12.0, 6.0)
+	b._step_tip_hesitation(0.1)
+	var shifted_rect: Rect2 = b._tip_fired_button_rect()
+	check(is_instance_valid(b._tip_pulse_panel) and b._tip_pulse_panel.visible
+		and b._tip_pulse_panel.position.is_equal_approx(shifted_rect.grow(2.0).position.round()),
+		"live HUD pulse (fired + reduce_motion): re-mounts and tracks moved button rect without strength change")
+	b.hud.ledger.position -= Vector2(12.0, 6.0)
+	b.reduce_motion = false
 	b._tip_clear_hesitation()
 	check(not is_instance_valid(b._tip_pulse_panel) or not b._tip_pulse_panel.visible,
 		"live HUD pulse (fired): clearing hesitation hides pulse panel")

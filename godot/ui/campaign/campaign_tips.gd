@@ -163,7 +163,7 @@ func _exit_tree() -> void:
 
 func _process(delta: float) -> void:
 	if pending_id != "":
-		step_hesitation(delta)
+		step_hesitation(clampf(delta / maxf(Engine.time_scale, 0.001), 0.0, 0.1))
 
 func _input(event: InputEvent) -> void:
 	if pending_id == "":
@@ -208,31 +208,35 @@ func step_hesitation(dt: float) -> void:
 	else:
 		_reset_pulse()
 
-func _first_visible_button(root_node: Node, prefer_words: PackedStringArray = PackedStringArray(), prefer_meta := "") -> Button:
-	if root_node == null or not is_instance_valid(root_node):
-		return null
-	var fallback: Button = null
+func _visible_buttons(root_node: Node) -> Array[Button]:
+	var out: Array[Button] = []
+	if root_node == null or not is_instance_valid(root_node): return out
 	for child in root_node.find_children("*", "Button", true, false):
 		var btn := child as Button
-		if btn == null or btn.is_queued_for_deletion() or not btn.is_visible_in_tree() or btn.disabled:
+		if btn != null and not btn.is_queued_for_deletion() and btn.is_visible_in_tree() and not btn.disabled and btn.get_global_rect().has_area():
+			out.append(btn)
+	return out
+
+func _visible_meta_control(root_node: Node, key: String, val: Variant = null) -> Control:
+	if root_node == null or not is_instance_valid(root_node): return null
+	for child in root_node.find_children("*", "Control", true, false):
+		var ctrl := child as Control
+		if ctrl == null or ctrl.is_queued_for_deletion() or not ctrl.is_visible_in_tree() or not ctrl.get_global_rect().has_area():
 			continue
-		if not btn.get_global_rect().has_area():
+		if (ctrl is BaseButton and (ctrl as BaseButton).disabled) or ("disabled" in ctrl and bool(ctrl.get("disabled"))):
 			continue
-		if prefer_meta != "" and btn.has_meta(prefer_meta):
-			return btn
-		if not prefer_words.is_empty():
-			var lower := btn.text.to_lower()
-			for w in prefer_words:
-				if lower.contains(w):
-					return btn
-		if fallback == null:
-			fallback = btn
-	return fallback
+		if ctrl.has_meta(key) and (val == null or ctrl.get_meta(key, null) == val):
+			return ctrl
+	return null
+
+func _button_by_meta(buttons: Array[Button], key: String, val: Variant = null) -> Button:
+	for btn in buttons:
+		if btn.has_meta(key) and (val == null or btn.get_meta(key, null) == val): return btn
+	return null
 
 func _pulse_target(id: String) -> Control:
 	var host := get_parent()
-	if host == null or not is_instance_valid(host):
-		return null
+	if host == null or not is_instance_valid(host): return null
 	var page_box: Node = host.get("page_box") if "page_box" in host else null
 	var modal_box: Node = host.get("modal_box") if "modal_box" in host else null
 	match id:
@@ -241,17 +245,27 @@ func _pulse_target(id: String) -> Control:
 				var jump := page_box.find_child("JumpAction", true, false) as Button
 				if jump != null and not jump.is_queued_for_deletion() and jump.is_visible_in_tree() and not jump.disabled and jump.get_global_rect().has_area():
 					return jump
-				var routes := page_box.find_child("RouteBlock", true, false)
-				var route_btn := _first_visible_button(routes)
-				if route_btn != null:
-					return route_btn
+				var route_btns := _visible_buttons(page_box.find_child("RouteBlock", true, false))
+				if not route_btns.is_empty(): return route_btns[0]
 		"c_reward":
-			var finish := _first_visible_button(modal_box, PackedStringArray(), "finish")
-			if finish != null:
-				return finish
-			return _first_visible_button(modal_box, PackedStringArray(), "press_act")
+			for meta_key in ["commit", "finish", "salvage_pick", "wreck", "press_act"]:
+				var hit := _visible_meta_control(modal_box, meta_key)
+				if hit != null: return hit
+			if modal_box != null and is_instance_valid(modal_box):
+				for btn_name in ["ChangeSalvage", "PreviewRefit"]:
+					var sb := modal_box.find_child(btn_name, true, false) as Button
+					if sb != null and not sb.is_queued_for_deletion() and sb.is_visible_in_tree() and not sb.disabled and sb.get_global_rect().has_area():
+						return sb
 		"c_shipyard":
-			return _first_visible_button(page_box, PackedStringArray(["repair", "regrow", "refit", "broker", "leave"]))
+			var btns := _visible_buttons(page_box)
+			for act in ["repairAll", "repair", "upgradeMk", "fitMod", "buyMod", "buyHull", "yardFleet", "leaveYard"]:
+				var hit := _button_by_meta(btns, "press_act", act)
+				if hit != null: return hit
+			for word in ["repair", "regrow", "refit", "leave"]:
+				for btn in btns:
+					if not btn.has_meta("yard_tab") and btn.text.to_lower().contains(word): return btn
+			for btn in btns:
+				if not btn.has_meta("yard_tab") and btn.get_meta("press_act", "") != "sellShip": return btn
 	return null
 
 func _hide_pulse() -> void:

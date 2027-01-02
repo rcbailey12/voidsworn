@@ -240,6 +240,7 @@ var tip_pulse_id := ""
 var tip_pulse_strength := 0.0
 var _tip_pulse_quant := -1
 var _tip_pulse_hexes: Array[String] = []
+var _tip_pulse_rect := Rect2()
 var _tip_pulse_panel: Panel
 var _tip_pulse_box: StyleBoxFlat
 var bot := false:
@@ -8165,13 +8166,14 @@ func _overlay() -> void:
 		board.set_outline(out if reach_map.size() > 0 else {})
 		plate_odds = {}
 		_tip_pulse_hexes.clear()
+		var blast_keys := _blast_key_set(marked)
 		var tgt_pulse_fill := _tip_target_fill_color()
 		for tid in _red_ring_targets():
 			var e: Dictionary = VU[tid]
 			for h in e.get("foot", [e]):   # R497: both hexes of a two-hex target
 				var ek: String = board.key(int(h["q"]), int(h["r"]))
 				rings[ek] = TARGET_RING
-				if tgt_pulse_fill.a > 0.0 and not fills.has(ek):
+				if tgt_pulse_fill.a > 0.0 and not fills.has(ek) and not blast_keys.has(ek):
 					fills[ek] = tgt_pulse_fill
 					_tip_pulse_hexes.append(ek)
 		_plan_odds()
@@ -13780,7 +13782,7 @@ func _process(dt: float) -> void:
 		_step_battle_framing()
 	_live_cpu_end(ui_us, "battle.marks_and_plates")
 	_float_step(dt)
-	_step_tip_hesitation(dt)
+	_step_tip_hesitation(_tip_real_dt(dt))
 
 
 func _step_battle_post_fx(dt: float, rendering_method: Callable = RenderingServer.get_current_rendering_method) -> void:
@@ -15143,8 +15145,16 @@ func _tip_completed(e: Dictionary) -> void:
 	if kind in ["ram"]: _tip_retire("close", kind)
 
 
+static func _tip_real_dt(dt: float) -> float:
+	return clampf(dt / maxf(Engine.time_scale, 0.001), 0.0, 0.1)
+
+
+func _tip_hesitation_on() -> bool:
+	return tip_hesitation_delay > 0.0 and (tip_hesitation_active or (DisplayServer.get_name() != "headless" and is_inside_tree() and is_processing()))
+
+
 func _tip_needs_hesitation(id: String) -> bool:
-	return id in TIP_HESITATION_IDS and tip_hesitation_delay > 0.0 and (tip_hesitation_active or (is_inside_tree() and is_processing()))
+	return id in TIP_HESITATION_IDS and _tip_hesitation_on()
 
 
 func _tip_reach_color() -> Color:
@@ -15161,28 +15171,43 @@ func _tip_target_fill_color() -> Color:
 	return Color(TARGET_RING.r, TARGET_RING.g, TARGET_RING.b, 0.24 * tip_pulse_strength)
 
 
+func _blast_key_set(marked: Array) -> Dictionary:
+	var out := {}
+	if board == null or not is_instance_valid(board): return out
+	for h in marked:
+		out[board.key(int(h.x), int(h.y))] = true
+	return out
+
+
+func _locked_blast_keys() -> Dictionary:
+	var shot := _locked_blast()
+	return _blast_key_set(_blast_hexes(int(shot.center.q), int(shot.center.r))) if not shot.is_empty() else {}
+
+
 func _tip_fired_button_rect() -> Rect2:
-	if not is_instance_valid(hud) or not (hud is HUD) or not is_instance_valid(hud.ledger):
+	if not is_instance_valid(hud) or not (hud is HUD) or not is_instance_valid(hud.ledger) or not is_instance_valid(hud.root):
 		return Rect2()
 	var L = hud.ledger
 	if not L.is_visible_in_tree() or L.modulate.a < 0.5:
 		return Rect2()
-	var xform: Transform2D = L.get_global_transform_with_canvas()
+	var xform: Transform2D = hud.root.get_global_transform_with_canvas().affine_inverse() * L.get_global_transform_with_canvas()
 	for want_act in ["end", "next"]:
 		for h in L.hits:
 			if str(h.get("act", "")) == want_act and h.get("r") is Rect2:
 				var r: Rect2 = h["r"]
 				if r.has_area():
-					return Rect2(xform * r.position, r.size)
+					return xform * r
 	return Rect2()
 
 
 func _hide_tip_pulse_panel() -> void:
+	_tip_pulse_rect = Rect2()
 	if is_instance_valid(_tip_pulse_panel):
 		_tip_pulse_panel.visible = false
 
 
 func _free_tip_pulse_panel() -> void:
+	_tip_pulse_rect = Rect2()
 	if is_instance_valid(_tip_pulse_panel):
 		_tip_pulse_panel.queue_free()
 	_tip_pulse_panel = null
@@ -15214,6 +15239,7 @@ func _update_tip_pulse_panel() -> void:
 	_tip_pulse_box.set_border_width_all(border_w)
 	_tip_pulse_box.border_color = Color(1.0, 0.541, 0.227, 0.78 * tip_pulse_strength)
 	var padded := r.grow(2.0)
+	_tip_pulse_rect = r
 	_tip_pulse_panel.position = padded.position.round()
 	_tip_pulse_panel.size = padded.size.round()
 	_tip_pulse_panel.visible = true
@@ -15223,16 +15249,20 @@ func _apply_tip_board_pulse() -> void:
 	if quitting or board == null or not is_instance_valid(board) or board.fills == null or _cinematic_mode:
 		_tip_pulse_hexes.clear()
 		return
+	var blast_keys := _locked_blast_keys()
+	var blast_fill: Color = Board.LS.ROLE["blast_fill"]
+	var blast_ring: Color = Board.LS.ROLE["blast"]
 	var changed := false
 	if tip_pulse_id != "target" or tip_pulse_strength <= 0.0:
 		for ek in _tip_pulse_hexes:
-			if board.overlay.has(ek):
+			if not blast_keys.has(ek) and board.overlay.has(ek) and not (board.overlay[ek] as Color).is_equal_approx(blast_fill):
 				board.overlay.erase(ek)
 				changed = true
 		_tip_pulse_hexes.clear()
 	if not threat_on and not reach_map.is_empty():
 		var want_reach := _tip_reach_color()
 		for k in reach_map:
+			if blast_keys.has(k): continue
 			if int(board.style_over.get(k, 0)) == 1 and board.overlay.has(k):
 				if not (board.overlay[k] as Color).is_equal_approx(want_reach):
 					board.overlay[k] = want_reach
@@ -15241,18 +15271,18 @@ func _apply_tip_board_pulse() -> void:
 		var want_tgt := _tip_target_fill_color()
 		var next_hexes: Array[String] = []
 		for tid in _red_ring_targets():
-			if not VU.has(tid):
-				continue
+			if not VU.has(tid): continue
 			var e: Dictionary = VU[tid]
 			for h in e.get("foot", [e]):
 				var ek: String = board.key(int(h["q"]), int(h["r"]))
-				if board.overlay.has(ek) and ek not in _tip_pulse_hexes:
-					continue
+				if blast_keys.has(ek): continue
+				if board.ring_over.has(ek) and (board.ring_over[ek] as Color).is_equal_approx(blast_ring): continue
+				if board.overlay.has(ek) and ((board.overlay[ek] as Color).is_equal_approx(blast_fill) or ek not in _tip_pulse_hexes): continue
 				board.overlay[ek] = want_tgt
 				next_hexes.append(ek)
 				changed = true
 		for old_ek in _tip_pulse_hexes:
-			if old_ek not in next_hexes and board.overlay.has(old_ek):
+			if old_ek not in next_hexes and not blast_keys.has(old_ek) and board.overlay.has(old_ek) and not (board.overlay[old_ek] as Color).is_equal_approx(blast_fill):
 				board.overlay.erase(old_ek)
 				changed = true
 		_tip_pulse_hexes = next_hexes
@@ -15309,14 +15339,17 @@ func _step_tip_hesitation(dt: float) -> void:
 		var elapsed := tip_hesitation_t - tip_hesitation_pulse_at
 		tip_pulse_strength = TIP_PULSE_CALM if (reduce_motion or reduce_flashing) else (0.25 + 0.75 * (0.5 - 0.5 * cos(elapsed * TAU * TIP_PULSE_HZ)))
 		var q := int(round(tip_pulse_strength * 20.0))
-		if prev_id != tip_pulse_id or q != _tip_pulse_quant:
-			_tip_pulse_quant = q
-			if tip_pulse_id == "fired":
+		if tip_pulse_id == "fired":
+			if prev_id != tip_pulse_id or q != _tip_pulse_quant:
+				_tip_pulse_quant = q
 				_apply_tip_board_pulse()
 				_update_tip_pulse_panel()
-			else:
-				_hide_tip_pulse_panel()
-				_apply_tip_board_pulse()
+			elif not is_instance_valid(_tip_pulse_panel) or not _tip_pulse_panel.visible or _tip_fired_button_rect() != _tip_pulse_rect:
+				_update_tip_pulse_panel()
+		elif prev_id != tip_pulse_id or q != _tip_pulse_quant:
+			_tip_pulse_quant = q
+			_hide_tip_pulse_panel()
+			_apply_tip_board_pulse()
 	else:
 		_tip_reset_pulse(true)
 
@@ -15345,7 +15378,7 @@ func _tutorial() -> void:
 		"objective": battle_n >= 2 and V.get("obj") != null and str(V["obj"].get("type", "rout")) not in ["rout", "ambush"],
 		"flagship": boss_fight}
 	var cards := [TIP_FLAGSHIP] + TIPS
-	var hesitate_mode := tip_hesitation_delay > 0.0 and (tip_hesitation_active or (is_inside_tree() and is_processing()))
+	var hesitate_mode := _tip_hesitation_on()
 	# Hazard and rule cards take priority immediately over a self-evident tip that is only waiting on hesitation.
 	if hesitate_mode and tip_pending in TIP_HESITATION_IDS and tip_hesitation_t < tip_hesitation_delay:
 		for t in cards:
@@ -15376,6 +15409,9 @@ func _tutorial() -> void:
 			_tip_clear_hesitation()
 		return
 	if _tip_needs_hesitation(tip_pending):
+		if tip_card_old and tip_current != "":
+			_tip_dismiss("next_card")
+			tip_card_old = false
 		if _tip_hesitation_id != tip_pending or _tip_hesitation_slot != tip_slot:
 			_tip_clear_hesitation()
 			_tip_hesitation_id = tip_pending
