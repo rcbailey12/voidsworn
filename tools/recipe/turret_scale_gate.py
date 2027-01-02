@@ -52,6 +52,26 @@ CRAFT_FIXED_WEAPONS = frozenset({'bombs', 'sporeb'})
 TWO_HEX_FALLBACK = frozenset({
     'Dreadnought', 'Super-dreadnought', 'Battle-barge', 'Bio-titan', 'Ark', 'Tomb-ark',
 })
+# Legacy A4 craft and objective codes from godot/render/hull_table.gd AI_HULLS.
+CRAFT_CODE_TO_GAME = {
+    'S1_51': 'fighter',
+    'S2_23': 'bomber',
+    'B23_51': 'spore',
+}
+OBJECTIVE_CODE_TO_GAME = {
+    'O2_37': 'obj_transport',
+    'O3_11': 'obj_beacon',
+}
+# Explicitly recognized zero-weapon station/beacon/transport props (never unknown ship codes).
+ZERO_WEAPON_EXEMPT_CODES = frozenset({
+    'O1_37', 'O2_37', 'O3_11', 'station_T2', 'station_outpost',
+})
+KNOWN_HULL_CLASSES = frozenset({
+    'Corvette', 'Frigate', 'Destroyer', 'Cruiser', 'Carrier', 'Battleship',
+    'Dreadnought', 'Super-dreadnought', 'Battle-barge', 'Bio-titan', 'Ark', 'Tomb-ark',
+    'Squadron',
+})
+EXEMPT_NON_COMBAT_CLASSES = frozenset({'station', 'transport', 'beacon'})
 
 # Physical Godot board-world turret envelopes (L_min, L_max, W_min, W_max, H_min, H_max)
 # measured in pivot-local coordinates (L along -Z barrel, W along +X trunnion, H along +Y normal).
@@ -82,6 +102,7 @@ FORBIDDEN_BEAM_PCT_PAT = re.compile(
 )
 _ISO_DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 _CODE_TO_GAME_CACHE = None
+_SHEET_TO_GAME_CODE_CACHE = None
 
 
 def wrap_deg(angle_deg):
@@ -111,6 +132,8 @@ def classify_weapon_envelope(faction, cls, weapon, *, skin_flank=False):
     """Select the physical Godot board-world weapon-class envelope key for (faction, cls, weapon)."""
     if skin_flank:
         return 'CHORUS_FLANK_SAC'
+    if cls not in KNOWN_HULL_CLASSES:
+        raise ValueError(f'unknown or unresolved hull class {cls!r} for weapon {weapon!r}')
     if cls == 'Squadron':
         return 'SQUADRON_GUNS'
     fac = norm_faction(faction)
@@ -153,7 +176,7 @@ def classify_weapon_envelope(faction, cls, weapon, *, skin_flank=False):
         if fac == 'chorus':
             return 'ESCORT_ORGANIC'
         return 'LIGHT_ESCORT'
-    return 'MED_CRUISER_BATTERY'
+    raise ValueError(f'unhandled hull class {cls!r} for weapon {weapon!r}')
 
 
 def envelope_for(faction, cls, weapon, *, skin_flank=False):
@@ -345,7 +368,11 @@ def _code_to_game_map():
             gs = doc.get('game_ship')
             if gc and gs:
                 mapping[str(gc)] = str(gs)
-    # Also map hull_table AI_HULLS and tables.json variant keys (where game_code == game_ship).
+    # Also map hull_table AI_HULLS craft/objectives and tables.json variant keys (where game_code == game_ship).
+    for k, v in CRAFT_CODE_TO_GAME.items():
+        mapping.setdefault(k, v)
+    for k, v in OBJECTIVE_CODE_TO_GAME.items():
+        mapping.setdefault(k, v)
     try:
         tables = json.loads((REPO / 'godot' / 'rules' / 'data' / 'tables.json').read_text(encoding='utf-8'))
         hulls = tables.get('tables', {}).get('HULLS', {})
@@ -355,6 +382,37 @@ def _code_to_game_map():
         pass
     _CODE_TO_GAME_CACHE = mapping
     return mapping
+
+
+def _sheet_to_game_code_map():
+    global _SHEET_TO_GAME_CODE_CACHE
+    if _SHEET_TO_GAME_CODE_CACHE is not None:
+        return _SHEET_TO_GAME_CODE_CACHE
+    mapping = {}
+    if SHIPS_DIR.is_dir():
+        for path in sorted(SHIPS_DIR.glob('*.json')):
+            if path.name.startswith('_'):
+                continue
+            try:
+                doc = json.loads(path.read_text(encoding='utf-8-sig'))
+            except (OSError, ValueError):
+                continue
+            gc = doc.get('game_code')
+            sh = doc.get('ship')
+            if sh and gc:
+                mapping[str(sh)] = str(gc)
+            if gc:
+                mapping.setdefault(str(gc), str(gc))
+    _SHEET_TO_GAME_CODE_CACHE = mapping
+    return mapping
+
+
+def sheet_to_game_code(code):
+    """Map a build-sheet code (e.g. chorus_C12, corsair_A16) to its exported game_code (B19_11, C19_51)."""
+    raw = str(code or '').strip()
+    if not raw:
+        return ''
+    return _sheet_to_game_code_map().get(raw, raw)
 
 
 def resolve_ship_meta(code, *, g=None, ship_json=None, game_ship=None, cls=None, fac=None, entry=None, manifest=None):
@@ -391,6 +449,11 @@ def resolve_ship_meta(code, *, g=None, ship_json=None, game_ship=None, cls=None,
 
     cls = cls or meta_entry.get('cls') or ''
     fac = fac or meta_entry.get('faction') or ''
+    if code in ZERO_WEAPON_EXEMPT_CODES and (not game_ship or game_ship in gamedata.OBJECTIVES):
+        if weapons is None:
+            weapons = []
+        if not cls:
+            cls = 'transport' if code == 'O2_37' else ('beacon' if code == 'O3_11' else 'station')
     if cls and 'cls' not in meta_entry:
         meta_entry['cls'] = cls
     if fac and 'faction' not in meta_entry:
@@ -713,6 +776,44 @@ def audit_glb(glb_path, *, ship_json=None, game_ship=None, code=None, cls=None, 
     if waivers is None:
         waivers = load_waivers()
 
+    # Fail closed if the ship's rules weapons list or hull class cannot be resolved.
+    # Only explicitly recognized zero-weapon station/beacon/transport props bypass HULLS weapons.
+    is_zero_weapon_exempt = (
+        code in ZERO_WEAPON_EXEMPT_CODES
+        and (not game_ship or game_ship in gamedata.OBJECTIVES)
+    )
+    cls_norm = str(cls or '').strip()
+    cls_valid = (
+        cls_norm in KNOWN_HULL_CLASSES
+        or (is_zero_weapon_exempt and cls_norm.lower() in EXEMPT_NON_COMBAT_CLASSES)
+    )
+    resolution_failures = []
+    if weapons is None:
+        resolution_failures.append(
+            f'R0_UNRESOLVED_SHIP {code}: cannot resolve Godot tables.json weapons list '
+            f'(game_ship={game_ship!r}); refusing to pass unmapped ship'
+        )
+    if not cls_valid:
+        resolution_failures.append(
+            f'R0_UNRESOLVED_SHIP {code}: cannot resolve known hull class '
+            f'(cls={cls_norm!r}, game_ship={game_ship!r}); refusing to guess envelope'
+        )
+    if resolution_failures:
+        return dict(
+            code=code,
+            game_ship=game_ship,
+            cls=cls,
+            faction=fac,
+            ok=False,
+            scale=None,
+            used_weapon_fit_bounds=False,
+            turrets=[],
+            fixed_organs=[],
+            waivers_applied=[],
+            notes=[],
+            failures=resolution_failures,
+        )
+
     measured = measure_turrets(
         g, blob, code=code, cls=cls, fac=fac, entry=eff_entry, weapons=weapons, game_ship=game_ship,
     )
@@ -742,6 +843,8 @@ def audit_glb(glb_path, *, ship_json=None, game_ship=None, code=None, cls=None, 
             for t in turrets:
                 if t['slot'] not in allowed_turning:
                     failures.append(f'R1_SLOT_PARITY {t["node"]}: unexpected turret on slot {t["slot"]} with 0 T-slots')
+            for f in fixed_organs:
+                failures.append(f'R1_SLOT_PARITY {f["socket"]}: unexpected fixed T organ on slot {f["slot"]} with 0 T-slots')
 
     # R3 (pivot frame) & R4 (board-world envelope) on every turret node.
     for t in turrets:
@@ -768,21 +871,24 @@ def audit_glb(glb_path, *, ship_json=None, game_ship=None, code=None, cls=None, 
                         f'limit +-{AFT_REST_YAW_MAX_DEG:.0f} deg)'
                     )
 
-        env_name, env_fails, wnote = check_board_envelope(
-            (t['loc_L'], t['loc_W'], t['loc_H']),
-            fac, cls, t['weapon'],
-            code=code, socket=t['socket'], slot=t['slot'],
-            skin_flank=t['skin_flank'], waivers=waivers, as_of=as_of,
-        )
-        t['envelope'] = env_name
-        failures.extend(env_fails)
-        if wnote:
-            waivers_applied.append(wnote)
+        if cls_norm in KNOWN_HULL_CLASSES or t['skin_flank']:
+            env_name, env_fails, wnote = check_board_envelope(
+                (t['loc_L'], t['loc_W'], t['loc_H']),
+                fac, cls, t['weapon'],
+                code=code, socket=t['socket'], slot=t['slot'],
+                skin_flank=t['skin_flank'], waivers=waivers, as_of=as_of,
+            )
+            t['envelope'] = env_name
+            failures.extend(env_fails)
+            if wnote:
+                waivers_applied.append(wnote)
 
     # Fixed T-slot organs: exempt from pivot frame checks (R3), still sized (R4) and visibility-checked (R2).
     for org in fixed_organs:
         if cls == 'Squadron' and org['weapon'] in CRAFT_FIXED_WEAPONS:
             notes.append(f'fixed craft weapon {org["socket"]} ({org["weapon"]} T): craft turns onto target')
+            continue
+        if cls_norm not in KNOWN_HULL_CLASSES:
             continue
         env_name, (lmin, lmax, wmin, wmax, hmin, hmax) = envelope_for(fac, cls, org['weapon'])
         org['envelope'] = env_name
@@ -970,8 +1076,19 @@ def main(argv=None):
             return 2
 
     paths = []
+    fleet_errors = []
+    rc = 0
     if args.fleet:
-        paths = sorted(p for p in args.root.glob('*/*.glb') if p.stem == p.parent.name)
+        if not args.root.is_dir():
+            fleet_errors.append(f'--fleet --root does not exist or is not a directory: {args.root}')
+            rc = max(rc, 1)
+        else:
+            fleet_paths = sorted(p for p in args.root.glob('*/*.glb') if p.stem == p.parent.name)
+            if not fleet_paths:
+                fleet_errors.append(f'--fleet found 0 matching CODE/CODE.glb ships under {args.root}')
+                rc = max(rc, 1)
+            else:
+                paths.extend(fleet_paths)
     for item in args.ships:
         p = Path(item)
         if p.is_dir():
@@ -981,7 +1098,6 @@ def main(argv=None):
         paths.append(p)
 
     reports = []
-    rc = 0
     for p in paths:
         try:
             rep = audit_glb(
@@ -1022,6 +1138,8 @@ def main(argv=None):
             print(f'  WAIVED: {wnote}', file=sys.stderr)
         for fail in rep['failures']:
             print(f'  FAIL: {fail}', file=sys.stderr)
+    for err in fleet_errors:
+        print(f'FAIL: {err}', file=sys.stderr)
     for v in beam_violations:
         print(f'  FAIL: {v}', file=sys.stderr)
 
@@ -1031,6 +1149,8 @@ def main(argv=None):
             ships=reports,
             beam_pct_violations=beam_violations,
         )
+        if fleet_errors:
+            out['errors'] = fleet_errors
         print(json.dumps(out, indent=2, allow_nan=False))
     return rc
 

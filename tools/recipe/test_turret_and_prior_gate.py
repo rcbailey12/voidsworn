@@ -516,6 +516,59 @@ class TestWeaponMatchSingleMount(unittest.TestCase):
         probs = WM.check(ship)
         self.assertTrue(any(p.startswith('SIZE ') for p in probs), probs)
 
+    def test_sheet_code_maps_to_game_code_for_waivers(self):
+        # Sheet code chorus_C12 -> game_code B19_11 (ventral waiver on slot 1 tendril T1).
+        self.assertEqual(TSG.sheet_to_game_code('chorus_C12'), 'B19_11')
+        self.assertEqual(TSG.sheet_to_game_code('corsair_A16'), 'C19_51')
+        self.assertEqual(TSG.sheet_to_game_code('corsair_KF1'), 'corsair_KF1')
+        lo, hi = WM.ARCS['T']
+        m_fwd = dict(
+            id='B1', weapon='bioplasma', letter='F', type='throat', mount='fixed', barrels=1, size=0.4,
+            muzzles=[dict(pos=(1.0, 0.0, 0.0), aim=(1.0, 0.0, 0.0), radius=0.05, d_part=0.0, d_turn=None)],
+            turret=None,
+        )
+        m_ven = dict(
+            id='T1', weapon='tendril', letter='T', type='tendril', mount='turret', barrels=1, size=0.3,
+            board_dims=(0.59, 0.63, 0.23), normal=(0.0, 0.0, -1.0), rest_yaw=0.0,
+            muzzles=[dict(pos=(0.0, 0.0, -0.5), aim=(1.0, 0.0, 0.0), radius=0.03, d_part=0.0, d_turn=0.0)],
+            turret=dict(arc_lo=lo, arc_hi=hi, letter='T', under=True),
+        )
+        ship_b19 = dict(
+            code='chorus_C12', faction='chorus', cls='Frigate', sheet_len=6.5,
+            weapons=[('bioplasma', 'F'), ('tendril', 'T')],
+            stats={'bioplasma': gamedata.weapon_stats('bioplasma'), 'tendril': gamedata.weapon_stats('tendril')},
+            parts=[dict(id='B1', kind='organ', type='throat'), dict(id='T1', kind='gun', type='tendril')],
+            mounts=[m_fwd, m_ven],
+        )
+        self.assertEqual(WM.check(ship_b19), [])
+        # Growing past waived max_H (0.25) still fails via sheet code!
+        ship_b19_big = copy.deepcopy(ship_b19)
+        ship_b19_big['mounts'][1]['board_dims'] = (0.59, 0.63, 0.45)
+        probs = WM.check(ship_b19_big)
+        self.assertTrue(any(p.startswith('VISIBILITY ') and 'exceeded baseline' in p for p in probs), probs)
+
+        # Sheet code corsair_A16 -> game_code C19_51 (envelope waiver on scatter P1).
+        lo_p, hi_p = WM.ARCS['P']
+        m_p1 = dict(
+            id='P1', weapon='scatter', letter='P', type='gun', mount='turret', barrels=2, size=1.0,
+            board_dims=(4.70, 2.10, 0.98), normal=(0.0, 0.0, 1.0), rest_yaw=90.0,
+            muzzles=[dict(pos=(0.0, 0.5, 0.5), aim=(0.0, 1.0, 0.0), radius=0.03, d_part=0.0, d_turn=0.0),
+                     dict(pos=(0.1, 0.5, 0.5), aim=(0.0, 1.0, 0.0), radius=0.03, d_part=0.0, d_turn=0.0)],
+            turret=dict(arc_lo=lo_p, arc_hi=hi_p, letter='P', under=True),
+        )
+        ship_c19 = dict(
+            code='corsair_A16', faction='hullbreakers', cls='Battle-barge', sheet_len=26.0,
+            weapons=[('scatter', 'P')],
+            stats={'scatter': gamedata.weapon_stats('scatter')},
+            parts=[dict(id='P1', kind='gun', type='gun')],
+            mounts=[m_p1],
+        )
+        self.assertEqual(WM.check(ship_c19), [])
+        ship_c19_big = copy.deepcopy(ship_c19)
+        ship_c19_big['mounts'][0]['board_dims'] = (5.10, 2.10, 0.98)
+        probs_c19 = WM.check(ship_c19_big)
+        self.assertTrue(any(p.startswith('SIZE ') and 'waived max 4.820u' in p for p in probs_c19), probs_c19)
+
 
 class TestTurretScaleGate(unittest.TestCase):
     def test_canted_turret_uses_pivot_local_axes_and_retains_scale(self):
@@ -884,6 +937,83 @@ class TestTurretScaleGate(unittest.TestCase):
                 capture_output=True, text=True,
             )
             self.assertEqual(res.returncode, 1)
+
+    def test_fleet_nonexistent_and_empty_root_fail_closed_rc1(self):
+        with tempfile.TemporaryDirectory(prefix='tsg-fleet-') as tmp:
+            missing_root = Path(tmp) / 'does_not_exist'
+            res_missing = subprocess.run(
+                [sys.executable, str(HERE / 'turret_scale_gate.py'), '--fleet', '--root', str(missing_root), '--json'],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res_missing.returncode, 1, res_missing.stdout + res_missing.stderr)
+            self.assertIn('does not exist', res_missing.stderr)
+            payload_m = json.loads(res_missing.stdout)
+            self.assertFalse(payload_m['ok'])
+
+            empty_root = Path(tmp) / 'empty_ships'
+            empty_root.mkdir()
+            # Stray non-matching GLB should not satisfy CODE/CODE.glb fleet discovery.
+            (empty_root / 'stray.glb').write_bytes(b'')
+            res_empty = subprocess.run(
+                [sys.executable, str(HERE / 'turret_scale_gate.py'), '--fleet', '--root', str(empty_root), '--json'],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res_empty.returncode, 1, res_empty.stdout + res_empty.stderr)
+            self.assertIn('found 0 matching', res_empty.stderr)
+            payload_e = json.loads(res_empty.stdout)
+            self.assertFalse(payload_e['ok'])
+
+    def test_unresolved_ship_fails_closed_and_recognized_zero_weapon_props_pass(self):
+        # classify_weapon_envelope must refuse unknown/empty cls instead of silently defaulting.
+        with self.assertRaises(ValueError):
+            TSG.classify_weapon_envelope('sunward', '', 'battery')
+        with self.assertRaises(ValueError):
+            TSG.classify_weapon_envelope('sunward', 'UnknownClass', 'battery')
+
+        with tempfile.TemporaryDirectory(prefix='tsg-unres-') as tmp:
+            # 1. Unknown ZZZ.glb with no valid tables.json ship fails closed in audit_glb and CLI (RC=1).
+            p_zzz = Path(tmp) / 'ZZZ.glb'
+            _build_synthetic_turret_glb(p_zzz, code='ZZZ', game_ship=None)
+            rep = TSG.audit_glb(p_zzz)
+            self.assertFalse(rep['ok'])
+            self.assertTrue(any('R0_UNRESOLVED_SHIP' in f for f in rep['failures']), rep['failures'])
+
+            res = subprocess.run(
+                [sys.executable, str(HERE / 'turret_scale_gate.py'), str(p_zzz)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn('R0_UNRESOLVED_SHIP', res.stderr)
+
+            # Even with --cls Cruiser, unmapped ZZZ still lacks tables.json weapons and fails closed.
+            rep_cls_only = TSG.audit_glb(p_zzz, cls='Cruiser', fac='sunward')
+            self.assertFalse(rep_cls_only['ok'])
+            self.assertTrue(any('R0_UNRESOLVED_SHIP' in f and 'weapons' in f for f in rep_cls_only['failures']), rep_cls_only['failures'])
+
+            # 2. Unknown game_ship='bogus_ship' also fails closed.
+            p_bogus = Path(tmp) / 'ZZZ_bogus.glb'
+            _build_synthetic_turret_glb(p_bogus, code='ZZZ_bogus', game_ship='bogus_ship')
+            rep_b = TSG.audit_glb(p_bogus)
+            self.assertFalse(rep_b['ok'])
+            self.assertTrue(any('R0_UNRESOLVED_SHIP' in f for f in rep_b['failures']), rep_b['failures'])
+
+            # 3. Explicitly recognized zero-weapon station/beacon/transport props pass cleanly with 0 turrets.
+            for exempt_code in ('O1_37', 'O2_37', 'O3_11'):
+                p_ex = Path(tmp) / f'{exempt_code}.glb'
+                _build_synthetic_turret_glb(p_ex, code=exempt_code, game_ship=None)
+                rep_ex = TSG.audit_glb(p_ex)
+                self.assertTrue(rep_ex['ok'], (exempt_code, rep_ex['failures']))
+
+            # 4. A stray turret on an exempt zero-weapon station still fails R1 slot parity.
+            p_o1_tur = Path(tmp) / 'O1_37_stray.glb'
+            _build_synthetic_turret_glb(
+                p_o1_tur, code='O1_37', game_ship=None,
+                turrets=[dict(socket='T1', slot=0, weapon='flak', arc='T', rest_yaw=0.0,
+                              local_LWH=(0.05, 0.04, 0.02))],
+            )
+            rep_o1_tur = TSG.audit_glb(p_o1_tur, code='O1_37')
+            self.assertFalse(rep_o1_tur['ok'])
+            self.assertTrue(any('R1_SLOT_PARITY' in f for f in rep_o1_tur['failures']), rep_o1_tur['failures'])
 
 
 class TestCheckExportPriorGlb(unittest.TestCase):

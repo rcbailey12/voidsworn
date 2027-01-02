@@ -125,17 +125,17 @@ def _load_scale_gate():
     return _bs, _tsg
 
 
-def _mount_board_dims(m, ship, bs):
+def _mount_board_dims(m, ship, bs, *, code=''):
     """Return physical Godot board-world (L, W, H) or scalar board width for one mount, or None if unavailable."""
     bdims = m.get('board_dims')
     if isinstance(bdims, (list, tuple)) and len(bdims) == 3:
         return tuple(float(v) for v in bdims)
     sheet_len = ship.get('sheet_len') or ship.get('length_world')
     cls = ship.get('cls') or ''
-    code = ship.get('code') or ''
+    eff_code = code or ship.get('game_code') or ship.get('code') or ''
     dims = m.get('dims')
     if isinstance(dims, (list, tuple)) and len(dims) == 3 and sheet_len:
-        return tuple(bs.sheet_to_board(float(v), float(sheet_len), cls, code=code) for v in dims)
+        return tuple(bs.sheet_to_board(float(v), float(sheet_len), cls, code=eff_code) for v in dims)
     return None
 
 
@@ -164,6 +164,7 @@ def _check_slot_board_scale(s, wk, arc, ms, ship, probs):
     if not has_board_ctx and not has_vis_ctx:
         return
     bs, tsg = _load_scale_gate()
+    waiver_code = str(ship.get('game_code') or tsg.sheet_to_game_code(code))
     waivers = ship.get('waivers')
     if waivers is None:
         waivers = tsg.load_waivers()
@@ -178,11 +179,14 @@ def _check_slot_board_scale(s, wk, arc, ms, ship, probs):
                 continue
             if cls == 'Squadron' and wk in tsg.CRAFT_FIXED_WEAPONS:
                 continue
-            dims = _mount_board_dims(m, ship, bs)
+            if not m.get('skin_flank') and cls not in tsg.KNOWN_HULL_CLASSES:
+                probs.append(f'SIZE slot {s} ({wk} {arc}) {m["id"]}: unresolved hull class {cls!r}')
+                continue
+            dims = _mount_board_dims(m, ship, bs, code=waiver_code)
             if dims is not None:
                 _, env_fails, _ = tsg.check_board_envelope(
                     dims, fac, cls, wk,
-                    code=code, socket=m['id'], slot=s,
+                    code=waiver_code, socket=m['id'], slot=s,
                     skin_flank=bool(m.get('skin_flank')),
                     waivers=waivers, as_of=as_of,
                 )
@@ -190,7 +194,7 @@ def _check_slot_board_scale(s, wk, arc, ms, ship, probs):
                     probs.append(f'SIZE slot {s} ({wk} {arc}) {m["id"]}: {ef}')
             elif cls and sheet_len and float(m.get('size') or 0) > 0:
                 # Fallback when only scalar housing radius `size` is supplied with cls + sheet_len.
-                w_board = bs.sheet_to_board(2.0 * float(m['size']), float(sheet_len), cls, code=code)
+                w_board = bs.sheet_to_board(2.0 * float(m['size']), float(sheet_len), cls, code=waiver_code)
                 env_name, (_, _, wmin, wmax, _, _) = tsg.envelope_for(
                     fac, cls, wk, skin_flank=bool(m.get('skin_flank')),
                 )
@@ -199,7 +203,7 @@ def _check_slot_board_scale(s, wk, arc, ms, ship, probs):
                         f'SIZE slot {s} ({wk} {arc}) {m["id"]}: board width {w_board:.3f}u < {env_name} min {wmin:.2f}u'
                     )
                 elif w_board > wmax:
-                    hit = tsg.find_socket_waiver(waivers, code, 'envelope', m['id'], s, wk, as_of=as_of)
+                    hit = tsg.find_socket_waiver(waivers, waiver_code, 'envelope', m['id'], s, wk, as_of=as_of)
                     if hit is None or w_board > hit['spec']['max_W'] + 1e-6:
                         cap = hit['spec']['max_W'] if hit is not None else wmax
                         probs.append(
@@ -211,13 +215,13 @@ def _check_slot_board_scale(s, wk, arc, ms, ship, probs):
         vis = [(_mount_is_dorsal(m), m) for m in ms]
         if all(v is not None for v, _ in vis) and not any(v for v, _ in vis):
             for _, m in vis:
-                hit = tsg.find_socket_waiver(waivers, code, 'ventral', m['id'], s, wk, as_of=as_of)
+                hit = tsg.find_socket_waiver(waivers, waiver_code, 'ventral', m['id'], s, wk, as_of=as_of)
                 if hit is None:
                     probs.append(
                         f'VISIBILITY slot {s} ({wk} T) {m["id"]}: ventral-only T-slot mount (0 dorsal mounts and no waiver)'
                     )
                 else:
-                    dims = _mount_board_dims(m, ship, bs)
+                    dims = _mount_board_dims(m, ship, bs, code=waiver_code)
                     if dims is not None:
                         spec = hit['spec']
                         over = [
