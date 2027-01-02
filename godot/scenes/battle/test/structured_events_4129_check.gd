@@ -174,14 +174,17 @@ func _check_structured_playback() -> void:
 	_check(acid_floats == 1 and acid_cues == 1,
 		"status dedup: 6 acid status_apply events emit 1 Acid float and 1 cue (floats=%d cues=%d)" % [acid_floats, acid_cues])
 
-	# 10. burning ("Fire on deck") suppresses redundant status_apply ("fire") in the same batch.
+	# 10. burning suppresses redundant status_apply ("fire") in the same batch (compact mode drops "Fire on deck" prose, issue 5392).
 	b._reset_batch_callouts()
 	b.floats.clear()
+	if b.gfx != null:
+		b.gfx.dstate["hit_log"] = []
 	await b._play_event({"t": "burning", "unit": e_id})
 	await b._play_event({"t": "status_apply", "unit": e_id, "kind": "fire", "turns": 2, "value": 6.0})
 	var fire_floats: Array = b.floats.map(func(f): return str(f["lbl"].text))
-	_check(fire_floats.size() == 1 and fire_floats[0] == "Fire on deck",
-		"status dedup: burning suppresses redundant Fire status_apply float (%s)" % str(fire_floats))
+	var fire_cues: int = (b.gfx.dstate.get("hit_log", []) as Array).filter(func(r): return str(r.get("what", "")) == "status_apply").size() if b.gfx != null else 1
+	_check(fire_floats.is_empty() and fire_cues == 1,
+		"status dedup: burning suppresses redundant Fire status_apply float and cue in compact mode (floats=%s cues=%d)" % [str(fire_floats), fire_cues])
 
 	# 11. status_apply after death emits 0 floats on a dead wreck.
 	b._reset_batch_callouts()

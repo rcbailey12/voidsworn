@@ -2927,7 +2927,7 @@ static func float_role(text: String, col: Color, ours: bool) -> StringName:
 	return &"note"
 
 
-static func float_tier(text: String, role: StringName) -> int:
+static func float_tier(text: String, role: StringName, shield_break := false) -> int:
 	if role == &"note":
 		return 0
 	var amount := float_amount(text)
@@ -2936,7 +2936,7 @@ static func float_tier(text: String, role: StringName) -> int:
 	var tier := 2 if amount >= FLOAT_HEAVY else 1 if amount >= FLOAT_SOLID else 0
 	if role == &"gain":
 		return mini(tier, 1)   # a repair never outshouts a hit
-	return maxi(tier, 1) if text.begins_with("Shields down") or text.begins_with("Critical") else tier
+	return maxi(tier, 1) if shield_break or text.begins_with("Shields down") or text.begins_with("Critical") else tier
 
 
 static func float_colour(role: StringName, col: Color) -> Color:
@@ -2950,29 +2950,29 @@ static func float_colour(role: StringName, col: Color) -> Color:
 
 
 # a floating callout over a ship ("-12 shield", "Miss", "Critical"); the battle scene moves and fades it
-func make_float(text: String, col: Color, ours := false) -> Label:
+func make_float(text: String, col: Color, ours := false, shield_break := false) -> Label:
 	var l := _label(text, FLOAT_SIZE[0], S_TEXT, font_semi)
 	_halo(l)
 	floats_root.add_child(l)
-	style_float(l, text, col, ours)
+	style_float(l, text, col, ours, shield_break)
 	return l
 
 
 # A running total grows as its volley lands, so its words, colour and size are set together each time.
-func style_float(l: Label, text: String, col: Color, ours: bool) -> void:
+func style_float(l: Label, text: String, col: Color, ours: bool, shield_break := false) -> void:
 	var role := float_role(text, col, ours)
 	var ink := float_colour(role, col)
-	var style := [role, ink, k]
+	var shield := role == &"shield"
+	var broken := shield and (shield_break or text.begins_with("Shields down"))
+	var style := [role, ink, k, broken]
 	if l.text == text and l.get_meta(&"float_style", []) == style:
 		return
 	l.set_meta(&"float_style", style)
-	var tier := float_tier(text, role)
+	var tier := float_tier(text, role, broken)
 	l.text = text
 	l.add_theme_font_override("font", font_num if float_amount(text) > 0 else font_semi)
 	l.add_theme_font_size_override("font_size", s(FLOAT_SIZE[tier]))
 	l.add_theme_color_override("font_color", ink)
-	var shield := role == &"shield"
-	var broken := shield and text.begins_with("Shields down")
 	var heavy := not shield and (tier == 2 or text.begins_with("Critical"))
 	var plate: StyleBoxFlat
 	if shield:

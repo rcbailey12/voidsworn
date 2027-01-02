@@ -138,6 +138,13 @@ const TIP_NO_SHIELDS := {   # faction -> [title, body]: every hull of theirs has
 	"eclipse": ["Rising hulls", "Your ships have no shields, only hull. A ship marked RISES reassembles the round after it is destroyed."],
 }
 const TIP_SELECT_NO_BRACE := "Click a blue hex to plan your move, Q or E to turn, and Enter or Space to confirm. Moving 2 or more hexes makes you much harder to hit."
+# Issue 5392 (Wave A, Tech #1/#8/#9): self-evident action tips wait for player hesitation while pulsing legal cues first.
+# Hazard and rule tips (flagship, Ram, reinforcements, objective, Command, shields/hull, threat) remain immediate.
+const TIP_HESITATION_IDS := ["select", "target", "fired"]
+const TIP_HESITATION_PULSE_S := 3.0
+const TIP_HESITATION_DELAY_S := 16.0   # 15.0 to 20.0 s hesitation fallback window
+const TIP_PULSE_HZ := 0.5              # slow 2.0 s breath period (under WCAG 2.3.1 3 Hz limit)
+const TIP_PULSE_CALM := 0.45           # steady cue under Reduce Motion or Reduce Flashing
 
 var args := {}
 var api
@@ -223,6 +230,19 @@ var tip_card_old := false    # the turn has passed to another ship since, so the
 var tip_handed := false
 var tip_enemy_done := false
 var tip_shot := false
+var tip_hesitation_delay := TIP_HESITATION_DELAY_S
+var tip_hesitation_pulse_at := TIP_HESITATION_PULSE_S
+var tip_hesitation_active := false # opt-in for headless checks; auto-on when live battle _process runs
+var tip_hesitation_t := 0.0
+var _tip_hesitation_id := ""
+var _tip_hesitation_slot := ""
+var tip_pulse_id := ""
+var tip_pulse_strength := 0.0
+var _tip_pulse_quant := -1
+var _tip_pulse_hexes: Array[String] = []
+var _tip_pulse_rect := Rect2()
+var _tip_pulse_panel: Panel
+var _tip_pulse_box: StyleBoxFlat
 var bot := false:
 	set(v):
 		bot = v
@@ -1142,6 +1162,8 @@ func _begin(a) -> void:
 	tip_handed = false
 	tip_enemy_done = false
 	tip_shot = false
+	_tip_clear_hesitation(false)
+	_free_tip_pulse_panel()
 	hud.hide_tipcard()
 	adaptation_heard = false
 	_ghost_clear()
@@ -3461,6 +3483,7 @@ static var last_exit_id := 0   # which battle the two above belong to (the bench
 
 
 func _exit_tree() -> void:
+	_free_tip_pulse_panel()
 	_close_round_writer()
 	var t_exit := Time.get_ticks_usec()
 	# Unbind retiring painted meshes while they still own their materials.
@@ -6094,12 +6117,13 @@ func _land_hit(t_id, h: Dictionary, k: int, land: Dictionary) -> void:
 # RULEBOOK 9.4); a turning point (Shields down, Critical) still rises.
 func _float_tally(f, id, text: String, col: Color, dy: float, quiet := false):
 	var live: bool = f is Dictionary and is_instance_valid((f as Dictionary)["lbl"]) and not ((f as Dictionary)["lbl"] as Node).is_queued_for_deletion()
+	var shield_break := text.begins_with("Shields down")
 	text = float_words(_ov.float_text_mode, text)
 	if text == "":
 		return f if live else null
 	if live:
 		var lbl: Label = f["lbl"]
-		hud.style_float(lbl, text, col, _side(id) == "player")
+		hud.style_float(lbl, text, col, _side(id) == "player", shield_break)
 		f["end"] = maxf(float(f.get("end", 1.6)), float(f["t"]) + 1.2)
 		if bool(f.get("quiet", false)) and not quiet:
 			f["rise_from"] = f["t"]   # it rises on from where it settled
@@ -6108,6 +6132,8 @@ func _float_tally(f, id, text: String, col: Color, dy: float, quiet := false):
 	_float(id, text, col, dy)
 	if floats.is_empty():
 		return null
+	if shield_break and hud is HUD:
+		hud.style_float(floats[-1]["lbl"], text, col, _side(id) == "player", true)
 	floats[-1]["quiet"] = quiet
 	return floats[-1]
 
@@ -8102,6 +8128,7 @@ func _overlay() -> void:
 	var shot := _locked_blast()
 	var marked := _blast_hexes(int(shot.center.q), int(shot.center.r)) if not shot.is_empty() else []
 	if not _can_act():
+		_tip_pulse_hexes.clear()
 		_clear_overlay()
 		_blast_outline(marked)
 		var fire_rings := {}
@@ -8132,22 +8159,31 @@ func _overlay() -> void:
 	var ability_mode := mode in ["nova", "blink", "ram"] or wing_sel != ""
 	if _usable(u) and not ability_mode:
 		# F1: every reachable hex blue with a lit edge (style 1); issue 3317: no REACH_RING on move hexes so each draws one crisp rim
+		var reach_col := _tip_reach_color()
 		for k in reach_map:
 			if not fills.has(k):
-				fills[k] = REACH_C
+				fills[k] = reach_col
 			styles[k] = 1
 		var out := reach_map.duplicate()
 		for h in u.get("foot", [u]):
 			out[board.key(h.q, h.r)] = true
 		board.set_outline(out if reach_map.size() > 0 else {})
 		plate_odds = {}
+		_tip_pulse_hexes.clear()
+		var blast_keys := _blast_key_set(marked)
+		var tgt_pulse_fill := _tip_target_fill_color()
 		for tid in _red_ring_targets():
 			var e: Dictionary = VU[tid]
 			for h in e.get("foot", [e]):   # R497: both hexes of a two-hex target
-				rings[board.key(int(h["q"]), int(h["r"]))] = TARGET_RING
+				var ek: String = board.key(int(h["q"]), int(h["r"]))
+				rings[ek] = TARGET_RING
+				if tgt_pulse_fill.a > 0.0 and not fills.has(ek) and not blast_keys.has(ek):
+					fills[ek] = tgt_pulse_fill
+					_tip_pulse_hexes.append(ek)
 		_plan_odds()
 		_plan_tactics()
 	else:
+		_tip_pulse_hexes.clear()
 		_reset_tactics()
 		board.set_outline({})
 		plate_odds = {}
@@ -9866,10 +9902,12 @@ func _on_key_event(e: InputEventKey) -> void:
 	if k == KEY_ESCAPE:
 		_cancel_step("esc")
 	elif KeyBindings.is_smart_space(e):
+		_tip_note_player_action()
 		_on_smart_space()
 	else:
 		var act := KeyBindings.match_pressed(e, KeyBindings.BATTLE_ORDER_ACTIONS)
 		if act != &"":
+			_tip_note_player_action()
 			_on_battle_action(act)
 
 
@@ -10657,6 +10695,7 @@ func _on_click() -> void:
 	_clear_rev_buffer()
 	if not _can_act() or not _api_join():
 		return
+	_tip_note_player_action()
 	if hover.x == 99999:
 		# Issue 4212: a click off the board lets go of an armed ability or wing order first, as Esc and the right button do.
 		if mode != "" or wing_sel != "":
@@ -11926,9 +11965,12 @@ func _on_action(name: String, arg) -> void:
 			_pick_skill_target("")
 		return
 	if name == "end":
+		_tip_note_player_action()
 		_clear_rev_buffer()
 		_end_ship("button")
 		return
+	if name not in ["tip_ok", "tip_off", "menu", "menu_close", "opt", "log", "legend", "keys", "help"]:
+		_tip_note_player_action()
 	if name in ["undo", "confirm", "cancel", "close_target", "brace", "ability", "ram", "command", "ask", "role", "stance", "arm", "toggle_weapon", "called", "retreat", "retreat_confirm", "menu", "to_title", "quit"]:
 		_clear_rev_buffer()
 	# With a ship under way, a pick in the fleet list only opens the other ship's sheet. It keeps its place, or the click
@@ -13744,6 +13786,7 @@ func _process(dt: float) -> void:
 		_step_battle_framing()
 	_live_cpu_end(ui_us, "battle.marks_and_plates")
 	_float_step(dt)
+	_step_tip_hesitation(_tip_real_dt(dt))
 
 
 func _step_battle_post_fx(dt: float, rendering_method: Callable = RenderingServer.get_current_rendering_method) -> void:
@@ -14659,12 +14702,24 @@ func _float_step(dt: float) -> void:
 		_quit_report()
 
 
-# Issue 4407: what a callout still says under the player's Floating Combat Text choice, "" for nothing. "compact" keeps the
-# words it is given, "numbers" only the change itself ("Critical −31 hull" is "−31 hull") and "off" draws none. The battle
-# log keeps its own full line for every one of them.
+# Issue 5392 (Wave A, Tech #5): diegetic cues (shield shatter VFX/SFX and hull fire VFX/SFX) already read cleanly,
+# so compact mode drops these redundant prose labels while preserving numeric damage, critical indicators and hit odds.
+const COMPACT_DIEGETIC_PROSE: Array[String] = ["Shields down", "Fire on deck"]
+
+# Issue 4407 + 5392: what a callout still says under the player's Floating Combat Text choice, "" for nothing. "compact"
+# drops redundant diegetic prose ("Shields down", "Fire on deck") while keeping numeric damage, criticals and section losses;
+# "numbers" keeps only the change itself ("Critical -31 hull" is "-31 hull") and "off" draws none. The battle log keeps its
+# own full line for every one of them.
 static func float_words(choice: String, text: String) -> String:
 	if choice == "off":
 		return ""
+	if choice == "compact":
+		var kept := PackedStringArray()
+		for line in text.split("\n"):
+			if line.strip_edges() in COMPACT_DIEGETIC_PROSE:
+				continue
+			kept.append(line)
+		return "\n".join(kept)
 	if choice != "numbers":
 		return text
 	for line in text.split("\n"):
@@ -14680,13 +14735,14 @@ const FLOAT_CLUTTER: Array[String] = ["Miss", "Near miss", "Braced"]
 
 
 func _float(id, text: String, col: Color, dy := 0.0) -> void:
+	var shield_break := text.begins_with("Shields down")
 	text = float_words(_ov.float_text_mode, text)
 	if text == "" or not views.has(id):
 		return
 	_float_at(_pos(id), text, col, dy)
 	floats[-1]["id"] = str(id)
-	if _side(id) == "player" and hud is HUD:
-		hud.style_float(floats[-1]["lbl"], text, col, true)   # issue 4302 (B7): damage you take reads apart from damage you deal
+	if hud is HUD and (_side(id) == "player" or shield_break):
+		hud.style_float(floats[-1]["lbl"], text, col, _side(id) == "player", shield_break)   # issue 4302 + 5392: player styling and compact shield-break styling
 
 
 static func _is_zero_damage_float(text: String) -> bool:
@@ -15042,6 +15098,7 @@ func _tip_retire(id: String, why: String) -> void:
 	if bot or showcase or tips.has(id): return
 	tips[id] = true
 	if tip_pending == id: tip_pending = ""
+	if _tip_hesitation_id == id or tip_pulse_id == id: _tip_clear_hesitation()
 	_tip_log("retire", id, why)
 	if tip_current == id:   # issue 4554: the player just did what the card on screen teaches, so it goes and the next can come
 		_tip_dismiss(why)
@@ -15093,6 +15150,215 @@ func _tip_completed(e: Dictionary) -> void:
 	if kind in ["ram"]: _tip_retire("close", kind)
 
 
+static func _tip_real_dt(dt: float) -> float:
+	return clampf(dt / maxf(Engine.time_scale, 0.001), 0.0, 0.1)
+
+
+func _tip_hesitation_on() -> bool:
+	return tip_hesitation_delay > 0.0 and (tip_hesitation_active or (DisplayServer.get_name() != "headless" and is_inside_tree() and is_processing()))
+
+
+func _tip_needs_hesitation(id: String) -> bool:
+	return id in TIP_HESITATION_IDS and _tip_hesitation_on()
+
+
+func _tip_reach_color() -> Color:
+	if tip_pulse_id != "select" or tip_pulse_strength <= 0.0:
+		return REACH_C
+	var c := REACH_C.lerp(REACH_HOT, 0.42 * tip_pulse_strength)
+	c.a = minf(0.46, REACH_C.a + 0.16 * tip_pulse_strength)
+	return c
+
+
+func _tip_target_fill_color() -> Color:
+	if tip_pulse_id != "target" or tip_pulse_strength <= 0.0:
+		return Color(0.0, 0.0, 0.0, 0.0)
+	return Color(TARGET_RING.r, TARGET_RING.g, TARGET_RING.b, 0.24 * tip_pulse_strength)
+
+
+func _blast_key_set(marked: Array) -> Dictionary:
+	var out := {}
+	if board == null or not is_instance_valid(board): return out
+	for h in marked:
+		out[board.key(int(h.x), int(h.y))] = true
+	return out
+
+
+func _locked_blast_keys() -> Dictionary:
+	var shot := _locked_blast()
+	return _blast_key_set(_blast_hexes(int(shot.center.q), int(shot.center.r))) if not shot.is_empty() else {}
+
+
+func _tip_fired_button_rect() -> Rect2:
+	if not is_instance_valid(hud) or not (hud is HUD) or not is_instance_valid(hud.ledger) or not is_instance_valid(hud.root):
+		return Rect2()
+	var L = hud.ledger
+	if not L.is_visible_in_tree() or L.modulate.a < 0.5:
+		return Rect2()
+	var xform: Transform2D = hud.root.get_global_transform_with_canvas().affine_inverse() * L.get_global_transform_with_canvas()
+	for want_act in ["end", "next"]:
+		for h in L.hits:
+			if str(h.get("act", "")) == want_act and h.get("r") is Rect2:
+				var r: Rect2 = h["r"]
+				if r.has_area():
+					return xform * r
+	return Rect2()
+
+
+func _hide_tip_pulse_panel() -> void:
+	_tip_pulse_rect = Rect2()
+	if is_instance_valid(_tip_pulse_panel):
+		_tip_pulse_panel.visible = false
+
+
+func _free_tip_pulse_panel() -> void:
+	_tip_pulse_rect = Rect2()
+	if is_instance_valid(_tip_pulse_panel):
+		_tip_pulse_panel.queue_free()
+	_tip_pulse_panel = null
+	_tip_pulse_box = null
+
+
+func _update_tip_pulse_panel() -> void:
+	if tip_pulse_id != "fired" or tip_pulse_strength <= 0.0 or _cinematic_mode or not is_instance_valid(hud) or not (hud is HUD):
+		_hide_tip_pulse_panel()
+		return
+	var r := _tip_fired_button_rect()
+	if not r.has_area() or hud.root == null or not is_instance_valid(hud.root):
+		_hide_tip_pulse_panel()
+		return
+	if not is_instance_valid(_tip_pulse_panel):
+		_tip_pulse_panel = Panel.new()
+		_tip_pulse_panel.name = "TipHesitationPulse"
+		_tip_pulse_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_tip_pulse_box = StyleBoxFlat.new()
+		_tip_pulse_box.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+		_tip_pulse_box.draw_center = false
+		_tip_pulse_box.set_border_width_all(2)
+		_tip_pulse_box.set_corner_radius_all(3)
+		_tip_pulse_panel.add_theme_stylebox_override("panel", _tip_pulse_box)
+		hud.root.add_child(_tip_pulse_panel)
+	elif _tip_pulse_panel.get_parent() != hud.root:
+		_tip_pulse_panel.reparent(hud.root, false)
+	var border_w := maxi(2, int(round(2.0 * float(hud.k))))
+	_tip_pulse_box.set_border_width_all(border_w)
+	_tip_pulse_box.border_color = Color(1.0, 0.541, 0.227, 0.78 * tip_pulse_strength)
+	var padded := r.grow(2.0)
+	_tip_pulse_rect = r
+	_tip_pulse_panel.position = padded.position.round()
+	_tip_pulse_panel.size = padded.size.round()
+	_tip_pulse_panel.visible = true
+
+
+func _apply_tip_board_pulse() -> void:
+	if quitting or board == null or not is_instance_valid(board) or board.fills == null or _cinematic_mode:
+		_tip_pulse_hexes.clear()
+		return
+	var blast_keys := _locked_blast_keys()
+	var blast_fill: Color = Board.LS.ROLE["blast_fill"]
+	var blast_ring: Color = Board.LS.ROLE["blast"]
+	var changed := false
+	if tip_pulse_id != "target" or tip_pulse_strength <= 0.0:
+		for ek in _tip_pulse_hexes:
+			if not blast_keys.has(ek) and board.overlay.has(ek) and not (board.overlay[ek] as Color).is_equal_approx(blast_fill):
+				board.overlay.erase(ek)
+				changed = true
+		_tip_pulse_hexes.clear()
+	if not threat_on and not reach_map.is_empty():
+		var want_reach := _tip_reach_color()
+		for k in reach_map:
+			if blast_keys.has(k): continue
+			if int(board.style_over.get(k, 0)) == 1 and board.overlay.has(k):
+				if not (board.overlay[k] as Color).is_equal_approx(want_reach):
+					board.overlay[k] = want_reach
+					changed = true
+	if tip_pulse_id == "target" and tip_pulse_strength > 0.0 and not threat_on and _can_act() and _api_join():
+		var want_tgt := _tip_target_fill_color()
+		var next_hexes: Array[String] = []
+		for tid in _red_ring_targets():
+			if not VU.has(tid): continue
+			var e: Dictionary = VU[tid]
+			for h in e.get("foot", [e]):
+				var ek: String = board.key(int(h["q"]), int(h["r"]))
+				if blast_keys.has(ek): continue
+				if board.ring_over.has(ek) and (board.ring_over[ek] as Color).is_equal_approx(blast_ring): continue
+				if board.overlay.has(ek) and ((board.overlay[ek] as Color).is_equal_approx(blast_fill) or ek not in _tip_pulse_hexes): continue
+				board.overlay[ek] = want_tgt
+				next_hexes.append(ek)
+				changed = true
+		for old_ek in _tip_pulse_hexes:
+			if old_ek not in next_hexes and not blast_keys.has(old_ek) and board.overlay.has(old_ek) and not (board.overlay[old_ek] as Color).is_equal_approx(blast_fill):
+				board.overlay.erase(old_ek)
+				changed = true
+		_tip_pulse_hexes = next_hexes
+	if changed:
+		board.refresh()
+
+
+func _tip_reset_pulse(restore_board := true) -> void:
+	var had_pulse := tip_pulse_id != "" or tip_pulse_strength > 0.0 or not _tip_pulse_hexes.is_empty()
+	tip_pulse_id = ""
+	tip_pulse_strength = 0.0
+	_tip_pulse_quant = -1
+	_hide_tip_pulse_panel()
+	if had_pulse and restore_board:
+		_apply_tip_board_pulse()
+
+
+func _tip_clear_hesitation(restore_board := true) -> void:
+	tip_hesitation_t = 0.0
+	_tip_hesitation_id = ""
+	_tip_hesitation_slot = ""
+	_tip_reset_pulse(restore_board)
+
+
+func _tip_note_player_action() -> void:
+	if _tip_hesitation_id == "" and tip_pulse_id == "":
+		return
+	tip_hesitation_t = 0.0
+	_tip_reset_pulse(true)
+
+
+func _step_tip_hesitation(dt: float) -> void:
+	var can_tick: bool = not tips_off and not bot and not showcase and not ended and not _cinematic_mode \
+		and tip_handed and not busy and not warming and not opening and not thinking \
+		and api != null and str(api.phase) == "player" \
+		and tip_pending in TIP_HESITATION_IDS and _tip_needs_hesitation(tip_pending) \
+		and (hud == null or hud.tipcard == null or tip_card_old) \
+		and not _battle_modal_open() \
+		and tip_slot != "" and not tip_shown_slots.has(tip_slot)
+	if not can_tick:
+		_tip_reset_pulse(true)
+		return
+	if _tip_hesitation_id != tip_pending or _tip_hesitation_slot != tip_slot:
+		_tip_clear_hesitation()
+		_tip_hesitation_id = tip_pending
+		_tip_hesitation_slot = tip_slot
+	tip_hesitation_t += maxf(dt, 0.0)
+	if tip_hesitation_t >= tip_hesitation_delay:
+		_tutorial()
+		return
+	if tip_hesitation_t >= tip_hesitation_pulse_at:
+		var prev_id := tip_pulse_id
+		tip_pulse_id = tip_pending
+		var elapsed := tip_hesitation_t - tip_hesitation_pulse_at
+		tip_pulse_strength = TIP_PULSE_CALM if (reduce_motion or reduce_flashing) else (0.25 + 0.75 * (0.5 - 0.5 * cos(elapsed * TAU * TIP_PULSE_HZ)))
+		var q := int(round(tip_pulse_strength * 20.0))
+		if tip_pulse_id == "fired":
+			if prev_id != tip_pulse_id or q != _tip_pulse_quant:
+				_tip_pulse_quant = q
+				_apply_tip_board_pulse()
+				_update_tip_pulse_panel()
+			elif not is_instance_valid(_tip_pulse_panel) or not _tip_pulse_panel.visible or _tip_fired_button_rect() != _tip_pulse_rect:
+				_update_tip_pulse_panel()
+		elif prev_id != tip_pulse_id or q != _tip_pulse_quant:
+			_tip_pulse_quant = q
+			_hide_tip_pulse_panel()
+			_apply_tip_board_pulse()
+	else:
+		_tip_reset_pulse(true)
+
+
 func _tutorial() -> void:
 	if tips_off or bot or showcase or ended or not tip_handed or (hud.tipcard != null and not tip_card_old) or V.is_empty() or not _api_join(): return
 	var info: Dictionary = api.teaching_info()
@@ -15117,15 +15383,49 @@ func _tutorial() -> void:
 		"objective": battle_n >= 2 and V.get("obj") != null and str(V["obj"].get("type", "rout")) not in ["rout", "ambush"],
 		"flagship": boss_fight}
 	var cards := [TIP_FLAGSHIP] + TIPS
+	var hesitate_mode := _tip_hesitation_on()
+	# Hazard and rule cards take priority immediately over a self-evident tip that is only waiting on hesitation.
+	if hesitate_mode and tip_pending in TIP_HESITATION_IDS and tip_hesitation_t < tip_hesitation_delay:
+		for t in cards:
+			var tid := str(t[0])
+			if tid in TIP_HESITATION_IDS: continue
+			if not tips.has(tid) and not tip_dismissed.has(tid) and tid != tip_current and cond.get(tid, false):
+				_tip_clear_hesitation()
+				tip_pending = tid
+				break
 	# One waiting condition only. It keeps its place until the next available activation.
 	if tip_pending == "":
-		for t in cards:
-			if not tips.has(t[0]) and not tip_dismissed.has(t[0]) and t[0] != tip_current and cond.get(t[0], false):
-				tip_pending = t[0]
-				break
-	if tip_pending == "" or busy or warming or opening or tip_slot == "" or tip_shown_slots.has(tip_slot): return
+		if hesitate_mode:
+			for pass_i in 2:
+				for t in cards:
+					var tid := str(t[0])
+					if (tid in TIP_HESITATION_IDS) != (pass_i == 1): continue
+					if not tips.has(tid) and not tip_dismissed.has(tid) and tid != tip_current and cond.get(tid, false):
+						tip_pending = tid
+						break
+				if tip_pending != "": break
+		else:
+			for t in cards:
+				if not tips.has(t[0]) and not tip_dismissed.has(t[0]) and t[0] != tip_current and cond.get(t[0], false):
+					tip_pending = t[0]
+					break
+	if tip_pending == "" or busy or warming or opening or tip_slot == "" or tip_shown_slots.has(tip_slot):
+		if tip_pending == "" or tip_pending not in TIP_HESITATION_IDS:
+			_tip_clear_hesitation()
+		return
+	if _tip_needs_hesitation(tip_pending):
+		if tip_card_old and tip_current != "":
+			_tip_dismiss("next_card")
+			tip_card_old = false
+		if _tip_hesitation_id != tip_pending or _tip_hesitation_slot != tip_slot:
+			_tip_clear_hesitation()
+			_tip_hesitation_id = tip_pending
+			_tip_hesitation_slot = tip_slot
+		if tip_hesitation_t < tip_hesitation_delay:
+			return
 	for t in cards:
 		if t[0] == tip_pending:
+			_tip_clear_hesitation()
 			_tip_dismiss("next_card")   # one nobody clicked away; it was not learned, so a later battle shows it again
 			tip_current = tip_pending
 			tip_pending = ""
@@ -15232,6 +15532,7 @@ func _set_cinematic(on: bool, relight := true) -> void:
 	hud.set_cinematic_mode(on)
 	_apply_overlays()
 	if on:
+		_hide_tip_pulse_panel()
 		for sv in views.values():
 			if is_instance_valid(sv):
 				sv.set_selected(false)
@@ -15262,7 +15563,9 @@ func _set_teaching_off(off: bool) -> void:
 	# Persist the shared switch before notifying listeners that can immediately read it back.
 	Teaching.set_off(off)
 	_sync_teaching_switch()
-	if tips_off: _tip_dismiss("off")
+	if tips_off:
+		_tip_clear_hesitation()
+		_tip_dismiss("off")
 	option_changed.emit("tips", not off)
 	if hud != null: _refresh_ui()   # issue 3370 run 5: the deck's how-to prompt follows the switch at once
 
