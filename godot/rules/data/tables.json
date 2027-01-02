@@ -1,5 +1,5 @@
 {
-  "sha256": "f4b9beb02c0cc0eed7ee602b33b85dd230d34503b75dad4cd918ec34149e3f35",
+  "sha256": "a90507cc1526281e73bc665405475405d6394755059db2f60df3333b0ad85e0d",
   "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","CORE_EAT_HULL","CORE_EAT_FX","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MK_TRAITS","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","HUNTER_ADAPT","HUNTER_ADAPT_FAC","HUNTER_BEAT_COUNTER","HUNTER_BEAT_WORD","HUNTER_FAC","HUNTER_LINES","HUNTER_PERSONA","HUNTER_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS","MAP_ARCHETYPES"],
   "tables": {
     "CMD_RIDERS": {
@@ -532,7 +532,7 @@
     },
     "HUNTER_ADAPT": {
       "shields": {"n":"Reinforced shields","d":"Enemy ships have 20% more shields.","why":"you leaned on lances and ion fire"},
-      "pd": {"n":"Extra point defense","d":"Up to 2 enemy ships without point defense bolt it on.","why":"you leaned on torpedoes and wings"},
+      "pd": {"n":"Extra point defense","d":"Up to two enemy ships without point defense bolt it on.","why":"you leaned on torpedoes and wings"},
       "armor": {"n":"Ram plating","d":"Enemy ships have 10% more armor.","why":"you rammed"},
       "evasion": {"n":"Evasive drills","d":"Enemy ships have 8 more evasion.","why":"you leaned on flank guns and batteries"},
       "aim": {"n":"Gunnery drills","d":"Enemy ships aim 8 better.","why":"you won by staying hard to hit"}
