@@ -20,6 +20,7 @@ const WS := preload("res://world/world_shaders.gd")
 const ION := preload("res://world/ion_storm.gd")
 const NEBULA_HULLS := preload("res://world/nebula_hulls.gd")
 const WAKE := preload("res://world/nebula_wake.gd")
+const BATTLE_SCRAP := preload("res://world/battle_scrap.gd")
 const LOOK := preload("res://render/look.gd")
 const DEAD := preload("res://render/dead_wreck.gd")   # issue 4438: the wrecks' one saturation cap
 const SHADER_CACHE := preload("res://render/shader_cache.gd")
@@ -104,6 +105,8 @@ static var _debris_warmed := {}   # not GPU: render-state sig -> Dictionary of S
 var _wake = null
 var _wake_mats: Array[ShaderMaterial] = []
 var _wake_receivers: Array[ShaderMaterial] = []   # calm gas plus debris dust, built once
+var _battle_scrap: Node3D = null
+var _reduce_motion := false
 
 # Issue 368, R270: route A is the default. today is retained only for historical bench pairs.
 var gas_route := selected_route()
@@ -919,6 +922,30 @@ func build(world) -> void:
 		W.begin_world_slice()
 	if W._well != Vector3.INF:
 		_well(W.well_position())
+	_reduce_motion = bool(W.get("_reduce_motion"))
+	if not bool(W.get("title_backdrop")):
+		_init_battle_scrap()
+
+
+func _init_battle_scrap() -> void:
+	var by_fac := {}
+	for fac in resolve_debris_factions(W, int(W.setting.get("seed", 7))):
+		var pieces := faction_wreck_pieces(fac)
+		if not pieces.is_empty(): by_fac[fac] = pieces
+	var host: Node = W.get_parent()
+	var bd = host.get("board") if host != null else null
+	if bd == null and host != null: bd = host.get_node_or_null("Board")
+	var origin := Vector2(float(bd.get("ox")), float(bd.get("oz"))) if bd is Node and "ox" in bd and "oz" in bd else Vector2.ZERO
+	_battle_scrap = BATTLE_SCRAP.new()
+	_battle_scrap.name = "BattleScrap"
+	add_child(_battle_scrap)
+	_battle_scrap.setup(by_fac, W.quality, origin)
+
+
+func spawn_battle_scrap(faction: String, pos: Vector3, normal: Vector3, ship_seed: int, section_idx: int,
+		scale_k := 1.0, calm := false) -> int:
+	if not is_instance_valid(_battle_scrap) or not visible: return 0
+	return _battle_scrap.spawn(faction, pos, normal, ship_seed, section_idx, scale_k, calm or _reduce_motion)
 
 
 func set_gas_k(k: float) -> void:
@@ -2233,6 +2260,8 @@ func _process(dt: float) -> void:
 			ol.light_energy = peak_v * lerpf(1.15, 1.85, charge)
 	if not storm_mats.is_empty():
 		_set_flashes(fs)
+	if is_instance_valid(_battle_scrap):
+		_battle_scrap.step(dt, _reduce_motion or (is_instance_valid(effects) and bool(effects.get("reduce_motion"))))
 
 
 # ---------------------------------------------------------------- debris: dense rock and wreck clusters
@@ -2954,6 +2983,9 @@ func set_well_draw(center: Vector3, radius: float) -> void:
 
 
 func set_well_accessibility(motion: bool, flashing: bool, scene_time := 0.0) -> void:
+	_reduce_motion = motion
+	if is_instance_valid(_battle_scrap):
+		_battle_scrap.step(0.0, motion)
 	var new_rate := 0.0 if motion else 1.0
 	var fk := 0.0 if flashing else 1.0
 	for mat in [_well_mat, _infall_mat]:
@@ -3329,6 +3361,7 @@ func _install_chunks() -> void:
 	W.notes.append("painted hull debris: %d cached chunks, %d instances" % [meshes.size(), index])
 
 func _exit_tree() -> void:
+	_battle_scrap = null
 	if not _wake_receivers.is_empty() and is_instance_valid(_cached_effects) and _cached_effects is FX:
 		_cached_effects.set_shove_limit(0)
 	for mat in _legacy_debris_mats:
