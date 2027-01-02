@@ -315,7 +315,7 @@ those two waves. "After" is `PAIRSEED=0`, 20 campaigns a cell, the seeds that pi
 After PR 5292 raised `RAMP.std` to 1.03 and `RAMP.vet` to 1.28 for alternating turns, a 480-campaign baseline
 (`PAIRSEED=0` on `e9fdbef842` [`main_e9fdbef8_wavea`] and `PAIRSEED=1000` on `05cc6f53ba` [`main_05cc6f53_p1000`],
 `n=40` per faction per difficulty, fresh profiles; zero rules or stat diff from `e9fdbef842` through `05cc6f53ba` and
-`6a987c2c3c`, with only prose/voice copy in PR 5396 and audio/FX in PRs 5402 and 5410, verified by an 8/8 bit-for-bit
+`41e4dbd3d7`, with only prose/voice copy in PR 5396 and audio/FX in PRs 5402, 5410 and 5414, verified by an 8/8 bit-for-bit
 spot-check on `05cc6f53ba`) showed both difficulty means inside R576 bands (Standard 52.9%, Veteran 28.3%), with three
 structural outliers:
 
@@ -371,7 +371,7 @@ concessions, zero run timeouts, zero battle timeouts.
   `n=20` rows sit above target purely from untouched-faction seed draws: on `PAIRSEED=0` Veteran, the `25.0 pp` spread
   is spanned strictly by untouched Glasswrights (45%) minus untouched Chorus (20%), which reverses to `-10.0 pp` on
   `PAIRSEED=1000` (25% vs 35%) and pools to `7.5 pp`; on `PAIRSEED=1000` Veteran, the four untouched factions alone
-  produce 28 of 58 losses in Sector 1 (`48.3%`, vs 16 of 55 = `29.1%` on `PAIRSEED=0`), so forcing `PAIRSEED=1000`
+  produce 28 of 58 losses in Sector 1 (`48.3%`, vs 16 of 54 = `29.6%` on `PAIRSEED=0`), so forcing `PAIRSEED=1000`
   alone under 45% would overfit to seed 1000 or push pooled Veteran over 32%.
 - **Sunward per-admiral check (`n=10` per difficulty) and 0.85 sensitivity:** Under `0.90` + `malek` 7 CP, `vex` moved
   `7/10 -> 4/10` Standard and `2/10 -> 1/10` Veteran, `malek` moved `6/10 -> 4/10` Standard and held `2/10 -> 2/10`
