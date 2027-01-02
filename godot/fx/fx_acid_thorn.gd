@@ -102,11 +102,9 @@ static func shot(fx, from: Vector3, mn: Vector3, to: Vector3, T0: float, beat: f
 		thorn["target"] = target
 	list.append(thorn)
 	fx.dstate["thorn_proj"] = list
-	# The contact hides the travelling light with the body. A miss keeps its old fly-by lighting.
-	if miss:
-		fx.light(from + dir * dist * 0.5, tf, ft, 1.4, col, 1)
-	else:
-		thorn["light"] = fx.light_source(node, Vector3.ZERO, col, 1.4)
+	# Issue 5388 (Astra #06): both hits and misses carry the attached light on the moving thorn body up to cutoff.
+	# Misses reuse the thorn's existing seed for phase so fx.rng takes zero extra draws.
+	thorn["light"] = fx.light_source(node, Vector3.ZERO, col, 1.4, 0.3, 0.0, float(thorn["seed"]) if miss else -1.0)
 	for s in 3:
 		var u := (s + 0.5) / 3.0
 		var v: Vector3 = Vector3(0, -1.5, 0) + fx.rdir() * 0.6
@@ -214,9 +212,12 @@ static func update(fx, _dt: float) -> void:
 		var z := tangent.cross(Vector3.UP if absf(tangent.y) < 0.95 else Vector3.FORWARD).normalized()
 		var along := Basis(tangent, z.cross(tangent).normalized(), z)
 		var roll: float = ((now if miss else minf(now, t1)) - float(p["t0"])) * 6.0 + float(p["seed"])
-		if miss and age > 0.0:
-			pos += d * float(p["spd"]) * age
-			s *= 1.0 - smoothstep(0.0, MISS_FADE, age)
+		if miss and age >= 0.0:
+			if p.has("light"):
+				p["light"]["on"] = false
+			if age > 0.0:
+				pos += d * float(p["spd"]) * age
+				s *= 1.0 - smoothstep(0.0, MISS_FADE, age)
 		n3.global_transform = Transform3D((along * Basis(Vector3.RIGHT, roll)).scaled(Vector3.ONE * s), pos)
 		if not miss and age >= 0.0:
 			_recycle(fx, p)
@@ -235,6 +236,8 @@ static func _recycle(fx, thorn: Dictionary) -> void:
 
 static func release_bodies(fx) -> void:
 	for thorn in fx.dstate.get("thorn_proj", []):
+		if thorn.has("light"):
+			thorn["light"]["on"] = false
 		var node = thorn.get("node")
 		if is_instance_valid(node):
 			node.hide()

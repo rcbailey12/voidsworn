@@ -201,6 +201,21 @@ const BURST_PX_K := 0.65
 const SOFT_FLASH_POWER := 1.25
 const FLASH_LIFT_POWER := 0.6
 const MACRO_GLINT_LEAD := 0.11
+# Issue 5388 (Wave A Weapon FX F8, Opus W6): pre-fire bore glow across the 5 non-gauss factions inside each gun's
+# existing lead window (0 ms added turn time, skipped on Low, Reduce Flashing 0.45 cap via fx.gd shape 2, 0 new rng draws).
+const GUN_CHARGE := {
+	"macro": {"lead": 0.15, "col": Color.TRANSPARENT, "hot": 0.35, "size": 0.82, "px": 14.0},
+	"plasma": {"lead": 0.10, "col": PLASMA_COL, "hot": 0.28, "size": 0.80, "px": 13.0},
+	"plasma_cannon": {"lead": 0.05, "col": PLASMA_COL, "hot": 0.25, "size": 0.68, "px": 11.0},
+	"junk": {"lead": 0.08, "col": Color(0.95, 0.36, 0.12), "hot": 0.18, "size": 0.72, "px": 12.0},
+	"scatter": {"lead": 0.08, "col": Color(0.95, 0.36, 0.12), "hot": 0.18, "size": 0.72, "px": 12.0},
+	"prism": {"lead": 0.07, "col": Color(0.45, 0.98, 0.76), "hot": 0.22, "size": 0.70, "px": 12.0},
+	"spine": {"lead": 0.30, "col": Color.TRANSPARENT, "hot": 0.12, "size": 0.88, "px": 13.0},
+}
+const GUN_CHARGE_LIGHT_PEAK := 2.4
+const GUN_CHARGE_LIGHT_REACH := 10.0
+const CORRIDOR_LIFE := 0.35
+const HEAVY_LANCE_CHARGE := 0.40   # issue 5388: weight 3+ heavy lance wind-up aligned with lance_charge audio
 const GLANCE_ARMOR_SHARE := 0.5
 const GAUSS_EXIT_REACH_K := 1.3
 const HIT_VENT_DELAY := 0.18
@@ -333,7 +348,8 @@ static func _mount_fallback(A, target_local: Vector3) -> Dictionary:
 		if not plate.is_empty():
 			p = plate["p"]
 			n = plate["n"]
-	return {"p": A.to_world(p), "n": A.dir_world(n), "tur": -1, "lead": 0.0, "seat": 0, "mouth_forward": Vector3.ZERO,
+	var wp: Vector3 = A.to_world(p)
+	return {"p": wp, "attach_p": wp, "n": A.dir_world(n), "tur": -1, "lead": 0.0, "seat": 0, "mouth_forward": Vector3.ZERO,
 		"fallback": true}
 
 
@@ -519,7 +535,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 				mp += (m["n"] as Vector3) * 0.04 * ka_geo   # a station ray's hit: flush at the plate without floating off
 			elif m["src"] == "bow":
 				mp += Vector3(0.03 * ka_geo, 0, 0)          # flush at the bow cannon tip, no empty-space gap
-			mounts.append({"p": A.to_world(mp), "n": A.dir_world(m["n"]), "f": A.dir_world(m["f"]) if m.has("f") else A.dir_world(m["n"]),
+			var world_mp: Vector3 = A.to_world(mp)
+			mounts.append({"p": world_mp, "attach_p": world_mp, "n": A.dir_world(m["n"]), "f": A.dir_world(m["f"]) if m.has("f") else A.dir_world(m["n"]),
 				"src": str(m.get("src", "")), "tur": int(m.get("tur", -1)),
 				"r": float(m.get("r", 0.0)), "aim_from": aim_from,
 				"lead": maxf(0.0, float(m.get("arrive", T0)) - T0), "iris": m.get("iris"), "seat": int(m.get("seat", 0)),
@@ -559,6 +576,9 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 	var kick_scale := brace_kick_scale()
 	var beam_end := 0.0
 	var last_stroke := {}
+	var charged_barrels := {}
+	var charged_lights := {}
+	var corridor_done := false
 	for i in total:
 		var hit: bool = bool(shots[i])
 		var hd: Dictionary = {}
@@ -605,7 +625,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 		# The stage 7 mesh's local Z is the mouth's width. Keep the glint
 		# on that scale, separate from the weapon-class scale of the beam.
 		var iris_width := iris.get_aabb().size.z * iris.global_basis.z.length() if iris != null else 0.0
-		var r = _shot(fx, lk, kind, w, i, total, from, m["n"], tgt, T0 + float(m.get("lead", 0.0)), col, fac, A, Tg, hd, ka, kt, faction, pattern[i], rhythm, hero_torp, last_guided_hit, mouth_forward, launch_seat, iris_width, float(m.get("r", 0.0)))
+		var mount_ready: float = T0 + float(m.get("lead", 0.0))
+		var r = _shot(fx, lk, kind, w, i, total, from, m["n"], tgt, mount_ready, col, fac, A, Tg, hd, ka, kt, faction, pattern[i], rhythm, hero_torp, last_guided_hit, mouth_forward, launch_seat, iris_width, float(m.get("r", 0.0)))
 		if hit and guided:
 			last_guided_hit = float(r[3])
 		var gun := int(m.get("tur", -1))
@@ -617,10 +638,25 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 			last_stroke = fx.dstate["beam_poses"].back()
 		if iris != null:
 			A.hull.iris_fire(iris, fire_at)
-		if lk == "macro" and A != null and gun < 0:
-			# A low, soft ignition at the fixed muzzle. The shot and its recoil keep their existing clocks.
-			fx.spr(from, fire_at - MACRO_GLINT_LEAD, MACRO_GLINT_LEAD, col.lerp(Color.WHITE, 0.65),
-				1.2, 0.85 * ka, 0.45 * ka, 18, Vector3.ZERO, 0.0, 0.0, 0.0, 14.0)
+		if GUN_CHARGE.has(lk):
+			if LAYERS.on("muzzle") and fx.quality != "low":
+				var barrel_key := "%d|%s" % [gun, str(from.snapped(Vector3(0.05, 0.05, 0.05)))]
+				if not charged_barrels.has(barrel_key):
+					charged_barrels[barrel_key] = true
+					var light_key := ("tur:%d" % gun) if gun >= 0 else barrel_key
+					var charge_lit: bool = not charged_lights.has(light_key)
+					charged_lights[light_key] = true
+					_gun_charge(fx, lk, from, m.get("attach_p", from), (tgt["p"] as Vector3) - from, m["n"],
+						fire_at, mount_ready, col, ka * float(pattern[i].get("size", 1.0)), A, charge_lit)
+				if not corridor_done:
+					corridor_done = true
+					_heavy_corridor(fx, lk, wid, w, from, tgt["p"], fire_at, ka)
+				if lk == "macro" and A != null and gun < 0:
+					fx.rng.randf()   # retired fixed-gun glint sprite's draw
+			elif lk == "macro" and A != null and gun < 0:
+				# Legacy control arm (VS_LAYER_SPLIT=off) or Low quality (where _gun_charge skips): keep fixed-gun ignition sprite.
+				fx.spr(from, fire_at - MACRO_GLINT_LEAD, MACRO_GLINT_LEAD, col.lerp(Color.WHITE, 0.65),
+					1.2, 0.85 * ka, 0.45 * ka, 18, Vector3.ZERO, 0.0, 0.0, 0.0, 14.0)
 		if A != null and SHOOTER_RECOIL.has(lk):
 			if kick_scale == 0.0 and A.hull_pivot != null and not fx.reduce_motion and not A._reduce_motion():
 				var inv: Transform3D = A.xf().affine_inverse()
@@ -1426,7 +1462,8 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			_muzzle(fx, from, dir, tf, col, ka, 19.0 * size, MUZZLE_ENERGY, A, false, w, mn)
 			var ft: float = dist / spd + hull_delay
 			ti = tf + ft
-			_sprite_bolt(fx, from, tf, ft, col, 2.65, 0.95 * ka, BOLT_PLASMA, dv / ft, 16.0 * size, ti if contact else 0.0)
+			var pc_mesh: bool = fx.quality != "low" and LAYERS.on("body")
+			_sprite_bolt(fx, from, tf, ft, col, 1.45 if pc_mesh else 2.65, (0.62 if pc_mesh else 0.95) * ka, BOLT_PLASMA, dv / ft, (12.0 if pc_mesh else 16.0) * size, ti if contact else 0.0)
 			_spawn_w2_round(fx, lk, faction, from, dv / ft, tf, ft, ti if contact else 0.0, ka * 0.85, A, muzzle_r)
 			_round_light(fx, lk, from, dv / ft, tf, ft, ti if contact else 0.0, col)
 		"plasma":
@@ -1437,13 +1474,20 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			var ft: float = dist / spd + hull_delay
 			ti = tf + ft
 			var stop: float = ti if contact else 0.0
-			_sprite_bolt(fx, from, tf, ft, col, 2.8, sz * 1.15, BOLT_PLASMA, dv / ft, (24.0 if w >= 3 else 19.0) * size, stop)
+			var pl_mesh: bool = fx.quality != "low" and LAYERS.on("body")
+			_sprite_bolt(fx, from, tf, ft, col, 1.55 if pl_mesh else 2.8, sz * (0.72 if pl_mesh else 1.15), BOLT_PLASMA, dv / ft, (14.0 if pl_mesh else (24.0 if w >= 3 else 19.0)) * size, stop)
 			_spawn_w2_round(fx, lk, faction, from, dv / ft, tf, ft, stop, sz * 0.78, A, muzzle_r)
 			_round_light(fx, lk, from, dv / ft, tf, ft, stop, col)
-			# Heat shimmer is a separate tail sample, never a second bolt head.
-			for s in 3:
-				var u := 0.25 + s * 0.25
-				fx.spr(from + dv * u, tf + ft * u, 0.4, col, 0.3, sz * 0.5, sz * 1.1, 18, Vector3.ZERO, 0.0, 0.0, 0.0, 0.0, stop)
+			if LAYERS.on("trail"):
+				# Issue 5388 (Astra #06): replace 3 lingering kind-18 plasma dots with a clipped travelling wake and keep RNG parity.
+				var pl_keep: int = fx.rng.state
+				fx.laser_wake(from, to, tf, ft, col, sz * 1.35)
+				_card_spend(fx, pl_keep, 3)
+			else:
+				# Legacy control arm (VS_LAYER_SPLIT=off): heat shimmer is a separate tail sample, never a second bolt head.
+				for s in 3:
+					var u := 0.25 + s * 0.25
+					fx.spr(from + dv * u, tf + ft * u, 0.4, col, 0.3, sz * 0.5, sz * 1.1, 18, Vector3.ZERO, 0.0, 0.0, 0.0, 0.0, stop)
 			fx.light(from + (mn + dir * 0.4).normalized() * 1.2 * ka, tf, maxf(ft, 0.32), 3.4, col, 1, 22.0, false, false, weapon_light_specular(lk, w >= 3))
 		"scatter":
 			tf = T0 + 0.1 + beat * 0.1
@@ -1505,7 +1549,9 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			ti = tf + 0.03
 			tend = tf + dur
 		"lance", "ion", "pulsar", "doom":
-			var charge = float(fx.timing.get("charge", 0.25)) if lk != "doom" else 0.35
+			var charge: float = float(fx.timing.get("charge", 0.25)) if lk != "doom" else 0.35
+			if w >= 3 and A != null and "weight" in A and int(A.weight) >= 3:
+				charge = maxf(charge, HEAVY_LANCE_CHARGE)
 			tf = T0 + charge + beat * 0.45
 			var dur = float(fx.timing.get("lance", 0.7)) if lk != "pulsar" else 0.45
 			# Issue 4533: the Corona Arc has twice the lance's force, so its body is the widest (beam_sheath_diameter still caps it)
@@ -1581,7 +1627,10 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			var wind = 0.3
 			tf = T0 + wind + beat * 0.145
 			var spd = float(fx.timing.get("shell_speed", SHELL_SPEED)) * 0.5 * fx.unit
-			fx.spr(from, tf - wind, wind, col, 1.4, 0.4 * ka, 1.6 * ka, 22)
+			if LAYERS.on("muzzle") and fx.quality != "low":
+				fx.rng.randf()   # retired bio charge sprite; GUN_CHARGE owns the 0.30 s bore glow
+			else:
+				fx.spr(from, tf - wind, wind, col, 1.4, 0.4 * ka, 1.6 * ka, 22)
 			_muzzle(fx, from, dir, tf, col, ka, 22.0, MUZZLE_BIO, A, false, w, mn)
 			for s in 5:
 				fx.flight_streak(from, tf, 0.4, col, 2.0, 0.08, 0.12 * ka, 6, (dir + fx.rdir() * 0.4).normalized() * 8.0 * ka, 1.5)
@@ -2805,6 +2854,57 @@ static func _sprite_bolt(fx, p: Vector3, t: float, life: float, col: Color, powe
 		size: float, profile: int, vel: Vector3, px: float, contact_at := 0.0, wet_body := false) -> void:
 	# Directional bolts use the velocity for roll. A negative spin bit selects the muted bio body.
 	fx.spr(p, t, life, col, power, size, size, profile, vel, 0.0, -1.0 if wet_body else 0.0, 0.0, px, contact_at)
+
+
+# Issue 5388 (Opus W6): pre-fire bore glow inside the gun's existing pre-fire wait (0 ms added turn time).
+# Skipped on Low, rides the hull's damage root through fire_brace leans, books one rising charge light per mount
+# (fx.gd caps shape 2 at 0.45 in Reduce Flashing), and leaves fx.rng.state untouched.
+static func _gun_charge(fx, lk: String, from: Vector3, attach_from: Vector3, dv: Vector3, mn: Vector3,
+		fire_at: float, ready_at: float, col: Color, ka: float, A, lit := true) -> void:
+	if fx.quality == "low" or not LAYERS.on("muzzle"):
+		return
+	var spec: Dictionary = GUN_CHARGE.get(lk, {})
+	if spec.is_empty():
+		return
+	var dur: float = minf(float(spec["lead"]), maxf(fire_at - ready_at, 0.0))
+	if dur <= 0.001:
+		return
+	var start: float = fire_at - dur
+	var dir: Vector3 = dv.normalized() if dv.length_squared() > 1e-6 else (mn.normalized() if mn.length_squared() > 1e-6 else Vector3.RIGHT)
+	var base_col: Color = spec["col"]
+	if base_col.a <= 0.0:
+		base_col = col
+	var tint: Color = base_col.lerp(Color.WHITE, float(spec["hot"]))
+	var book = _mod(fx, "res://fx/layers/book.gd")
+	var calm := 0.5 if fx.reduce_flashing else 1.0
+	var sz: float = ka * float(spec["size"]) * book.size(fx)
+	var keep: int = fx.rng.state
+	if A != null and A.get("_dmg_root") != null:
+		book.draw_attached(fx, "lw_muzzle_heat", A, attach_from, dir, start, sz, dur, tint,
+			1.55 * calm, 1.0, 0.0, float(spec["px"]))
+	else:
+		book.draw(fx, "lw_muzzle_heat", from, dir, start, sz, dur, tint,
+			1.55 * calm, Vector3.ZERO, 1.0, 0.0, float(spec["px"]), A)
+	fx.rng.state = keep
+	if lit:
+		var out: Vector3 = (mn + dir * 0.4).normalized() if mn.length_squared() > 0.01 else dir
+		fx.light(from + out * 0.45 * ka * fx.unit, start, dur, GUN_CHARGE_LIGHT_PEAK, base_col, 2, GUN_CHARGE_LIGHT_REACH)
+
+
+# Issue 5388 (Opus W6): one heat-shimmer corridor along the first third of a class 3 gun's path for 0.35 s, once per volley.
+static func _heavy_corridor(fx, lk: String, wid: String, w: int, from: Vector3, to: Vector3, fire_at: float, ka: float) -> void:
+	var heavy: bool = w >= 3 or int(TODAY_CLASS.get(wid, 0)) >= 3
+	if not heavy or fx.quality == "low" or fx.reduce_flashing or fx.reduce_motion or not LAYERS.on("muzzle"):
+		return
+	if lk not in ["macro", "plasma", "junk", "scatter", "spine"]:
+		return
+	var dv := to - from
+	var dist := dv.length()
+	if dist <= 1.0:
+		return
+	var dir := dv / dist
+	var span := clampf(dist / 3.0, 4.0 * ka, 22.0 * ka)
+	fx.dst(from + dir * (dist / 6.0), fire_at, CORRIDOR_LIFE, span * 0.85, span * 1.15, SH.DISTORT_BEAM, 0.18, dir)
 
 
 # One muzzle kit. Actual cartridge blasts keep the approved gas. Light guns and
