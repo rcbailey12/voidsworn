@@ -1,7 +1,7 @@
 extends SceneTree
 ## Issue 5048 (Stage 2 Calibrated Audio Mix, Upgrades 1 and 2):
 ##   1. AudioStreamPlayer3D max_db lifted to 12.0 dB so shield_break and bass_drop never clip at +3.0 dB.
-##   2. 3D stereo panning restored (project.godot general/3d_panning_strength=1.0 and p3.panning_strength=1.15)
+##   2. 3D stereo panning restored (project.godot general/3d_panning_strength=1.0 and p3.panning_strength=1.0)
 ##      with verified live flank stereo separation across a 45 deg FOV camera.
 ##   3. Zoom presence retuned (DIST_REF=190, DIST_CLOSE=30, DIST_CLOSE_MAX=1.32, DIST_FLOOR=0.45)
 ##      giving >= +2.0 dB cam26 vs cam170 contrast.
@@ -117,7 +117,7 @@ func _check_3d_panning_and_max_db(s: Sfx) -> void:
 	var pan_setting: float = float(ProjectSettings.get_setting("audio/general/3d_panning_strength", 0.5))
 	_check(is_equal_approx(pan_setting, 1.0), "project.godot sets audio/general/3d_panning_strength=1.0 (got %.2f)" % pan_setting)
 	_check(is_equal_approx(Sfx.MAX_DB_3D, 12.0), "Sfx.MAX_DB_3D is 12.0 dB")
-	_check(is_equal_approx(Sfx.PANNING_STRENGTH_3D, 1.15), "Sfx.PANNING_STRENGTH_3D is 1.15")
+	_check(is_equal_approx(Sfx.PANNING_STRENGTH_3D, 1.0), "Sfx.PANNING_STRENGTH_3D is 1.0")
 
 	var cam := Camera3D.new()
 	cam.fov = 45.0
@@ -144,10 +144,10 @@ func _check_3d_panning_and_max_db(s: Sfx) -> void:
 				var ok_one: bool = p3.attenuation_model == AudioStreamPlayer3D.ATTENUATION_DISABLED \
 					and is_zero_approx(p3.attenuation_filter_db) \
 					and is_equal_approx(p3.max_db, 12.0) \
-					and is_equal_approx(p3.panning_strength, 1.15)
+					and is_equal_approx(p3.panning_strength, 1.0)
 				if not ok_one:
 					all_3d_ok = false
-	_check(checked_3d >= 4 and all_3d_ok, "all %d positional 3D players carry max_db=12.0, panning_strength=1.15, attenuation_filter_db=0.0" % checked_3d)
+	_check(checked_3d >= 4 and all_3d_ok, "all %d positional 3D players carry max_db=12.0, panning_strength=1.0, attenuation_filter_db=0.0" % checked_3d)
 
 	var sb_p3: AudioStreamPlayer3D = _first_p3(s, "shield_break")
 	var bd_p3: AudioStreamPlayer3D = _first_p3(s, "bass_drop")

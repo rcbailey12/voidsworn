@@ -22,7 +22,7 @@ const DIST_CLOSE := 30.0        # close-zoom distance where tactile lift reaches
 const DIST_CLOSE_MAX := 1.32    # +2.4 dB close-up / kill-cut presence lift over DIST_REF (+2.1 dB over cam170)
 const DIST_FLOOR := 0.45        # clean attenuation floor only at extreme far edges
 const MAX_DB_3D := 12.0         # issue 5048: lift Godot's silent +3.0 dB AudioStreamPlayer3D ceiling
-const PANNING_STRENGTH_3D := 1.15   # paired with project.godot general/3d_panning_strength=1.0 for 45 deg FOV staging
+const PANNING_STRENGTH_3D := 1.0    # paired with project.godot general/3d_panning_strength=1.0 (issue 5390: avoids 1.15 fold-back)
 const FOCUS_RADIUS := 15.0      # world units (a hex is 10): a voice this close to the selected ship is kept when voices run out
 const FOCUS_WEIGHT := 4.0
 const SUSTAIN_MIN := 1.0        # seconds: a positional voice at least this long follows the camera while it plays
@@ -47,6 +47,26 @@ const ENGINE_ATTACK_S := 0.25
 const ENGINE_RELEASE_S := 0.35
 const STEAL_FADE_S := 0.06
 const DEATH_BED_STEAL_FADE_S := 0.35
+# Issue 5390 (Wave A Audio Polish 4B-4): stacked heavy/capital/boss death headroom limiting.
+# Single deaths and non-heavy frigate/destroyer/station sub-blasts stay at 1.0x (0.0 dB).
+# Only concurrent distinct heavy deaths (boom_l/bass_drop on the death bus, or heavy cues
+# tagged with death_stack by DeathAudio) within DEATH_STACK_WINDOW_S trigger per-voice scaling
+# and dynamic death-bus headroom trim so Master stays clear of hard-limiting.
+const DEATH_STACK_WINDOW_S := 1.4
+const DEATH_STACK_CUES := ["boom_l", "bass_drop", "boom_s", "death_tail", "wreck"]
+const DEATH_STACK_HEAVY := ["boom_l", "bass_drop"]
+const DEATH_STACK_BOSS_CUES := ["evt_boss_arrival", "ui_boss"]
+const DEATH_STACK_FLOOR := 0.40
+const DEATH_HEADROOM_STEP_DB := -1.2
+const DEATH_HEADROOM_MAX_DB := -3.5
+const DEATH_HEADROOM_HOLD_S := 0.65
+const DEATH_HEADROOM_RELEASE_S := 0.35
+# Issue 5390: deterministic local audio RNG + golden-ratio phase stagger for engine and terrain loops.
+const LOOP_RNG_SEED := 5390484
+const LOOP_PHASE_STEP := 0.61803398875
+const LOOP_PHASE_JITTER := 0.04
+const LOOP_OFFSET_MIN_LEN_S := 0.1
+const LOOP_OFFSET_END_MARGIN_S := 0.05
 # Issue 4641 (B16A): a ship's own damage cues (dmg_*) asked for below this gain are the light ones: a penetrating hit's small
 # vent, a dead generator's sputter. The failure itself is asked for at full gain.
 const LIGHT_DAMAGE_GAIN := 0.5
@@ -90,6 +110,10 @@ var _was_dipping := false   # R10B Audit 1: per-bank falling-edge latch for UI-o
 var _pending_generation := 0
 var _cancelled_tags := {}
 var _loop_copies := {}   # issue 1237: source clip -> its looping copy
+var _loop_rng: RandomNumberGenerator = null   # issue 5390: local audio-only RNG, isolated from rules/global RNG
+var _loop_phase := {}   # loop key -> [base_phase, count] for collision-free phase stagger
+var _death_headroom_db := 0.0
+var _death_headroom_until := 0.0
 var _beat := false
 var _ambient_duck_until := 0.0
 var _ambient_duck := 0.0
@@ -501,8 +525,8 @@ func _apply_mix() -> void:
 	_set_level("battle_sfx", mix + effects_db)
 	# The near-silence hold must take the music too; the music bus is not under sfx.
 	_set_level("music_duck", music_db)
-	# The death bus bypasses battle_sfx and takes Effects and near-silence directly.
-	_set_level("death", effects_db + quiet_db)
+	# The death bus bypasses battle_sfx and takes Effects, near-silence and stacked-death headroom directly.
+	_set_level("death", effects_db + quiet_db + _death_headroom_now(now))
 	# Tactical cues: the ui bus keeps its own base level (BUSES) under the slider
 	_set_level("ui", linear_to_db(maxf(float(BUSES["ui"]) * channel_gain(tactical_vol), 1e-5)))
 	_set_level("sfx", _base_sfx_db)
@@ -1170,13 +1194,21 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 		var band := _mix_band(name, str(o.get("variant", "")), float(o.get("weight", 0.0)))
 		var is_kill := bool(o.get("impact_kill", false))
 		gain *= _impact_volley_gain(name, imp_volley, pos, now, float(cue["gap"]), band, is_kill)
+	var bus := "death" if o.get("death", false) else str(cue["bus"])
+	var death_excess := _death_stack_excess(name, bus, now, int(o.get("death_stack", 0)))
+	if death_excess > 0:
+		gain *= death_stack_scale(death_excess)
+		_apply_death_headroom(death_excess, now)
+	elif not legacy and DEATH_STACK_BOSS_CUES.has(name):
+		var stacked_heavy := maxi(0, _active_heavy_death_count(now) - 1)
+		if stacked_heavy > 0:
+			_apply_death_headroom(stacked_heavy + 1, now)
 	var top_layer := 0.0
 	for L in lay:
 		top_layer = maxf(top_layer, float(L.g))
 	var in_gl := gain * top_layer
-	var bus := "death" if o.get("death", false) else str(cue["bus"])
 	var u := randf() * 2.0 - 1.0
-	var v := {"name": name, "players": [], "start": t, "end": t, "pri": pri, "tag": o.get("tag", ""),
+	var v := {"name": name, "bus": bus, "players": [], "start": t, "end": t, "pri": pri, "tag": o.get("tag", ""),
 		"pos": pos if pos is Vector3 else null, "gl": in_gl, "dk": dk, "base": [], "layer_fade_at": [],
 		"follow": false, "fade_at": INF, "impact_volley": imp_volley}
 	var dur := 0.0
@@ -1250,14 +1282,23 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 			envelope.tween_interval(hold)
 			envelope.tween_property(p, "volume_db", p.volume_db - 60.0, WeaponMix.BODY_FADE)
 			envelope.tween_callback(p.stop)
+		var start_offset := 0.0
+		if engine:
+			var loop_key := "engine:%s:%d" % [str(o.get("variant", "")), v.players.size()]
+			start_offset = _loop_start_offset(st, loop_key)
+			p.set_meta("loop_start_offset", start_offset)
 		if start <= 0.01:
-			p.call("play")
+			if start_offset > 0.0:
+				p.call("play", start_offset)
+			else:
+				p.call("play")
 		elif is_instance_valid(sting_owner):
-			get_tree().create_timer(start, true, false, true).timeout.connect(Callable(p, "play"))
+			get_tree().create_timer(start, true, false, true).timeout.connect(
+				Callable(p, "play").bind(start_offset) if start_offset > 0.0 else Callable(p, "play"))
 		else:
 			# Voice caps can free a player before its stagger expires. A weak reference
 			# avoids a freed lambda capture, which errors before its body can guard it.
-			get_tree().create_timer(start, _processes_while_paused(), false, true).timeout.connect(_play_pending.bind(weakref(p), v))
+			get_tree().create_timer(start, _processes_while_paused(), false, true).timeout.connect(_play_pending.bind(weakref(p), v, start_offset))
 		v.players.append(p)
 		v.base.append(gain * float(L.g))
 		v.layer_fade_at.append(layer_fade_at)
@@ -1284,10 +1325,140 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 	return true
 
 
-func _play_pending(player: WeakRef, voice: Dictionary) -> void:
+func _play_pending(player: WeakRef, voice: Dictionary, offset := 0.0) -> void:
 	var p = player.get_ref()
 	if is_instance_valid(p) and (by_cue.get(voice.name, []) as Array).has(voice):
-		p.call("play")
+		if offset > 0.0:
+			p.call("play", offset)
+		else:
+			p.call("play")
+
+
+static func death_stack_scale(excess: int) -> float:
+	if excess <= 0:
+		return 1.0
+	return maxf(DEATH_STACK_FLOOR, 1.0 / sqrt(1.0 + float(excess)))
+
+
+static func death_headroom_db(excess: int) -> float:
+	if excess <= 0:
+		return 0.0
+	return maxf(DEATH_HEADROOM_MAX_DB, DEATH_HEADROOM_STEP_DB - 1.0 * float(excess - 1))
+
+
+func _boss_stinger_active(now: float) -> bool:
+	for cue_name in DEATH_STACK_BOSS_CUES:
+		for v in by_cue.get(cue_name, []):
+			if float(v.end) > now:
+				return true
+	return false
+
+
+func _active_heavy_death_counts(now: float) -> Dictionary:
+	var counts := {}
+	for v in active:
+		if str(v.get("bus", "")) != "death":
+			continue
+		if float(v.end) <= now or now - float(v.start) > DEATH_STACK_WINDOW_S:
+			continue
+		var vn := str(v.name)
+		if DEATH_STACK_HEAVY.has(vn):
+			counts[vn] = int(counts.get(vn, 0)) + 1
+	return counts
+
+
+func _active_heavy_death_count(now: float) -> int:
+	# Each single heavy death plays at most one boom_l and one bass_drop, so the max across
+	# heavy cue types bounds distinct concurrent heavy deaths without self-counting one death.
+	var counts := _active_heavy_death_counts(now)
+	var distinct := 0
+	for k in counts:
+		distinct = maxi(distinct, int(counts[k]))
+	return distinct
+
+
+func _death_stack_excess(name: String, bus: String, now: float, caller_stack := 0) -> int:
+	if legacy or bus != "death":
+		return 0
+	var base := maxi(0, caller_stack) if DEATH_STACK_CUES.has(name) else 0
+	if DEATH_STACK_HEAVY.has(name):
+		var counts := _active_heavy_death_counts(now)
+		var same_heavy := int(counts.get(name, 0))
+		var other_heavy_excess := 0
+		for k in counts:
+			if str(k) != name:
+				other_heavy_excess = maxi(other_heavy_excess, maxi(0, int(counts[k]) - 1))
+		base = maxi(base, maxi(same_heavy, other_heavy_excess))
+	if base <= 0:
+		return 0
+	return base + (1 if _boss_stinger_active(now) else 0)
+
+
+func _death_headroom_now(now: float) -> float:
+	if _death_headroom_db >= 0.0:
+		return 0.0
+	if now < _death_headroom_until:
+		return _death_headroom_db
+	var elapsed := now - _death_headroom_until
+	if elapsed >= DEATH_HEADROOM_RELEASE_S:
+		_death_headroom_db = 0.0
+		_death_headroom_until = 0.0
+		return 0.0
+	return lerpf(_death_headroom_db, 0.0, clampf(elapsed / DEATH_HEADROOM_RELEASE_S, 0.0, 1.0))
+
+
+func _apply_death_headroom(excess: int, now: float) -> void:
+	if silent or legacy or excess <= 0 or not _bus_audible("death"):
+		return
+	var target := death_headroom_db(excess)
+	var cur := _death_headroom_now(now)
+	_death_headroom_db = minf(cur, target)
+	_death_headroom_until = maxf(_death_headroom_until, now + DEATH_HEADROOM_HOLD_S)
+	_apply_mix()
+
+
+func _ensure_loop_rng() -> RandomNumberGenerator:
+	if _loop_rng == null:
+		_loop_rng = RandomNumberGenerator.new()
+		_loop_rng.seed = LOOP_RNG_SEED
+	return _loop_rng
+
+
+static func _can_seek_loop_stream(st: AudioStream) -> bool:
+	if st == null or st.is_meta_stream():
+		return false
+	if st is AudioStreamMicrophone or st is AudioStreamPolyphonic:
+		return false
+	if st is AudioStreamOggVorbis and (st as AudioStreamOggVorbis).packet_sequence == null:
+		return false
+	if not st.can_be_sampled():
+		return false
+	var length := st.get_length()
+	return is_finite(length) and length > LOOP_OFFSET_MIN_LEN_S
+
+
+func _loop_start_offset(st: AudioStream, key: String, max_fraction := 1.0) -> float:
+	if not _can_seek_loop_stream(st):
+		return 0.0
+	var length := st.get_length()
+	var margin := minf(LOOP_OFFSET_END_MARGIN_S, length * 0.1)
+	var span := maxf(0.0, (length - margin) * clampf(max_fraction, 0.0, 1.0))
+	if span <= 0.0:
+		return 0.0
+	var rng := _ensure_loop_rng()
+	var state: Array = _loop_phase.get(key, [])
+	var base: float
+	var idx: int
+	if state.is_empty():
+		base = rng.randf_range(0.08, 0.92)
+		idx = 0
+	else:
+		base = float(state[0])
+		idx = int(state[1])
+	_loop_phase[key] = [base, idx + 1]
+	var jitter := rng.randf_range(-LOOP_PHASE_JITTER, LOOP_PHASE_JITTER) if idx > 0 else 0.0
+	var phase := fposmod(base + float(idx) * LOOP_PHASE_STEP + jitter, 1.0)
+	return clampf(phase * span, 0.0, span)
 
 
 func _process(delta: float) -> void:
@@ -1412,6 +1583,8 @@ func stop_all(parking := false) -> void:
 		_ramps.clear()   # the battle is over, or a check starts clean: the next one never opens inside an old dip
 	_ambient_duck = 0.0
 	_ambient_duck_until = 0.0
+	_death_headroom_db = 0.0
+	_death_headroom_until = 0.0
 	if not silent and only.is_empty():
 		_set_level("ambient", linear_to_db(BUSES["ambient"]))
 	death_beat(false)
@@ -1435,6 +1608,7 @@ func stop_all(parking := false) -> void:
 		salvo.clear()
 		tail_t = -9.0
 		rr.clear()
+		_loop_phase.clear()
 		_follow_t = 0.0
 		_gun_frame = -1
 	else:
@@ -1883,7 +2057,12 @@ func _start_bridge() -> void:
 	_amb.bus = "ambient"
 	add_child(_amb)
 	_amb.volume_db = -60.0
-	_amb.play(randf() * st.get_length() * 0.5)
+	var bridge_offset := _loop_start_offset(st, "ambient:bridge", 0.5)
+	_amb.set_meta("loop_start_offset", bridge_offset)
+	if bridge_offset > 0.0:
+		_amb.play(bridge_offset)
+	else:
+		_amb.play()
 	# Issue 1752: the bridge bed (amb_bridge_bed) replaces the room tone; 0.113 matches the old 0.032 tone's level
 	_amb.create_tween().tween_property(_amb, "volume_db", linear_to_db(0.113), 5.0)
 
@@ -1898,7 +2077,7 @@ func ambient_stop() -> void:
 
 
 # Terrain is fixed for a battle. The beds sit under the bridge on the same ducked, muted bus.
-func terrain_bed(name: String, random_offset := false) -> void:
+func terrain_bed(name: String, random_offset := true) -> void:
 	if silent or _terrain_beds.has(name) or not cues.has(name):
 		return
 	var c: Dictionary = cues[name]
@@ -1917,5 +2096,10 @@ func terrain_bed(name: String, random_offset := false) -> void:
 	add_child(player)
 	_terrain_beds[name] = player
 	player.volume_db = -60.0
-	player.play(randf() * stream.get_length() if random_offset else 0.0)
+	var start_offset := _loop_start_offset(stream, "terrain:" + name) if random_offset else 0.0
+	player.set_meta("loop_start_offset", start_offset)
+	if start_offset > 0.0:
+		player.play(start_offset)
+	else:
+		player.play()
 	player.create_tween().tween_property(player, "volume_db", linear_to_db(float(c["g"]) * float(layers[0].g)), 4.0)

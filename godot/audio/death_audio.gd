@@ -26,6 +26,25 @@ const CORE_ONSET_GAP := 0.2   # a core this close behind the split is already co
 const FLAG_BASS_RATE := 0.86
 const FLAG_DUCK_S := 0.9
 const FLAG_QUIET_S := 0.55
+# Issue 5390 (Wave A Audio Polish 4B-4): overlapping big/capital/flagship deaths within STACK_WINDOW_S
+# on the FX clock report their concurrent stack rank to sfx.gd for headroom limiting; single deaths pass 0.
+const STACK_WINDOW_S := 1.4
+
+
+func _heavy_stack_count(current: Dictionary, stage: String) -> int:
+	var count := 0
+	var now: float = fx.now
+	for other in deaths:
+		if other == current:
+			continue
+		var other_split := float(other.get("split", -1.0))
+		if other_split < 0.0 or now - other_split > STACK_WINDOW_S:
+			continue
+		if not (bool(other.get("big", false)) or bool(other.get("capital", false)) or bool(other.get("flag", false))):
+			continue
+		if stage == "split" or bool(other.get(stage, false)):
+			count += 1
+	return count
 
 
 func watch(id: String, pos: Vector3) -> void:
@@ -37,7 +56,7 @@ func watch(id: String, pos: Vector3) -> void:
 	var d := {"ship": ship, "pos": pos, "tag": "death_run_%d" % serial, "fac": fac, "crack_at": 0.4,
 		"vent": false, "crack": false, "split": -1.0, "bass": false,
 		"core": -1.0, "core_delay": 0.28, "tail": false, "wreck": false,
-		"duck": false, "quiet": false, "quiet_at": -1.0, "capital": false, "cleanup": -1.0,
+		"duck": false, "quiet": false, "quiet_at": -1.0, "big": bool(ship.death_big), "capital": false, "cleanup": -1.0,
 		"flag": ship.get("flagship") == true}   # bool() has no form for the null a ship without the field gives
 	if bool(ship.get_meta("death_hulk", false)):
 		sfx.play("hulk_vent", {"pos": pos, "variant": fac})
@@ -118,7 +137,11 @@ func _process(_delta: float) -> void:
 			if not ship.death_big:
 				sfx.stop_tag(d.tag)   # the run ends at the burst; a big hull's bed plays on through it
 			var burst := "boom_m" if ship.get("death_tier") in ["destroyer", "cruiser"] else "boom_s"
-			sfx.play("boom_l" if ship.death_big else burst, {"pos": d.pos, "death": true, "variant": d.fac})
+			var split_stack := _heavy_stack_count(d, "split") if ship.death_big else 0
+			var burst_opts := {"pos": d.pos, "death": true, "variant": d.fac}
+			if split_stack > 0:
+				burst_opts["death_stack"] = split_stack
+			sfx.play("boom_l" if ship.death_big else burst, burst_opts)
 			if not ship.death_big:
 				sfx.play("chunk_cool", {"pos": d.pos, "delay": 0.12, "variant": d.fac})
 				if ship.get("death_tier") == "destroyer":   # a frigate stays short
@@ -131,7 +154,11 @@ func _process(_delta: float) -> void:
 			if not d.bass and fx.now >= d.core and float(fx.get("_death_slow_left")) <= 0.0:
 				d.bass = true
 				# Issue 4641 (B17A): Reduce flashing softens light only, so the bass and the core duck play with it on too.
-				sfx.play("bass_drop", {"pos": d.pos, "death": true, "variant": d.fac, "rate": FLAG_BASS_RATE if d.flag else 1.0})
+				var bass_stack := _heavy_stack_count(d, "bass")
+				var bass_opts := {"pos": d.pos, "death": true, "variant": d.fac, "rate": FLAG_BASS_RATE if d.flag else 1.0}
+				if bass_stack > 0:
+					bass_opts["death_stack"] = bass_stack
+				sfx.play("bass_drop", bass_opts)
 			# The rest of the mix ducks under the core flash; the death bus stays out of it.
 			if not d.duck and fx.now >= d.core:
 				d.duck = true
@@ -142,15 +169,27 @@ func _process(_delta: float) -> void:
 					var on: Array = CORE_ONSET[d.fac]
 					var deep := 0.88 if d.flag else (0.94 if d.capital else 1.0)
 					# Its own gap slot per death: in the cue's shared one, a hull whose core flashes on the same tick is late or lost.
-					sfx.play("boom_s", {"pos": d.pos, "death": true, "variant": d.fac, "rate": float(on[0]) * deep, "gain": on[1], "gap_key": d.tag})
+					var core_stack := _heavy_stack_count(d, "duck")
+					var onset_opts := {"pos": d.pos, "death": true, "variant": d.fac, "rate": float(on[0]) * deep, "gain": on[1], "gap_key": d.tag}
+					if core_stack > 0:
+						onset_opts["death_stack"] = core_stack
+					sfx.play("boom_s", onset_opts)
 				if d.capital:
 					sfx.battle_accent.emit("capital_death")   # the score swells out of the near-silence
 			if not d.tail and fx.now >= d.split + 0.35:
 				d.tail = true
-				sfx.death_tail(d.pos, d.fac)
+				var tail_stack := _heavy_stack_count(d, "tail")
+				if tail_stack > 0:
+					sfx.play("death_tail", {"pos": d.pos, "death": true, "variant": d.fac, "death_stack": tail_stack})
+				else:
+					sfx.death_tail(d.pos, d.fac)
 			if not d.wreck and fx.now >= d.split + 0.7:
 				d.wreck = true
-				sfx.play("wreck", {"pos": d.pos, "death": true, "variant": d.fac})
+				var wreck_stack := _heavy_stack_count(d, "wreck")
+				var wreck_opts := {"pos": d.pos, "death": true, "variant": d.fac}
+				if wreck_stack > 0:
+					wreck_opts["death_stack"] = wreck_stack
+				sfx.play("wreck", wreck_opts)
 			if not d.quiet and d.capital and fx.now >= d.quiet_at:
 				d.quiet = true
 				sfx.quiet(QUIET_DB, FLAG_QUIET_S if d.flag else QUIET_S)
