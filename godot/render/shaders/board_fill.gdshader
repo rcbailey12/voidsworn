@@ -50,6 +50,21 @@ const vec3 LS_BOLT_CORE = vec3(0.68000000715256, 1.24000000953674, 1.41999995708
 const vec3 LS_BOLT_SKIRT = vec3(0.03999999910593, 0.62000000476837, 1.37999999523163);
 const vec3 LS_BOLT_CORONA = vec3(0.18000000715256, 0.56000000238419, 0.95999997854233);
 
+// Issue 5370: dark outer casing for board lines over bright nebula backdrops (blend_mix)
+const vec3 LS_CASING_COL = vec3(0.015, 0.022, 0.040);
+const float LS_CASING_BAND = 0.22;
+const float LS_CASING_ALPHA = 0.72;
+const float LS_CASING_MAX_A = 0.82;
+vec4 ls_casing_blend(vec3 core_col, float core_cov, float outer_cov, float strength, float cut_alpha) {
+	float s = clamp(strength, 0.0, 1.0);
+	float a_core = clamp(core_cov * s * cut_alpha, 0.0, 1.0);
+	float case_s = clamp(s * LS_CASING_ALPHA + 0.18 * smoothstep(0.05, 0.30, s), 0.0, LS_CASING_MAX_A);
+	float a_case = clamp(outer_cov * case_s * cut_alpha, 0.0, 1.0);
+	float out_a = a_core + a_case * (1.0 - a_core);
+	vec3 out_rgb = (core_col * a_core + LS_CASING_COL * a_case * (1.0 - a_core)) / max(out_a, 0.0001);
+	return vec4(out_rgb, out_a);
+}
+
 varying vec4 vcol;
 varying vec2 vp;
 varying float style;
@@ -76,9 +91,18 @@ void fragment() {
 		// Every board look: a narrow lit edge and barely tinted space, no scanning blue plate. Issue 1374: the edge is the
 		// shared line (render/line_style.gd), a core just inside the hex edge and its glow band inward
 		float e = (1.0 - d) * 8.53 - 0.12;
-		float rim = ls_line2(e, ls_px(e), max(fwidth(e), 0.0001), 1.0);   // width from the true gradient (2464)
-		a = mix(0.012, 0.032, hot) + rim * mix(0.24, 0.5, hot);
-		c = mix(LS_MOVE_RIM, LS_MOVE_RIM_HOT, hot);
+		float px = ls_px(e);
+		float fw = max(fwidth(e), 0.0001);
+		float rim = ls_line2(e, ls_px(e), fw, 1.0);   // width from the true gradient (2464)
+		float w = ls_core_w(px);
+		float aa = min(fw, LS_AA_K * px);
+		float pad = max(w * LS_CASING_BAND, 0.55 * px);
+		float outer = smoothstep(-pad - aa, -pad, e) * (1.0 - smoothstep(w + pad - 0.5 * aa, w + pad + 0.5 * aa, e));
+		vec3 rim_col = mix(LS_MOVE_RIM, LS_MOVE_RIM_HOT, hot);
+		vec4 cased = ls_casing_blend(rim_col, rim, max(outer, rim), mix(0.24, 0.5, hot), 1.0);
+		float fill_a = mix(0.012, 0.032, hot);
+		a = cased.a + fill_a * (1.0 - cased.a);
+		c = (cased.rgb * cased.a + rim_col * fill_a * (1.0 - cased.a)) / max(a, 0.0001);
 	}
 	if (band > 0.5) {
 		// #271 reach hatching, in the threat colour (bone, issue 271 step 2: not red, which is the Hunter alarm, and not

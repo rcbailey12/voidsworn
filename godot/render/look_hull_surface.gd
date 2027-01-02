@@ -26,6 +26,7 @@ const META_WRAPPED := "look_surface_wrapped"   # on the wrapper
 const META_REF := "look_surface_ref"           # on the source: WeakRef to its wrapper
 const META_STAMP := "look_surface_stamp"       # on the wrapper: what it was made from, written once
 const META_FIT := "look_surface_fit"           # on the wrapper: its grain scale, the one thing a refit moves
+const META_SSS_CACHE := "look_sss_mask_cache"  # on the source: [cache_key, resolved_path] for sss_mask_path()
 const MICRO_KEY := "micro_lib"                 # glTF material extra: 1 opts this surface into the faction's micro-materials (issue 4396)
 const LOOK_METAS := ["look_hull", "look_rim_soft", "look_rim_none"]   # read off the live material by render/look_rim.gd
 
@@ -134,6 +135,34 @@ if (hull_pilot > 0.5 && fx_impact_count > 0 && scene_t < fx_impact_until) { EMIS
 # Each entry: declarations, lines after BACKLIGHT, lines after EMISSION. Every name starts with stage_, because the damage text shares
 # their scope. Tuning values, to be judged on the PC (RULEBOOK 0.4).
 const ENV_STAGE1 := "VS_STAGE1_LIGHT"
+const ENV_RIM_FLOOR := "VS_HULL_RIM_FLOOR"
+# Issue 5370: opt-in A/B grazing-angle rim contrast floor (default OFF until Ryan approves cam26/60/170 pictures).
+# Strictly limited to dark-on-dark Eclipse and Ashfall Hullbreakers hulls: [rim_floor, rim_tint_floor].
+const RIM_FLOOR := {
+	"eclipse": [0.28, 0.35],
+	"hullbreakers": [0.22, 0.30],
+}
+
+# Issue 5370: standalone Forward+ masked PBR-SSS for Chorus and Glasswrights ONLY, decoupled from VS_STAGE1_LIGHT.
+# Hard-surface factions (sunward, meridian, hullbreakers, eclipse), dead wrecks and missing masks emit zero SSS_STRENGTH.
+const SSS_FACTIONS := ["chorus", "glasswrights"]
+const SSS_UNIFORM := "uniform sampler2D sss_mask : hint_default_black, filter_linear_mipmap_anisotropic;\n"
+const SSS_GLSL := {
+	"chorus": """
+	float sss_power = clamp(fx_power, 0.0, 1.0);
+	float chitin_weight = texture(sss_mask, UV).r * sss_power;
+	float chitin_glance = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 2.5);
+	SSS_STRENGTH = chitin_weight * (0.095 + 0.105 * chitin_glance);
+	BACKLIGHT = BACKLIGHT * sss_power + vec3(1.0, 0.43, 0.18) * chitin_weight * (0.055 + 0.14 * chitin_glance);
+""",
+	"glasswrights": """
+	float sss_power = clamp(fx_power, 0.0, 1.0);
+	float pearl_weight = texture(sss_mask, UV).r * sss_power;
+	float pearl_glance = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 2.2);
+	SSS_STRENGTH = pearl_weight * (0.08 + 0.09 * pearl_glance);
+	BACKLIGHT = BACKLIGHT * sss_power + vec3(0.76, 0.90, 1.0) * pearl_weight * (0.035 + 0.08 * pearl_glance);
+""",
+}
 const STAGE_OPEN := """
 float stage_open(float ao) { return clamp((ao - hull_grain.w) / max(1.0 - hull_grain.w, 0.001), 0.0, 1.0); }   // the baked AO, 0 to 1
 """
@@ -197,6 +226,129 @@ vec4 stage_stone(vec3 p) {
 
 static func stage1() -> bool:
 	return OS.get_environment(ENV_STAGE1) == "1"
+
+
+static func rim_floor_enabled() -> bool:
+	return OS.get_environment(ENV_RIM_FLOOR) == "1"
+
+
+# Issue 5370: opt-in [rim_floor, rim_tint_floor] strictly for live Eclipse and Hullbreakers surfaces, else [].
+static func rim_floor_for(mat: Material) -> Array:
+	if not rim_floor_enabled() or mat == null or mat.has_meta("dead_wreck") or not mat.has_meta("look_hull"):
+		return []
+	if bool(mat.get_meta("fx_authored_interior", false)) or bool(mat.get_meta("fx_open_bay_trim", false)):
+		return []
+	var fac := FactionIds.canon(mat.get_meta("look_hull", ""))
+	return RIM_FLOOR.get(fac, [])
+
+
+# Issue 5370: canonical SSS-eligible faction ("chorus" or "glasswrights") for an opaque live exterior material, else "".
+static func sss_faction(mat: Material) -> String:
+	var m := mat as BaseMaterial3D
+	if m == null or m.has_meta("dead_wreck") or not m.has_meta("look_hull") or m.albedo_texture == null:
+		return ""
+	if m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+		return ""
+	if bool(m.get_meta("fx_authored_interior", false)) or bool(m.get_meta("fx_open_bay_trim", false)):
+		return ""
+	var fac := FactionIds.canon(m.get_meta("look_hull", ""))
+	return fac if fac in SSS_FACTIONS else ""
+
+
+# Ordered companion SSS mask candidates for a Chorus or Glasswrights material, or empty for hard-surface/ineligible materials.
+static func sss_mask_candidates(mat: Material) -> Array[String]:
+	var out: Array[String] = []
+	var fac: String = sss_faction(mat)
+	if fac.is_empty():
+		return out
+	var m := mat as BaseMaterial3D
+	var path: String = m.albedo_texture.resource_path.strip_edges()
+	if path.is_empty() or path.contains("::") or path.begins_with("user://"):
+		return out
+	if path.begins_with(BENT.POOLED_TEX_PREFIX):
+		var code: String = BENT.infer_code_from_material(m.resource_name)
+		var role: String = BENT.classify_material_role(m.resource_name, code)
+		if code.is_empty() or not (role in ["hull", "parts"]):
+			return out
+		var raw_tails: Array = (["_parts_thin.png"] if role == "parts" else ["_hull_thin.png", "_thin.png"]) if fac == "chorus" \
+			else (["_parts_sss.png", "_parts_thin.png"] if role == "parts" else ["_hull_sss.png", "_hull_thin.png"])
+		var raw_roots: Array = ["res://assets/ships/%s" % code, "res://gen/ships/%s" % code]
+		for root_item in raw_roots:
+			var root_dir: String = str(root_item)
+			for tail_item in raw_tails:
+				var cand: String = root_dir.path_join(code + str(tail_item))
+				if not out.has(cand):
+					out.append(cand)
+		return out
+	var file: String = path.get_file()
+	var dir: String = path.get_base_dir()
+	if file.ends_with("_parts_base.png"):
+		var stem: String = file.trim_suffix("_parts_base.png")
+		if fac == "chorus":
+			out.append(dir.path_join(stem + "_parts_thin.png"))
+		else:
+			out.append(dir.path_join(stem + "_parts_sss.png"))
+			out.append(dir.path_join(stem + "_parts_thin.png"))
+	elif file.ends_with("_base.png"):
+		var stem: String = file.trim_suffix("_base.png")
+		if fac == "chorus":
+			out.append(dir.path_join(stem + "_hull_thin.png"))
+			out.append(dir.path_join(stem + "_thin.png"))
+		else:
+			out.append(dir.path_join(stem + "_hull_sss.png"))
+			out.append(dir.path_join(stem + "_hull_thin.png"))
+	return out
+
+
+static func _sss_path_exists(path: String) -> bool:
+	var trimmed: String = path.strip_edges()
+	if trimmed.is_empty() or trimmed.contains("::") or trimmed.begins_with("user://"):
+		return false
+	if trimmed.begins_with("res://"):
+		return ResourceLoader.exists(trimmed, "Texture2D")
+	return FileAccess.file_exists(trimmed)
+
+
+# First existing companion SSS mask path for `mat`, or "" when absent or ineligible.
+# Cached on the source material keyed by (faction, albedo_path, resource_name) so _stamp() avoids repeated I/O
+# while still invalidating immediately if look_hull, albedo_texture or resource_name changes.
+static func sss_mask_path(mat: Material) -> String:
+	var fac: String = sss_faction(mat)
+	if fac.is_empty():
+		return ""
+	var m := mat as BaseMaterial3D
+	var tex_path: String = m.albedo_texture.resource_path.strip_edges()
+	if tex_path.is_empty() or tex_path.contains("::") or tex_path.begins_with("user://"):
+		return ""
+	var cache_key: String = "%s|%s|%s" % [fac, tex_path, m.resource_name]
+	if m.has_meta(META_SSS_CACHE):
+		var cached: Variant = m.get_meta(META_SSS_CACHE)
+		if cached is Array and (cached as Array).size() == 2 and str((cached as Array)[0]) == cache_key:
+			return str((cached as Array)[1])
+	var resolved: String = ""
+	for cand: String in sss_mask_candidates(m):
+		if _sss_path_exists(cand):
+			resolved = cand
+			break
+	m.set_meta(META_SSS_CACHE, [cache_key, resolved])
+	return resolved
+
+
+# PCK-safe optional Texture2D load for a resolved SSS mask path; never throws on missing or unimported assets.
+static func load_sss_mask(path: String) -> Texture2D:
+	var trimmed: String = path.strip_edges()
+	if trimmed.is_empty() or trimmed.contains("::") or trimmed.begins_with("user://"):
+		return null
+	if trimmed.begins_with("res://"):
+		if not ResourceLoader.exists(trimmed, "Texture2D"):
+			return null
+		return ResourceLoader.load(trimmed, "Texture2D") as Texture2D
+	if not FileAccess.file_exists(trimmed):
+		return null
+	var img: Image = Image.load_from_file(trimmed)
+	if img == null or img.is_empty():
+		return null
+	return ImageTexture.create_from_image(img)
 
 
 static func enabled() -> bool:
@@ -346,7 +498,7 @@ static func refit(worn: Material, src: BaseMaterial3D) -> void:
 # not the same material.
 static func _stamp(m: BaseMaterial3D) -> int:
 	var micro := _micro(m) if _opts_in(m) else []
-	return hash([enabled(), stage1(), m.normal_scale, m.roughness, m.metallic, m.metallic_specular, m.rim, m.ao_light_affect,
+	return hash([enabled(), stage1(), rim_floor_enabled(), sss_mask_path(m), m.normal_scale, m.roughness, m.metallic, m.metallic_specular, m.rim, m.ao_light_affect,
 		m.albedo_color, m.emission_enabled, m.emission_energy_multiplier, m.emission,
 		m.rim_enabled, m.rim_tint, m.anisotropy_enabled, m.anisotropy, m.backlight_enabled, m.backlight,
 		m.clearcoat_enabled, m.clearcoat, m.clearcoat_roughness, _extras(m).get("authored_look", 0) == 1,

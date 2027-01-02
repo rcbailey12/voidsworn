@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 uniform float gain = 1.0;
 uniform float cut_overlay_alpha = 1.0;
 uniform float breath = 0.0;
@@ -44,6 +44,21 @@ const vec3 LS_BOLT_CORE = vec3(0.68000000715256, 1.24000000953674, 1.41999995708
 const vec3 LS_BOLT_SKIRT = vec3(0.03999999910593, 0.62000000476837, 1.37999999523163);
 const vec3 LS_BOLT_CORONA = vec3(0.18000000715256, 0.56000000238419, 0.95999997854233);
 
+// Issue 5370: dark outer casing for board lines over bright nebula backdrops (blend_mix)
+const vec3 LS_CASING_COL = vec3(0.015, 0.022, 0.040);
+const float LS_CASING_BAND = 0.22;
+const float LS_CASING_ALPHA = 0.72;
+const float LS_CASING_MAX_A = 0.82;
+vec4 ls_casing_blend(vec3 core_col, float core_cov, float outer_cov, float strength, float cut_alpha) {
+	float s = clamp(strength, 0.0, 1.0);
+	float a_core = clamp(core_cov * s * cut_alpha, 0.0, 1.0);
+	float case_s = clamp(s * LS_CASING_ALPHA + 0.18 * smoothstep(0.05, 0.30, s), 0.0, LS_CASING_MAX_A);
+	float a_case = clamp(outer_cov * case_s * cut_alpha, 0.0, 1.0);
+	float out_a = a_core + a_case * (1.0 - a_core);
+	vec3 out_rgb = (core_col * a_core + LS_CASING_COL * a_case * (1.0 - a_core)) / max(out_a, 0.0001);
+	return vec4(out_rgb, out_a);
+}
+
 varying vec4 vcol;
 varying vec3 wp;
 varying float vg;
@@ -52,8 +67,19 @@ void vertex() { vcol = COLOR; vc = step(1.5, UV.y); vg = UV.y - 2.0 * vc; wp = (
 void fragment() {
 	float fw = max(fwidth(UV.x), 0.0001);
 	float px = ls_px(UV.x);
-	float d = UV.x + vc * 0.5 * ls_core_w(px);
+	float w = ls_core_w(px);
+	float d = UV.x + vc * 0.5 * w;
 	float l = ls_line2(d, px, fw, vg);
 	float sh = mix(1.0, ls_breath(wp, TIME), breath);
-	ALBEDO = vcol.rgb * vcol.a * gain * sh * l * cut_overlay_alpha;
+	float aa = min(fw, LS_AA_K * px);
+	float pad = max(w * LS_CASING_BAND, 0.55 * px);
+	float outer_in = 1.0 - smoothstep(w + pad - 0.5 * aa, w + pad + 0.5 * aa, d);
+	float outer_out = vc > 0.5 ? 1.0 : smoothstep(-pad - aa, -pad, d);
+	float outer = max(outer_out * outer_in, l);
+	float strength = vcol.a * sh * min(gain, 1.0);
+	vec3 core_rgb = vcol.rgb * max(gain, 1.0);
+	vec4 out_c = ls_casing_blend(core_rgb, l, outer, strength, cut_overlay_alpha);
+	if (out_c.a <= 0.001) { discard; }
+	ALBEDO = out_c.rgb;
+	ALPHA = out_c.a;
 }

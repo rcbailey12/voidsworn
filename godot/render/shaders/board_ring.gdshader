@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 // F1: the plain grid (style 0) fades with distance from the ship that is up, so the board is quiet away from the action
 // board look trial: mode 0 today, 1 holo (corner ticks and faint edges near the ship that is up and the cursor, nothing
 // far away), 2 ghost (only round the cursor), 3 tactical (the whole grid, even)
@@ -61,6 +61,21 @@ const vec3 LS_BOLT_CORE = vec3(0.68000000715256, 1.24000000953674, 1.41999995708
 const vec3 LS_BOLT_SKIRT = vec3(0.03999999910593, 0.62000000476837, 1.37999999523163);
 const vec3 LS_BOLT_CORONA = vec3(0.18000000715256, 0.56000000238419, 0.95999997854233);
 
+// Issue 5370: dark outer casing for board lines over bright nebula backdrops (blend_mix)
+const vec3 LS_CASING_COL = vec3(0.015, 0.022, 0.040);
+const float LS_CASING_BAND = 0.22;
+const float LS_CASING_ALPHA = 0.72;
+const float LS_CASING_MAX_A = 0.82;
+vec4 ls_casing_blend(vec3 core_col, float core_cov, float outer_cov, float strength, float cut_alpha) {
+	float s = clamp(strength, 0.0, 1.0);
+	float a_core = clamp(core_cov * s * cut_alpha, 0.0, 1.0);
+	float case_s = clamp(s * LS_CASING_ALPHA + 0.18 * smoothstep(0.05, 0.30, s), 0.0, LS_CASING_MAX_A);
+	float a_case = clamp(outer_cov * case_s * cut_alpha, 0.0, 1.0);
+	float out_a = a_core + a_case * (1.0 - a_core);
+	vec3 out_rgb = (core_col * a_core + LS_CASING_COL * a_case * (1.0 - a_core)) / max(out_a, 0.0001);
+	return vec4(out_rgb, out_a);
+}
+
 varying vec4 vcol;
 varying float style;
 varying float shape;
@@ -116,13 +131,16 @@ void fragment() {
 	float thin = ls_dim(w);
 	float aa = LS_AA_K * px;
 	float cov = 0.0;
+	float outer = 0.0;
 	if (style < 0.5) {
 		if (mode != 3) {
 			w = ls_grid_w(px);
 			thin = ls_grid_dim(w);
 		}
 		float hw = 0.5 * w;
+		float pad = max(hw * LS_CASING_BAND, 0.55 * px);
 		cov = 1.0 - smoothstep(max(hw - 0.5 * aa, 0.0), hw + 0.5 * aa, d);
+		outer = 1.0 - smoothstep(max(hw + pad - 0.5 * aa, 0.0), hw + pad + 0.5 * aa, d);
 	} else {
 		// issue 1454 CB-1: in colorblind mode each overlay role also has its own line shape (ring_state's "shape"), so a
 		// target never depends on red against ember. 1 corner brackets (target), 2 dashes (in reach from the plan),
@@ -130,25 +148,37 @@ void fragment() {
 		float lw = w;
 		if (shape > 0.5 && shape < 1.5) { lw = w * 2.2; }
 		else if (shape > 3.5) { lw = w * 1.8; }
-		cov = smoothstep(0.0, aa, d) * (1.0 - smoothstep(lw, lw + aa, d));
+		float pad = max(lw * LS_CASING_BAND, 0.55 * px);
+		cov = smoothstep(pad, pad + aa, d) * (1.0 - smoothstep(lw + pad, lw + pad + aa, d));
+		outer = smoothstep(0.0, aa, d) * (1.0 - smoothstep(lw + 2.0 * pad, lw + 2.0 * pad + aa, d));
 		if (shape > 0.5) {
 			float t = vuv.x;
 			float fa = max(fwidth(t), 0.0001);
 			if (shape < 1.5) {
-				cov *= 1.0 - smoothstep(0.26 - fa, 0.26 + fa, min(t, 1.0 - t));
+				float mask = 1.0 - smoothstep(0.26 - fa, 0.26 + fa, min(t, 1.0 - t));
+				cov *= mask;
+				outer *= mask;
 			} else if (shape < 2.5) {
 				float f = fract(t * 4.0 + 0.125);
-				cov *= 1.0 - smoothstep(0.55 - 4.0 * fa, 0.55 + 4.0 * fa, f);
+				float mask = 1.0 - smoothstep(0.55 - 4.0 * fa, 0.55 + 4.0 * fa, f);
+				cov *= mask;
+				outer *= mask;
 			} else if (shape < 3.5) {
-				float c2 = smoothstep(w * 2.3, w * 2.3 + aa, d) * (1.0 - smoothstep(w * 3.2, w * 3.2 + aa, d));
+				float c2 = smoothstep(w * 2.3 + pad, w * 2.3 + pad + aa, d) * (1.0 - smoothstep(w * 3.2 + pad, w * 3.2 + pad + aa, d));
+				float o2 = smoothstep(w * 2.3, w * 2.3 + aa, d) * (1.0 - smoothstep(w * 3.2 + 2.0 * pad, w * 3.2 + 2.0 * pad + aa, d));
 				cov = max(cov, c2);
+				outer = max(outer, o2);
 			} else {
 				float f = fract(t * 6.0);
-				cov *= 1.0 - smoothstep(0.4 - 6.0 * fa, 0.4 + 6.0 * fa, f);
+				float mask = 1.0 - smoothstep(0.4 - 6.0 * fa, 0.4 + 6.0 * fa, f);
+				cov *= mask;
+				outer *= mask;
 			}
 		}
 	}
-	if (cov <= 0.001) { discard; }
-	ALBEDO = vcol.rgb * vcol.a * k * thin * cov * cut_overlay_alpha;
-	ALPHA = 1.0; // Draw after opaque hulls, with depth testing, just like the fill.
+	if (outer <= 0.001) { discard; }
+	vec4 out_c = ls_casing_blend(vcol.rgb, cov, outer, vcol.a * k * thin, cut_overlay_alpha);
+	if (out_c.a <= 0.001) { discard; }
+	ALBEDO = out_c.rgb;
+	ALPHA = out_c.a;
 }
