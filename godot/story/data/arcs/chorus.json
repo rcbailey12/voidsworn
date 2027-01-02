@@ -79,7 +79,7 @@
             "k": "spawn",
             "l": "Feed the buds",
             "s": "We grow a Chorus bud-drone.",
-            "out": "A new hull pulls free, trailing nerves we still feel.",
+            "out": "A new bio-ship pulls free, trailing nerves we still feel.",
             "r": {
               "dmgAll": 0.05,
               "ship": "b_drone"
