@@ -233,7 +233,12 @@ def _linear_to_srgb_255(c):
 
 
 def _finite_real(val):
-    return not isinstance(val, bool) and isinstance(val, numbers.Real) and math.isfinite(float(val))
+    if isinstance(val, bool) or not isinstance(val, numbers.Real):
+        return False
+    try:
+        return math.isfinite(float(val))
+    except (OverflowError, TypeError, ValueError):
+        return False
 
 
 def _vec4_close(actual, target, tol):
@@ -271,7 +276,7 @@ def ashfall_red_stats(base_occ, metal_occ):
         return dict(ashfall_red_share_pct=0.0, ashfall_red_texels=0,
                     ashfall_red_r_median=None, ashfall_red_sat_median=None,
                     ashfall_red_metal_median=None)
-    rgb = base_occ.astype(np.float32)
+    rgb = base_occ[:, :3].astype(np.float32)
     r, g, b = rgb[:, 0], rgb[:, 1], rgb[:, 2]
     mx = rgb.max(axis=1)
     mn = rgb.min(axis=1)

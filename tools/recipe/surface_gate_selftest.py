@@ -248,7 +248,7 @@ def detail(tmp):
             normal[:, :, 0] = 128 + 4 * plates
             rough = 100 + 39 * ((x // 128) % 2)
         if defect == 'rough':
-            alb = 100 + 32 * plates  # keep contrast above Meridian's raised 0.10 floor so only the ceiling fires
+            alb[:] = 100 + 32 * plates  # keep contrast above Meridian's raised 0.10 floor so only the ceiling fires
             rough = 255 * ((x // 128) % 2)
         if defect == 'flat':
             alb[:] = rough[:] = 100
@@ -653,6 +653,11 @@ def check_p1a_material_and_ashfall_gates(tmp):
                           hull_base=ash_b, hull_orm=ash_o, parts_base=fb_b, parts_orm=fa_o))
     # Non-Ashfall faction with metallic red hull must NOT trigger Ashfall gate.
     _run_p1a(_p1a_fixture(root / 'meridian_red_ok', faction='meridian', hull_base=fa_b, hull_orm=fa_o))
+    # Direct unit checks: 4-channel RGBA input never lets alpha pollute max(), and huge ints never raise OverflowError.
+    rgba_red = np.full((16, 4), (100, 30, 30, 255), np.uint8)
+    rgba_stats = surface_gate.ashfall_red_stats(rgba_red, np.full((16,), 0.04, np.float32))
+    assert rgba_stats['ashfall_red_share_pct'] == 100.0 and rgba_stats['ashfall_red_r_median'] == 100.0, rgba_stats
+    assert not surface_gate._finite_real(10 ** 400) and not surface_gate._finite_real(True)
     print('PASS P1A Ashfall occupied-red PBR gate (pass, Fail A, Fail B, Fail C, hull-only and faction scoping)')
 
 

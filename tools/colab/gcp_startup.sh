@@ -37,9 +37,10 @@ from cycles_devices import configure_cycles_device as probe; sys.exit(0 if probe
 for ship in "$OUT"/*/; do
   if ! optix "$ship" || ! "$PY" -B tools/recipe/surface_gate.py --strict "$ship"*.glb > /dev/null; then
     mkdir -p "$QUARANTINE"
-    dst="$QUARANTINE/$(basename "$ship")-$(date -u +%Y%m%dT%H%M%SZ)"
-    echo "QUARANTINE: moving failed restored ship $ship to $dst" >&2
-    mv "$ship" "$dst"
+    ship_clean="${ship%/}"
+    dst="$QUARANTINE/$(basename "$ship_clean")-$(date -u +%Y%m%dT%H%M%SZ)"
+    echo "QUARANTINE: moving failed restored ship $ship_clean to $dst" >&2
+    mv "$ship_clean" "$dst"
   fi
 done
 "$PY" -B -u tools/colab/colab_bake_runner.py --pin "$PIN" --ships "${SHIPS//./,}" --strict --purpose review --inputs /content/inputs --out-dir "$OUT" &
