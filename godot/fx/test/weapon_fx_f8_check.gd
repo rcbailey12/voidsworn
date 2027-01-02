@@ -723,16 +723,12 @@ func _test_look_moments() -> void:
 
 func _run() -> void:
 	var old_split := OS.get_environment("VS_LAYER_SPLIT")
-	var had_split := OS.has_environment("VS_LAYER_SPLIT")
 	await _test_gun_charge_matrix()
 	await _test_astra06_plasma()
 	await _test_astra06_acid_thorn()
 	await _test_heavy_lance_windup()
 	_test_look_moments()
-	if had_split:
-		OS.set_environment("VS_LAYER_SPLIT", old_split)
-	else:
-		OS.unset_environment("VS_LAYER_SPLIT")
+	OS.set_environment("VS_LAYER_SPLIT", old_split)
 	LAYERS.reset()
 	FX.drain_retired()
 	FX.clear_static()

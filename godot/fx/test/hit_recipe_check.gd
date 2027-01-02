@@ -242,6 +242,7 @@ func _impact_tiers() -> void:
 		var fx: FX = wf[1]
 		_ship(world, fx, "A", "Cruiser", 1.0, Vector3(0, 0, 30), "sunward")
 		_ship(world, fx, "T", "Cruiser", 1.0, Vector3.ZERO, "hullbreakers")
+		var attacker = fx.ship("A")
 		var target = fx.ship("T")
 		fx.dstate["hit_logging"] = true
 		fx.dstate["hit_log"] = []
@@ -255,10 +256,26 @@ func _impact_tiers() -> void:
 		if blocked:
 			var sprites: POOLS.Pool = fx.pools["spr"]
 			var glints := 0
+			var bore_glows := 0
 			var contrast := false
-			var fire_at: float = fx.now + r.fires[0]
+			var t0: float = fx.now
+			var fire_at: float = t0 + r.fires[0]
+			if LAYERS.on("muzzle"):
+				# Issue 5388 (Wave A Weapon FX F8): fixed-macro pre-fire bore glow rides attacker._dmg_root
+				# using GUN_CHARGE["macro"] instead of the legacy kind-18 glint sprite.
+				var lead: float = minf(float(WEAP.GUN_CHARGE["macro"]["lead"]), float(r.fires[0]))
+				fx.now = fire_at - lead * 0.5
+				fx._run_later()
+				for n in attacker._dmg_root.get_children():
+					if n is MeshInstance3D and n.visible and str(n.get_meta("lw_kind", "")) == "lw_muzzle_heat":
+						var hmat := n.material_override as ShaderMaterial
+						var born := float(hmat.get_shader_parameter("born"))
+						var life := float(hmat.get_shader_parameter("lifetime"))
+						if absf((born + life) - fire_at) < 0.005 and is_equal_approx(life, lead) \
+								and (n as Node3D).global_position.distance_to(r.muzzles[0].p) < 0.05:
+							bore_glows += 1
 			# The contact is not emitted into the pool until the shot arrives.
-			fx.now += float(r.impacts[0]) + 0.001
+			fx.now = t0 + float(r.impacts[0]) + 0.001
 			fx._run_later()
 			for j in range(0, sprites.pending.size(), POOLS.STRIDE * sprites.vpp):
 				if int(sprites.pending[j + 18]) == 18:
@@ -282,7 +299,11 @@ func _impact_tiers() -> void:
 					fx.step(0.05)
 			var mat: ShaderMaterial = target._shield_mat
 			var rim: Vector3 = mat.get_shader_parameter("col")
-			_check(glints == 1, "one glint starts 0.11 s before the unchanged macro fire time at the fixed muzzle")
+			if LAYERS.on("muzzle"):
+				_check(bore_glows == 1 and glints == 0,
+					"one pre-fire bore glow ends at the unchanged macro fire time on the fixed muzzle with zero legacy glint")
+			else:
+				_check(glints == 1, "one glint starts 0.11 s before the unchanged macro fire time at the fixed muzzle")
 			_check(contrast and rim.x > rim.z and mat.get_shader_parameter("contact_col").is_equal_approx(Vector3(sh.r, sh.g, sh.b) * 2.2),
 				"Hullbreaker shield keeps its red field with a near-white contact and crackle")
 			_check(SH.shield_contact_color("meridian", FLOOK.shield("meridian")) == Color.WHITE,
