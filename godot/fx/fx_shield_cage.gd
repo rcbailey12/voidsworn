@@ -414,12 +414,13 @@ static func glass_soft(x: float) -> float:
 	return GLASS_KNEE + (GLASS_CEIL - GLASS_KNEE) * (1.0 - exp(-(x - GLASS_KNEE) / (GLASS_CEIL - GLASS_KNEE)))
 
 # Issue 4149: what the cage and its refraction pass must agree on (the hit slots, the cells, the travelling wave), so the
-# bent light always sits under the drawn wave.
-const WAVE_LIB := ("const float FIELD_RANGE[4] = float[4](%.4f, %.4f, %.4f, %.4f);\n" % FIELD_RANGE) \
-	+ ("const float S_FREQ[4] = float[4](%.4f, %.4f, %.4f, %.4f);\n" % S_FREQ) \
-	+ ("const float QUANT[4] = float[4](%.4f, %.4f, %.4f, %.4f);\n" % QUANT) \
-	+ ("const float CELL_TILE[4] = float[4](%.4f, %.4f, %.4f, %.4f);\n" % CELL_TILE) \
-	+ ("const float LINE_W[4] = float[4](%.4f, %.4f, %.4f, %.4f);\n" % LINE_W) \
+# bent light always sits under the drawn wave. Use const vec4 (not global const float[4] arrays) so Godot 4.7.2's
+# ShaderLanguage does not leave 5 unclaimed StringNames at exit (issue 5387).
+const WAVE_LIB := ("const vec4 FIELD_RANGE = vec4(%.4f, %.4f, %.4f, %.4f);\n" % FIELD_RANGE) \
+	+ ("const vec4 S_FREQ = vec4(%.4f, %.4f, %.4f, %.4f);\n" % S_FREQ) \
+	+ ("const vec4 QUANT = vec4(%.4f, %.4f, %.4f, %.4f);\n" % QUANT) \
+	+ ("const vec4 CELL_TILE = vec4(%.4f, %.4f, %.4f, %.4f);\n" % CELL_TILE) \
+	+ ("const vec4 LINE_W = vec4(%.4f, %.4f, %.4f, %.4f);\n" % LINE_W) \
 	+ ("const float FRONT_SHARE = %.3f;\nconst float CREST_V = %.3f;\nconst float BAND_SHARE = %.3f;\n" % [FRONT_SHARE, CREST_V, BAND_SHARE]) + """
 uniform sampler2D shield_field : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D shield_wave : filter_linear_mipmap, repeat_enable;
@@ -597,12 +598,21 @@ Cell read_cells(vec3 lp, vec3 n, vec3 px, vec3 py, float fp) {
 }
 // The contact splash, off the old ripple picture's heat channel. That bake has Meridian's hexes in it, so it is read eight
 // times, each turned, scaled and shifted a little: the round heat adds up and the hexes wash out, on every faction.
-const vec2 HEAT_TURNS[8] = vec2[8](vec2(0.900, 0.000), vec2(0.479, 0.901), vec2(0.171, 1.077), vec2(-0.796, 0.537),
-	vec2(-1.014, 0.272), vec2(-0.585, -0.723), vec2(0.401, -1.046), vec2(0.649, -0.747));
+// Helper function avoids a global const vec2[8] array whose StringName leaks in Godot 4.7.2 ShaderLanguage (issue 5387).
+vec2 heat_turn(int i) {
+	if (i == 0) { return vec2(0.900, 0.000); }
+	if (i == 1) { return vec2(0.479, 0.901); }
+	if (i == 2) { return vec2(0.171, 1.077); }
+	if (i == 3) { return vec2(-0.796, 0.537); }
+	if (i == 4) { return vec2(-1.014, 0.272); }
+	if (i == 5) { return vec2(-0.585, -0.723); }
+	if (i == 6) { return vec2(0.401, -1.046); }
+	return vec2(0.649, -0.747);
+}
 float heat_at(vec2 c, float u) {
 	float sum = 0.0;
 	for (int i = 0; i < 8; i++) {
-		vec2 t = HEAT_TURNS[i];
+		vec2 t = heat_turn(i);
 		sum += flip4(shield_heat, vec2(c.x * t.x - c.y * t.y, c.x * t.y + c.y * t.x) * 0.5 + 0.5 + t * 0.028, u).b;
 	}
 	return sum * 0.125;

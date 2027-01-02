@@ -4874,19 +4874,34 @@ func wreck_interior(source: Material, faction := "", L := 1.0, finish := []) -> 
 	return _wreck_interiors[source]
 
 
+static func _piece_build_rank(ship: SHIP, job: Dictionary) -> int:
+	var urgent := (ship != null and ship.dead) or bool(job.get("death_priority", false))
+	if not urgent:
+		return 0
+	return 2 if ship != null and (ship.death_big or ship.flagship or ship.death_tier == "capital") else 1
+
+
 func queue_death_pieces(ship: SHIP, job: Dictionary) -> void:
-	if ship.dead or bool(job.get("death_priority", false)):   # issue 4382: a killing shot may still be on its way
-		_piece_builds.push_front([ship, job])
-	else:
+	var rank := _piece_build_rank(ship, job)
+	if rank <= 0:
 		_piece_builds.append([ship, job])
+		return
+	var at := 0
+	while at < _piece_builds.size() and _piece_build_rank(_piece_builds[at][0], _piece_builds[at][1]) > rank:
+		at += 1
+	_piece_builds.insert(at, [ship, job])
 
 
 func prioritize_death_pieces(ship: SHIP, job: Dictionary) -> void:
+	var rank := _piece_build_rank(ship, job)
 	for i in _piece_builds.size():
 		var entry: Array = _piece_builds[i]
 		if entry[0] == ship and is_same(entry[1], job):
-			if i > 0:
-				_piece_builds.push_front(_piece_builds.pop_at(i))
+			var target := 0
+			while target < i and _piece_build_rank(_piece_builds[target][0], _piece_builds[target][1]) > rank:
+				target += 1
+			if target < i:
+				_piece_builds.insert(target, _piece_builds.pop_at(i))
 			return
 	# A death with base geometry needs an actual queue entry, not just a priority flag.
 	var painting: bool = job.has("paint_next") and not job.get("paint_ready", false)
@@ -5429,7 +5444,7 @@ func hurry_death_cut(tid: int) -> int:
 		_cut_turns.erase(tid)
 		_fast_turns[tid] = turn
 		return tid
-	if _cuts_running() <= DEATH.low_lanes() and Time.get_ticks_msec() - turn.since < TURN_MS:
+	if _low_lanes_busy() <= DEATH.low_lanes() and Time.get_ticks_msec() - turn.since < TURN_MS:
 		return tid
 	if not DEATH.take_cut_lane():
 		return tid
@@ -5452,6 +5467,17 @@ func _cuts_running() -> int:
 	for tid: int in _death_cut_tasks:
 		if not WorkerThreadPool.is_task_completed(tid):
 			n += 1
+	return n
+
+
+func _low_lanes_busy() -> int:
+	var n := _cuts_running()
+	# Only count active breach rebuilds when fx_ship._breach_high_priority() routes them onto low-priority lanes
+	# (live_fight and low_lanes() >= 2); on <=4-core hosts breaches run high-priority and do not occupy low lanes.
+	if not SHIP._breach_high_priority():
+		for s: SHIP in ships.values():
+			if s._dmg_task >= 0 and not s.gone and not WorkerThreadPool.is_task_completed(s._dmg_task):
+				n += 1
 	return n
 
 
@@ -7247,6 +7273,8 @@ func _step_opening_cuts() -> void:
 		return
 	var cut: DEATH.CutWork = next.cut
 	cut.own_meshes = perf5 and worker_meshes
+	if perf6:
+		next_cut_for = s
 	cut.task = submit_death_cut(DEATH.run_opening_cut.bind(cut, cut_abort, worker_meshes))
 	s.set_meta("cut_job", next.job)
 	s.set_meta("cut_work", cut)
@@ -7597,6 +7625,7 @@ func _warm_hull_meshes(tmp: Node3D, sh: SHIP, seen: Dictionary, hk: int) -> int:
 			continue
 		seen[sig] = true
 		hk = _warm_hull_mesh(tmp, sh, smi, hk, sig)
+	STAGE_WARM.warm_wreck_destruct_faces(self, tmp, sh, false)
 	return hk
 
 
@@ -7703,13 +7732,19 @@ func _warm_hull_mesh(tmp: Node3D, sh: SHIP, smi: MeshInstance3D, hk: int, sig: S
 			raw_fmt &= ((1 << Mesh.ARRAY_MAX) - 1) | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
 			var fmt := raw_fmt & (CUT_FORMAT | Mesh.ARRAY_FORMAT_COLOR)
 			var cut_fmt := (raw_fmt & CUT_FORMAT) | Mesh.ARRAY_FORMAT_INDEX
+			var piece_fmt := fmt | Mesh.ARRAY_FORMAT_INDEX
 			if cut_fmt != raw_fmt:
 				_warm_piece_surface(tmp, cut_fmt, damage)
 				_warm_piece_surface(tmp, cut_fmt, power)
+			if piece_fmt != raw_fmt and piece_fmt != cut_fmt:
+				_warm_piece_surface(tmp, piece_fmt, damage)
+				_warm_piece_surface(tmp, piece_fmt, power)
 			if wreck:
 				_warm_piece_surface(tmp, fmt, power, true)
 				if cut_fmt != fmt:
 					_warm_piece_surface(tmp, cut_fmt, power, true)
+				if piece_fmt != fmt and piece_fmt != cut_fmt:
+					_warm_piece_surface(tmp, piece_fmt, power, true)
 	var dext := maxf(smi.mesh.get_aabb().get_longest_axis_size(), 1e-3)
 	dm.scale = Vector3.ONE * (0.6 * unit / dext)
 	dm.position = Vector3(0, -2, 1) * unit
@@ -7745,6 +7780,7 @@ func _warm_hull_mesh(tmp: Node3D, sh: SHIP, smi: MeshInstance3D, hk: int, sig: S
 				im_t.position = im.position + Vector3.UP * unit * 0.5
 				tmp.add_child(im_t)
 			stats["interior_warm_draws"] = int(stats.get("interior_warm_draws", 0)) + 1
+		STAGE_WARM.warm_wreck_interior_mesh(self, tmp, sh, smi, false)
 	return hk
 
 
@@ -7759,6 +7795,7 @@ func _warm_dissolve_meshes(tmp: Node3D, sh: SHIP) -> void:
 		if smi == null or smi.mesh == null:
 			continue
 		_warm_dissolve_mesh(tmp, sh, smi)
+	STAGE_WARM.warm_wreck_destruct_faces(self, tmp, sh, true)
 
 
 func _warm_dissolve_mesh(tmp: Node3D, sh: SHIP, smi: MeshInstance3D) -> void:
@@ -7773,6 +7810,7 @@ func _warm_dissolve_mesh(tmp: Node3D, sh: SHIP, smi: MeshInstance3D) -> void:
 		raw_fmt &= ((1 << Mesh.ARRAY_MAX) - 1) | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
 		var fmt := raw_fmt & (CUT_FORMAT | Mesh.ARRAY_FORMAT_COLOR)
 		var cut_fmt := (raw_fmt & CUT_FORMAT) | Mesh.ARRAY_FORMAT_INDEX
+		var piece_fmt := fmt | Mesh.ARRAY_FORMAT_INDEX
 		if sh.hull.authored and HULL.interior_material(arr.surface_get_material(si)):
 			var dark_mat := dark_interior(source)
 			_warm_piece_surface(tmp, fmt, dark_mat, false, 0.5, true)
@@ -7790,7 +7828,14 @@ func _warm_dissolve_mesh(tmp: Node3D, sh: SHIP, smi: MeshInstance3D) -> void:
 			_warm_piece_surface(tmp, cut_fmt, damage, false, 0.5, true)
 			_warm_piece_surface(tmp, cut_fmt, power, false, 0.5, true)
 			_warm_piece_surface(tmp, cut_fmt, depth_slag, false, 0.999, false)
+		if piece_fmt != fmt and piece_fmt != cut_fmt:
+			_warm_piece_surface(tmp, piece_fmt, damage, false, 0.5, true)
+			_warm_piece_surface(tmp, piece_fmt, power, false, 0.5, true)
+			_warm_piece_surface(tmp, piece_fmt, depth_slag, false, 0.999, false)
 		if wreck:
 			_warm_piece_surface(tmp, fmt, power, true, 0.5, true)
 			if cut_fmt != fmt:
 				_warm_piece_surface(tmp, cut_fmt, power, true, 0.5, true)
+			if piece_fmt != fmt and piece_fmt != cut_fmt:
+				_warm_piece_surface(tmp, piece_fmt, power, true, 0.5, true)
+	STAGE_WARM.warm_wreck_interior_mesh(self, tmp, sh, smi, true)

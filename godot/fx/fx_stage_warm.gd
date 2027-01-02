@@ -19,6 +19,10 @@ extends RefCounted
 ##             death, whose non-smoke layers use the additive pilot shader, its own pipeline (Artoo on PR 3998).
 ## Plain data only (strings and counts): the fx node owns it and keeps it across reset_encounter.
 
+const CUT_FORMAT := Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT \
+	| Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_INDEX | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+const FORMAT_MASK := ((1 << Mesh.ARRAY_MAX) - 1) | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+
 var hulls := {}      # hull signature -> true
 var weapons := {}    # munition kit "<faction>_<look>" -> true
 var factions := {}   # faction id -> true
@@ -42,9 +46,125 @@ static func hull_sig(s, quality := "") -> String:
 		for i in mi.mesh.get_surface_count():
 			surf.append(str((mi.mesh as ArrayMesh).surface_get_format(i) if mi.mesh is ArrayMesh else 0))
 		formats.append(".".join(surf))
-	return "%s|%s|%d|%s|%s|%s|%s" % [code, str(s.faction) if "faction" in s else "", (s.meshes as Array).size(),
+	var authored := 1 if (s.hull != null and bool(s.hull.authored)) else 0
+	var dfaces := (s.hull.destruct_faces as Dictionary).size() if (s.hull != null and "destruct_faces" in s.hull) else 0
+	return "%s|%s|%d|%s|%s|%s|%s|a%d.%d" % [code, str(s.faction) if "faction" in s else "", (s.meshes as Array).size(),
 		str(s.stage_asset_key) if "stage_asset_key" in s else "", str(s.get_meta("cut_class", "")), quality,
-		",".join(formats)]
+		",".join(formats), authored, dfaces]
+
+
+# Issue 5387 (Order 5D): vertex formats produced by fx_death.gd _cut_surface and fx_death_section.gd
+# _section_room_charts for a cut wreck interior surface. Live destruct_v2 hulls (e.g. V17_37 R3) carry
+# CUSTOM0 (TEXCOORD_2) and ARRAY_FLAG_COMPRESS_ATTRIBUTES on their uncut meshes; cut pieces drop CUSTOM0,
+# add INDEX, ensure NORMAL/TANGENT/TEX_UV on non-Chorus rooms, and clear ARRAY_FLAG_COMPRESS_ATTRIBUTES
+# whenever mixed trim charts are repaired. Warming interior_v2_wreck on these formats eliminates the +5
+# surface/specialization pipeline compile spike on split frames.
+static func cut_interior_formats_for_format(raw_fmt: int, organic := false) -> PackedInt64Array:
+	var out := PackedInt64Array()
+	var masked := raw_fmt & FORMAT_MASK
+	var base_cut := (masked & (CUT_FORMAT | Mesh.ARRAY_FORMAT_COLOR)) | Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_INDEX
+	if base_cut != 0:
+		out.append(base_cut)
+	if not organic:
+		var room_cut := base_cut | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_TEX_UV
+		if not out.has(room_cut):
+			out.append(room_cut)
+		var uncompressed := room_cut & ~Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+		if not out.has(uncompressed):
+			out.append(uncompressed)
+	return out
+
+
+static func wreck_interior_formats_for_mesh(mi: MeshInstance3D, is_interior: Callable, organic := false,
+		all_surfaces := false) -> PackedInt64Array:
+	var out := PackedInt64Array()
+	if mi == null or not (mi.mesh is ArrayMesh):
+		return out
+	var arr := mi.mesh as ArrayMesh
+	for si in arr.get_surface_count():
+		if not all_surfaces and not bool(is_interior.call(arr.surface_get_material(si))):
+			continue
+		for fmt in cut_interior_formats_for_format(arr.surface_get_format(si), organic):
+			if not out.has(fmt):
+				out.append(fmt)
+	return out
+
+
+static func wreck_interior_formats(sh, is_interior: Callable) -> PackedInt64Array:
+	var out := PackedInt64Array()
+	if sh == null or sh.hull == null or not bool(sh.hull.authored):
+		return out
+	var organic := str(sh.faction) == "chorus"
+	for m in sh.meshes:
+		var mi: MeshInstance3D = m as MeshInstance3D if is_instance_valid(m) else null
+		if mi == null:
+			continue
+		for fmt in wreck_interior_formats_for_mesh(mi, is_interior, organic, false):
+			if not out.has(fmt):
+				out.append(fmt)
+	if "destruct_faces" in sh.hull:
+		for raw_face in (sh.hull.destruct_faces as Dictionary).values():
+			var face: MeshInstance3D = raw_face as MeshInstance3D if is_instance_valid(raw_face) else null
+			if face == null:
+				continue
+			for fmt in wreck_interior_formats_for_mesh(face, is_interior, organic, true):
+				if not out.has(fmt):
+					out.append(fmt)
+	return out
+
+
+# Pre-warm the wreck interior shader (interior v2 wreck) on every cut interior vertex format of `smi`
+# (and optionally its transparent dissolve and depth-prime passes) via fx._warm_piece_surface. Deduplicated
+# globally by fx._warm_seen so each (shader, format, trans, shadow) compiles at most once per stage,
+# without inserting warmup entries into fx._wreck_interiors.
+static func warm_wreck_interior_mesh(fx, tmp: Node3D, sh, smi: MeshInstance3D, dissolve := false) -> int:
+	if fx == null or tmp == null or sh == null or sh.hull == null or not bool(sh.hull.authored):
+		return 0
+	if not fx.BREACH.v2_on() or smi == null or not (smi.mesh is ArrayMesh):
+		return 0
+	var formats := wreck_interior_formats_for_mesh(smi, fx.HULL.interior_material, str(sh.faction) == "chorus", false)
+	if formats.is_empty():
+		return 0
+	var wreck_mat: Material = fx.HULL.interior_material_v2(null, Transform3D.IDENTITY, {"count": -1},
+		fx.BREACH.wound_of(str(sh.faction)), float(sh.hull.L), 0.0)
+	var depth_slag: Material = fx.DEATH._slag_material({}) if dissolve else null
+	var trans := 0.5 if dissolve else 0.0
+	for fmt in formats:
+		fx._warm_piece_surface(tmp, int(fmt), wreck_mat, false, trans, true)
+		if dissolve and depth_slag != null:
+			fx._warm_piece_surface(tmp, int(fmt), depth_slag, false, 0.999, false)
+	return formats.size()
+
+
+static func warm_wreck_destruct_faces(fx, tmp: Node3D, sh, dissolve := false) -> int:
+	if fx == null or tmp == null or sh == null or sh.hull == null or not bool(sh.hull.authored):
+		return 0
+	if not fx.BREACH.v2_on() or not ("destruct_faces" in sh.hull):
+		return 0
+	var faces: Dictionary = sh.hull.destruct_faces
+	if faces.is_empty():
+		return 0
+	var organic := str(sh.faction) == "chorus"
+	var formats := PackedInt64Array()
+	for raw_face in faces.values():
+		var face: MeshInstance3D = raw_face as MeshInstance3D if is_instance_valid(raw_face) else null
+		if face == null:
+			continue
+		for fmt in wreck_interior_formats_for_mesh(face, fx.HULL.interior_material, organic, true):
+			if not formats.has(fmt):
+				formats.append(fmt)
+	if formats.is_empty():
+		return 0
+	var wreck_mat: Material = fx.HULL.interior_material_v2(null, Transform3D.IDENTITY, {"count": -1},
+		fx.BREACH.wound_of(str(sh.faction)), float(sh.hull.L), 0.0)
+	var slag_mat: Material = fx.DEATH._slag_material({})
+	var trans := 0.5 if dissolve else 0.0
+	for fmt in formats:
+		fx._warm_piece_surface(tmp, int(fmt), wreck_mat, false, trans, true)
+		fx._warm_piece_surface(tmp, int(fmt), slag_mat, false, trans, true)
+		if dissolve:
+			fx._warm_piece_surface(tmp, int(fmt), slag_mat, false, 0.999, false)
+	return formats.size()
 
 
 # The guns one ship carries, [faction, kind, id] each, from a battle view unit (ShipView.u) or an add_ship info: what
