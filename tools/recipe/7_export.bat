@@ -42,6 +42,13 @@ endlocal
 findstr /c:"[export7]" "%JOB%\log_export.txt"
 findstr /b /c:"WRITTEN" "%EX%\export_status.txt" > nul
 if errorlevel 1 (echo Stage 7 FAILED: the export was not written. See %JOB%\log_export.txt & goto bad)
+if /i "%BAKE%"=="none" goto skip_surface_gate
+set "TMO_STEP=recipe 7 surface gate"
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%BPY%" -B -u "%RC%\surface_gate.py" --strict "%EX%\%CODE%.glb" > "%JOB%\surface_gate.json" 2> "%JOB%\log_surface_gate.txt"
+set SG=%errorlevel%
+type "%JOB%\log_surface_gate.txt"
+if not "%SG%"=="0" (echo SURFACE GATE FAILED > "%EX%\export_status.txt" & echo Stage 7 FAILED: surface gate did not pass for %EX%\%CODE%.glb. See %JOB%\log_surface_gate.txt & goto bad)
+:skip_surface_gate
 if not "%INSTALL_TO%"=="" goto install
 set "TMO_STEP=recipe 7 validate export"
 call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%BPY%" -u "%RC%\check_export.py" "%R209_SHIP%" "%EX%" %UNB% "src=%JOB%" > "%JOB%\log_export_check.txt" 2>&1

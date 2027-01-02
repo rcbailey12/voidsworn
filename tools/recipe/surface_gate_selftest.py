@@ -1,6 +1,7 @@
 """Run the real CLI on small planted failures, plus the Stage 5 detail bands."""
 import ast
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -247,6 +248,7 @@ def detail(tmp):
             normal[:, :, 0] = 128 + 4 * plates
             rough = 100 + 39 * ((x // 128) % 2)
         if defect == 'rough':
+            alb[:] = 100 + 32 * plates  # keep contrast above Meridian's raised 0.10 floor so only the ceiling fires
             rough = 255 * ((x // 128) % 2)
         if defect == 'flat':
             alb[:] = rough[:] = 100
@@ -273,17 +275,22 @@ def detail(tmp):
             rc = detail_check.main(str(tmp), 'X', str(path), masks={'hull': np.ones_like(x)})
         rec = json.loads((tmp / 'detail_check.json').read_text())
         clean = defect in ('brushed', 'polished')
-        assert rc == int(not clean), rec
-        if defect == 'clay':
+        floor_defect = defect in ('clay', 'flat')
+        assert rc == int(floor_defect), rec
+        if clean:
+            assert not rec['low'] and not rec['high'] and not rec.get('warnings'), rec
+        elif defect == 'clay':
             m = rec['measured']
             assert m['normal'] <= .91 and m['albedo'] <= .048 and m['rough'] <= .078, rec
             assert rec['floors']['albedo'] == .075 and rec['low'] == ['albedo'] and not rec['high'], rec
         elif defect == 'flat':
             assert set(rec['low']) == set(detail_check.KEYS), rec
             assert rec['floor_miss'] and rec['line'].startswith('detail check FAIL: a flat clay surface'), rec
-        elif not clean:
+        else:
+            # R555 (PR #5350): upper ceilings emit warnings and keep rc=0; only lower floors fail stage 5.
             key = 'grain' if defect in ('partial', 'speckle', 'pits') else defect
             assert key in rec['high'] and not rec['floor_miss'], rec
+            assert rec['verdict'] == 'PASS' and any(key in w for w in rec.get('warnings', ())), rec
             if key == 'grain':
                 assert rec['high'] == ['grain'] and not rec['low'], rec
         print('PASS stage 5', defect)
@@ -374,25 +381,29 @@ def main():
         curve.write_text('[[0,0],[1,3]]')
         run(folder, 'clean', ['c26_median'], ['--size-curve', str(curve)])
         check_effective_and_bright_metal(tmp)
+        check_p1a_material_and_ashfall_gates(tmp)
         detail(tmp)
 
 
 def check_effective_and_bright_metal(tmp):
     folder = tmp / 'PbrProbe'
     # Effective albedo: raw PNG > 39 darkened by linear baseColorFactor=0.25 reports eff_luma < 39.
+    # Unknown faction keeps tinted green while known-faction ships enforce unity baseColorFactor.
     tinted = run(folder, 'tinted')
     assert tinted['near_black_pct'] == 0 and tinted['effective_near_black_pct'] == 100
     assert tinted['raw_luma_median'] == 60.0 and tinted['effective_luma_median'] < 39.0
     assert np.allclose(tinted['base_color_factor'], [0.25, 0.25, 0.25])
     # Dark factions make near_black_pct report-only while keeping true zero-ORM holes a hard failure.
+    # Ashfall (hullbreakers/corsair) also enforces the occupied-red hull gate (Fail C on 0%-red probes).
     for fac in ('eclipse', 'deathless', 'hullbreakers', 'corsair', 'meridian', 'hegemony'):
+        ashfall_extra = ['ashfall_red_share_pct'] if fac in ('hullbreakers', 'corsair') else []
         (folder / 'manifest_entry.json').write_text(json.dumps(dict(faction=fac)))
-        dark = run(folder, 'black')
+        dark = run(folder, 'black', ashfall_extra)
         assert dark['near_black_pct'] == 100 and dark['empty_texel_pct'] == 0
-        obs = run(folder, 'obsidian')
+        obs = run(folder, 'obsidian', ashfall_extra)
         assert obs['empty_texel_pct'] == 0 and obs['gutter_1_2_albedo_pct'] == 0 and obs['gutter_3_16_albedo_pct'] == 0
-        run(folder, 'pinhole', ['empty_texel_pct'])
-        run(folder, 'empty', ['empty_texel_pct', 'rough_rms'])
+        run(folder, 'pinhole', ['empty_texel_pct', *ashfall_extra])
+        run(folder, 'empty', ['empty_texel_pct', 'rough_rms', *ashfall_extra])
     for fac in ('sunward', 'glasswrights', 'chorus'):
         (folder / 'manifest_entry.json').write_text(json.dumps(dict(faction=fac)))
         run(folder, 'black', ['near_black_pct'])
@@ -405,10 +416,11 @@ def check_effective_and_bright_metal(tmp):
         assert r['deck_limit_deg'] == want_lim and 3.0 < r['deck_p95_deg'] < 4.0
         run(folder, 'deck_5p5', ['deck_p95_deg', 'deck_rms_deg'])
     for fac, want_lim in (('hullbreakers', 6.0), ('glasswrights', 6.0), ('chorus', 8.0)):
+        ashfall_extra = ['ashfall_red_share_pct'] if fac == 'hullbreakers' else []
         (folder / 'manifest_entry.json').write_text(json.dumps(dict(faction=fac)))
-        r = run(folder, 'deck_5p5')
+        r = run(folder, 'deck_5p5', ashfall_extra)
         assert r['deck_limit_deg'] == want_lim and 5.0 < r['deck_p95_deg'] < 6.0
-        run(folder, 'deck_10', ['deck_p95_deg', 'deck_rms_deg'])
+        run(folder, 'deck_10', ['deck_p95_deg', 'deck_rms_deg', *ashfall_extra])
     (folder / 'manifest_entry.json').write_text('{}')
     # Bright-metal share (R < 0.50 and M > 0.60) and clay detection are report-only and printed on stderr.
     bm = run(folder, 'bright_metal')
@@ -419,6 +431,234 @@ def check_effective_and_bright_metal(tmp):
                          capture_output=True, text=True)
     assert res.returncode == 0 and 'bright_metal=' in res.stderr and 'eff<39=' in res.stderr, res.stderr
     print('PASS effective baseColorFactor, dark-faction report-only, empty-texel guard and bright-metal summary')
+
+
+def _p1a_fixture(folder, code='Probe', *, faction=None, hull_pbr=None, parts_pbr=None,
+                 hull_mat_name=None, extra_mat=None, hull_base=None, hull_orm=None,
+                 parts_base=None, parts_orm=None, pad_byte=b''):
+    folder.mkdir(parents=True, exist_ok=True)
+    images = [dict(uri='hull_base.png'), dict(uri='hull_orm.png'), dict(uri='normal.png')]
+    textures = [dict(source=0), dict(source=1), dict(source=2)]
+    hull_mat = dict(
+        name=hull_mat_name or (code + '_hull'),
+        normalTexture=dict(index=2), occlusionTexture=dict(index=1),
+        pbrMetallicRoughness=dict(baseColorTexture=dict(index=0), metallicRoughnessTexture=dict(index=1), **(hull_pbr or {})),
+    )
+    materials = [hull_mat]
+    has_parts = parts_pbr is not None or parts_base is not None or parts_orm is not None
+    if has_parts:
+        images.extend([dict(uri='parts_base.png'), dict(uri='parts_orm.png')])
+        textures.extend([dict(source=3), dict(source=4)])
+        materials.append(dict(
+            name=code + '_parts',
+            normalTexture=dict(index=2), occlusionTexture=dict(index=4),
+            pbrMetallicRoughness=dict(baseColorTexture=dict(index=3), metallicRoughnessTexture=dict(index=4), **(parts_pbr or {})),
+        ))
+    if extra_mat is not None:
+        materials.append(extra_mat)
+    doc = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[])], nodes=[], meshes=[],
+               accessors=[], bufferViews=[], textures=textures, images=images, materials=materials)
+    blob = bytearray()
+
+    def array(values):
+        data = np.array(values, dtype='<f4')
+        i = len(doc['accessors'])
+        doc['bufferViews'].append(dict(buffer=0, byteOffset=len(blob), byteLength=data.nbytes))
+        blob.extend(data.tobytes())
+        doc['accessors'].append(dict(bufferView=i, componentType=5126, type='VEC%d' % data.shape[1],
+                                     normalized=False, count=len(data),
+                                     min=data.min(0).tolist(), max=data.max(0).tolist()))
+        return i
+
+    def add_mesh(name, mat_idx, y_off=0):
+        pos = [(0, 0, 0), (0, 0, .9), (1, 0, .9), (0, 0, 0), (1, 0, .9), (1, 0, 0)]
+        uv = [(16, 16), (16, 112), (112, 112), (16, 16), (112, 112), (112, 16)]
+        nrm = [[0, 1, 0]] * 6
+        i = len(doc['nodes'])
+        doc['scenes'][0]['nodes'].append(i)
+        doc['nodes'].append(dict(name=name, mesh=i, translation=[0, y_off, 0]))
+        attr = dict(POSITION=array(pos), NORMAL=array(nrm), TEXCOORD_0=array(np.array(uv) / SIZE))
+        doc['meshes'].append(dict(primitives=[dict(material=mat_idx, attributes=attr)]))
+
+    add_mesh('skin', 0, 0)
+    if has_parts:
+        add_mesh('fittings', 1, 1)
+    if extra_mat is not None:
+        add_mesh('extra', len(materials) - 1, 2)
+    if pad_byte:
+        doc['asset']['extras'] = dict(tag=pad_byte.decode('ascii'))
+    doc['buffers'] = [dict(byteLength=len(blob))]
+    js = json.dumps(doc).encode()
+    js += b' ' * (-len(js) % 4)
+    path = folder / f'{code}.glb'
+    path.write_bytes(struct.pack('<4sIII4s', b'glTF', 2, 28 + len(js) + len(blob), len(js), b'JSON')
+                     + js + struct.pack('<I4s', len(blob), b'BIN\0') + blob)
+    if faction is None:
+        (folder / 'manifest_entry.json').write_text('{}', encoding='utf-8')
+    else:
+        (folder / 'manifest_entry.json').write_text(json.dumps(dict(faction=faction, drawn_length=1.0)), encoding='utf-8')
+
+    default_base = np.full((SIZE, SIZE, 3), (100, 110, 120), np.uint8)
+    default_orm = np.full((SIZE, SIZE, 3), (220, 128, 10), np.uint8)
+    normal = np.full((SIZE, SIZE, 3), (128, 128, 255), np.uint8)
+    Image.fromarray(default_base if hull_base is None else hull_base).save(folder / 'hull_base.png')
+    Image.fromarray(default_orm if hull_orm is None else hull_orm).save(folder / 'hull_orm.png')
+    Image.fromarray(normal).save(folder / 'normal.png')
+    if has_parts:
+        Image.fromarray(default_base if parts_base is None else parts_base).save(folder / 'parts_base.png')
+        Image.fromarray(default_orm if parts_orm is None else parts_orm).save(folder / 'parts_orm.png')
+    return path
+
+
+def _run_p1a(path, expected=(), extra=(), mode='--strict'):
+    result = subprocess.run([sys.executable, str(HERE / 'surface_gate.py'), mode, str(path), *extra],
+                            capture_output=True, text=True)
+    assert result.returncode == int(bool(expected) and mode == '--strict'), (path.name, result.returncode, result.stderr)
+    ship, = json.loads(result.stdout)['ships']
+    failed = {f.split()[0].split('.')[-1] for f in ship['failures']}
+    assert failed == set(expected), (path.name, failed, expected, result.stderr)
+    for metric in expected:
+        assert metric in result.stderr and 'requires' in result.stderr, (metric, result.stderr)
+    return ship
+
+
+def _ashfall_maps(red_rgb, red_metal_u8, red_cols=48):
+    """Build hull base/ORM maps with grey iron background and a band of Ashfall red paint."""
+    base = np.full((SIZE, SIZE, 3), (90, 92, 95), np.uint8)
+    orm = np.full((SIZE, SIZE, 3), (220, 140, 180), np.uint8)
+    if red_cols > 0:
+        base[:, 16:16 + red_cols] = red_rgb
+        orm[:, 16:16 + red_cols, 2] = red_metal_u8
+    return base, orm
+
+
+def check_p1a_material_and_ashfall_gates(tmp):
+    root = tmp / 'P1A'
+    # 1. Known-faction unity baseColorFactor and scalar metallic/roughness locks on exact <CODE>_hull and <CODE>_parts.
+    p = _p1a_fixture(root / 'bcf_omitted', faction='meridian')
+    _run_p1a(p)
+    p = _p1a_fixture(root / 'bcf_within_tol', faction='meridian',
+                     hull_pbr=dict(baseColorFactor=[0.996, 1.0, 1.0, 1.0], metallicFactor=0.997, roughnessFactor=1.003))
+    _run_p1a(p)
+    p = _p1a_fixture(root / 'bcf_rgb_fail', faction='meridian',
+                     hull_pbr=dict(baseColorFactor=[0.57, 0.52, 0.5, 1.0]))
+    _run_p1a(p, ['base_color_factor'])
+    _run_p1a(p, ['base_color_factor'], mode='--report-only')
+    p = _p1a_fixture(root / 'bcf_alpha_fail', faction='meridian',
+                     hull_pbr=dict(baseColorFactor=[1.0, 1.0, 1.0, 0.8]))
+    _run_p1a(p, ['base_color_factor'])
+    p = _p1a_fixture(root / 'bcf_parts_fail', faction='meridian',
+                     parts_pbr=dict(baseColorFactor=[0.6, 0.6, 0.6, 1.0]))
+    ship_parts = _run_p1a(p, ['base_color_factor'])
+    assert any(f.startswith('parts.base_color_factor ') for f in ship_parts['failures']), ship_parts['failures']
+    p = _p1a_fixture(root / 'scalar_metal_fail', faction='meridian', hull_pbr=dict(metallicFactor=0.5))
+    _run_p1a(p, ['metallic_factor'])
+    p = _p1a_fixture(root / 'scalar_rough_fail', faction='meridian', hull_pbr=dict(roughnessFactor=0.5))
+    _run_p1a(p, ['roughness_factor'])
+    # Non-exact material names (bare 'hull' and non-hull extras like p3_glow_hull) stay outside the exact-name lock.
+    p = _p1a_fixture(root / 'non_exact_hull', faction='meridian', hull_mat_name='hull',
+                     hull_pbr=dict(baseColorFactor=[0.5, 0.5, 0.5, 1.0]))
+    _run_p1a(p)
+    p = _p1a_fixture(root / 'glow_ignored', faction='meridian',
+                     extra_mat=dict(name='p3_glow_hull', pbrMetallicRoughness=dict(
+                         baseColorFactor=[0.01, 0.01, 0.01, 1.0], metallicFactor=0.0, roughnessFactor=0.2)))
+    _run_p1a(p)
+    print('PASS P1A known-faction unity baseColorFactor and scalar metallic/roughness locks')
+
+    # 2. Code + exact GLB SHA waiver registry (positive, SHA mismatch, bcf mismatch, scalar M/R not waived).
+    good_red_b, good_red_o = _ashfall_maps((100, 30, 30), 10, red_cols=48)
+    waived_p = _p1a_fixture(root / 'sha_waived', code='W1_11', faction='hullbreakers',
+                            hull_pbr=dict(baseColorFactor=[0.57, 0.52, 0.5, 1.0]),
+                            hull_base=good_red_b, hull_orm=good_red_o)
+    waived_sha = hashlib.sha256(waived_p.read_bytes()).hexdigest()
+    wfile = root / 'waivers.json'
+    wfile.write_text(json.dumps(dict(
+        schema_version=1, bcf_tol=0.005,
+        sha_waivers={'W1_11': {waived_sha: dict(reason='selftest', base_color_factor=dict(hull=[0.57, 0.52, 0.5, 1.0]))}},
+        faction_code_allowlist={},
+    )), encoding='utf-8')
+    wship = _run_p1a(waived_p, extra=['--waivers', str(wfile)])
+    assert wship['glb_sha256'] == waived_sha and wship['atlases'][0]['base_color_factor_waiver'] == f'sha:{waived_sha[:12]}'
+    # Different GLB bytes -> different SHA -> fails base_color_factor.
+    mut_p = _p1a_fixture(root / 'sha_mismatch', code='W1_11', faction='hullbreakers',
+                         hull_pbr=dict(baseColorFactor=[0.57, 0.52, 0.5, 1.0]),
+                         hull_base=good_red_b, hull_orm=good_red_o, pad_byte=b'x')
+    _run_p1a(mut_p, ['base_color_factor'], extra=['--waivers', str(wfile)])
+    # Wrong expected factor for the same SHA -> fails base_color_factor.
+    wfile_bad = root / 'waivers_bad_bcf.json'
+    wfile_bad.write_text(json.dumps(dict(
+        schema_version=1, bcf_tol=0.005,
+        sha_waivers={'W1_11': {waived_sha: dict(reason='selftest', base_color_factor=dict(hull=[0.66, 0.6, 0.56, 1.0]))}},
+        faction_code_allowlist={},
+    )), encoding='utf-8')
+    _run_p1a(waived_p, ['base_color_factor'], extra=['--waivers', str(wfile_bad)])
+    # Scalar metallicFactor still fails even when baseColorFactor is SHA-waived.
+    mf_p = _p1a_fixture(root / 'sha_waived_bad_m', code='W1_11', faction='hullbreakers',
+                        hull_pbr=dict(baseColorFactor=[0.57, 0.52, 0.5, 1.0], metallicFactor=0.4),
+                        hull_base=good_red_b, hull_orm=good_red_o)
+    mf_sha = hashlib.sha256(mf_p.read_bytes()).hexdigest()
+    wfile_mf = root / 'waivers_mf.json'
+    wfile_mf.write_text(json.dumps(dict(
+        schema_version=1, bcf_tol=0.005,
+        sha_waivers={'W1_11': {mf_sha: dict(reason='selftest', base_color_factor=dict(hull=[0.57, 0.52, 0.5, 1.0]))}},
+        faction_code_allowlist={},
+    )), encoding='utf-8')
+    _run_p1a(mf_p, ['metallic_factor'], extra=['--waivers', str(wfile_mf)])
+    print('PASS P1A code+SHA waiver positive and negative cases')
+
+    # 3. Real material_waivers.json voidsworn .25/.31 allowlist (stack.py:409-412).
+    p = _p1a_fixture(root / 'vs_allow_ok', code='V16_37', faction='sunward',
+                     hull_pbr=dict(baseColorFactor=[0.25, 0.25, 0.25, 1.0]),
+                     parts_pbr=dict(baseColorFactor=[0.31, 0.31, 0.31, 1.0]))
+    vship = _run_p1a(p)
+    assert all(a.get('base_color_factor_waiver') == 'allowlist:voidsworn:V16_37' for a in vship['atlases'])
+    p = _p1a_fixture(root / 'vs_allow_wrong_val', code='V16_37', faction='sunward',
+                     hull_pbr=dict(baseColorFactor=[0.4, 0.4, 0.4, 1.0]))
+    _run_p1a(p, ['base_color_factor'])
+    p = _p1a_fixture(root / 'vs_unlisted_code', code='V99_99', faction='sunward',
+                     hull_pbr=dict(baseColorFactor=[0.25, 0.25, 0.25, 1.0]))
+    _run_p1a(p, ['base_color_factor'])
+    print('PASS P1A voidsworn .25/.31 allowlist positive and negative cases')
+
+    # 4. Ashfall (corsair / hullbreakers, hull atlas only) occupied-red PBR gate.
+    # Pass: standard dielectric red (R=100, sat=0.70, metal=0.039).
+    ash_b, ash_o = _ashfall_maps((100, 30, 30), 10, red_cols=32)
+    p = _p1a_fixture(root / 'ash_pass', faction='hullbreakers', hull_base=ash_b, hull_orm=ash_o)
+    ash_ship = _run_p1a(p)
+    assert ash_ship['atlases'][0]['ashfall_red_share_pct'] > 30.0
+    # Pass: C13-like bright saturated red (R=125 > 110, sat=0.80 >= 0.65, metal=0.039).
+    c13_b, c13_o = _ashfall_maps((125, 25, 25), 10, red_cols=24)
+    _run_p1a(_p1a_fixture(root / 'ash_pass_c13', faction='corsair', hull_base=c13_b, hull_orm=c13_o))
+    # Pass: C19-P3-like muted darker red (R=98 <= 110, sat=0.592 < 0.65, metal=0.082).
+    c19_b, c19_o = _ashfall_maps((98, 40, 40), 21, red_cols=40)
+    _run_p1a(_p1a_fixture(root / 'ash_pass_c19p3', faction='hullbreakers', hull_base=c19_b, hull_orm=c19_o))
+    # Fail A: metallic red (metal=0.349 > 0.15).
+    fa_b, fa_o = _ashfall_maps((115, 30, 30), 89, red_cols=32)
+    fa_p = _p1a_fixture(root / 'ash_fail_a', faction='hullbreakers', hull_base=fa_b, hull_orm=fa_o)
+    _run_p1a(fa_p, ['ashfall_red_metal_median'])
+    _run_p1a(fa_p, ['ashfall_red_metal_median'], mode='--report-only')
+    # Fail B (calibration): salmon washed red (R=128 > 110 and sat=0.594 < 0.65, dielectric metal=0.039).
+    fb_b, fb_o = _ashfall_maps((128, 52, 52), 10, red_cols=32)
+    _run_p1a(_p1a_fixture(root / 'ash_fail_b', faction='corsair', hull_base=fb_b, hull_orm=fb_o),
+             ['ashfall_red_calibration'])
+    # Fail C: missing red (0% red) and starved red (about 5% < 10%).
+    fc0_b, fc0_o = _ashfall_maps((100, 30, 30), 10, red_cols=0)
+    _run_p1a(_p1a_fixture(root / 'ash_fail_c0', faction='hullbreakers', hull_base=fc0_b, hull_orm=fc0_o),
+             ['ashfall_red_share_pct'])
+    fc5_b, fc5_o = _ashfall_maps((100, 30, 30), 10, red_cols=5)
+    _run_p1a(_p1a_fixture(root / 'ash_fail_c5', faction='hullbreakers', hull_base=fc5_b, hull_orm=fc5_o),
+             ['ashfall_red_share_pct'])
+    # Hull-only scope: salmon/metallic red on parts must NOT fail when hull passes.
+    _run_p1a(_p1a_fixture(root / 'ash_parts_exempt', faction='hullbreakers',
+                          hull_base=ash_b, hull_orm=ash_o, parts_base=fb_b, parts_orm=fa_o))
+    # Non-Ashfall faction with metallic red hull must NOT trigger Ashfall gate.
+    _run_p1a(_p1a_fixture(root / 'meridian_red_ok', faction='meridian', hull_base=fa_b, hull_orm=fa_o))
+    # Direct unit checks: 4-channel RGBA input never lets alpha pollute max(), and huge ints never raise OverflowError.
+    rgba_red = np.full((16, 4), (100, 30, 30, 255), np.uint8)
+    rgba_stats = surface_gate.ashfall_red_stats(rgba_red, np.full((16,), 0.04, np.float32))
+    assert rgba_stats['ashfall_red_share_pct'] == 100.0 and rgba_stats['ashfall_red_r_median'] == 100.0, rgba_stats
+    assert not surface_gate._finite_real(10 ** 400) and not surface_gate._finite_real(True)
+    print('PASS P1A Ashfall occupied-red PBR gate (pass, Fail A, Fail B, Fail C, hull-only and faction scoping)')
 
 
 if __name__ == '__main__':

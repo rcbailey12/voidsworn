@@ -1,0 +1,58 @@
+{
+ "schema_version": 1,
+ "bcf_tol": 0.005,
+ "sha_waivers": {
+  "C19_51": {
+   "a1fda9af60b8485fa0a4428e1e68f55865f79409420fd90baff6ff3d6148686c": {
+    "reason": "C19_51 P3 approved anchor rollback target (HEAD~1 manifest and anchor_pins.json)",
+    "base_color_factor": {
+     "hull": [0.57, 0.52, 0.5, 1.0],
+     "parts": [0.57, 0.52, 0.5, 1.0]
+    }
+   }
+  },
+  "V17_37": {
+   "2638baca66aff97a3c6fcd611eb925945bc4222b6ff86349be724c30b16a0b33": {
+    "reason": "V17_37 R3 live approved hybrid ship (main manifest)",
+    "base_color_factor": {
+     "hull": [0.25, 0.25, 0.25, 1.0],
+     "parts": [0.31, 0.31, 0.31, 1.0]
+    }
+   },
+   "aee11b03fc4576080493de885b52adc08497e5d0abcc3e4e34166372240b79d2": {
+    "reason": "V17_37 Pass 2 anchor pin (anchor_pins.json)",
+    "base_color_factor": {
+     "hull": [0.25, 0.25, 0.25, 1.0],
+     "parts": [0.31, 0.31, 0.31, 1.0]
+    }
+   }
+  },
+  "E15": {
+   "25df54a29a8bfc791a8e10d700e7e1d6bbc6e14b6376adb54efa805427313180": {
+    "reason": "E15 Pass 11I locked graft anchor (main manifest and anchor_pins.json)",
+    "base_color_factor": {
+     "hull": [0.189, 0.128, 0.258, 1.0],
+     "parts": [0.207, 0.154, 0.285, 1.0]
+    }
+   }
+  }
+ },
+ "faction_code_allowlist": {
+  "voidsworn": {
+   "reason": "Canonical Wave 4 production profile in tools/blender/kits/voidsworn/stack.py:409-412 pending PR 1b albedo absorption",
+   "codes": [
+    "V16_37",
+    "vs_penitent_g",
+    "vs_penitent_l",
+    "V15_37",
+    "V18_51",
+    "V1b_r_23",
+    "V14_23"
+   ],
+   "base_color_factor": {
+    "hull": [0.25, 0.25, 0.25, 1.0],
+    "parts": [0.31, 0.31, 0.31, 1.0]
+   }
+  }
+ }
+}
