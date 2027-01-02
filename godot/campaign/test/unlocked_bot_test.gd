@@ -3,7 +3,7 @@
 extends "res://tools/ci/bot_battle.gd"
 
 const CASES := {
-	"sunward": [364, "thale", "ascendant"], # Issue 4184: seed 362 ends at 6-0 on the Ascendant's first deployment.
+	"sunward": [360, "thale", "ascendant"], # Issue 5411: seed 364 ends before two Ascendant fights at 470-credit Daybreak price (SHOP_DISCOUNT.sunward 0.90).
 	"meridian": [349, "reyes", "h_picket_i"], # Issue 4148: seed 344 leaves the purchased Picket out at 1-2.
 	"hullbreakers": [357, "mott", "c_reaver_t"], # Issue 4184: seed 353 leaves the purchased Reaver out at 4-3.
 	"chorus": [343, "razormaw", "b_spitter_s"], # Issue 4049: at seed 342 the bought Spitter no longer deploys at 4-0 after the fight at 2-0.

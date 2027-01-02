@@ -154,7 +154,7 @@ func _check_ryan_campaign_policies() -> bool:
 	var run_sw := _stage_policy_run(r_sw, 5097)
 	run_sw.map.erase("cond")
 	run_sw.fleet.append(r_sw.newShip("penitent", false))
-	run_sw.credits = 120.0
+	run_sw.credits = 140.0 # below penitent (180) and Mk II (150); selling harrow (+46 -> 186) opens both, proving swap beats Mk II
 	run_sw.cpCap = 10.0
 	for sh in run_sw.fleet:
 		sh.mk = 1

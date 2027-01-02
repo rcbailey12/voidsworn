@@ -470,13 +470,13 @@ func _swivel_mounts() -> void:
 func _captured_prices() -> void:
 	_start()
 	var price := func(tpl): return C.capturedHullPrice(C.HULLS[tpl])
-	check(price.call("d_jackal") == 160.0 and C.HULLS["harrow"]["cost"] == 90, "a captured Flare costs %s, a Harrow %s" % [price.call("d_jackal"), C.HULLS["harrow"]["cost"]])
-	check(price.call("d_scythe") == 50.0 and price.call("d_harvester") == 175.0, "the captured Mote and Zenith keep their prices")
+	check(price.call("d_jackal") == 205.0 and C.HULLS["harrow"]["cost"] == 115, "a captured Flare costs %s, a Harrow %s" % [price.call("d_jackal"), C.HULLS["harrow"]["cost"]])
+	check(price.call("d_scythe") == 65.0 and price.call("d_harvester") == 225.0, "the captured Mote and Zenith keep their prices")
 	for tpl in ["h_picket", "h_interdictor", "h_vanguard", "h_dominion"]:
-		check(price.call(tpl) == C.jsround(float(C.HULLS[tpl]["val"]) * 0.7 / 5.0) * 5.0, tpl + " keeps its price")
+		check(price.call(tpl) == C.jsround(float(C.HULLS[tpl]["val"]) * 0.9 / 5.0) * 5.0, tpl + " keeps its price")
 	_yard({"cap": ["d_jackal"]})
 	C.act("buyHull", "d_jackal")
-	check(C.RUN["credits"] == 5000.0 - 160.0 and C.RUN["fleet"].back()["tpl"] == "d_jackal", "that is what the yard charges")
+	check(C.RUN["credits"] == 5000.0 - 205.0 and C.RUN["fleet"].back()["tpl"] == "d_jackal", "that is what the yard charges")
 
 
 func _second_commands() -> void:

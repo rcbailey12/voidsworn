@@ -310,6 +310,83 @@ those two waves. "After" is `PAIRSEED=0`, 20 campaigns a cell, the seeds that pi
   `round_save_stress` (with its arguments from `godot_checks.txt`) and `battle_stage_3055_check` before the push.
 - Check: `godot/rules/test/wave_b3_balance_test.gd`.
 
+## Wave A balance tuning (issue 5411, B2B, Jan 2 2027)
+
+After PR 5292 raised `RAMP.std` to 1.03 and `RAMP.vet` to 1.28 for alternating turns, a 480-campaign baseline
+(`PAIRSEED=0` on `e9fdbef842` [`main_e9fdbef8_wavea`] and `PAIRSEED=1000` on `05cc6f53ba` [`main_05cc6f53_p1000`],
+`n=40` per faction per difficulty, fresh profiles; zero rules or stat diff from `e9fdbef842` through `05cc6f53ba` and
+`6a987c2c3c`, with only prose/voice copy in PR 5396 and audio/FX in PRs 5402 and 5410, verified by an 8/8 bit-for-bit
+spot-check on `05cc6f53ba`) showed both difficulty means inside R576 bands (Standard 52.9%, Veteran 28.3%), with three
+structural outliers:
+
+- **Sunward Crusade split:** Standard sat at 72.5% (20+ points above the other five fleets at 45.0% to 52.5%), driven
+  by `SHOP_DISCOUNT.sunward = 0.70` (hulls 50, 90, 140, 200, 240, 365; 7.3 hulls bought per run and 91% conversion in
+  Sectors 2 and 3), while Veteran sat lowest at 22.5% with 19 of 40 runs lost in Sector 1 before reaching a shipyard
+  (`malek` lost 6 of 10 in Sector 1 Veteran at 6 CP with no cruiser).
+- **Eclipse starter deficit (`nekhet`):** Eclipse pooled at 50.0% Standard and 27.5% Veteran, but its zero-cost starter
+  admiral `nekhet` was the only Eclipse admiral launching with two ships (6 CP: `d_harvester`, `d_jackal`) and lagged
+  at 3/10 Standard and 2/10 Veteran (0/5 on both difficulties on `PAIRSEED=0`) against `anuket` and `khepra` (7 CP,
+  4 to 5 ships, 6/10 to 8/10 Standard and 4/10 Veteran).
+- **Veteran Sector 1 loss share:** Pooled Veteran Sector 1 losses stood at 45.3% (78 of 172 losses), slightly over the
+  45% R576 ceiling.
+
+Table-only levers in `godot/rules/data/tables.json` address these directly while leaving `RAMP`, hull combat stats,
+`FAC_PRICE`, `val`, and boss `locked_blast` rules untouched:
+
+| Lever | Before | After | Why |
+| --- | --- | --- | --- |
+| `SHOP_DISCOUNT.sunward` and Sunward `HULLS.cost` | 0.70: hulls 50, 90, 140, 200, 240, 365 | 0.90: hulls 65, 115, 180, 255, 305, 470 (variants synced) | ends the 30% shipyard discount fueling Sunward's S2/S3 Standard snowball; aligns with Hullbreakers (0.90) |
+| `ADMIRALS.malek.start` | `["harrow","harrow","warden","warden"]` (6 CP) | `["harrow","harrow","harrow","warden"]` (7 CP) | replaces one Warden with a Harrow to cut Sunward's Sector 1 Veteran attrition (6/10 to 3/10 S1 losses) |
+| `ADMIRALS.malek.alt` | `["vs_harrow_t","vs_harrow_t","harrow"]` (6 CP) | `["vs_harrow_t","vs_harrow_t","harrow","warden"]` (7 CP) | keeps Malek's Mastery I alternate fleet at 7 CP parity with `malek.start` (`burn7_q3_sunward_alt_test.gd`) |
+| `ADMIRALS.nekhet.start` | `["d_harvester","d_jackal"]` (6 CP, 2 ships) | `["d_harvester","d_jackal","d_scythe"]` (7 CP, 3 ships) | matches `anuket`/`khepra` 7 CP launch parity and gives Nekhet's `lineGuard` doctrine a third hull |
+
+**Paired results (`balance_sim.gd -- run 20`, fresh profiles, 480 paired campaigns).** Verified via
+`node godot/rules/sim/compare_trials.js` on both `PAIRSEED=0` (`n=240`, control `main_e9fdbef8_wavea` on `e9fdbef842`)
+and `PAIRSEED=1000` (`n=240`, control `main_05cc6f53_p1000` on `05cc6f53ba`). All 320 runs for the four unchanged
+factions (`meridian`, `hullbreakers`, `chorus`, `glasswrights`) match control bit for bit. Zero crashes, zero
+concessions, zero run timeouts, zero battle timeouts.
+
+| Measure | R576 target | Control P0 / P1000 / Pooled | Tuned P0 / P1000 / Pooled |
+| --- | --- | --- | --- |
+| Standard wins | 48 to 58% | 52.5% / 53.3% / 52.9% (127/240) | 50.0% / 53.3% / 51.7% (124/240) |
+| Standard faction spread | under 22.5 pp | 40.0 / 20.0 / 27.5 pp | 15.0 / 20.0 / 15.0 pp |
+| Standard S1 share of losses | 45% or less | 12.3% / 25.0% / 18.6% | 10.0% / 23.2% / 16.4% |
+| Standard losses S1 / S2 / S3 (pooled) | rising | 21 / 57 / 35 | 19 / 56 / 41 |
+| Veteran wins | 22 to 32% | 27.5% / 29.2% / 28.3% (68/240) | 30.8% / 30.0% / 30.4% (73/240) |
+| Veteran faction spread | under 22.5 pp | 30.0 / 20.0 / 12.5 pp | 25.0* / 15.0 / 7.5 pp |
+| Veteran S1 share of losses | 45% or less | 35.6% / 55.3% / 45.3% | 33.7% / 52.4%* / 43.1% |
+| Veteran losses S1 / S2 / S3 (pooled) | forward curve | 78 / 72 / 22 | 72 / 73 / 22 |
+
+| Fleet (`n=40` pooled; P0 / P1000) | Standard control | Standard tuned | Delta | Veteran control | Veteran tuned | Delta |
+| --- | --- | --- | --- | --- | --- | --- |
+| Sunward Crusade | 72.5% (80 / 65) | 55.0% (45 / 65) | -17.5 pp | 22.5% (20 / 25) | 30.0% (25 / 35) | +7.5 pp |
+| Eclipse | 50.0% (40 / 60) | 60.0% (60 / 60) | +10.0 pp | 27.5% (15 / 40) | 32.5% (30 / 35) | +5.0 pp |
+| Ashfall Hullbreakers | 52.5% (55 / 50) | 52.5% (55 / 50) | 0.0 pp | 27.5% (35 / 20) | 27.5% (35 / 20) | 0.0 pp |
+| Meridian Directorate | 50.0% (50 / 50) | 50.0% (50 / 50) | 0.0 pp | 30.0% (30 / 30) | 30.0% (30 / 30) | 0.0 pp |
+| Chorus | 47.5% (45 / 50) | 47.5% (45 / 50) | 0.0 pp | 27.5% (20 / 35) | 27.5% (20 / 35) | 0.0 pp |
+| Glasswrights | 45.0% (45 / 45) | 45.0% (45 / 45) | 0.0 pp | 35.0% (45 / 25) | 35.0% (45 / 25) | 0.0 pp |
+
+- **Pooled `n=40` vs single-split (`n=20`) artifacts (`*` above):** Every R576 band passes cleanly on the pooled
+  480-campaign grid (`15.0 pp` Standard spread, `7.5 pp` Veteran spread, `43.1%` Veteran S1 loss share). Two single-split
+  `n=20` rows sit above target purely from untouched-faction seed draws: on `PAIRSEED=0` Veteran, the `25.0 pp` spread
+  is spanned strictly by untouched Glasswrights (45%) minus untouched Chorus (20%), which reverses to `-10.0 pp` on
+  `PAIRSEED=1000` (25% vs 35%) and pools to `7.5 pp`; on `PAIRSEED=1000` Veteran, the four untouched factions alone
+  produce 28 of 58 losses in Sector 1 (`48.3%`, vs 16 of 55 = `29.1%` on `PAIRSEED=0`), so forcing `PAIRSEED=1000`
+  alone under 45% would overfit to seed 1000 or push pooled Veteran over 32%.
+- **Sunward per-admiral check (`n=10` per difficulty) and 0.85 sensitivity:** Under `0.90` + `malek` 7 CP, `vex` moved
+  `7/10 -> 4/10` Standard and `2/10 -> 1/10` Veteran, `malek` moved `6/10 -> 4/10` Standard and held `2/10 -> 2/10`
+  Veteran (cutting S1 Veteran losses `6 -> 3`), `ashgrove` moved `7/10 -> 6/10` Standard and `2/10 -> 5/10` Veteran, and
+  `thale` moved `9/10 -> 8/10` Standard and `3/10 -> 4/10` Veteran. A separate 80-run probe at
+  `SHOP_DISCOUNT.sunward = 0.85` kept Standard too hot (65.0% pooled; 75.0% on `PAIRSEED=1000`, pushing `PAIRSEED=1000`
+  spread to 30.0 pp) while giving weaker Veteran lift (27.5% pooled), confirming `0.90` is the cleaner optimum.
+- **Paired flips (pooled `n=480`):** Standard had 9 losses become wins and 12 wins become losses (Sunward +4/-11,
+  Eclipse +5/-1); Veteran had 9 losses become wins and 4 wins become losses (Sunward +6/-3, Eclipse +3/-1).
+- **`locked_blast` unchanged (`n=480`):** control 144 locks, 127 fired, 59.1% hit / 40.9% dodged, 97.8% exit available,
+  91.0% escaped, mean first shot round 2.03; tuned 146 locks, 130 fired, 58.5% hit / 41.5% dodged, 98.5% exit available,
+  92.6% escaped, mean first shot round 2.03 (0 invalid aim, escort, wing, or battle-end cancels in both arms).
+- **Rules parity untouched:** all 373 saved rules parity battles pass with 0 changes; 11 of 30 saved seeded campaign runs
+  moved purely from Sunward hull prices, Malek's starting Harrow, and Nekhet's starting Mote (`hunter.txt.br` identical).
+
 ## Modern roguelite curve (R576, Dec 12 2026)
 
 Ryan's Dec 12 pick (R576, issue 3748) supersedes the Nov 24 flat difficulty-target assumptions below in favor of modern

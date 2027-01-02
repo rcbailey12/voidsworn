@@ -10,7 +10,7 @@ const PICKED := {
 	"grax": ["c_marauder", "c_reaver_t", "c_reaver_t"],
 	"aelith": ["i_carrier_a", "i_wisp_l"],
 	"vesh": ["c_hulk_g", "c_reaver"],
-	"malek": ["vs_harrow_t", "vs_harrow_t", "harrow"],
+	"malek": ["vs_harrow_t", "vs_harrow_t", "harrow", "warden"],
 	"thale": ["cathedral", "warden"],
 	"ashgrove": ["reliquary", "penitent", "warden"],
 	"sable": ["c_marauder_g", "c_marauder_g"],

@@ -124,7 +124,7 @@ func _gun_hulk_ram() -> void:
 func _daybreak_row() -> void:
 	var hull: Dictionary = R.HULLS.ascendant
 	check(hull.w == DAYBREAK, "Daybreak guns: %s" % [hull.w])
-	check(hull.hp == 370 and hull.sh == 32 and hull.cost == 365 and hull.val == 520, "Daybreak hull, shields, price and value stay")
+	check(hull.hp == 370 and hull.sh == 32 and hull.cost == 470 and hull.val == 520, "Daybreak hull, shields, price and value stay")
 	_board("ascendant", "h_dominion")
 	check(_slots(u) == DAYBREAK, "the player's Daybreak carries %s" % [_slots(u)])
 	_board("penitent", "ascendant")
