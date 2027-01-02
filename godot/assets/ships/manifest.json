@@ -922,16 +922,16 @@
    "turrets": 8,
    "files": {
     "C19_51.glb": {
-     "bytes": 82740092,
-     "sha256": "16a07b1ef83abd03281097a7b976b417ba1a202013f2f29760b363995e59f4e8"
+     "bytes": 27493632,
+     "sha256": "a1fda9af60b8485fa0a4428e1e68f55865f79409420fd90baff6ff3d6148686c"
     },
     "C19_51_base.png": {
-     "bytes": 26051238,
-     "sha256": "96158a849879ce4c1e70cdef2b6ad64219451f39a850008bac493831a1ecf7fe"
+     "bytes": 22238642,
+     "sha256": "d15f0e5ae10f1a98d28bc5c31d9a68f937a5f47b6c24e1123c4928bd0f61a3ed"
     },
     "C19_51_glow_emission.jpg": {
-     "bytes": 1346066,
-     "sha256": "f311737d78d8fcd784eef2a6c996de05c7aad6ba6049fb9d060fd1b2865bbd65"
+     "bytes": 288499,
+     "sha256": "65dfb6259e113915b8608fdeda8ed821b064ec54c9042809fc1231d6b53c49db"
     },
     "C19_51_inside_fixture_d43bfe1c_base.png": {
      "bytes": 20930,
@@ -966,24 +966,24 @@
      "sha256": "506890fe3ecf297e3a006212d754bb0cc3da8fb6e746c4896334463e7cd10469"
     },
     "C19_51_normal.png": {
-     "bytes": 5969483,
-     "sha256": "d7c276bfe690cea344411608a13ccebf8ef49d0ac5e4f3f3efcb10b1b29f56f8"
+     "bytes": 21861130,
+     "sha256": "65803bf7ae10deb61cd9702086d3b7b0f0d1e661877ef3cc430087426a39dc44"
     },
     "C19_51_orm.png": {
-     "bytes": 22589059,
-     "sha256": "e2cc8cb943e39c2156ad5381299829fea8b4f18213039fa77184a9321f3ebada"
+     "bytes": 17788461,
+     "sha256": "e239a24b21f20e2ef3bc0923d8156a5ea0b1abaf6ec940ed0e7b3aecc2b219d7"
     },
     "C19_51_parts_base.png": {
-     "bytes": 27967560,
-     "sha256": "fcdd8714676f126091c15119a9ade507c42a973cf9aff87b2bdcbb907f0eddbd"
+     "bytes": 22384840,
+     "sha256": "4af89bc54b3512fa6ec7d1f0560b458c541138a90d0dd78b1264203565273561"
     },
     "C19_51_parts_normal.png": {
-     "bytes": 6548651,
-     "sha256": "0e29af8cf71042212dda81b82a56ea6b701eda88a7d9e953778fb52fa4a41ebf"
+     "bytes": 22421731,
+     "sha256": "2a243d480e64a2331b2bc7e6dbc8808754d21e5098610be2c55cbc5a246db10e"
     },
     "C19_51_parts_orm.png": {
-     "bytes": 24213233,
-     "sha256": "98da439c11ebf31920dbeb7c4bc9987e0b1795b114e8c9b06cf65843b9143756"
+     "bytes": 18979442,
+     "sha256": "29592aed18c446c5702b6560c5cf4f10cefa6e06f0dacd8f1fecb5456d7709f6"
     }
    },
    "pc_path": "godot/assets/ships/C19_51/"
