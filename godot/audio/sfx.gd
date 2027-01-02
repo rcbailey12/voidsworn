@@ -48,10 +48,12 @@ const ENGINE_RELEASE_S := 0.35
 const STEAL_FADE_S := 0.06
 const DEATH_BED_STEAL_FADE_S := 0.35
 # Issue 5390 (Wave A Audio Polish 4B-4): stacked heavy/capital/boss death headroom limiting.
-# Single deaths stay at 1.0x (0.0 dB). Overlapping death-bus bursts within DEATH_STACK_WINDOW_S
-# (or overlapping an active boss arrival stinger) scale smoothly so Master stays clear of hard-limiting.
+# Single deaths and non-heavy frigate/destroyer/station sub-blasts stay at 1.0x (0.0 dB).
+# Only concurrent distinct heavy deaths (boom_l/bass_drop on the death bus, or heavy cues
+# tagged with death_stack by DeathAudio) within DEATH_STACK_WINDOW_S trigger per-voice scaling
+# and dynamic death-bus headroom trim so Master stays clear of hard-limiting.
 const DEATH_STACK_WINDOW_S := 1.4
-const DEATH_STACK_CUES := ["boom_l", "bass_drop", "boom_m", "boom_s", "death_tail", "wreck"]
+const DEATH_STACK_CUES := ["boom_l", "bass_drop", "boom_s", "death_tail", "wreck"]
 const DEATH_STACK_HEAVY := ["boom_l", "bass_drop"]
 const DEATH_STACK_BOSS_CUES := ["evt_boss_arrival", "ui_boss"]
 const DEATH_STACK_FLOOR := 0.40
@@ -1198,9 +1200,9 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 		gain *= death_stack_scale(death_excess)
 		_apply_death_headroom(death_excess, now)
 	elif not legacy and DEATH_STACK_BOSS_CUES.has(name):
-		var active_heavy := _active_heavy_death_voices(now)
-		if active_heavy > 0:
-			_apply_death_headroom(active_heavy, now)
+		var stacked_heavy := maxi(0, _active_heavy_death_count(now) - 1)
+		if stacked_heavy > 0:
+			_apply_death_headroom(stacked_heavy + 1, now)
 	var top_layer := 0.0
 	for L in lay:
 		top_layer = maxf(top_layer, float(L.g))
@@ -1352,39 +1354,44 @@ func _boss_stinger_active(now: float) -> bool:
 	return false
 
 
-func _active_heavy_death_voices(now: float) -> int:
-	var count := 0
-	for v in active:
-		if str(v.get("bus", "")) != "death":
-			continue
-		if float(v.end) <= now or now - float(v.start) > DEATH_STACK_WINDOW_S:
-			continue
-		if DEATH_STACK_HEAVY.has(str(v.name)):
-			count += 1
-	return count
-
-
-func _death_stack_excess(name: String, bus: String, now: float, caller_stack := 0) -> int:
-	if legacy or bus != "death" or not DEATH_STACK_CUES.has(name):
-		return 0
-	var same_cue := 0
-	var heavy_counts := {}
+func _active_heavy_death_counts(now: float) -> Dictionary:
+	var counts := {}
 	for v in active:
 		if str(v.get("bus", "")) != "death":
 			continue
 		if float(v.end) <= now or now - float(v.start) > DEATH_STACK_WINDOW_S:
 			continue
 		var vn := str(v.name)
-		if vn == name:
-			same_cue += 1
 		if DEATH_STACK_HEAVY.has(vn):
-			heavy_counts[vn] = int(heavy_counts.get(vn, 0)) + 1
-	var other_heavy_excess := 0
-	for k in heavy_counts:
-		if str(k) != name:
-			other_heavy_excess += maxi(0, int(heavy_counts[k]) - 1)
-	var boss_overlap := 1 if _boss_stinger_active(now) else 0
-	return maxi(maxi(0, caller_stack), same_cue + other_heavy_excess + boss_overlap)
+			counts[vn] = int(counts.get(vn, 0)) + 1
+	return counts
+
+
+func _active_heavy_death_count(now: float) -> int:
+	# Each single heavy death plays at most one boom_l and one bass_drop, so the max across
+	# heavy cue types bounds distinct concurrent heavy deaths without self-counting one death.
+	var counts := _active_heavy_death_counts(now)
+	var distinct := 0
+	for k in counts:
+		distinct = maxi(distinct, int(counts[k]))
+	return distinct
+
+
+func _death_stack_excess(name: String, bus: String, now: float, caller_stack := 0) -> int:
+	if legacy or bus != "death":
+		return 0
+	var base := maxi(0, caller_stack) if DEATH_STACK_CUES.has(name) else 0
+	if DEATH_STACK_HEAVY.has(name):
+		var counts := _active_heavy_death_counts(now)
+		var same_heavy := int(counts.get(name, 0))
+		var other_heavy_excess := 0
+		for k in counts:
+			if str(k) != name:
+				other_heavy_excess = maxi(other_heavy_excess, maxi(0, int(counts[k]) - 1))
+		base = maxi(base, maxi(same_heavy, other_heavy_excess))
+	if base <= 0:
+		return 0
+	return base + (1 if _boss_stinger_active(now) else 0)
 
 
 func _death_headroom_now(now: float) -> float:

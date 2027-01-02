@@ -252,8 +252,25 @@ func _check_stacked_death_logic_and_observer() -> void:
 	_check(is_equal_approx(_bus_db("death"), Sfx.EFFECTS_LIFT_DB),
 		"single capital death keeps death bus fader at exact EFFECTS_LIFT_DB (%.2f dB)" % _bus_db("death"))
 
-	# Small frigate + one capital dying together must not count frigate as heavy stack.
+	# Small frigate + one capital dying together must not count frigate as heavy stack,
+	# including when the capital advances through its own boom_s core onset, bass_drop, tail and wreck.
 	spy.stop_all(true)
+	spy.rr.clear()
+	spy.asked.clear()
+	da.deaths.clear()
+	var ref_cap := _make_ship(fx, "ref_eclipse_cap", "eclipse", true, "capital", false)
+	da.watch(ref_cap.id, Vector3(15, 0, 0))
+	ref_cap.set_meta("death_hidden", true)
+	fx.now = 3.0
+	da._process(0.016)
+	fx.now = 3.40
+	da._process(0.016)
+	var ref_boom_base := float((spy.by_cue["boom_l"][0]["base"] as Array)[0])
+	var ref_bass_base := float((spy.by_cue["bass_drop"][0]["base"] as Array)[0])
+	var ref_onset_base := float((spy.by_cue["boom_s"][0]["base"] as Array)[0])
+
+	spy.stop_all(true)
+	spy.rr.clear()
 	spy.asked.clear()
 	da.deaths.clear()
 	var small := _make_ship(fx, "escort_s", "sunward", false, "small", false)
@@ -264,9 +281,129 @@ func _check_stacked_death_logic_and_observer() -> void:
 	cap_pair_s.set_meta("death_hidden", true)
 	fx.now = 4.0
 	da._process(0.016)
+	fx.now = 4.40
+	da._process(0.016)
+	fx.now = 4.80
+	da._process(0.016)
 	var cap_burst_with_small := spy.asked.filter(func(r: Dictionary) -> bool: return r["cue"] == "boom_l")
-	_check(cap_burst_with_small.size() == 1 and not (cap_burst_with_small[0]["o"] as Dictionary).has("death_stack"),
-		"small frigate burst does not trigger heavy death_stack on a lone capital")
+	var pair_tagged := spy.asked.any(func(r: Dictionary) -> bool: return (r["o"] as Dictionary).has("death_stack"))
+	var boom_s_voices: Array = spy.by_cue.get("boom_s", [])
+	var cap_boom_base := float((spy.by_cue["boom_l"][0]["base"] as Array)[0])
+	var cap_bass_base := float((spy.by_cue["bass_drop"][0]["base"] as Array)[0])
+	var cap_onset_base := float((boom_s_voices[boom_s_voices.size() - 1]["base"] as Array)[0]) if boom_s_voices.size() >= 2 else -1.0
+	_check(cap_burst_with_small.size() == 1 and not pair_tagged and is_zero_approx(spy._death_headroom_db)
+		and is_equal_approx(_bus_db("death"), Sfx.EFFECTS_LIFT_DB)
+		and is_equal_approx(cap_boom_base, ref_boom_base)
+		and is_equal_approx(cap_bass_base, ref_bass_base)
+		and is_equal_approx(cap_onset_base, ref_onset_base),
+		"frigate + lone capital through core onset keeps 1.0x voice gain and 0.0 dB headroom trim (onset %.4f vs %.4f)" % [cap_onset_base, ref_onset_base])
+
+	# Multiple small frigates and destroyers dying together must stay unattenuated (0.0 dB, no stack trim).
+	spy.stop_all(true)
+	spy.rr.clear()
+	spy.asked.clear()
+	da.deaths.clear()
+	var small_ships: Array[FakeShip] = []
+	for i in 3:
+		var frig := _make_ship(fx, "frig_%d" % i, "sunward", false, "small", false)
+		small_ships.append(frig)
+		da.watch(frig.id, Vector3(float(i) * 6.0, 0, 0))
+		frig.set_meta("death_hidden", true)
+	for i in 2:
+		var dest := _make_ship(fx, "dest_%d" % i, "meridian", false, "destroyer", false)
+		small_ships.append(dest)
+		da.watch(dest.id, Vector3(-float(i + 1) * 6.0, 0, 0))
+		dest.set_meta("death_hidden", true)
+	fx.now = 6.0
+	da._process(0.016)
+	var small_asked_s := spy.asked.filter(func(r: Dictionary) -> bool: return r["cue"] == "boom_s")
+	var small_asked_m := spy.asked.filter(func(r: Dictionary) -> bool: return r["cue"] == "boom_m")
+	var small_tagged := spy.asked.any(func(r: Dictionary) -> bool: return (r["o"] as Dictionary).has("death_stack"))
+	var small_da_db := spy._death_headroom_db
+	# Also start 3 concurrent boom_s + 2 concurrent boom_m on death bus (bypassing shared gap) and verify 1.0x gain.
+	spy.stop_all(true)
+	spy.rr.clear()
+	spy.play("boom_s", {"pos": Vector3.ZERO, "death": true, "variant": "sunward", "gap_key": "fs_ref"})
+	var ref_frig_base := float((spy.by_cue["boom_s"][0]["base"] as Array)[0])
+	spy.stop_all(true)
+	spy.rr.clear()
+	spy.play("boom_m", {"pos": Vector3.ZERO, "death": true, "variant": "meridian", "gap_key": "dm_ref"})
+	var ref_dest_base := float((spy.by_cue["boom_m"][0]["base"] as Array)[0])
+	spy.stop_all(true)
+	for i in 3:
+		spy.rr.clear()
+		spy.play("boom_s", {"pos": Vector3(float(i) * 6.0, 0, 0), "death": true, "variant": "sunward", "gap_key": "fs_%d" % i})
+	for i in 2:
+		spy.rr.clear()
+		spy.play("boom_m", {"pos": Vector3(-float(i + 1) * 6.0, 0, 0), "death": true, "variant": "meridian", "gap_key": "dm_%d" % i})
+	var frig_voices: Array = spy.by_cue.get("boom_s", [])
+	var dest_voices: Array = spy.by_cue.get("boom_m", [])
+	var small_gains_ok := frig_voices.size() == 3 and dest_voices.size() == 2
+	for v in frig_voices:
+		if not is_equal_approx(float((v["base"] as Array)[0]), ref_frig_base):
+			small_gains_ok = false
+	for v in dest_voices:
+		if not is_equal_approx(float((v["base"] as Array)[0]), ref_dest_base):
+			small_gains_ok = false
+	_check(small_asked_s.size() == 3 and small_asked_m.size() == 2 and not small_tagged
+		and is_zero_approx(small_da_db) and is_zero_approx(spy._death_headroom_db)
+		and small_gains_ok and is_equal_approx(_bus_db("death"), Sfx.EFFECTS_LIFT_DB),
+		"3 frigates + 2 destroyers dying together keep 1.0x voice gain and 0.0 dB headroom trim")
+
+	# Single defense station sequence (boom_l + 2x boom_m with death: true, as in fx_death._station_boom)
+	# and single direct capital sequence (boom_l + bass_drop) must never self-stack.
+	spy.stop_all(true)
+	spy.rr.clear()
+	spy.play("boom_m", {"pos": Vector3(2, 0, 0), "death": true, "variant": "meridian", "gap_key": "st_r1"})
+	var ref_station_m0 := float((spy.by_cue["boom_m"][0]["base"] as Array)[0])
+	spy.stop_all(true)
+	spy.play("boom_m", {"pos": Vector3(-2, 0, 0), "death": true, "variant": "meridian", "gap_key": "st_r2"})
+	var ref_station_m1 := float((spy.by_cue["boom_m"][0]["base"] as Array)[0])
+	spy.stop_all(true)
+	spy.rr.clear()
+	spy.play("boom_l", {"pos": Vector3.ZERO, "death": true, "variant": "meridian", "gap_key": "st0"})
+	spy.play("boom_m", {"pos": Vector3(2, 0, 0), "death": true, "variant": "meridian", "gap_key": "st1"})
+	spy.play("boom_m", {"pos": Vector3(-2, 0, 0), "death": true, "variant": "meridian", "gap_key": "st2"})
+	var st_m_voices: Array = spy.by_cue.get("boom_m", [])
+	var station_db := spy._death_headroom_db
+	var st_m_ok := st_m_voices.size() == 2 \
+		and is_equal_approx(float((st_m_voices[0]["base"] as Array)[0]), ref_station_m0) \
+		and is_equal_approx(float((st_m_voices[1]["base"] as Array)[0]), ref_station_m1) \
+		and is_zero_approx(station_db)
+	spy.stop_all(true)
+	spy.rr.clear()
+	spy.play("boom_l", {"pos": Vector3.ZERO, "death": true, "variant": "meridian"})
+	spy.play("bass_drop", {"pos": Vector3.ZERO, "death": true, "variant": "meridian"})
+	var single_direct_db := spy._death_headroom_db
+	var single_heavy_count := spy._active_heavy_death_count(spy._vnow())
+	_check(st_m_ok and is_zero_approx(single_direct_db) and single_heavy_count == 1
+		and is_equal_approx(_bus_db("death"), Sfx.EFFECTS_LIFT_DB),
+		"single defense station (boom_l + 2x boom_m) and single capital (boom_l + bass_drop) stay at 0.0 dB (station=%.2f direct=%.2f heavy=%d)" % [
+			station_db, single_direct_db, single_heavy_count])
+
+	# Exact per-voice 1/sqrt(1+n) scaling (floored at DEATH_STACK_FLOOR) across 4+ stacked distinct boom_l voices.
+	spy.stop_all(true)
+	for i in 4:
+		spy.rr.clear()
+		spy.play("boom_l", {"pos": Vector3(float(i) * 4.0, 0, 0), "death": true, "variant": "meridian", "gap_key": "bl_%d" % i})
+	var bl_voices: Array = spy.by_cue.get("boom_l", [])
+	var bl_scale_ok := bl_voices.size() == 4
+	var bl0 := float((bl_voices[0]["base"] as Array)[0]) if bl_scale_ok else 0.0
+	if bl_scale_ok:
+		for i in 4:
+			var got_ratio := float((bl_voices[i]["base"] as Array)[0]) / maxf(bl0, 1e-6)
+			if not is_equal_approx(got_ratio, Sfx.death_stack_scale(i)):
+				bl_scale_ok = false
+	var quad_hr_db := spy._death_headroom_db
+	spy.rr.clear()
+	spy.play("boom_l", {"pos": Vector3.ZERO, "death": true, "variant": "meridian", "gap_key": "bl_floor", "death_stack": 6})
+	var floor_voices: Array = spy.by_cue.get("boom_l", [])
+	var floor_ratio := float((floor_voices[floor_voices.size() - 1]["base"] as Array)[0]) / maxf(bl0, 1e-6)
+	_check(bl_scale_ok and is_equal_approx(quad_hr_db, Sfx.death_headroom_db(3))
+		and is_equal_approx(floor_ratio, Sfx.DEATH_STACK_FLOOR)
+		and is_equal_approx(spy._death_headroom_db, Sfx.DEATH_HEADROOM_MAX_DB),
+		"4+ distinct heavy deaths apply exact 1/sqrt(1+n) scaling, 0.40 floor (%.2f), and %.2f -> %.2f dB headroom trim" % [
+			floor_ratio, quad_hr_db, spy._death_headroom_db])
 
 	# Three simultaneous big/capital/flagship deaths: ship 0 stays unstacked; ships 1 and 2 carry stack 1 and 2.
 	spy.stop_all(true)
@@ -348,7 +485,7 @@ func _check_stacked_death_logic_and_observer() -> void:
 
 	Sfx._clock_held = held_before
 	Sfx._clock_lost = lost_before
-	for sh: FakeShip in [solo, small, cap_pair_s, c0, c1, c2, late_cap]:
+	for sh: FakeShip in [solo, ref_cap, small, cap_pair_s, c0, c1, c2, late_cap] + small_ships:
 		sh.root.free()
 	da.free()
 	fx.free()
@@ -438,16 +575,33 @@ func _check_stacked_death_live_headroom(s: Sfx, m: Music) -> void:
 					int(cam_z), vol, comb_pre_db, comb_red_db])
 			m.stop()
 
-	# Reverse order: active death followed by evt_boss_arrival also engages headroom trim.
+	# Boss arrival stinger must not attenuate a single lone capital death (in either order),
+	# and must deepen headroom trim when 2+ heavy deaths actually stack.
 	s.stop_all(true)
 	s.set_volume(0.8)
 	m.set_master(0.8)
 	s.play("boom_l", {"pos": Vector3.ZERO, "death": true})
+	s.play("bass_drop", {"pos": Vector3.ZERO, "death": true})
 	var solo_db := s._death_headroom_db
 	s.play("evt_boss_arrival")
-	var after_boss_db := s._death_headroom_db
-	_check(is_zero_approx(solo_db) and after_boss_db < 0.0,
-		"boss arrival overlapping an active death engages headroom trim (%.2f -> %.2f dB)" % [solo_db, after_boss_db])
+	var solo_after_boss_db := s._death_headroom_db
+	s.stop_all(true)
+	s.play("evt_boss_arrival")
+	s.play("boom_l", {"pos": Vector3.ZERO, "death": true})
+	s.play("bass_drop", {"pos": Vector3.ZERO, "death": true})
+	var boss_then_solo_db := s._death_headroom_db
+	_check(is_zero_approx(solo_db) and is_zero_approx(solo_after_boss_db) and is_zero_approx(boss_then_solo_db),
+		"boss arrival overlapping a single capital death keeps 0.0 dB headroom trim in both orders (%.2f / %.2f / %.2f)" % [
+			solo_db, solo_after_boss_db, boss_then_solo_db])
+
+	s.stop_all(true)
+	s.play("boom_l", {"pos": Vector3(-10, 0, 0), "death": true, "gap_key": "r1"})
+	s.play("boom_l", {"pos": Vector3(10, 0, 0), "death": true, "gap_key": "r2"})
+	var two_cap_db := s._death_headroom_db
+	s.play("evt_boss_arrival")
+	var two_cap_boss_db := s._death_headroom_db
+	_check(is_equal_approx(two_cap_db, Sfx.death_headroom_db(1)) and is_equal_approx(two_cap_boss_db, Sfx.death_headroom_db(2)),
+		"boss arrival overlapping 2 stacked heavy deaths deepens headroom trim (%.2f -> %.2f dB)" % [two_cap_db, two_cap_boss_db])
 
 	s.stop_all(true)
 	AudioServer.remove_bus_effect(d_idx, AudioServer.get_bus_effect_count(d_idx) - 1)
