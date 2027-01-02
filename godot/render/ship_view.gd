@@ -608,6 +608,8 @@ func _exit_tree() -> void:
 		ram_outline(mesh, true)
 	_ram_jobs.clear()
 	_clear_silhouette(true)
+	_free_active_puffs()
+	_clear_rcs_puff_pool()
 	# The dummy renderer can query instance shader parameters during hull teardown,
 	# after a damaged mesh's surface materials have been freed. Detach the render
 	# instances first, while their nodes and materials are still alive.
@@ -2533,7 +2535,10 @@ var _jets_hp_only := false    # set only while a station-keeping trim fires: aut
 var trim_jets := 0            # station-keeping trim jets that found an authored nozzle (the clip bench counts them)
 var trim_asked := 0           # station-keeping trim jets asked for, one per distinct nozzle of a burst (placed = trim_jets)
 var _trim_burst := {}         # the authored nozzles one trim burst has already fired (a pair's two aims may find one nozzle)
+const RCS_PUFF_POOL_CAP := 32 # issue 5381 (G4-5 Part 2): per-ship parked RCS puff MeshInstance3D cap
 var puffs: Array = []
+var _rcs_puff_pool: Array = []
+var _rcs_puff_seq := 0
 var last_puff_rcs: Dictionary = {}
 var puff_emitted_count := 0
 var puff_fallback_count := 0
@@ -4787,18 +4792,21 @@ static func rcs_jet_spec(fac_id: String, hull_len: float, strength: float, activ
 		"style": style, "bore_count": bore_count, "fk": fk, "k": k}
 
 
-# Issue 2042 / 3140: shared directional RCS jet builder tinted from faction_looks.json. Every kind plays an authored flipbook.
-static func build_rcs_jet(fac_id: String, dir: Vector3, length: float, w_root: float, w_tip: float, alpha: float, seed_val: float) -> MeshInstance3D:
-	var pal: Dictionary = THRUST.palette(fac_id)
-	var core: Color = pal["core"]
-	var wash: Color = pal["wash"]
-	var kind := int(pal["kind"])
-	var nd := finite_unit_dir(dir)
+# Issue 2042 / 3140 / 5381: shared directional RCS jet configurator for fresh builds and per-ship pooled reuse.
+static func _configure_rcs_jet(mi: MeshInstance3D, fac_id: String, dir: Vector3, length: float, w_root: float, w_tip: float, alpha: float, seed_val: float, pal_in: Dictionary = {}) -> void:
+	var pal: Dictionary = pal_in if not pal_in.is_empty() else THRUST.palette(fac_id)
+	var core: Color = pal["core"] as Color
+	var wash: Color = pal["wash"] as Color
+	var kind: int = int(pal["kind"])
+	var nd: Vector3 = finite_unit_dir(dir)
 	if nd == Vector3.ZERO:
-		nd = Vector3(-1, 0, 0)
-	var mi := MeshInstance3D.new()
-	mi.mesh = _rcs_quad_mesh()
-	mi.material_override = _rcs_jet_mat(kind)
+		nd = Vector3(-1.0, 0.0, 0.0)
+	var want_mesh: ArrayMesh = _rcs_quad_mesh()
+	if mi.mesh != want_mesh:
+		mi.mesh = want_mesh
+	var want_mat: ShaderMaterial = _rcs_jet_mat(kind)
+	if mi.material_override != want_mat:
+		mi.material_override = want_mat
 	mi.set_instance_shader_parameter("jet_dir", nd)
 	mi.set_instance_shader_parameter("meridian_jet", 1.0 if fac_id == "meridian" else 0.0)
 	mi.set_instance_shader_parameter("jet_len", maxf(length, 0.1))
@@ -4811,7 +4819,158 @@ static func build_rcs_jet(fac_id: String, dir: Vector3, length: float, w_root: f
 	mi.set_instance_shader_parameter("wash_col", Vector3(wash.r, wash.g, wash.b))
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.extra_cull_margin = 16.0
+
+
+# Issue 2042 / 3140: shared directional RCS jet builder tinted from faction_looks.json. Every kind plays an authored flipbook.
+static func build_rcs_jet(fac_id: String, dir: Vector3, length: float, w_root: float, w_tip: float, alpha: float, seed_val: float) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	_configure_rcs_jet(mi, fac_id, dir, length, w_root, w_tip, alpha, seed_val)
 	return mi
+
+
+func _free_rcs_puff_node(raw_n: Variant) -> void:
+	if not is_instance_valid(raw_n):
+		return
+	var node := raw_n as Node3D
+	if node == null:
+		return
+	# These jets are top-level. Hide them now rather than waiting for the queued free.
+	node.hide()
+	if not node.is_queued_for_deletion():
+		node.queue_free()
+
+
+func _can_pool_rcs_puff(node: Variant) -> bool:
+	if dead or is_queued_for_deletion() or not is_inside_tree():
+		return false
+	if not is_instance_valid(node):
+		return false
+	var mi := node as MeshInstance3D
+	if mi == null or mi.is_queued_for_deletion():
+		return false
+	if not mi.has_meta(&"rcs_puff_pooled"):
+		return false
+	if not mi.top_level or mi.get_parent() != self:
+		return false
+	return mi.mesh == _rcs_quad_mesh() and mi.material_override is ShaderMaterial
+
+
+func _prune_rcs_puff_pool() -> void:
+	for i: int in range(_rcs_puff_pool.size() - 1, -1, -1):
+		var raw_n: Variant = _rcs_puff_pool[i]
+		if not is_instance_valid(raw_n):
+			_rcs_puff_pool.remove_at(i)
+			continue
+		var mi := raw_n as MeshInstance3D
+		if mi == null or mi.is_queued_for_deletion():
+			_rcs_puff_pool.remove_at(i)
+			continue
+		if mi.get_parent() != self:
+			_rcs_puff_pool.remove_at(i)
+			if mi.get_parent() == null:
+				mi.queue_free()
+
+
+func _pop_rcs_puff_pool(want_mat: ShaderMaterial) -> MeshInstance3D:
+	var fallback_idx: int = -1
+	for i: int in range(_rcs_puff_pool.size() - 1, -1, -1):
+		var raw_n: Variant = _rcs_puff_pool[i]
+		if not is_instance_valid(raw_n):
+			_rcs_puff_pool.remove_at(i)
+			if fallback_idx > i:
+				fallback_idx -= 1
+			continue
+		var mi := raw_n as MeshInstance3D
+		if mi == null or mi.is_queued_for_deletion():
+			_rcs_puff_pool.remove_at(i)
+			if fallback_idx > i:
+				fallback_idx -= 1
+			continue
+		if mi.get_parent() != self:
+			_rcs_puff_pool.remove_at(i)
+			if fallback_idx > i:
+				fallback_idx -= 1
+			if mi.get_parent() == null:
+				mi.queue_free()
+			continue
+		if mi.material_override == want_mat:
+			_rcs_puff_pool.remove_at(i)
+			return mi
+		if fallback_idx < 0:
+			fallback_idx = i
+	if fallback_idx >= 0:
+		var fallback_mi: MeshInstance3D = _rcs_puff_pool[fallback_idx] as MeshInstance3D
+		_rcs_puff_pool.remove_at(fallback_idx)
+		return fallback_mi
+	return null
+
+
+func _take_rcs_puff(fac_id: String, dir: Vector3, length: float, w_root: float, w_tip: float,
+		alpha: float, seed_val: float, bore_world: Vector3) -> MeshInstance3D:
+	var pal: Dictionary = THRUST.palette(fac_id)
+	var kind: int = int(pal["kind"])
+	var want_mat: ShaderMaterial = _rcs_jet_mat(kind)
+	var mi: MeshInstance3D = _pop_rcs_puff_pool(want_mat)
+	if mi == null:
+		mi = MeshInstance3D.new()
+	_configure_rcs_jet(mi, fac_id, dir, length, w_root, w_tip, alpha, seed_val, pal)
+	mi.set_meta(&"rcs_puff_pooled", true)
+	if not String(mi.name).begins_with("fx_rcs_puff_"):
+		mi.name = "fx_rcs_puff_%d" % _rcs_puff_seq
+		_rcs_puff_seq += 1
+	mi.top_level = true
+	if mi.get_parent() != self:
+		mi.position = bore_world
+		add_child(mi)
+	if is_inside_tree():
+		mi.global_position = bore_world
+	else:
+		mi.position = bore_world
+	mi.visible = true
+	return mi
+
+
+func _retire_rcs_puff(raw_n: Variant) -> void:
+	if not is_instance_valid(raw_n):
+		return
+	var node := raw_n as Node3D
+	if node == null:
+		return
+	if _can_pool_rcs_puff(node):
+		var mi := node as MeshInstance3D
+		mi.hide()
+		if _rcs_puff_pool.has(mi):
+			return
+		if _rcs_puff_pool.size() >= RCS_PUFF_POOL_CAP:
+			_prune_rcs_puff_pool()
+		if _rcs_puff_pool.size() < RCS_PUFF_POOL_CAP:
+			_rcs_puff_pool.append(mi)
+			return
+	_free_rcs_puff_node(node)
+
+
+func _clear_rcs_puff_pool() -> void:
+	for raw_n: Variant in _rcs_puff_pool:
+		if not is_instance_valid(raw_n):
+			continue
+		var node := raw_n as Node3D
+		if node == null:
+			continue
+		var parent: Node = node.get_parent()
+		if parent != null and parent != self:
+			continue
+		node.hide()
+		if not node.is_queued_for_deletion():
+			node.queue_free()
+	_rcs_puff_pool.clear()
+
+
+func _free_active_puffs() -> void:
+	for raw_pf: Variant in puffs:
+		if raw_pf is Dictionary:
+			var pf: Dictionary = raw_pf
+			_free_rcs_puff_node(pf.get("n"))
+	puffs.clear()
 
 
 func set_thrust_spark_sink(sink: Callable) -> void:
@@ -4912,51 +5071,54 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO, fired := {
 	var alpha: float = float(spec["alpha"])
 	var seed_val := _jet_rng.randf()
 	var life: float = float(spec["life"])
-	for bi in bore_origins.size():
+	for bi: int in bore_origins.size():
 		var bore_nozzle: Vector3 = bore_origins[bi]
 		var bore_world: Vector3 = bore_worlds[bi]
 		var bore_local_d: Vector3 = bore_dirs[bi]
 		var bore_world_d: Vector3 = bore_world_dirs[bi]
-		var mi := build_rcs_jet(fac, bore_world_d, jet_len, w_root, w_tip, alpha, fposmod(seed_val + float(bi) * 0.37, 1.0))
-		mi.top_level = true
-		add_child(mi)
-		mi.global_position = bore_world
+		var mi: MeshInstance3D = _take_rcs_puff(fac, bore_world_d, jet_len, w_root, w_tip, alpha, fposmod(seed_val + float(bi) * 0.37, 1.0), bore_world)
 		# Issue 2042 / 3140: short, crisp directional fade anchored to each real physical bore origin and modeled bore axis.
 		puffs.append({"n": mi, "rcs": true, "t": 0.0, "life": life, "style": style,
 			"nozzle": bore_nozzle, "out": bore_local_d})
 
 
 func clear_rcs_puffs() -> void:
-	for puff in puffs:
-		var raw_n: Variant = puff.get("n")
-		if is_instance_valid(raw_n):
-			var node := raw_n as Node3D
-			if node != null:
-				# These jets are top-level. Hide them now rather than waiting for the queued free.
-				node.hide()
-				node.queue_free()
+	if dead or is_queued_for_deletion() or not is_inside_tree():
+		_free_active_puffs()
+		_clear_rcs_puff_pool()
+		return
+	for raw_pf: Variant in puffs:
+		if raw_pf is Dictionary:
+			var pf: Dictionary = raw_pf
+			var raw_n: Variant = pf.get("n")
+			if bool(pf.get("rcs", false)):
+				_retire_rcs_puff(raw_n)
+			else:
+				_free_rcs_puff_node(raw_n)
 	puffs.clear()
 
 
 func _puffs_step(dt: float) -> void:
-	var motion := _jet_motion()
+	if (dead or is_queued_for_deletion()) and not _rcs_puff_pool.is_empty():
+		_clear_rcs_puff_pool()
+	if puffs.is_empty():
+		return
+	var motion: Transform3D = _jet_motion()
 	var motion_ok: bool = motion.is_finite()
 	var world_basis: Basis = global_transform.basis.orthonormalized() if is_inside_tree() else Basis.IDENTITY
 	var basis_ok: bool = world_basis.is_finite()
-	for i in range(puffs.size() - 1, -1, -1):
-		var pf: Dictionary = puffs[i]
-		pf.t += dt
+	for i: int in range(puffs.size() - 1, -1, -1):
+		var pf: Dictionary = puffs[i] as Dictionary
+		var next_t: float = float(pf.get("t", 0.0)) + dt
+		pf["t"] = next_t
 		var life: float = maxf(float(pf.get("life", 0.3)), 1e-4)
-		var u := clampf(float(pf.t) / life, 0.0, 1.0)
-		if pf.get("rcs", false):
+		var u: float = clampf(next_t / life, 0.0, 1.0)
+		if bool(pf.get("rcs", false)):
 			var raw_n: Variant = pf.get("n")
 			var valid_n: bool = is_instance_valid(raw_n)
-			if float(pf.t) >= life or not valid_n:
+			if dead or next_t >= life or not valid_n:
 				if valid_n:
-					var dead_mi := raw_n as GeometryInstance3D
-					if dead_mi != null:
-						dead_mi.hide()
-						dead_mi.queue_free()
+					_retire_rcs_puff(raw_n)
 				puffs.remove_at(i)
 				continue
 			var mi := raw_n as GeometryInstance3D
@@ -4966,22 +5128,21 @@ func _puffs_step(dt: float) -> void:
 			if is_inside_tree():
 				var live_p: Vector3 = motion * (pf["nozzle"] as Vector3) if motion_ok else Vector3.INF
 				var world_p: Vector3 = to_global(live_p) if (motion_ok and live_p.is_finite()) else Vector3.INF
-				var dir_local := finite_unit_dir(motion.basis * (pf["out"] as Vector3)) if motion_ok else Vector3.ZERO
-				var dir_world := finite_unit_dir(world_basis * dir_local) if (basis_ok and dir_local != Vector3.ZERO) else Vector3.ZERO
+				var dir_local: Vector3 = finite_unit_dir(motion.basis * (pf["out"] as Vector3)) if motion_ok else Vector3.ZERO
+				var dir_world: Vector3 = finite_unit_dir(world_basis * dir_local) if (basis_ok and dir_local != Vector3.ZERO) else Vector3.ZERO
 				if not world_p.is_finite() or dir_world == Vector3.ZERO:
-					mi.hide()
-					mi.queue_free()
+					_retire_rcs_puff(mi)
 					puffs.remove_at(i)
 					continue
 				mi.global_position = world_p
 				mi.set_instance_shader_parameter("jet_dir", dir_world)
 			mi.set_instance_shader_parameter("age_u", u)
 			continue
-		var sp: Sprite3D = pf.n
-		sp.global_position += (pf.v as Vector3) * dt * (1.0 - float(pf.t) / life)
-		sp.pixel_size = float(pf.s) * (1.0 + float(pf.t) * float(pf.spread))
-		sp.modulate.a = maxf(0.0, float(pf.a) * (1.0 - u))
-		if float(pf.t) >= life:
+		var sp: Sprite3D = pf["n"] as Sprite3D
+		sp.global_position += (pf["v"] as Vector3) * dt * (1.0 - next_t / life)
+		sp.pixel_size = float(pf["s"]) * (1.0 + next_t * float(pf["spread"]))
+		sp.modulate.a = maxf(0.0, float(pf["a"]) * (1.0 - u))
+		if next_t >= life:
 			sp.queue_free()
 			puffs.remove_at(i)
 
