@@ -16,6 +16,8 @@
 #           flash would not turn with the barrels); or a weapon the game fires all round (arc T) shown on a fixed mount the
 #           table does not allow there
 #   SAME    the mounts of one slot differ in part type, mount (one turning, one fixed), barrel count or size (more than SIZE_TOL)
+#   SIZE    a mount (including single-mount slots) falls outside its physical Godot board-world weapon-class envelope
+#   VISIBILITY  an all-round (arc T) slot has zero dorsal mounts (ventral-only) without a dated waiver
 #   SPLIT   a mount of a slot that fires nothing on some volley. The game deals a volley's shots over the slot's muzzles in
 #           turn (godot/fx/fx_hull.gd guns(): shot i takes muzzle (offset + i) mod count, the offset moving one on each
 #           volley); this simulates every offset with the Godot shots and needs every mount to fire on every volley
@@ -23,6 +25,8 @@
 # reads a built kit inside Blender. It runs in build.py (every mode that builds: <code>_weapon_match.json) and in the build
 # contract (contract.to_recipe), so stage 4 refuses a ship that fails it.
 import math
+import os
+import sys
 
 ARCS = {'F': (-60.0, 60.0), 'P': (30.0, 150.0), 'S': (-150.0, -30.0), 'T': (-180.0, 180.0), 'R': (120.0, 240.0)}  # core.js inArc
 ARC_TOL = 1.0          # degrees of slack at an arc edge
@@ -107,6 +111,128 @@ def slot_of(weapons, mounts):
         for k, fid in enumerate(fids):
             out[fid] = hits[min(len(hits) - 1, k * len(hits) // max(1, len(fids)))]
     return out, probs
+
+
+def _load_scale_gate():
+    """Import board_size and turret_scale_gate lazily so pure non-board callers stay lightweight."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    rec = os.path.normpath(os.path.join(here, '..', '..', 'recipe'))
+    for p in (here, rec):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    import board_size as _bs
+    import turret_scale_gate as _tsg
+    return _bs, _tsg
+
+
+def _mount_board_dims(m, ship, bs, *, code=''):
+    """Return physical Godot board-world (L, W, H) or scalar board width for one mount, or None if unavailable."""
+    bdims = m.get('board_dims')
+    if isinstance(bdims, (list, tuple)) and len(bdims) == 3:
+        return tuple(float(v) for v in bdims)
+    sheet_len = ship.get('sheet_len') or ship.get('length_world')
+    cls = ship.get('cls') or ''
+    eff_code = code or ship.get('game_code') or ship.get('code') or ''
+    dims = m.get('dims')
+    if isinstance(dims, (list, tuple)) and len(dims) == 3 and sheet_len:
+        return tuple(bs.sheet_to_board(float(v), float(sheet_len), cls, code=eff_code) for v in dims)
+    return None
+
+
+def _mount_is_dorsal(m):
+    """Return True/False when mount carries orientation metadata, or None when unspecified."""
+    if 'dorsal' in m and m['dorsal'] is not None:
+        return bool(m['dorsal'])
+    if 'up_y' in m and m['up_y'] is not None:
+        return float(m['up_y']) >= 0.45 and float(m.get('y_top', 1.0)) > 0.0
+    nrm = m.get('normal')
+    if isinstance(nrm, (list, tuple)) and len(nrm) == 3:
+        # In Blender sheet coordinates +Z is dorsal deck normal and -Z is ventral belly.
+        return float(nrm[2]) >= 0.45
+    return None
+
+
+def _check_slot_board_scale(s, wk, arc, ms, ship, probs):
+    """Close single-mount blind spot: enforce physical Godot board-world class envelopes and dorsal
+    visibility even when len(ms) == 1, preserving volley and fixed-organ rules."""
+    cls = ship.get('cls') or ''
+    fac = ship.get('faction') or ''
+    code = ship.get('code') or ''
+    sheet_len = ship.get('sheet_len') or ship.get('length_world')
+    has_board_ctx = bool(cls or any(m.get('board_dims') is not None or m.get('dims') is not None for m in ms))
+    has_vis_ctx = arc == 'T' and any(_mount_is_dorsal(m) is not None for m in ms)
+    if not has_board_ctx and not has_vis_ctx:
+        return
+    bs, tsg = _load_scale_gate()
+    waiver_code = str(ship.get('game_code') or tsg.sheet_to_game_code(code))
+    waivers = ship.get('waivers')
+    if waivers is None:
+        waivers = tsg.load_waivers()
+    as_of = ship.get('as_of')
+
+    # Enforce board-world envelopes on turning turrets (any arc) and fixed T organs (never fixed non-T spinals/racks).
+    if has_board_ctx:
+        for m in ms:
+            mt = m.get('mount')
+            is_checked = (mt == 'turret') or (arc == 'T' and mt == 'fixed')
+            if not is_checked:
+                continue
+            if cls == 'Squadron' and wk in tsg.CRAFT_FIXED_WEAPONS:
+                continue
+            if not m.get('skin_flank') and cls not in tsg.KNOWN_HULL_CLASSES:
+                probs.append(f'SIZE slot {s} ({wk} {arc}) {m["id"]}: unresolved hull class {cls!r}')
+                continue
+            dims = _mount_board_dims(m, ship, bs, code=waiver_code)
+            if dims is not None:
+                _, env_fails, _ = tsg.check_board_envelope(
+                    dims, fac, cls, wk,
+                    code=waiver_code, socket=m['id'], slot=s,
+                    skin_flank=bool(m.get('skin_flank')),
+                    waivers=waivers, as_of=as_of,
+                )
+                for ef in env_fails:
+                    probs.append(f'SIZE slot {s} ({wk} {arc}) {m["id"]}: {ef}')
+            elif cls and sheet_len and float(m.get('size') or 0) > 0:
+                # Fallback when only scalar housing radius `size` is supplied with cls + sheet_len.
+                w_board = bs.sheet_to_board(2.0 * float(m['size']), float(sheet_len), cls, code=waiver_code)
+                env_name, (_, _, wmin, wmax, _, _) = tsg.envelope_for(
+                    fac, cls, wk, skin_flank=bool(m.get('skin_flank')),
+                )
+                if w_board < wmin:
+                    probs.append(
+                        f'SIZE slot {s} ({wk} {arc}) {m["id"]}: board width {w_board:.3f}u < {env_name} min {wmin:.2f}u'
+                    )
+                elif w_board > wmax:
+                    hit = tsg.find_socket_waiver(waivers, waiver_code, 'envelope', m['id'], s, wk, as_of=as_of)
+                    if hit is None or w_board > hit['spec']['max_W'] + 1e-6:
+                        cap = hit['spec']['max_W'] if hit is not None else wmax
+                        probs.append(
+                            f'SIZE slot {s} ({wk} {arc}) {m["id"]}: board width {w_board:.3f}u > {env_name} max {cap:.2f}u'
+                        )
+
+    # Dorsal visibility check on T-slots (at least 1 dorsal mount unless explicitly waived).
+    if has_vis_ctx and not (cls == 'Squadron' and wk in tsg.CRAFT_FIXED_WEAPONS):
+        vis = [(_mount_is_dorsal(m), m) for m in ms]
+        if all(v is not None for v, _ in vis) and not any(v for v, _ in vis):
+            for _, m in vis:
+                hit = tsg.find_socket_waiver(waivers, waiver_code, 'ventral', m['id'], s, wk, as_of=as_of)
+                if hit is None:
+                    probs.append(
+                        f'VISIBILITY slot {s} ({wk} T) {m["id"]}: ventral-only T-slot mount (0 dorsal mounts and no waiver)'
+                    )
+                else:
+                    dims = _mount_board_dims(m, ship, bs, code=waiver_code)
+                    if dims is not None:
+                        spec = hit['spec']
+                        over = [
+                            f'{ax}={val:.3f}u>{cap:.3f}u'
+                            for ax, val, cap in (('L', dims[0], spec['max_L']), ('W', dims[1], spec['max_W']), ('H', dims[2], spec['max_H']))
+                            if val > cap + 1e-6
+                        ]
+                        if over:
+                            probs.append(
+                                f'VISIBILITY slot {s} ({wk} T) {m["id"]}: waived ventral mount exceeded baseline ({", ".join(over)})'
+                            )
 
 
 def volleys(order, shots):
@@ -197,6 +323,7 @@ def check(ship):
             sz = [float(m.get('size') or 0) for m in ms]
             if min(sz) > 0 and max(sz) / min(sz) > SIZE_TOL:
                 probs.append(f'SAME slot {s} ({wk} {arc}): mount sizes run from {min(sz):.2f} to {max(sz):.2f} (more than x{SIZE_TOL})')
+        _check_slot_board_scale(s, wk, arc, ms, ship, probs)
         shots = int((ship.get('stats') or {}).get(wk, {}).get('shots', 1))
         order = [m['id'] for m in ms for _ in (m.get('muzzles') or [])]
         if order:
@@ -244,6 +371,28 @@ def collect(K, weapons, stats):
         hit = T.find_nearest(Vector(p))
         return None if hit[0] is None else float(hit[3])
 
+    def local_dims(target_objs, piv_obj=None):
+        pts = []
+        for o in target_objs:
+            e = o.evaluated_get(dg); me = e.to_mesh(); M = o.matrix_world
+            pts.extend(M @ v.co for v in me.vertices)
+            e.to_mesh_clear()
+        if not pts:
+            return None
+        if piv_obj is not None:
+            Mp = piv_obj.matrix_world
+            o_pos = Mp.to_translation()
+            ax_x = Mp.col[0].xyz.normalized()
+            ax_y = Mp.col[1].xyz.normalized()
+            ax_z = Mp.col[2].xyz.normalized()
+            xs = [(p - o_pos).dot(ax_x) for p in pts]
+            ys = [(p - o_pos).dot(ax_y) for p in pts]
+            zs = [(p - o_pos).dot(ax_z) for p in pts]
+            # Blender sheet frame on a turret pivot: +X forward (L), +Y port (W), +Z normal (H).
+            return (max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs))
+        xs = [p.x for p in pts]; ys = [p.y for p in pts]; zs = [p.z for p in pts]
+        return (max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs))
+
     mounts = []
     for fd in K.fitdata:
         if fd['kind'] not in ('gun', 'launcher'): continue
@@ -251,7 +400,7 @@ def collect(K, weapons, stats):
         objs = [o for o in K.coll.objects if o.type == 'MESH' and o.get('grp') == fid]
         Tp = bvh(objs)
         piv = bpy.data.objects.get(fid + '_turret')
-        tur = None; Tt = None
+        tur = None; Tt = None; dims = None
         if fd['kind'] == 'launcher':
             mount = 'launcher'
             mz = [dict(pos=tuple(a['pos']), aim=tuple(a['dir']), radius=float(a.get('r', 0))) for a in fd['apertures']]
@@ -265,20 +414,24 @@ def collect(K, weapons, stats):
             turning = [o for o in objs if o.get('role') == 'turn']
             under = bool(turning) and all(o.parent == piv for o in turning) and all(o.parent != piv for o in objs if o.get('role') == 'mount')
             Tt = bvh(turning)
+            dims = local_dims(turning or objs, piv)
             tur = dict(arc_lo=float(piv.get('arc_lo', -180)), arc_hi=float(piv.get('arc_hi', 180)), letter=str(piv.get('slot', '')) or None, under=under)
+        elif mount == 'fixed':
+            dims = local_dims(objs)
         for q in mz:
             q['d_part'] = dist(Tp, q['pos'])
             q['d_turn'] = dist(Tt, q['pos']) if Tt is not None else None
         mounts.append(dict(id=fid, weapon=f.get('weapon') or '', letter=fd.get('slot') or f.get('slot') or 'T',
                            type=b.get('type') or b.get('kind') or fd['kind'], mount=mount, barrels=barrels, size=size,
+                           dims=dims, normal=tuple(fd.get('up', (0.0, 0.0, 1.0))),
                            rest_yaw=float(fd.get('rest_yaw', (f.get('aim') or (0.0, 0.0))[0])), muzzles=mz, turret=tur))
     parts = [dict(id=b['id'], kind=b['kind'], type=b.get('type')) for b in K.built]
-    return dict(code=K.code, weapons=[list(w) for w in weapons], stats=stats, parts=parts, mounts=mounts)
+    return dict(code=K.code, sheet_len=float(getattr(K, 'length', 0.0) or 0.0),
+                weapons=[list(w) for w in weapons], stats=stats, parts=parts, mounts=mounts)
 
 
 def run(K, game):
     """collect and check a built kit against Godot ship `game`: (summary dict, problems)"""
-    import os, sys
     rec = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'recipe'))
     if rec not in sys.path: sys.path.insert(0, rec)
     import gamedata
@@ -287,6 +440,9 @@ def run(K, game):
     for wk, _ in weapons:
         stats[wk] = gamedata.weapon_stats(wk)
     ship = collect(K, weapons, stats)
+    ship['game_ship'] = game
+    ship['cls'] = gamedata.ship_attr(game, 'cls')
+    ship['faction'] = gamedata.ship_attr(game, 'fac')
     probs = check(ship)
     result = summary(ship, probs)
     result.update(game_ship=game, variant=K.variant)

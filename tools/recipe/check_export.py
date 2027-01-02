@@ -56,8 +56,11 @@
 #     no area are a WARNING line and exit 0. Every drawn mesh node counts, also one that no fit list below holds (the Glasswright
 #     Iris blades). Rooms, the inside skin and the hidden joint faces are not checked.
 # Every position and axis is read through the node tree (a turret's muzzle is in its turret's frame), as the game reads it.
-# usage: python check_export.py SHIP_JSON EXPORT_DIR [tol=0.012] [unbaked=1] [src=JOB_DIR]   (src: the stage 5 job folder)
-import os, sys, json, struct, re
+# usage: python check_export.py SHIP_JSON EXPORT_DIR [tol=0.012] [unbaked=1] [src=JOB_DIR] [--prior-glb PRIOR_PATH]
+from collections import Counter
+import hashlib, os, sys, json, struct, re
+from pathlib import Path
+from urllib.parse import unquote
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 SHARED = os.path.normpath(os.path.join(HERE, '..', 'blender', 'kits', 'shared')); sys.path.insert(0, SHARED)
@@ -591,8 +594,607 @@ def trim_mask_problems(ship, out, code, imgs):
     return probs, notes
 
 
+PRIOR_HULL_SQUASH_MAX = 0.08
+PRIOR_TURRET_SHRINK_MAX = 0.20
+PRIOR_TURRET_BLOAT_MAX = 0.25
+PRIOR_TURRET_VOL_MIN = 0.65
+PRIOR_TURRET_VOL_MAX = 1.40
+_INSIDE_HASHED_IMG_RE = re.compile(
+    r'(?:^|[/_])(inside_[a-z0-9_]+?)_[0-9a-fA-F]{8}_([a-z]+)\.(?:png|jpg|jpeg|webp)$', re.IGNORECASE
+)
+_INSIDE_PLAIN_IMG_RE = re.compile(
+    r'(?:^|[/_])(inside_(?:fixture|panels))_([a-z]+)\.(?:png|jpg|jpeg|webp)$', re.IGNORECASE
+)
+_INSIDE_HASHED_MAT_RE = re.compile(
+    r'(?:^|_)(inside_[a-z0-9_]+?)_[0-9a-fA-F]{8}$', re.IGNORECASE
+)
+
+
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _parse_cli_args(argv):
+    """Parse positional SHIP_JSON EXPORT_DIR, legacy key=value options, and --prior-glb / --prior-sha256 / --waivers."""
+    pos = []
+    kw = {}
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok in ('--prior-glb', '--prior-sha256', '--waivers'):
+            if i + 1 >= len(argv):
+                raise ValueError(f'{tok} requires a value')
+            kw[tok[2:].replace('-', '_')] = argv[i + 1]
+            i += 2
+        elif tok.startswith(('--prior-glb=', '--prior-sha256=', '--waivers=')):
+            k, v = tok[2:].split('=', 1)
+            if not v:
+                raise ValueError(f'--{k} requires a non-empty value')
+            kw[k.replace('-', '_')] = v
+            i += 1
+        elif tok.startswith('--'):
+            raise ValueError(f'unknown option {tok!r}')
+        elif '=' in tok and len(pos) >= 2:
+            k, v = tok.split('=', 1)
+            kw[k] = v
+            i += 1
+        else:
+            pos.append(tok)
+            i += 1
+    if len(pos) < 2:
+        raise ValueError('usage: check_export.py SHIP_JSON EXPORT_DIR [tol=0.012] [unbaked=1] [src=JOB_DIR] [--prior-glb PATH]')
+    return pos[0], pos[1], kw
+
+
+def _resolve_prior_glb(prior_path, code, new_glb_path=None, expected_sha256=None):
+    """Validate an immutable prior-live ship directory or GLB with its own companion maps and SHA-256."""
+    p = Path(prior_path)
+    if not p.exists():
+        return None, None, None, None, [f'prior diff: --prior-glb path does not exist: {p}']
+    if p.is_dir():
+        glbs = sorted(f for f in p.iterdir() if f.is_file() and f.suffix.lower() == '.glb')
+        if not glbs:
+            return None, None, None, None, [f'prior diff: no .glb found in prior directory {p}']
+        if len(glbs) > 1:
+            names = ', '.join(f.name for f in glbs)
+            return None, None, None, None, [f'prior diff: ambiguous prior directory {p} contains multiple GLBs ({names})']
+        glb = glbs[0]
+        if glb.stem != code:
+            return None, None, None, None, [f'prior diff: prior GLB {glb.name} does not match ship code {code}']
+    elif p.is_file():
+        if p.suffix.lower() != '.glb':
+            return None, None, None, None, [f'prior diff: --prior-glb file must be a .glb, got {p.name}']
+        glb = p
+    else:
+        return None, None, None, None, [f'prior diff: invalid --prior-glb path {p}']
+
+    if new_glb_path is not None and glb.resolve() == Path(new_glb_path).resolve():
+        return None, None, None, None, [f'prior diff: --prior-glb points to the candidate GLB itself ({glb})']
+
+    try:
+        prior_sha = _sha256_file(glb)
+        prior_g, prior_blob = read_glb(str(glb))
+    except (OSError, ValueError, struct.error) as exc:
+        return None, None, None, None, [f'prior diff: cannot read prior GLB {glb}: {exc}']
+    if not isinstance(prior_g, dict) or 'nodes' not in prior_g:
+        return None, None, None, None, [f'prior diff: invalid glTF JSON in prior GLB {glb}']
+
+    probs = []
+    if expected_sha256 and prior_sha.lower() != str(expected_sha256).strip().lower():
+        probs.append(f'prior diff: prior GLB SHA-256 {prior_sha} does not match expected {expected_sha256}')
+
+    prior_root = next((i for i, n in enumerate(prior_g['nodes']) if n.get('name') == code), None)
+    if prior_root is None:
+        probs.append(f'prior diff: prior GLB {glb.name} has no ship root node named {code}')
+
+    # Prior must carry its own external companion maps (not a bare GLB copied without textures).
+    map_hashes = {}
+    for im in prior_g.get('images') or []:
+        if 'bufferView' in im:
+            continue
+        uri = str(im.get('uri') or '')
+        if not uri or uri.startswith('data:'):
+            continue
+        mpath = glb.parent / unquote(uri)
+        if not mpath.is_file() or mpath.stat().st_size <= 0:
+            probs.append(f'prior diff: prior GLB {glb.name} is missing companion map {uri}')
+        else:
+            map_hashes[uri] = _sha256_file(mpath)
+
+    # Verify manifest_entry.json file hashes when populated in the prior directory.
+    mp = glb.parent / 'manifest_entry.json'
+    if mp.is_file():
+        try:
+            mentry = json.loads(mp.read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError) as exc:
+            probs.append(f'prior diff: unreadable prior manifest_entry.json: {exc}')
+            mentry = {}
+        files_map = mentry.get('files') if isinstance(mentry, dict) else None
+        if isinstance(files_map, dict) and files_map:
+            for fname, meta in sorted(files_map.items()):
+                if not isinstance(meta, dict) or not meta.get('sha256'):
+                    continue
+                fpath = glb.parent / fname
+                if not fpath.is_file():
+                    probs.append(f'prior diff: prior manifest_entry.json references missing file {fname}')
+                    continue
+                actual = _sha256_file(fpath)
+                if actual.lower() != str(meta['sha256']).lower():
+                    probs.append(
+                        f'prior diff: prior manifest_entry.json hash mismatch for {fname} '
+                        f'(expected {meta["sha256"]}, got {actual})'
+                    )
+
+    meta_out = dict(prior_glb=str(glb), prior_sha256=prior_sha, companion_maps=map_hashes)
+    return prior_g, prior_blob, glb, meta_out, probs
+
+
+def _hull_board_bbox(g, blob, code, scale):
+    """Exterior hull bounding box (L, W, H) in board-world units across root and non-turret/non-fx descendants."""
+    nodes = g.get('nodes') or []
+    WM, _ = world_matrices(g)
+    root = next((i for i, n in enumerate(nodes) if n.get('name') == code), None)
+    interiors = set()
+    if root is not None:
+        interiors = set((nodes[root].get('extras') or {}).get('voidsworn_destruct', {}).get('interior_materials') or [])
+
+    def is_turret_node(n):
+        nm = str(n.get('name', ''))
+        return bool(re.fullmatch(HP_CONTRACT.TURRET_PATTERN, nm) or (n.get('extras') or {}).get('kind') == 'turret')
+
+    def hull_descendants(start_indices, *, exclude_turrets=True):
+        out = []
+        stack = list(start_indices)
+        seen = set()
+        while stack:
+            idx = stack.pop()
+            if idx in seen:
+                continue
+            seen.add(idx)
+            n = nodes[idx]
+            nm = str(n.get('name', ''))
+            if nm.startswith('fx_'):
+                continue
+            if exclude_turrets and is_turret_node(n):
+                continue
+            out.append(idx)
+            stack.extend(n.get('children') or [])
+        return out
+
+    def collect_ext(indices):
+        lo = np.array([np.inf, np.inf, np.inf], dtype=np.float64)
+        hi = np.array([-np.inf, -np.inf, -np.inf], dtype=np.float64)
+        found = False
+        for i in indices:
+            n = nodes[i]
+            if 'mesh' not in n or (n.get('extras') or {}).get('kind') == 'joint_face':
+                continue
+            M = WM[i]
+            for pr in g['meshes'][n['mesh']].get('primitives') or []:
+                mat = g['materials'][pr['material']].get('name', '') if 'material' in pr else ''
+                if mat in interiors or '_inside_' in mat:
+                    continue
+                pos_idx = (pr.get('attributes') or {}).get('POSITION')
+                if pos_idx is None:
+                    continue
+                v = accessor(g, blob, pos_idx).astype(np.float64) @ M[:3, :3].T + M[:3, 3]
+                if len(v):
+                    lo = np.minimum(lo, v.min(axis=0))
+                    hi = np.maximum(hi, v.max(axis=0))
+                    found = True
+        return (lo, hi) if found else None
+
+    roots = sorted(set(range(len(nodes))) - {c for n in nodes for c in (n.get('children') or [])})
+    if root is not None:
+        hull_nodes = hull_descendants([root], exclude_turrets=True)
+    else:
+        hull_nodes = hull_descendants(roots or range(len(nodes)), exclude_turrets=True)
+    res = collect_ext(hull_nodes)
+    if res is None and root is not None:
+        res = collect_ext(hull_descendants(roots or range(len(nodes)), exclude_turrets=True))
+    if res is None:
+        fallback_nodes = hull_descendants(roots or range(len(nodes)), exclude_turrets=False)
+        res = collect_ext(fallback_nodes)
+    if res is None:
+        return None
+    span = (res[1] - res[0]) * float(scale)
+    # Godot ship frame: X=L, Z=W, Y=H
+    return float(span[0]), float(span[2]), float(span[1])
+
+
+def _inside_role_multiset(g):
+    """Extract Counter of (role, channel) for inside_fixture_* / inside_panels_* / inside_<role>_<8hex>, stripping hashes."""
+    counts = Counter()
+    for im in g.get('images') or []:
+        uri = str(im.get('uri') or im.get('name') or '')
+        if not uri:
+            continue
+        base = os.path.basename(unquote(uri))
+        m = _INSIDE_HASHED_IMG_RE.search(base) or _INSIDE_PLAIN_IMG_RE.search(base)
+        if m:
+            counts[(m.group(1).lower(), m.group(2).lower())] += 1
+    for mat in g.get('materials') or []:
+        nm = str(mat.get('name') or '')
+        m = _INSIDE_HASHED_MAT_RE.search(nm)
+        if m:
+            counts[(m.group(1).lower(), 'material')] += 1
+    return counts
+
+
+def _decode_color0_slots(g, blob, attr):
+    """Decode normalized COLOR_0 alpha micro-ID slots (uint8, uint16, and float32 decode identically)."""
+    if 'COLOR_0' not in attr:
+        return None
+    acc = g['accessors'][attr['COLOR_0']]
+    raw = accessor(g, blob, attr['COLOR_0'])
+    if raw.ndim != 2 or raw.shape[1] < 4 or len(raw) == 0:
+        return None
+    ct = acc['componentType']
+    if ct == 5121:      # UNSIGNED_BYTE
+        alpha_norm = raw[:, 3].astype(np.float64) / 255.0
+    elif ct == 5123:    # UNSIGNED_SHORT
+        alpha_norm = raw[:, 3].astype(np.float64) / 65535.0
+    elif ct == 5126:    # FLOAT
+        alpha_norm = np.clip(raw[:, 3].astype(np.float64), 0.0, 1.0)
+    else:
+        top = float(np.iinfo(raw.dtype).max) if raw.dtype.kind == 'u' else 1.0
+        alpha_norm = np.clip(raw[:, 3].astype(np.float64) / max(top, 1.0), 0.0, 1.0)
+    slots = np.rint(alpha_norm * 255.0).astype(np.int64) // 32
+    return set(int(v) for v in np.unique(slots).tolist())
+
+
+def _color0_owner_slots(g, blob, code, turrets):
+    """Map semantic exterior owner ('hull', 'parts', 'turret:<slot>:<socket>:<side>') -> union of decoded COLOR_0 slots."""
+    nodes = g.get('nodes') or []
+    _, parent = world_matrices(g)
+    root = next((i for i, n in enumerate(nodes) if n.get('name') == code), None)
+    interiors = set()
+    if root is not None:
+        interiors = set((nodes[root].get('extras') or {}).get('voidsworn_destruct', {}).get('interior_materials') or [])
+
+    turret_by_idx = {t['node_index']: t for t in turrets}
+
+    def owner_turret(idx):
+        cur = idx
+        seen = set()
+        while cur is not None and cur not in seen:
+            seen.add(cur)
+            if cur in turret_by_idx:
+                return turret_by_idx[cur]
+            cur = parent.get(cur)
+        return None
+
+    owners = {}
+    for i, node in enumerate(nodes):
+        if 'mesh' not in node or (node.get('extras') or {}).get('kind') == 'joint_face':
+            continue
+        t_rec = owner_turret(i)
+        for pr in g['meshes'][node['mesh']].get('primitives') or []:
+            mat = g['materials'][pr['material']].get('name', '') if 'material' in pr else ''
+            if mat in interiors or '_inside_' in mat:
+                continue
+            slots = _decode_color0_slots(g, blob, pr.get('attributes') or {})
+            if slots is None:
+                continue
+            if t_rec is not None:
+                okey = f'turret:{t_rec["slot"]}:{t_rec["socket"]}:{t_rec["side"]}'
+            elif mat in (code + '_hull', 'hull'):
+                okey = 'hull'
+            elif mat in (code + '_parts', 'parts'):
+                okey = 'parts'
+            else:
+                continue
+            owners.setdefault(okey, set()).update(slots)
+    return owners
+
+
+def _hardpoint_inventory(g, turrets=None, side_eps=1e-4):
+    """Count non-weapon hardpoints by kind/side and weapon hardpoints by (slot, weapon, arc) and (slot, socket, side)."""
+    nodes = g.get('nodes') or []
+    WM, parent = world_matrices(g)
+    turret_by_idx = {t['node_index']: t for t in (turrets or [])}
+
+    def owner_turret(idx):
+        cur = parent.get(idx)
+        seen = set()
+        while cur is not None and cur not in seen:
+            seen.add(cur)
+            if cur in turret_by_idx:
+                return turret_by_idx[cur]
+            cur = parent.get(cur)
+        return None
+
+    kinds = Counter()
+    sided = Counter()
+    by_wslot = Counter()
+    by_wsock = Counter()
+    for i, n in enumerate(nodes):
+        nm = str(n.get('name', ''))
+        if not nm.startswith('hp_'):
+            continue
+        ex = n.get('extras') or {}
+        m = re.fullmatch(HP_CONTRACT.NAME_PATTERNS['gun'], nm)
+        if m:
+            kinds['gun'] += 1
+            slot, wk, arc = int(m.group(1)), m.group(2), m.group(3)
+            by_wslot[(slot, wk, arc)] += 1
+            t_rec = owner_turret(i)
+            if t_rec is not None:
+                side = t_rec['side']
+                sock = str(ex.get('socket') or t_rec['socket'] or '')
+            else:
+                z = float(WM[i][2, 3])
+                side = 'P' if z < -side_eps else ('S' if z > side_eps else 'C')
+                sock = str(ex.get('socket') or '')
+            by_wsock[(slot, wk, arc, sock, side)] += 1
+        elif nm == 'hp_core':
+            kinds['core'] += 1
+        elif nm.startswith('hp_eng_'):
+            kinds['engine'] += 1
+        elif re.fullmatch(HP_CONTRACT.NAME_PATTERNS['bay'], nm):
+            kinds['bay'] += 1
+        elif nm.startswith('hp_breach_'):
+            kinds['breach'] += 1
+            if ex.get('side') in ('P', 'S'):
+                sided[('breach', ex['side'])] += 1
+        elif nm.startswith('hp_rcs_'):
+            kinds['rcs'] += 1
+            if ex.get('side') in ('P', 'S'):
+                sided[('rcs', ex['side'])] += 1
+        elif nm.startswith('hp_board_'):
+            kinds['board'] += 1
+            if ex.get('side') in ('P', 'S'):
+                sided[('board', ex['side'])] += 1
+    return kinds, sided, by_wslot, by_wsock
+
+
+def _index_turrets_strict(turrets, label):
+    """Map (slot, socket, side) -> turret record, failing loudly on any duplicate/ambiguous key."""
+    out = {}
+    probs = []
+    for t in turrets:
+        key = t['key']
+        if key in out:
+            probs.append(
+                f'prior diff: ambiguous {label} turret match for key (slot={key[0]}, socket={key[1]!r}, side={key[2]!r}) '
+                f'({out[key]["node"]} and {t["node"]})'
+            )
+            continue
+        out[key] = t
+    return out, probs
+
+
+def prior_regression_diff(prior_path, new_g, new_blob, new_glb_path, *, code, cls, fac, weapons,
+                          hangar=0, game_ship=None, length_world=None, expected_sha256=None, waivers_path=None):
+    """Compare candidate GLB against an immutable prior-live ship directory/GLB.
+
+    Matches nodes strictly by (slot, socket, side) (never node order) and hard-fails:
+    - missing/ambiguous prior GLB, missing companion maps, or hash mismatch
+    - hull height/bbox squash (>8%)
+    - turret pivot-local shrink (>20% dim / <0.65x vol) or bloat (>25% dim / >1.40x vol)
+    - dorsal-to-ventral flips
+    - lost hardpoints or destruct machines/seams
+    - dropped inside_fixture_* / inside_panels_* role multisets (8-hex hashes stripped)
+    - decoded normalized COLOR_0 slot flattening/loss (uint8 vs uint16 clean)
+    - KHR_mesh_quantization (or quantized TANGENT) re-introduction
+    """
+    import turret_scale_gate as TSG
+
+    prior_g, prior_blob, prior_glb, meta, probs = _resolve_prior_glb(
+        prior_path, code, new_glb_path=new_glb_path, expected_sha256=expected_sha256,
+    )
+    notes = []
+    if prior_g is None or probs:
+        return probs, notes, dict(ok=False, **(meta or dict(prior_glb=str(prior_path))), problems=list(probs))
+
+    entry = dict(cls=cls, faction=fac)
+    if length_world is not None:
+        entry['length_world'] = length_world
+    waivers = TSG.load_waivers(waivers_path) if waivers_path else TSG.load_waivers()
+
+    p_meas = TSG.measure_turrets(prior_g, prior_blob, code=code, cls=cls, fac=fac, entry=entry, weapons=weapons, game_ship=game_ship)
+    n_meas = TSG.measure_turrets(new_g, new_blob, code=code, cls=cls, fac=fac, entry=entry, weapons=weapons, game_ship=game_ship)
+
+    # 1. Hull bbox squash (>8%).
+    p_box = _hull_board_bbox(prior_g, prior_blob, code, p_meas['scale'])
+    n_box = _hull_board_bbox(new_g, new_blob, code, n_meas['scale'])
+    if p_box and n_box:
+        for axis, p_val, n_val in (('L', p_box[0], n_box[0]), ('W', p_box[1], n_box[1]), ('H', p_box[2], n_box[2])):
+            if p_val > 1e-6 and (p_val - n_val) / p_val > PRIOR_HULL_SQUASH_MAX:
+                pct = (n_val / p_val - 1.0) * 100.0
+                probs.append(
+                    f'prior diff: hull bbox {axis} squashed {p_val:.3f}u -> {n_val:.3f}u '
+                    f'({pct:+.1f}%, limit -{PRIOR_HULL_SQUASH_MAX * 100:.0f}%)'
+                )
+
+    # 2. Match turrets strictly by (slot, socket, side), never by node order.
+    p_map, p_amb = _index_turrets_strict(p_meas['turrets'], 'prior')
+    n_map, n_amb = _index_turrets_strict(n_meas['turrets'], 'candidate')
+    probs.extend(p_amb)
+    probs.extend(n_amb)
+
+    weapon_slots = {(s, wk) for s, (wk, _) in enumerate(weapons or [])}
+    for key, pt in sorted(p_map.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]), str(kv[0][2]))):
+        slot, sock, side = key
+        if key not in n_map:
+            if not weapon_slots or (slot, pt['weapon']) in weapon_slots:
+                probs.append(
+                    f'prior diff: missing turret (slot={slot}, socket={sock!r}, side={side!r}) '
+                    f'for {pt["weapon"]} (was {pt["node"]})'
+                )
+            continue
+        nt = n_map[key]
+        # 3. Pivot-local shrink (>20% dim / <0.65x vol) or bloat (>25% dim / >1.40x vol).
+        for axis, pv, nv in (('L', pt['loc_L'], nt['loc_L']), ('W', pt['loc_W'], nt['loc_W']), ('H', pt['loc_H'], nt['loc_H'])):
+            if pv > 1e-6:
+                ratio = nv / pv
+                if ratio < 1.0 - PRIOR_TURRET_SHRINK_MAX:
+                    probs.append(
+                        f'prior diff: turret (slot={slot}, socket={sock!r}, side={side!r}) {pt["weapon"]} '
+                        f'shrunk on {axis}: {pv:.3f}u -> {nv:.3f}u ({(ratio - 1.0) * 100.0:+.1f}%, limit -20%)'
+                    )
+                elif ratio > 1.0 + PRIOR_TURRET_BLOAT_MAX:
+                    probs.append(
+                        f'prior diff: turret (slot={slot}, socket={sock!r}, side={side!r}) {pt["weapon"]} '
+                        f'bloated on {axis}: {pv:.3f}u -> {nv:.3f}u ({(ratio - 1.0) * 100.0:+.1f}%, limit +25%)'
+                    )
+        if pt['volume'] > 1e-9:
+            vratio = nt['volume'] / pt['volume']
+            if vratio < PRIOR_TURRET_VOL_MIN:
+                probs.append(
+                    f'prior diff: turret (slot={slot}, socket={sock!r}, side={side!r}) {pt["weapon"]} '
+                    f'volume shrunk to {vratio:.2f}x (limit >= {PRIOR_TURRET_VOL_MIN:.2f}x)'
+                )
+            elif vratio > PRIOR_TURRET_VOL_MAX:
+                probs.append(
+                    f'prior diff: turret (slot={slot}, socket={sock!r}, side={side!r}) {pt["weapon"]} '
+                    f'volume bloated to {vratio:.2f}x (limit <= {PRIOR_TURRET_VOL_MAX:.2f}x)'
+                )
+        # 4. Dorsal-to-ventral flips.
+        prior_dorsal = pt['dorsal'] or pt['up_y'] >= TSG.DORSAL_UP_MIN
+        new_ventral = (not nt['dorsal']) and (nt['up_y'] <= -TSG.DORSAL_UP_MIN or nt['y_top'] <= 0.0)
+        if prior_dorsal and new_ventral:
+            probs.append(
+                f'prior diff: turret (slot={slot}, socket={sock!r}, side={side!r}) {pt["weapon"]} '
+                f'flipped dorsal-to-ventral (prior up.y={pt["up_y"]:+.2f} y_top={pt["y_top"]:+.2f} -> '
+                f'new up.y={nt["up_y"]:+.2f} y_top={nt["y_top"]:+.2f})'
+            )
+
+    # Check newly added T-slot turrets are not ventral-only (unless explicitly waived).
+    for key, nt in sorted(n_map.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]), str(kv[0][2]))):
+        if key in p_map or nt['arc'] != 'T' or nt['dorsal']:
+            continue
+        slot, sock, side = key
+        slot_has_dorsal = any(t['dorsal'] for t in n_meas['turrets'] if t['slot'] == slot)
+        if not slot_has_dorsal and TSG.find_socket_waiver(waivers, code, 'ventral', sock, slot, nt['weapon']) is None:
+            probs.append(
+                f'prior diff: new T-slot turret (slot={slot}, socket={sock!r}, side={side!r}) {nt["weapon"]} '
+                f'placed ventrally (up.y={nt["up_y"]:+.2f}, y_top={nt["y_top"]:+.2f})'
+            )
+
+    # 5. Lost hardpoints and destruct machines/seams.
+    p_eps = max(1e-4, 0.01 * max(p_meas['extent_x'], 1e-3))
+    n_eps = max(1e-4, 0.01 * max(n_meas['extent_x'], 1e-3))
+    p_kinds, p_sided, p_wslot, p_wsock = _hardpoint_inventory(prior_g, p_meas['turrets'], p_eps)
+    n_kinds, n_sided, n_wslot, n_wsock = _hardpoint_inventory(new_g, n_meas['turrets'], n_eps)
+    for kind in ('core', 'engine', 'breach', 'rcs', 'board'):
+        if n_kinds[kind] < p_kinds[kind]:
+            probs.append(f'prior diff: lost hp_{kind} hardpoints ({p_kinds[kind]} -> {n_kinds[kind]})')
+    if hangar > 0 and n_kinds['bay'] < p_kinds['bay']:
+        probs.append(f'prior diff: lost hp_bay hardpoints ({p_kinds["bay"]} -> {n_kinds["bay"]})')
+    for (kind, side), p_cnt in sorted(p_sided.items()):
+        if n_sided[(kind, side)] < p_cnt:
+            probs.append(f'prior diff: lost hp_{kind} on side {side} ({p_cnt} -> {n_sided[(kind, side)]})')
+    expected_slot_tuples = {(s, wk, arc) for s, (wk, arc) in enumerate(weapons or [])}
+    for wkey, p_cnt in sorted(p_wslot.items()):
+        if expected_slot_tuples and wkey not in expected_slot_tuples:
+            continue
+        if n_wslot[wkey] < p_cnt:
+            probs.append(
+                f'prior diff: lost weapon hardpoints on slot {wkey[0]} ({wkey[1]} {wkey[2]}): '
+                f'{p_cnt} -> {n_wslot[wkey]}'
+            )
+    for wskey, p_cnt in sorted(p_wsock.items()):
+        slot, wk, arc, sock, side = wskey
+        if expected_slot_tuples and (slot, wk, arc) not in expected_slot_tuples:
+            continue
+        if n_wsock[wskey] < p_cnt:
+            probs.append(
+                f'prior diff: lost weapon muzzle(s) on (slot={slot}, socket={sock!r}, side={side!r}) '
+                f'{wk} {arc}: {p_cnt} -> {n_wsock[wskey]}'
+            )
+
+    p_root = next((n for n in prior_g['nodes'] if n.get('name') == code), None)
+    n_root = next((n for n in new_g['nodes'] if n.get('name') == code), None)
+    p_dest = (p_root.get('extras') or {}).get('voidsworn_destruct') or {} if p_root else {}
+    n_dest = (n_root.get('extras') or {}).get('voidsworn_destruct') or {} if n_root else {}
+    p_mach = len(p_dest.get('machines') or [])
+    n_mach = len(n_dest.get('machines') or [])
+    if p_mach > 0 and n_mach < p_mach:
+        probs.append(f'prior diff: lost destruct machines ({p_mach} -> {n_mach})')
+    p_seams = len(p_dest.get('seams') or [])
+    n_seams = len(n_dest.get('seams') or [])
+    if p_seams > 0 and n_seams < p_seams:
+        probs.append(f'prior diff: lost destruct seams ({p_seams} -> {n_seams})')
+
+    # 6. Dropped inside_fixture_* / inside_panels_* role multisets (8-hex hashes stripped).
+    p_roles = _inside_role_multiset(prior_g)
+    n_roles = _inside_role_multiset(new_g)
+    for rkey, p_cnt in sorted(p_roles.items()):
+        n_cnt = n_roles.get(rkey, 0)
+        if n_cnt < p_cnt:
+            probs.append(
+                f'prior diff: dropped interior role multiset {rkey[0]} ({rkey[1]}): prior {p_cnt} -> new {n_cnt}'
+            )
+
+    # 7. Decoded normalized COLOR_0 slot flattening/loss (uint8 vs uint16 allowed cleanly; seam splits allowed).
+    p_c0 = _color0_owner_slots(prior_g, prior_blob, code, p_meas['turrets'])
+    n_c0 = _color0_owner_slots(new_g, new_blob, code, n_meas['turrets'])
+    for owner, p_slots in sorted(p_c0.items()):
+        if not p_slots:
+            continue
+        n_slots = n_c0.get(owner)
+        if not n_slots:
+            probs.append(f'prior diff: COLOR_0 dropped on {owner} (prior decoded slots {sorted(p_slots)})')
+            continue
+        lost = sorted(p_slots - n_slots)
+        if lost:
+            probs.append(
+                f'prior diff: COLOR_0 slot flattening/loss on {owner}: '
+                f'prior slots {sorted(p_slots)} -> new {sorted(n_slots)} (lost {lost})'
+            )
+
+    # 8. KHR_mesh_quantization (and quantized TANGENT) re-introduction.
+    new_exts = set(new_g.get('extensionsRequired') or []) | set(new_g.get('extensionsUsed') or [])
+    if 'KHR_mesh_quantization' in new_exts:
+        probs.append('prior diff: KHR_mesh_quantization re-introduced in candidate GLB')
+    for mi, mesh in enumerate(new_g.get('meshes') or []):
+        for pi, pr in enumerate(mesh.get('primitives') or []):
+            t_idx = (pr.get('attributes') or {}).get('TANGENT')
+            if t_idx is not None:
+                ct = new_g['accessors'][t_idx]['componentType']
+                if ct != 5126:
+                    probs.append(
+                        f'prior diff: quantized TANGENT accessor (mesh {mi} prim {pi} componentType {ct}) '
+                        f're-introduced in candidate GLB'
+                    )
+                    break
+
+    notes.append(
+        f'prior diff ({prior_glb.name} sha256={meta["prior_sha256"][:12]}): '
+        f'matched {len(set(p_map) & set(n_map))}/{len(p_map)} turrets, '
+        f'machines {p_mach}->{n_mach}, interior roles {sum(p_roles.values())}->{sum(n_roles.values())}'
+    )
+    summary = dict(
+        ok=not probs,
+        prior_glb=meta['prior_glb'],
+        prior_sha256=meta['prior_sha256'],
+        companion_map_count=len(meta['companion_maps']),
+        hull_bbox_prior=list(p_box) if p_box else None,
+        hull_bbox_new=list(n_box) if n_box else None,
+        turrets_matched=len(set(p_map) & set(n_map)),
+        turrets_prior=len(p_map),
+        machines_prior=p_mach,
+        machines_new=n_mach,
+        interior_roles_prior={f'{k[0]}:{k[1]}': v for k, v in sorted(p_roles.items())},
+        interior_roles_new={f'{k[0]}:{k[1]}': v for k, v in sorted(n_roles.items())},
+        color0_slots_prior={k: sorted(v) for k, v in sorted(p_c0.items())},
+        color0_slots_new={k: sorted(v) for k, v in sorted(n_c0.items())},
+        problems=list(probs),
+    )
+    return probs, notes, summary
+
+
 def main():
-    a = sys.argv[1:]; shipj, out = a[0], a[1]; kw = dict(x.split('=', 1) for x in a[2:] if '=' in x)
+    try:
+        shipj, out, kw = _parse_cli_args(sys.argv[1:])
+    except ValueError as exc:
+        print('[check] PROBLEM:', exc)
+        sys.exit(2)
     TOL_FRAC = float(kw.get('tol', .012)); UNBAKED = kw.get('unbaked') == '1'
     ship = json.load(open(shipj)); code = ship.get('game_code') or ship['ship']; probs = []; notes = []
     weapons = gamedata.weapons(ship['game_ship'])
@@ -975,9 +1577,24 @@ def main():
             wanted_role = None if unb else ship['game_ship']
             if entry.get('wing_role') != wanted_role or entry.get('faction') != HP_CONTRACT.faction_key(fac):
                 probs.append('manifest_entry.json wing faction or role differs from the recipe')
+    prior_summary = None
+    prior_arg = kw.get('prior_glb')
+    if prior_arg is not None:
+        p_probs, p_notes, prior_summary = prior_regression_diff(
+            prior_arg, g, blob, os.path.join(out, code + '.glb'),
+            code=code, cls=cls, fac=fac, weapons=weapons, hangar=hangar,
+            game_ship=ship['game_ship'],
+            length_world=ship.get('length_world'),
+            expected_sha256=kw.get('prior_sha256'),
+            waivers_path=kw.get('waivers'),
+        )
+        probs.extend(p_probs)
+        notes.extend(p_notes)
     info = dict(cls=cls, faction=HP_CONTRACT.faction_key(fac), expected_breach=expected_breach,
                 required=req, weapons=[dict(slot=s, weapon=wk, arc=arc, hard_points=sorted(by_slot.get(s, []))) for s, (wk, arc) in enumerate(weapons)],
                 hardpoints=count, maps=imgs, map_formats=lrows, tolerance=TOL, tolerance_of_length=TOL_FRAC, ship_length=LEN, breach_clearance=BREACH_CLEAR, rows=rows, turrets=tinfo)
+    if prior_summary is not None:
+        info['prior_diff'] = prior_summary
     return finish(out, code, probs, notes, info)
 
 def finish(out, code, probs, notes, info):
