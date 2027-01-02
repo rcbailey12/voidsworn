@@ -2805,6 +2805,18 @@
   {"id": "burn_5192_glasswrights", "group": "Still burning 5192", "label": "Glasswrights mint pearl forked wisp", "att": ["sunward", "Frigate"], "tgt": ["glasswrights", "Cruiser"], "do": "sync", "focus": "target", "cameras": [170, 26], "sync_ev": {"hp": 25, "maxHp": 100, "burning": true, "sec": {"eng": {"hp": 100, "max": 100}, "mid": {"hp": 30, "max": 100}, "prow": {"hp": 100, "max": 100}}}, "windows": [["event", 1.8, 4]], "key": 2},
   {"id": "burn_5192_eclipse_fold", "group": "Still burning 5192", "label": "Eclipse violet hook wisp with Phase Fold", "att": ["sunward", "Frigate"], "tgt": ["eclipse", "Cruiser"], "tgt_selected": true, "do": "sync", "focus": "target", "cameras": [170, 26], "sync_ev": {"hp": 25, "maxHp": 100, "burning": true, "fold": true, "sec": {"eng": {"hp": 100, "max": 100}, "mid": {"hp": 30, "max": 100}, "prow": {"hp": 100, "max": 100}}}, "windows": [["event", 1.8, 4]], "key": 2},
   {"id": "burn_5192_sunward_long", "group": "Still burning 5192", "label": "Sunward long ship burning at board distance", "att": ["eclipse", "Frigate"], "tgt": ["sunward", "Battleship"], "do": "sync", "focus": "target", "cameras": [170], "sync_ev": {"hp": 25, "maxHp": 100, "burning": true, "sec": {"eng": {"hp": 100, "max": 100}, "mid": {"hp": 30, "max": 100}, "prow": {"hp": 100, "max": 100}}}, "windows": [["event", 1.8, 4]], "key": 2},
-  {"id": "burn_5192_sunward_rf", "group": "Still burning 5192", "label": "Sunward burning under Reduce Flashing", "att": ["eclipse", "Frigate"], "tgt": ["sunward", "Cruiser"], "reduce_flashing": true, "do": "sync", "focus": "target", "cameras": [170, 26], "sync_ev": {"hp": 25, "maxHp": 100, "burning": true, "sec": {"eng": {"hp": 100, "max": 100}, "mid": {"hp": 30, "max": 100}, "prow": {"hp": 100, "max": 100}}}, "windows": [["event", 1.8, 4]], "key": 2}
+  {"id": "burn_5192_sunward_rf", "group": "Still burning 5192", "label": "Sunward burning under Reduce Flashing", "att": ["eclipse", "Frigate"], "tgt": ["sunward", "Cruiser"], "reduce_flashing": true, "do": "sync", "focus": "target", "cameras": [170, 26], "sync_ev": {"hp": 25, "maxHp": 100, "burning": true, "sec": {"eng": {"hp": 100, "max": 100}, "mid": {"hp": 30, "max": 100}, "prow": {"hp": 100, "max": 100}}}, "windows": [["event", 1.8, 4]], "key": 2},
+  {
+   "id": "f8_5388_bore_glow_hbattery", "group": "Weapon FX F8 5388",
+   "label": "Sunward battleship heavy battery pre-fire bore glow, ignition and recovery", "att": ["sunward", "Battleship"], "tgt": ["eclipse", "Cruiser"],
+   "do": "volley", "kind": "battery", "weapon": "hbattery", "shots": 1, "on": "hull", "focus": "attacker",
+   "windows": [["fire", 0.10, 1], ["fire", 0.16667, 1], ["fire", 0.20, 1], ["fire", 0.40, 1]], "key": 1
+  },
+  {
+   "id": "f8_5388_heavy_lance_windup", "group": "Weapon FX F8 5388",
+   "label": "Sunward battleship weight 3+ heavy lance 0.40 s wind-up and beam", "att": ["sunward", "Battleship"], "tgt": ["eclipse", "Cruiser"],
+   "do": "volley", "kind": "lance", "weapon": "lance", "shots": 1, "slot": 2, "on": "hull", "focus": "attacker",
+   "windows": [["fire", 0.10, 1], ["fire", 0.30, 1], ["fire", 0.43333, 1], ["fire", 0.66667, 1]], "key": 1
+  }
  ]
 }
