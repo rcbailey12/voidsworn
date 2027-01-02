@@ -57,7 +57,7 @@ const DEATH_STACK_CUES := ["boom_l", "bass_drop", "boom_s", "death_tail", "wreck
 const DEATH_STACK_HEAVY := ["boom_l", "bass_drop"]
 const DEATH_STACK_BOSS_CUES := ["evt_boss_arrival", "ui_boss"]
 const DEATH_STACK_FLOOR := 0.40
-const DEATH_HEADROOM_STEP_DB := -1.2
+const DEATH_HEADROOM_STEP_DB := -2.0
 const DEATH_HEADROOM_MAX_DB := -3.5
 const DEATH_HEADROOM_HOLD_S := 0.65
 const DEATH_HEADROOM_RELEASE_S := 0.35
@@ -919,7 +919,7 @@ func _follow_camera(now: float, elapsed: float) -> void:
 		for i in v.players.size():
 			var p = v.players[i]
 			if is_instance_valid(p) and now < float(v.layer_fade_at[i]):
-				p.volume_db = linear_to_db(maxf(float(v.base[i]) * dk, 1e-5))
+				p.volume_db = linear_to_db(maxf(float(v.base[i]) * dk * float(v.get("boss_stack_scale", 1.0)), 1e-5))
 
 
 # Issue 4399: whether the last play() call started its voice at once. A refused, late or still waiting sound leaves it false.
@@ -1196,21 +1196,24 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 		gain *= _impact_volley_gain(name, imp_volley, pos, now, float(cue["gap"]), band, is_kill)
 	var bus := "death" if o.get("death", false) else str(cue["bus"])
 	var death_excess := _death_stack_excess(name, bus, now, int(o.get("death_stack", 0)))
+	var boss_stack_scale := 1.0
 	if death_excess > 0:
 		gain *= death_stack_scale(death_excess)
 		_apply_death_headroom(death_excess, now)
 	elif not legacy and DEATH_STACK_BOSS_CUES.has(name):
 		var stacked_heavy := maxi(0, _active_heavy_death_count(now) - 1)
-		if stacked_heavy > 0:
-			_apply_death_headroom(stacked_heavy + 1, now)
+		if stacked_heavy > 0 and _bus_audible("death"):
+			var boss_excess := stacked_heavy + 1
+			boss_stack_scale = death_stack_scale(boss_excess)
+			_apply_death_headroom(boss_excess, now)
 	var top_layer := 0.0
 	for L in lay:
 		top_layer = maxf(top_layer, float(L.g))
-	var in_gl := gain * top_layer
+	var in_gl := gain * boss_stack_scale * top_layer
 	var u := randf() * 2.0 - 1.0
 	var v := {"name": name, "bus": bus, "players": [], "start": t, "end": t, "pri": pri, "tag": o.get("tag", ""),
 		"pos": pos if pos is Vector3 else null, "gl": in_gl, "dk": dk, "base": [], "layer_fade_at": [],
-		"follow": false, "fade_at": INF, "impact_volley": imp_volley}
+		"follow": false, "fade_at": INF, "impact_volley": imp_volley, "boss_stack_scale": boss_stack_scale}
 	var dur := 0.0
 	var sting_owner: Node = o.get("sting_owner")
 	# A bed sets the whole voice length (issue 771), so a short looped clip can last the death picture.
@@ -1242,14 +1245,14 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 			p3.position = pos
 			p3.stream = st
 			p3.pitch_scale = rate
-			p3.volume_db = linear_to_db(maxf(gain * dk * float(L.g), 1e-5))
+			p3.volume_db = linear_to_db(maxf(gain * dk * float(L.g) * boss_stack_scale, 1e-5))
 			p3.bus = bus
 			p = p3
 		else:
 			var p2 := AudioStreamPlayer.new()
 			p2.stream = st
 			p2.pitch_scale = rate
-			p2.volume_db = linear_to_db(maxf(gain * float(L.g), 1e-5))
+			p2.volume_db = linear_to_db(maxf(gain * float(L.g) * boss_stack_scale, 1e-5))
 			p2.bus = bus
 			p = p2
 		if is_instance_valid(sting_owner):
@@ -1407,6 +1410,25 @@ func _death_headroom_now(now: float) -> float:
 	return lerpf(_death_headroom_db, 0.0, clampf(elapsed / DEATH_HEADROOM_RELEASE_S, 0.0, 1.0))
 
 
+func _trim_active_boss_stingers(excess: int, now: float) -> void:
+	if silent or legacy or excess <= 0 or not _bus_audible("death"):
+		return
+	var want_scale := death_stack_scale(excess)
+	for cue_name in DEATH_STACK_BOSS_CUES:
+		for v in by_cue.get(cue_name, []):
+			if float(v.end) <= now or now >= float(v.fade_at):
+				continue
+			var cur_scale := float(v.get("boss_stack_scale", 1.0))
+			if want_scale >= cur_scale - 1e-6:
+				continue
+			v["boss_stack_scale"] = want_scale
+			var dk := float(v.get("dk", 1.0))
+			for i in v.players.size():
+				var p = v.players[i]
+				if is_instance_valid(p) and now < float(v.layer_fade_at[i]):
+					p.volume_db = linear_to_db(maxf(float(v.base[i]) * dk * want_scale, 1e-5))
+
+
 func _apply_death_headroom(excess: int, now: float) -> void:
 	if silent or legacy or excess <= 0 or not _bus_audible("death"):
 		return
@@ -1414,6 +1436,7 @@ func _apply_death_headroom(excess: int, now: float) -> void:
 	var cur := _death_headroom_now(now)
 	_death_headroom_db = minf(cur, target)
 	_death_headroom_until = maxf(_death_headroom_until, now + DEATH_HEADROOM_HOLD_S)
+	_trim_active_boss_stingers(excess, now)
 	_apply_mix()
 
 
