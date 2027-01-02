@@ -6117,12 +6117,13 @@ func _land_hit(t_id, h: Dictionary, k: int, land: Dictionary) -> void:
 # RULEBOOK 9.4); a turning point (Shields down, Critical) still rises.
 func _float_tally(f, id, text: String, col: Color, dy: float, quiet := false):
 	var live: bool = f is Dictionary and is_instance_valid((f as Dictionary)["lbl"]) and not ((f as Dictionary)["lbl"] as Node).is_queued_for_deletion()
+	var shield_break := text.begins_with("Shields down")
 	text = float_words(_ov.float_text_mode, text)
 	if text == "":
 		return f if live else null
 	if live:
 		var lbl: Label = f["lbl"]
-		hud.style_float(lbl, text, col, _side(id) == "player")
+		hud.style_float(lbl, text, col, _side(id) == "player", shield_break)
 		f["end"] = maxf(float(f.get("end", 1.6)), float(f["t"]) + 1.2)
 		if bool(f.get("quiet", false)) and not quiet:
 			f["rise_from"] = f["t"]   # it rises on from where it settled
@@ -6131,6 +6132,8 @@ func _float_tally(f, id, text: String, col: Color, dy: float, quiet := false):
 	_float(id, text, col, dy)
 	if floats.is_empty():
 		return null
+	if shield_break and hud is HUD:
+		hud.style_float(floats[-1]["lbl"], text, col, _side(id) == "player", true)
 	floats[-1]["quiet"] = quiet
 	return floats[-1]
 
@@ -8125,6 +8128,7 @@ func _overlay() -> void:
 	var shot := _locked_blast()
 	var marked := _blast_hexes(int(shot.center.q), int(shot.center.r)) if not shot.is_empty() else []
 	if not _can_act():
+		_tip_pulse_hexes.clear()
 		_clear_overlay()
 		_blast_outline(marked)
 		var fire_rings := {}
@@ -14731,13 +14735,14 @@ const FLOAT_CLUTTER: Array[String] = ["Miss", "Near miss", "Braced"]
 
 
 func _float(id, text: String, col: Color, dy := 0.0) -> void:
+	var shield_break := text.begins_with("Shields down")
 	text = float_words(_ov.float_text_mode, text)
 	if text == "" or not views.has(id):
 		return
 	_float_at(_pos(id), text, col, dy)
 	floats[-1]["id"] = str(id)
-	if _side(id) == "player" and hud is HUD:
-		hud.style_float(floats[-1]["lbl"], text, col, true)   # issue 4302 (B7): damage you take reads apart from damage you deal
+	if hud is HUD and (_side(id) == "player" or shield_break):
+		hud.style_float(floats[-1]["lbl"], text, col, _side(id) == "player", shield_break)   # issue 4302 + 5392: player styling and compact shield-break styling
 
 
 static func _is_zero_damage_float(text: String) -> bool:

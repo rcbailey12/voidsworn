@@ -18,6 +18,8 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const Battle := preload("res://scenes/battle/battle.gd")
 const BATTLE_SCENE := preload("res://scenes/battle/battle.tscn")
 const Teaching := preload("res://ui/campaign/campaign_tips.gd")
+const HUD := preload("res://ui/battle/hud.gd")
+const GS := preload("res://ui/theme/glass_shell.gd")
 const Board := preload("res://render/board.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
@@ -590,14 +592,38 @@ func _check_live_battle_visuals_and_compact_floats() -> void:
 	await b._play_event({"t": "shield_down", "unit": e_id, "quad": 0})
 	check(b.floats.is_empty(), "live compact: standalone shield_down drops redundant 'Shields down' float")
 
-	# Volley shield break with live tally keeps numeric "-18 shield" while dropping "Shields down" prose.
-	var sf = b._float_tally(null, e_id, MINUS + "18 shield", Color("#92b8e8"), Battle.FLOAT_LANE_SHIELD, true)
-	var land := {"t_id": e_id, "sh": 18.0, "sh_f": sf, "broke": false, "downs_played": false,
+	# Small non-breaking shield hit (3 < FLOAT_SOLID) has tier 0 font, thin bottom border, and no ShieldBreak bar.
+	var sf = b._float_tally(null, e_id, MINUS + "3 shield", Color("#92b8e8"), Battle.FLOAT_LANE_SHIELD, true)
+	var pre_lbl: Label = sf["lbl"]
+	var pre_box: StyleBoxFlat = pre_lbl.get_theme_stylebox("normal") as StyleBoxFlat
+	check(pre_lbl.get_node_or_null(^"ShieldBreak") == null
+		and pre_lbl.get_theme_font_size("font_size") == b.hud.s(HUD.FLOAT_SIZE[0])
+		and pre_box != null and pre_box.border_width_bottom == maxi(1, b.hud.s(1)),
+		"live compact: non-breaking -3 shield stays tier 0 with no ShieldBreak bar")
+	# Volley shield break on the SAME numeric label keeps compact "-3 shield" text while applying ShieldBreak bar,
+	# thicker bottom border, and tier >= 1 floor (19 px) despite dropping "Shields down" prose.
+	var land := {"t_id": e_id, "sh": 3.0, "sh_f": sf, "broke": false, "downs_played": false,
 		"downs": [{"t": "shield_down", "unit": e_id, "quad": 0}], "tsv": null, "L": 10.0, "shield_col": Color.CYAN, "break_k": 0}
 	b._shield_downs(land)
 	var texts: Array = b.floats.map(func(f): return str(f["lbl"].text))
-	check(texts == [MINUS + "18 shield"] and not bool(b.floats[0].get("quiet", true)),
-		"live compact: volley shield break preserves numeric '-18 shield' and rises cleanly (%s)" % str(texts))
+	var brk_lbl: Label = b.floats[0]["lbl"]
+	var brk_bar: ColorRect = brk_lbl.get_node_or_null(^"ShieldBreak") as ColorRect
+	var brk_box: StyleBoxFlat = brk_lbl.get_theme_stylebox("normal") as StyleBoxFlat
+	check(texts == [MINUS + "3 shield"] and not bool(b.floats[0].get("quiet", true)),
+		"live compact: volley shield break preserves numeric '-3 shield' and rises cleanly (%s)" % str(texts))
+	check(brk_bar != null and brk_bar.color.is_equal_approx(GS.GLACIER) and brk_bar.size.x > 0.0 and brk_bar.size.y >= float(maxi(2, b.hud.s(2)))
+		and brk_box != null and brk_box.border_width_bottom == maxi(2, b.hud.s(2))
+		and brk_lbl.get_theme_font_size("font_size") >= b.hud.s(HUD.FLOAT_SIZE[1]),
+		"live compact: shield break keeps ShieldBreak bar, thicker bottom border and tier-1 floor without 'Shields down' prose")
+	# Fresh one-hit shield break via _float_tally(null, ...) also carries ShieldBreak styling in compact mode.
+	var one_hit = b._float_tally(null, e_id, "Shields down\n" + MINUS + "4 shield", Color("#9fe2ff"), Battle.FLOAT_LANE_SHIELD, false)
+	var oh_lbl: Label = one_hit["lbl"]
+	var oh_bar: ColorRect = oh_lbl.get_node_or_null(^"ShieldBreak") as ColorRect
+	var oh_box: StyleBoxFlat = oh_lbl.get_theme_stylebox("normal") as StyleBoxFlat
+	check(oh_lbl.text == MINUS + "4 shield" and oh_bar != null and oh_box != null
+		and oh_box.border_width_bottom == maxi(2, b.hud.s(2))
+		and oh_lbl.get_theme_font_size("font_size") >= b.hud.s(HUD.FLOAT_SIZE[1]),
+		"live compact: fresh one-hit shield break via _float_tally keeps ShieldBreak bar, border and tier floor")
 
 	# Volley shield break without live tally drops standalone "Shields down".
 	for f in b.floats:
@@ -691,6 +717,13 @@ func _check_live_battle_visuals_and_compact_floats() -> void:
 		"live board pulse (target): TARGET_RING and colorblind shape stay intact while hex fill pulses")
 	b._tip_clear_hesitation()
 	check(not b.board.overlay.has(ek), "live board pulse (target): clearing hesitation removes target pulse fill")
+	# Overlay early return when not _can_act() clears _tip_pulse_hexes so a later reset never wipes threat fills.
+	b._tip_pulse_hexes.assign([ek])
+	b.busy = true
+	b._overlay()
+	b.busy = false
+	check(b._tip_pulse_hexes.is_empty(), "live overlay (not _can_act): clears _tip_pulse_hexes before returning")
+	b._overlay()
 
 	# Fired pulse mounts a MOUSE_FILTER_IGNORE border over the HUD End/Next button, scales rect under non-1.0 canvas xform,
 	# and refreshes rect under reduce_motion even when quantized pulse strength does not change.
