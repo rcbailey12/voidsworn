@@ -1060,3 +1060,81 @@ pattern in its pull request.
      turning waist); weapon tips are multi-toned faceted stones, never single-colour cones.
    - **Eclipse (#3830, #3820):** every weapon sits on the EW-1 seat language (hull-fused apron or teardrop barbette, no neck
      or pedestal), flush with the hull on capitals, variants and craft alike.
+
+## 12. Permanent Ship Gates 0-D and Hostile Neon Vision Gate v2
+
+Every ship build, rebake, or candidate promotion passes two separate automated stages (Pre-Bake Preflight and Post-Export
+Gates A-D) before any visual review opens. Baked-map checks cannot run before the bake that creates those maps, so
+source/geometry preflight stays split from post-export validation. Every gate fails closed (`RC=1`); no prototype or
+report-only run may clear a gate.
+
+### Pre-Bake Preflight (Source and Geometry)
+
+- **Gate 0 (Shared-Library and Provenance Lock):** Build through canonical `tools/blender/kits/<faction>/stack.py`,
+  `tools/blender/kits/shared/paint_stack.py`, and `tools/recipe/` scripts. No forked stack copies, no ship-only stack
+  overrides outside `R333`, and no forked gate scripts.
+- **Pre-Bake Weapon and Geometry Check (`kit.py`, `weapon_match.py`, Stage 4 audit):** Enforce board-world turret size
+  envelopes (including single-turret slots), dorsal vs ventral placement, rest yaw/aim, fixed `T` organ exemptions, and
+  zero clashes before baking.
+
+### Post-Export Gates (Maps, Parity, Fit Scale, and Gate #9 Cache)
+
+- **Gate A (GLB-Aware Faction Material Lock, `tools/recipe/surface_gate.py --strict`):** Runs in `7_export.bat` before
+  the install branch (skipped only when `BAKE=none`). Checks known-faction unity `baseColorFactor` on exact `CODE_hull`
+  and `CODE_parts` materials (respecting SHA-keyed legacy waivers), Ashfall hull red-texel metallic/hue rules, effective
+  PBR bounds, and deck normal limits.
+- **Gate B (Literal Prior-Live Diff, `tools/recipe/check_export.py --prior-glb`):** Diffs against an immutable prior
+  folder with its own external maps and hashes. Matches turrets and mounts by slot, socket, and side (never by node order
+  or world AABB), compares `inside_fixture` roles as a multiset, decodes normalized `COLOR_0`, and rejects regressions.
+- **Gate C (Board-World Turret Scale and Dorsal Visibility):** Measures descendants in physical pivot axes retaining
+  scale at Godot canonical fit scale (`build_assets.gd`, `surface_gate.drawn_length`, Glasswright `weapon_fit_bounds` X
+  extent, two-hex and craft exceptions). Enforces cross-class hierarchy (`Cruiser <= Battleship <= Dreadnought`) and
+  dorsal visibility for primary and variant-added `T` slots, with dated per-code/per-socket baselines where ruled.
+- **Gate D (Gate #9 Subset Staging, Zero-Tolerance Log Scan, and VDC2 Cache, `tools/pc/gate9_verify.py`):**
+  - Stage into an isolated subset `--ships` directory holding ONLY the requested codes plus a valid `manifest.json`
+    (`faction`, `cls`, `wing_role`, verified `files` SHA-256) and a fresh empty `--gen` directory so `build_assets.gd`
+    enables `look_bake`, `fit_detail`, `bake_shield`, and class LOD scaling.
+  - Always invoke `build_assets.gd` with `--ships-only --ships <subset> --gen <fresh_gen>`. Never filter shared `gen/`
+    with `--only-codes`, and never copy staged `.scn` files into live `gen/` (live installs always rebuild `.scn` in the
+    live `gen/` root).
+  - Fail closed (`RC=1`) on any nonzero Godot exit code OR any `SCRIPT ERROR:`, `Parse Error:`, `Compile Error:`, or
+    `Failed to load script` line in stdout/stderr even when Godot exits `0`.
+  - Assert exact requested code-set coverage in `gen/manifest.json`, `look_bake` on every non-exempt ship (exempting
+    squadrons without `wing_role` and stations/beacons), non-skipped `shield` on every shielded faction, valid `lod_v`,
+    and on-disk SHA-256 parity for `manifest_entry.json`, `<CODE>_check.json`, and `<CODE>_export.json`.
+  - Verify `VDC2` death-cut cache files at the exact `fx_death_cut_cache.gd` layout (32-byte keyed SHA-256 checksum,
+    `b'VDC2'` magic at byte offset 32, `mode` uint32 at offset 36, `orig_size` s64 at offset 40, non-zero payload at
+    offset 48). Use `VS_DEATH_CUT_DISK=0` for cold-cut proofs.
+
+### Hostile Neon Vision Gate v2 (Blocked Until Gates 0-D Return RC=0)
+
+Vision Gate v2 is a visual second line of defense and MUST return **BLOCKED** unless Gates 0-D all pass with `RC=0`.
+Cycles-only approvals are banned; every material, proportion, and visibility verdict uses Godot 14-deg `look_bench`
+`world` battle lighting with V4 `look_bake`, `look.gd`, and hybrid micro-tiles active.
+
+**Mandatory 4-Shot Godot 14-deg `look_bench` Proof Pack:**
+
+1. **Shot 1 (Tight-Cropped 3-Panel Identity Card, <= 720 px tall + 1:1 full-size crops):** ORANGE border = LITERAL LIVE
+   BEFORE, BLUE border = LOCKED FACTION ANCHOR, GREEN border = PROPOSED CANDIDATE (ship fills >= 75% of panel width).
+2. **Shot 2 (Board-Scale Multi-Ship Fleet Lineup):** Candidate rendered at exact `hull_table.gd` drawn scale beside at
+   least two adjacent-class faction siblings.
+3. **Shot 3 (Same-Camera Dorsal Variant Diff, required for all hull variants):** Base hull vs variant under the exact same
+   3/4 dorsal battle camera and overhead battle sun (no mirrored underside light, no flipped keel elevation); every
+   variant-added weapon must read clearly.
+4. **Shot 4 (1:1 Full-Size Detail Crops + Shadow Side + `docs/RYANS_BAR.md` Score):** Full-size crops of primary turrets,
+   deck seams, engine throats, variant mounts, and shadow side, answering `docs/RYANS_BAR.md` All visuals (1, 4, 5, 7,
+   12, 14) and Ships (8, 9, 10, 11).
+
+**6 Binary Anti-Rationalization Checks (any NO is an automatic REJECT; no prose waivers):**
+
+1. **No prose overriding numbers:** Candidate sits inside every Gate A/B/C numeric threshold with zero prose excuses.
+2. **No studio-rig material substitution:** Brightness, metallic sheen, and accent hues are verified in Godot 14-deg
+   `world` light against the BLUE FACTION ANCHOR, never Cycles fill or boosted LUTs.
+3. **No prior-revision tunnel vision:** Fresh head-to-toe audit against ORANGE LITERAL LIVE BEFORE for newly introduced
+   regressions, not only prior-round fixes.
+4. **No ventral-light illusion:** Added weapons and variants read clearly in the dorsal 3/4 battle camera without an
+   inverted keel camera or mirrored underside light.
+5. **Fleet hierarchy holds at board scale:** In Shot 2, turret scale, brightness, and finish match faction siblings at
+   true board scale (`Cruiser <= Battleship <= Dreadnought`).
+6. **Zero-downgrade verdict:** Zero visual downgrade vs ORANGE LITERAL LIVE BEFORE on silhouette sharpness, surface
+   relief, metallic-vs-painted separation, weapon readability, and faction identity.
