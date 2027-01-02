@@ -81,6 +81,10 @@ const _TRAIL_DRAINED_MASK := _TRAIL_BUILT | _TRAIL_HAS_SURFACE | _TRAIL_TOLD
 const _TRAIL_DRAINED_IDLE := _TRAIL_BUILT | _TRAIL_TOLD
 var _model_scene: PackedScene
 var _stern := Vector3(-0.47, 0.0, 0.0)
+var _muzzle := Vector3(0.45, 0.0, 0.0)
+var calm := false; var _motion_k := 1.0; var _flare := 0.0; var _fade := 1.0; var _trail_k := 1.0
+var _reform_rem: PackedFloat32Array = PackedFloat32Array(); var _reform_dur: PackedFloat32Array = PackedFloat32Array()
+var _reform_pos: PackedVector3Array = PackedVector3Array(); var _reform_rot: Array[Quaternion] = []; var _reforming := 0
 # Issue 2042 item 4 / 3081 / 4101: unified strike craft trail shader backed by a pre-authored .gdshader + .tres
 # ShaderMaterial wrapper so Vulkan export bakes .vulkan.cache blobs while matching SH.CRAFT_TRAIL.
 const TRAIL := SH.CRAFT_TRAIL
@@ -146,11 +150,13 @@ func setup(fac: String, kind: String, size: float, count := 4, seed_value := 0.0
 	fit_formation()
 	fit_span()
 	_patrol_blend = patrol_target
+	_motion_k = 0.0 if calm else 1.0
 	step(0.0)
 
 
-func clear_trails() -> void:
+func clear_trails(only := -1) -> void:
 	for i in trails.size():
+		if only >= 0 and i != only: continue
 		var hist: Array = _trail_hists[i]
 		while not hist.is_empty(): _spare_rows.append(hist.pop_back())
 		var flags: int = _trail_flags[i] & (0xFF ^ _TRAIL_TOLD)
@@ -188,7 +194,8 @@ func rearm(size: float, seed_value := 0.0) -> void:
 	clock = 0.0; sample_t = 0.0; phase = seed_value; active = true; visible = false
 	transform = Transform3D.IDENTITY
 	patrol_limit = 0.0; patrol_target = 0.0; max_span = 0.0; _patrol_blend = 0.0; _path_k = 0; _path_ready = false
-	_attitudes.clear()
+	_motion_k = 0.0 if calm else 1.0; _attitudes.clear(); clear_reform()
+	if _flare != 0.0 or _fade != 1.0 or _trail_k != 1.0: set_visual_state(0.0, 1.0, 1.0)
 	var resized := not is_equal_approx(length, size)
 	length = size
 	if trail_mat != null:
@@ -262,7 +269,7 @@ static func _model_code(fac: String, kind: String) -> String:
 				for code in manifest["ships"]:
 					var row = manifest["ships"][code]
 					if row is Dictionary and row.get("cls") == "Squadron" and row.has("wing_role"):
-						var key := "%s|%s" % [row.get("faction", ""), row["wing_role"]]
+						var key := "%s|%s" % [FactionIds.stem(row.get("faction", "")), row["wing_role"]]
 						# Ambiguous entries fall back to the procedural craft.
 						_model_codes[key] = "" if _model_codes.has(key) else code
 	return _model_codes.get(FactionIds.stem(fac) + "|" + kind, "")
@@ -280,7 +287,39 @@ static func model_res(fac: String, kind: String) -> String:
 	return path if not code.is_empty() and ResourceLoader.exists(path, "PackedScene") else ""
 
 
+func set_calm(value: bool, immediate := false) -> void:
+	calm = value; if immediate: _motion_k = 0.0 if calm else 1.0; _path_ready = false
+
+func set_visual_state(flare: float, fade_k := 1.0, trail_k := -1.0) -> void:
+	var nf := clampf(flare, 0.0, 1.0); var nd := clampf(fade_k, 0.0, 1.0); var nt := clampf(nd if trail_k < 0.0 else trail_k, 0.0, 1.0)
+	if is_equal_approx(nf, _flare) and is_equal_approx(nd, _fade) and is_equal_approx(nt, _trail_k): return
+	_flare = nf; _fade = nd; _trail_k = nt
+	var wb := (0.048 if faction == "chorus" else 0.026) * (1.0 + 0.45 * _flare); var ab := (0.22 if faction == "chorus" else 0.56) * (1.0 + 0.65 * _flare) * _trail_k
+	for mat: ShaderMaterial in _trail_mats:
+		if mat != null: mat.set_shader_parameter("width_k", wb); mat.set_shader_parameter("alpha_k", ab)
+
+func muzzle_world(i := 0) -> Vector3: return (craft[i] as Node3D).to_global(_muzzle) if i >= 0 and i < craft.size() and is_instance_valid(craft[i]) else global_position
+func slot_home_local(i: int, dt_ahead := 0.0) -> Vector3: return _patrol_position(i, clock + dt_ahead) if _patrol_span > 0.0 and i >= 0 and i < _patrol_axes.size() else (rests[i] if i >= 0 and i < rests.size() else Vector3.ZERO)
+func clear_reform() -> void:
+	if _reforming > 0: _reform_rem.fill(0.0); _reforming = 0
+
+func begin_reform(slot: int, world_xf: Transform3D, dur := 0.45) -> void:
+	var count := craft.size()
+	if slot < 0 or slot >= count: return
+	if _reform_rem.size() != count: _reform_rem.resize(count); _reform_rem.fill(0.0); _reform_dur.resize(count); _reform_dur.fill(0.45); _reform_pos.resize(count); _reform_rot.resize(count)
+	var lxf := (global_transform.affine_inverse() * world_xf) if is_inside_tree() else world_xf
+	var q := lxf.basis.orthonormalized().get_rotation_quaternion()
+	_reform_pos[slot] = lxf.origin; _reform_rot[slot] = q; _reform_dur[slot] = maxf(dur, 0.05)
+	if _reform_rem[slot] <= 0.0: _reforming += 1
+	_reform_rem[slot] = _reform_dur[slot]
+	if _patrol_span > 0.0:
+		while _attitudes.size() <= slot: _attitudes.append(q)
+		_attitudes[slot] = q
+	if is_instance_valid(craft[slot]): (craft[slot] as Node3D).transform = Transform3D(Basis(q).scaled(Vector3.ONE * length * (0.83 if faction == "chorus" and slot % 2 else 1.0)), lxf.origin)
+	clear_trails(slot)
+
 func _make_craft(fac: String, kind: String) -> Node3D:
+	_muzzle = Vector3(0.45, 0.0, 0.0) if kind == "fighter" else Vector3(0.18, -0.14, 0.0)
 	var code := _model_code(fac, kind)
 	var path := ship_cache_dir.path_join(code + ".scn")
 	if code.is_empty() or not ResourceLoader.exists(path, "PackedScene"):
@@ -308,6 +347,7 @@ func _make_craft(fac: String, kind: String) -> Node3D:
 	var fit := Transform3D(Basis.from_scale(Vector3.ONE * k), -box.get_center() * k)
 	body.transform = fit * body.transform
 	_stern = _engine_origin(body)
+	_muzzle = _engine_origin(body, "hp_w*", _muzzle)
 	var craft_root := Node3D.new()
 	craft_root.name = fac + "_" + kind
 	craft_root.set_meta("model_code", code)   # issue 1373: acceptance runs assert the installed model, never the code fallback
@@ -322,10 +362,10 @@ func damage_exhaust() -> Dictionary:
 	return {"parent": craft[0], "p": _stern}
 
 
-func _engine_origin(model: Node3D) -> Vector3:
-	var engines := model.find_children("hp_eng_*", "Node3D", true, false)
+func _engine_origin(model: Node3D, pattern := "hp_eng_*", fallback := Vector3(-0.5, 0.0, 0.0)) -> Vector3:
+	var engines := model.find_children(pattern, "Node3D", true, false)
 	if engines.is_empty():
-		return Vector3(-0.5, 0.0, 0.0)
+		return fallback
 	# One ribbon per craft starts at the centre of its authored exhausts.
 	var origin := Vector3.ZERO
 	for engine in engines:
@@ -508,8 +548,8 @@ func _patrol_position(i: int, t: float) -> Vector3:
 	var minor := (cos(a) + JINK * sin(2.0 * a + p)) / (1.0 + JINK)
 	var radial := _patrol_center + span * PATROL_ASPECT * (spread * minor - 0.6 * (1.0 - spread))
 	var axis := _patrol_axes[i]
-	var rise := sin(a + p) * (0.44 + 0.13 * float(i % 3))
-	var climb := 1.65 * pow(sin(PI * _roll_progress(i, t)), 2.0)
+	var rise := sin(a + p) * (0.44 + 0.13 * float(i % 3)) * _motion_k
+	var climb := 1.65 * pow(sin(PI * _roll_progress(i, t)), 2.0) * _motion_k
 	# Keep the tiers apart even during the dive or climb, without shrinking the spores.
 	var y := rise + climb
 	if craft.size() > 3:
@@ -541,8 +581,9 @@ func _patrol_attitude(i: int, before: Vector3, pos: Vector3, after: Vector3) -> 
 	# Bow along the flight path; use signed curvature for the ordinary bank.
 	var bow := (enter + leave).normalized()
 	var side := bow.cross(Vector3.UP).normalized()
-	var bank := clampf(-enter.cross(leave).y * 4.5, -0.68, 0.68)
-	var roll := TAU * _roll_progress(i, clock) * (1.0 if i % 2 == 0 else -1.0)
+	var bank := clampf(-enter.cross(leave).y * 4.5, -0.68, 0.68) * _motion_k
+	var raw_roll := TAU * _roll_progress(i, clock) * (1.0 if i % 2 == 0 else -1.0)
+	var roll := raw_roll if _motion_k >= 1.0 else wrapf(raw_roll, -PI, PI) * _motion_k
 	return (Basis(bow, side.cross(bow), side) * Basis(Vector3.RIGHT, bank + roll)).get_rotation_quaternion()
 
 func _process(dt: float) -> void:
@@ -570,6 +611,10 @@ func step(dt: float) -> void:
 			return
 	# Issue 1467: cap the pose correction on a slow frame. Weave and trail age keep the full effect time.
 	var pose_dt := minf(dt, 1.0 / 30.0)
+	var want_m := 0.0 if calm else 1.0
+	if _motion_k != want_m:
+		_motion_k = want_m if dt <= 0.0 else move_toward(_motion_k, want_m, 6.0 * pose_dt)
+		_path_ready = false
 	var gain := 0.0
 	if active and _patrol_span > 0.0:
 		_patrol_blend = maxf(patrol_target, _patrol_blend - 2.0 * dt)
@@ -577,7 +622,7 @@ func step(dt: float) -> void:
 	var chorus := faction == "chorus"
 	var ease := 1.0 - exp(-24.0 * pose_dt) if gain > 0.0 and pose_dt > 0.0 else 0.0
 	var path_w := 0.0
-	if gain == 1.0:
+	if gain == 1.0 and _motion_k == want_m:
 		var at := clock / PATH_STEP
 		var first := floori(at) - PATH_TURN - 1
 		path_w = at - floorf(at)
@@ -604,16 +649,16 @@ func step(dt: float) -> void:
 			# A parked wing flies the loop alone, so the travel weave is only worked out while some of it shows.
 			if gain < 1.0:
 				var sway := SPORE_SWAY if chorus else WEAVE.z
-				pos = rests[i] + length * Vector3(sin(t * 0.77) * WEAVE.x, sin(t * 1.19) * WEAVE.y, sin(t) * sway)
+				pos = rests[i] + length * _motion_k * Vector3(sin(t * 0.77) * WEAVE.x, sin(t * 1.19) * WEAVE.y, sin(t) * sway)
 				# Bow follows the weave; roll anticipates the next turn.
-				var bank := Vector3(-cos(t) * (SPORE_BANK if chorus else BANK.x), -cos(t) * BANK.y, cos(t * 1.19) * BANK.z)
+				var bank := Vector3(-cos(t) * (SPORE_BANK if chorus else BANK.x), -cos(t) * BANK.y, cos(t * 1.19) * BANK.z) * _motion_k
 				facing = Basis.from_euler(bank)
 				if _patrol_span > 0.0:
 					attitude = facing.get_rotation_quaternion()
 			if gain > 0.0:
 				var parked := Vector3.ZERO
 				var flown := Quaternion.IDENTITY
-				var exact := gain < 1.0
+				var exact := gain < 1.0 or _motion_k != want_m
 				if not exact:
 					var path := _paths[i]
 					var before := path[1].cubic_interpolate(path[2], path[0], path[3], path_w)
@@ -641,10 +686,18 @@ func step(dt: float) -> void:
 						weight = minf(weight, 12.0 * pose_dt / maxf(turn, 0.001))
 					attitude = last.slerp(attitude, weight).normalized()
 				facing = Basis(attitude)
+			if _reforming > 0 and i < _reform_rem.size() and _reform_rem[i] > 0.0:
+				_reform_rem[i] = maxf(_reform_rem[i] - dt, 0.0)
+				var rw := smoothstep(0.0, 1.0, 1.0 - _reform_rem[i] / _reform_dur[i])
+				pos = _reform_pos[i].lerp(pos, rw)
+				var q_cur := _reform_rot[i].slerp(attitude if _patrol_span > 0.0 else facing.get_rotation_quaternion(), rw).normalized()
+				facing = Basis(q_cur)
+				if _patrol_span > 0.0: attitude = q_cur
+				if _reform_rem[i] <= 0.0: _reforming -= 1
 			if _patrol_span > 0.0:
 				if i == _attitudes.size(): _attitudes.append(attitude)
 				else: _attitudes[i] = attitude
-			var size := length * ((0.83 if i % 2 else 1.0) * (1.0 + BREATH * sin(t * 2.0)) if chorus else 1.0)
+			var size := length * ((0.83 if i % 2 else 1.0) * (1.0 + BREATH * sin(t * 2.0) * _motion_k) if chorus else 1.0) * _fade
 			pose = Transform3D(facing.scaled(Vector3.ONE * size), pos)
 			n.transform = pose
 		else:
@@ -654,7 +707,7 @@ func step(dt: float) -> void:
 		if not hist.is_empty() and stern.distance_to(hist[0][0]) > far:
 			while not hist.is_empty(): _spare_rows.append(hist.pop_back())
 			changed = true
-		if active and sample:
+		if active and sample and n.visible:
 			var wake := -(home.basis * pose.basis.x).normalized()
 			var row: Array
 			if _spare_rows.is_empty():

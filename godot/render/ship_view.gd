@@ -50,6 +50,7 @@ var _guard_phase := 0.0
 var _guard_attack_until := 0.0
 var _wing_away := Vector2(INF, -INF)
 var _wing_craft_hidden := false
+var _wing_landed := 0
 var _guard_mix := 0.0
 var _guard_world_offset := Vector3.ZERO
 var _guard_local_offset := Vector3.ZERO
@@ -719,6 +720,7 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, _use_hi := true, defer_ro
 		bob_seed = float(posmod(hash(wing_id), 10000)) / 1000.0
 		hull = WING.new()
 		hull.name = "hull"
+		hull.calm = calm
 		hull_pivot.add_child(hull)
 		# Battle units carry the squadron flag; class-only portraits have no hex to patrol.
 		if battle_wing:
@@ -1243,16 +1245,34 @@ func hide_wing_craft(from_t: float, until_t: float, now_t := INF) -> void:
 	if squad_kind.is_empty() or not is_instance_valid(hull) or dead or busy() or fleeing > 0.0: return
 	var t := now_t if is_finite(now_t) else (float(fx_clock.now) if is_instance_valid(fx_clock) else -INF)
 	if is_finite(t) and _wing_away.y > -INF * 0.5 and t >= _wing_away.y: restore_wing_craft()
+	if _wing_craft_hidden and _wing_landed > 0: _set_wing_craft_hidden(true, true)
 	_wing_away = Vector2(minf(_wing_away.x, from_t), maxf(_wing_away.y, until_t))
 	hold_wing_orbit(until_t)
 	if is_finite(t): _sync_wing_craft_visibility(t)
 
-func restore_wing_craft() -> void:
-	_wing_away = Vector2(INF, -INF); _set_wing_craft_hidden(false)
+func wing_slot_world(slot: int, dt_ahead := 0.0) -> Vector3:
+	if squad_kind.is_empty() or not is_instance_valid(hull): return visual_position()
+	var lp: Vector3 = hull.slot_home_local(slot, dt_ahead) if hull.has_method("slot_home_local") else Vector3.ZERO
+	return hull.to_global(lp) if hull.is_inside_tree() else visual_position() + lp
 
-func _set_wing_craft_hidden(hidden: bool) -> void:
-	if _wing_craft_hidden == hidden or squad_kind.is_empty() or not is_instance_valid(hull): return
+func land_wing_craft(slot: int, world_xf: Transform3D) -> void:
+	if not _wing_craft_hidden or squad_kind.is_empty() or not is_instance_valid(hull) or dead or busy() or fleeing > 0.0 or slot < 0 or slot >= hull.craft.size(): return
+	var n := hull.craft[slot] as Node3D
+	if not is_instance_valid(n) or n.visible: return
+	n.visible = true; _wing_landed += 1
+	if slot < hull.trails.size() and is_instance_valid(hull.trails[slot].get("node", null)): (hull.trails[slot]["node"] as Node3D).visible = true
+	if hull.has_method("begin_reform"): hull.begin_reform(slot, world_xf, 0.45)
+	hull.active = not dead and visible
+
+func restore_wing_craft() -> void:
+	var clear_blend := dead or busy() or fleeing > 0.0
+	_wing_away = Vector2(INF, -INF); _wing_landed = 0; _set_wing_craft_hidden(false)
+	if clear_blend and is_instance_valid(hull) and hull.has_method("clear_reform"): hull.clear_reform()
+
+func _set_wing_craft_hidden(hidden: bool, force := false) -> void:
+	if (not force and _wing_craft_hidden == hidden) or squad_kind.is_empty() or not is_instance_valid(hull): return
 	_wing_craft_hidden = hidden
+	if hidden: _wing_landed = 0; if hull.has_method("clear_reform"): hull.clear_reform()
 	for c in hull.craft:
 		if is_instance_valid(c): (c as Node3D).visible = not hidden
 	if hidden and hull.has_method("clear_trails"): hull.clear_trails()
@@ -3104,6 +3124,8 @@ var calm := false:
 		calm = value
 		if calm:
 			_cancel_move_pose()
+		if not squad_kind.is_empty() and is_instance_valid(hull) and "calm" in hull:
+			hull.calm = calm
 		if _silhouette != null:
 			_silhouette.set_reduce_motion(calm)
 var _ign_t := -1.0            # issue 1581: seconds since this move's ignition beat began (-1 before it), a timed flash
@@ -5435,7 +5457,7 @@ func _step_motion(dt: float) -> void:
 	if not warship:
 		if is_instance_valid(fx_clock):
 			_sync_wing_craft_visibility(float(fx_clock.now))
-		hull.active = not dead and visible and not _wing_craft_hidden
+		hull.active = not dead and visible and (not _wing_craft_hidden or _wing_landed > 0)
 	if path_dur > 0.0 and glide:
 		_glide_step(dt)
 	elif thrust + jet_retro + jet_aft + absf(jet_side) + absf(jet_turn) + absf(jet_lift) + absf(nod) + absf(bank) > 0.0 and path_dur <= 0.0:
